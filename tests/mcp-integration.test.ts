@@ -265,7 +265,7 @@ integration(
       expect(pendingTools).not.toContain('get_course_attendance_view')
       expect(
         JSON.stringify((await client.callTool({ name: 'complete_invitation_setup' })).content),
-      ).toContain(origin + '/?page=app')
+      ).toContain(origin + '/?page=app&view=profile')
       expect(
         (
           await browserPost(

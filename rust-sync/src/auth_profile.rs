@@ -212,7 +212,7 @@ async fn password_route(app: App, request: Request, set: bool) -> Response {
     };
     if let Some(row) = &row {
         let id: String = row.get(0);
-        match tx.query_opt("SELECT 1 FROM app_accounts WHERE auth_user_id = $1 AND (invitation_username IS NOT NULL OR invitation_request_id IS NOT NULL)", &[&id]).await {
+        match tx.query_opt("SELECT 1 FROM app_accounts WHERE auth_user_id = $1 AND (invitation_username IS NOT NULL OR invitation_request_id IS NOT NULL OR password_is_temporary)", &[&id]).await {
             Ok(Some(_)) => return error(StatusCode::FORBIDDEN, "Forbidden"), Ok(None) => (), Err(_) => return unavailable(),
         }
     }

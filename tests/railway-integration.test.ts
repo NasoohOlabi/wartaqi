@@ -358,12 +358,49 @@ integration(
         body: JSON.stringify({ phone, password: value }),
       })
     expect((await login(password)).ok).toBe(false)
-    expect((await login(credentials.temporaryPassword)).status).toBe(200)
+    const temporaryLogin = await login(credentials.temporaryPassword)
+    expect(temporaryLogin.status).toBe(200)
+    const temporaryHeaders = {
+      cookie: temporaryLogin.headers.get('set-cookie')?.split(';')[0] ?? '',
+      'x-user-id': userId,
+    }
+    expect(
+      (await (await fetch(`${origin}/api/me`, { headers: temporaryHeaders })).json()).account
+        .temporaryPasswordLogin,
+    ).toEqual({ phone })
     expect((await reset(adminCookie, adminId, manualBody, origin, 'reset-password')).status).toBe(
       200,
     )
     expect((await login(credentials.temporaryPassword)).ok).toBe(false)
-    expect((await login(resetPassword)).status).toBe(200)
+    const manualLogin = await login(resetPassword)
+    expect(manualLogin.status).toBe(200)
+    const manualHeaders = {
+      cookie: manualLogin.headers.get('set-cookie')?.split(';')[0] ?? '',
+      'x-user-id': userId,
+    }
+    expect(
+      (await (await fetch(`${origin}/api/me`, { headers: manualHeaders })).json()).account
+        .temporaryPasswordLogin,
+    ).toBeUndefined()
+    const generatedAgain = await reset(adminCookie, adminId, body)
+    const next = z.object({ temporaryPassword: z.string() }).parse(await generatedAgain.json())
+    const nextLogin = await login(next.temporaryPassword)
+    const nextHeaders = {
+      cookie: nextLogin.headers.get('set-cookie')?.split(';')[0] ?? '',
+      'x-user-id': userId,
+      origin,
+      'content-type': 'application/json',
+    }
+    const rotation = await fetch(`${origin}/api/me/invitation-profile`, {
+      method: 'POST',
+      headers: nextHeaders,
+      body: JSON.stringify({ newPassword: 'synthetic-personal-password' }),
+    })
+    expect(rotation.status).toBe(200)
+    expect(
+      (await (await fetch(`${origin}/api/me`, { headers: nextHeaders })).json()).account
+        .temporaryPasswordLogin,
+    ).toBeUndefined()
   },
   180000,
 )

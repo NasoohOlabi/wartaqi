@@ -103,12 +103,13 @@ test('account chooser preserves the current session on failed login and cancel',
   await page.getByRole('button', { name: 'Cancel', exact: true }).click()
   await expect(page.locator('.profile-trigger')).toBeVisible()
   expect(current.userId).toBe(admin.userId)
-  await page.locator('.profile-trigger').click()
-  await page.getByRole('button', { name: 'Sign in to another account' }).click()
+  await page.goto('/?page=app&login=phone')
+  await expect(page.getByRole('heading', { name: 'Sign in to another account' })).toBeVisible()
   await page.getByRole('textbox', { name: 'Phone number', exact: true }).fill(teacher.identifier)
   await page.getByLabel('Password', { exact: true }).fill('synthetic-password')
   await page.getByRole('button', { name: 'Sign in', exact: true }).click()
   await expect(page.locator('.profile-trigger')).toBeVisible()
+  await expect(page).toHaveURL(/\?page=app$/)
   await page.locator('.profile-trigger').click()
   await expect(
     page.getByRole('button', { name: /Synthetic Teacher.*Current account/ }),

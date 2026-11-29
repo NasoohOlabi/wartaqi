@@ -2,7 +2,7 @@
 import { randomBytes } from 'node:crypto'
 import { Pool } from 'pg'
 import { z } from 'zod'
-import { neonStudentAttendanceSchema } from '../shared/neon'
+import { neonSnapshotSchema, neonStudentAttendanceSchema } from '../shared/neon'
 import { revokeTelegramGrants } from '../shared/telegram-grants'
 import { createIdentity } from './integration-identity'
 import { startIntegrationServer } from './integration-server'
@@ -186,18 +186,21 @@ integration('Telegram phone grants follow student and teacher access', async () 
   const browserAttendance = await fetch(`${started.origin}/api/student/attendance`, {
     headers: { cookie: cookie ?? '', 'x-user-id': user },
   })
-  expect(browserAttendance.status).toBe(403)
+  expect(browserAttendance.status).toBe(200)
+  const browserProjection = neonStudentAttendanceSchema.parse(await browserAttendance.json())
   const response = await post({ action: 'login', phone: '+963 995 120 034' })
   expect(response.status).toBe(200)
   const { token } = z.object({ token: z.string() }).parse(await response.json())
   const attendance = await post({ action: 'attendance', token })
   expect(attendance.status).toBe(200)
-  expect(neonStudentAttendanceSchema.parse(await attendance.json())).toEqual({
+  const telegramProjection = neonStudentAttendanceSchema.parse(await attendance.json())
+  expect(telegramProjection).toEqual({
     student: { studentId, name: 'Synthetic student', group: '' },
     attendance: [
       { date: '2026-11-20', status: 'present', enrollmentId, course: 'Synthetic course' },
     ],
   })
+  expect(browserProjection).toEqual(telegramProjection)
   await pool.query('UPDATE students SET teacher_id = $2 WHERE id = $1', [studentId, teacherId])
   await pool.query("INSERT INTO students (id, name) VALUES ($1, 'Other student')", [otherStudentId])
   await pool.query(
@@ -303,7 +306,10 @@ integration('Telegram phone grants follow student and teacher access', async () 
   const browserNotebook = await fetch(`${started.origin}/api/notebook`, {
     headers: { cookie: staffCookie ?? '', 'x-user-id': staff },
   })
-  expect(browserNotebook.status).toBe(403)
+  expect(browserNotebook.status).toBe(200)
+  const browserSnapshot = neonSnapshotSchema.parse(await browserNotebook.json())
+  expect(browserSnapshot.teacher.id).toBe(teacherId)
+  expect(browserSnapshot.students.map((student) => student.studentId)).toEqual([studentId])
   await pool.query('UPDATE teachers SET active = false WHERE id = $1', [teacherId])
   expect((await rpc(teacherGrant, 'tools/list')).status).toBe(403)
   await pool.query('UPDATE teachers SET active = true WHERE id = $1', [teacherId])

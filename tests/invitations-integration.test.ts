@@ -158,11 +158,25 @@ integration(
     }
     const me = await fetch(`${origin}/api/me`, { headers })
     expect(me.status).toBe(200)
-    expect((await me.json()).account.invitationProfile).toMatchObject({
+    const meAccount = (await me.json()).account
+    expect(meAccount.temporaryPasswordLogin).toEqual({ phone })
+    expect(meAccount.invitationProfile).toMatchObject({
       verifiedPhone: phone,
       requiresSetup: true,
     })
-    expect((await fetch(`${origin}/api/student/attendance`, { headers })).status).toBe(403)
+    expect((await fetch(`${origin}/api/student/attendance`, { headers })).status).toBe(200)
+    expect(
+      (
+        await post(
+          '/api/me/invitation-profile',
+          { phone, currentPassword: person.temporaryPassword },
+          headers,
+        )
+      ).status,
+    ).toBe(200)
+    expect(
+      (await (await fetch(`${origin}/api/me`, { headers })).json()).account.temporaryPasswordLogin,
+    ).toEqual({ phone })
     expect((await post('/api/admin/accounts/invite', body, headers)).status).toBe(403)
     const reset = async () => {
       const response = await post(
@@ -214,7 +228,7 @@ integration(
       cookie: secondSession.headers.get('set-cookie')?.split(';')[0] ?? '',
     }
     expect((await fetch(`${origin}/api/me`, { headers: otherHeaders })).status).toBe(200)
-    expect((await fetch(`${origin}/api/student/attendance`, { headers })).status).toBe(403)
+    expect((await fetch(`${origin}/api/student/attendance`, { headers })).status).toBe(200)
     const profile = { newPassword: 'personal-password-123' }
     const otherPhone = '+12025550119'
     expect((await post('/api/me/invitation-profile', profile)).status).toBe(401)
@@ -278,6 +292,10 @@ integration(
     expect((await fetch(`${origin}/api/me`, { headers })).status).toBe(401)
     expect((await login(phone, profile.newPassword)).status).toBe(401)
     expect((await login(phone, updatedPassword)).status).toBe(200)
+    expect(
+      (await (await fetch(`${origin}/api/me`, { headers: freshHeaders })).json()).account
+        .temporaryPasswordLogin,
+    ).toBeUndefined()
     const resetEstablished = await reset()
     expect(resetEstablished.loginIdentifier).toBe(phone)
     expect((await login(phone, updatedPassword)).status).toBe(401)
@@ -285,6 +303,23 @@ integration(
     const signedEstablished = await login(phone, resetEstablished.temporaryPassword)
     expect(signedEstablished.status).toBe(200)
     freshHeaders.cookie = signedEstablished.headers.get('set-cookie')?.split(';')[0] ?? ''
+    expect(
+      (await (await fetch(`${origin}/api/me`, { headers: freshHeaders })).json()).account
+        .temporaryPasswordLogin,
+    ).toEqual({ phone })
+    expect(
+      (
+        await post(
+          '/api/me/invitation-profile',
+          { newPassword: 'final-personal-password' },
+          freshHeaders,
+        )
+      ).status,
+    ).toBe(200)
+    expect(
+      (await (await fetch(`${origin}/api/me`, { headers: freshHeaders })).json()).account
+        .temporaryPasswordLogin,
+    ).toBeUndefined()
     expect(
       (await fetch(`${origin}/api/student/attendance`, { headers: freshHeaders })).status,
     ).toBe(200)

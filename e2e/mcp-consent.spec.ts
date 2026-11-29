@@ -34,7 +34,7 @@ for (const width of [320, 1440]) {
             await route.fulfill({
               json: { account: { invitationProfile: { requiresSetup: pending } } },
             })
-          } else if (url.pathname === '/' && url.search === '?page=app') {
+          } else if (url.pathname === '/' && url.search === '?page=app&view=profile') {
             await route.fulfill({
               contentType: 'text/html',
               body: '<button>Complete setup</button><script>document.querySelector("button").onclick=()=>fetch("/synthetic-complete",{method:"POST"})</script>',
@@ -97,7 +97,7 @@ for (const width of [320, 1440]) {
         )
         const [popup] = await Promise.all([context.waitForEvent('page'), link.click()])
         await popup.waitForLoadState()
-        expect(popup.url()).toBe(`${baseURL}/?page=app`)
+        expect(popup.url()).toBe(`${baseURL}/?page=app&view=profile`)
         await popup.getByText('Complete setup').click()
         await expect.poll(() => pending).toBe(false)
         expect(new URL(page.url()).search.slice(1)).toBe(query)

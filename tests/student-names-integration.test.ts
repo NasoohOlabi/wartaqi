@@ -71,6 +71,7 @@ integration(title, { timeout: 30_000 }, async () => {
       'neon/020-grade-sync-receipts.sql',
       'neon/021-edit-versions.sql',
       'neon/023-compact-attendance.sql',
+      'neon/026-temporary-password.sql',
     ])
       await pool.query(await readFile(file, 'utf8'))
     const handler = createHandler(pool, async () => admin, ['https://app.example'])
@@ -86,7 +87,9 @@ integration(title, { timeout: 30_000 }, async () => {
           body: body ? JSON.stringify(body) : undefined,
         }),
       )
-    const before = neonAdminBoardSchema.parse(await (await call()).json())
+    const initialBoard = await call()
+    expect(initialBoard.status).toBe(200)
+    const before = neonAdminBoardSchema.parse(await initialBoard.json())
     expect(before.students.find((item) => item.studentId === student)).toMatchObject({
       name: 'Legacy Full Name',
       firstName: 'Legacy Full Name',
@@ -165,7 +168,7 @@ integration(title, { timeout: 30_000 }, async () => {
     ).toBe(0)
     const backup = z
       .object({
-        version: z.literal(15),
+        version: z.literal(16),
         tables: z.array(
           z.object({
             name: z.string(),

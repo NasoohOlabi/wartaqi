@@ -10,12 +10,12 @@ const url = process.env.TEST_STUDENT_TRANSFER_DATABASE_URL
 const integration = url ? test : test.skip
 
 integration(
-  'versioned backups round-trip domain records, grade receipts and edit versions',
+  'versioned backups round-trip domain records, grade receipts, edit versions and temporary password status',
   async () => {
     if (!url) throw new Error('Disposable database required')
     const admin = new Pool({ connectionString: url })
     const names = Array.from(
-      { length: 16 },
+      { length: 17 },
       () => `transfer_${crypto.randomUUID().replaceAll('-', '')}`,
     )
     const pools: Pool[] = []
@@ -242,6 +242,14 @@ integration(
           .rows[0].count,
       ).toBe(2)
       run('export', files[14], urls[0])
+      await migrate(source, 'neon/026-temporary-password.sql')
+      await migrate(source, 'neon/026-temporary-password.sql')
+      run('compare', files[14], urls[0])
+      await source.query(
+        "UPDATE app_accounts SET password_is_temporary = true WHERE auth_user_id = 'synthetic'",
+      )
+      run('compare', files[14], urls[0], false)
+      run('export', files[15], urls[0])
       for (let index = 0; index < targets.length; index++) {
         await migrate(targets[index], 'neon/003-courses.sql')
         await migrate(targets[index], 'neon/004-student-names.sql')
@@ -276,12 +284,16 @@ integration(
           await migrate(targets[index], 'neon/020-grade-sync-receipts.sql')
         }
         if (index >= 13) {
-          if (index === 14) run('import', files[index], urls[index + 1], false)
+          if (index >= 14) run('import', files[index], urls[index + 1], false)
           await migrate(targets[index], 'neon/021-edit-versions.sql')
         }
-        if (index === 14) {
+        if (index >= 14) {
           await migrate(targets[index], 'neon/023-compact-attendance.sql')
           await migrate(targets[index], 'neon/025-enable-attendance-packing.sql')
+        }
+        if (index >= 15) {
+          run('import', files[index], urls[index + 1], false)
+          await migrate(targets[index], 'neon/026-temporary-password.sql')
         }
         run('import', files[index], urls[index + 1])
         run('compare', files[index], urls[index + 1])
@@ -294,7 +306,10 @@ integration(
                 .version,
           ),
         ),
-      ).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15])
+      ).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16])
+      expect(
+        (await targets[15].query('SELECT password_is_temporary FROM app_accounts')).rows,
+      ).toEqual([{ password_is_temporary: true }])
       expect(
         (await targets[14].query('SELECT count(*)::int AS count FROM events WHERE payload_packed'))
           .rows[0].count,

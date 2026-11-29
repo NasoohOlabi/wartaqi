@@ -2829,6 +2829,14 @@ The owner approved the compact attendance mockup. Phone rows show the full stude
 
 The running synthetic preview exercised an Arabic phone attendance tap, navigation to the named student's profile, saving a note and return to the session. Browser checks cover English and Arabic layout, untruncated names, 44px targets, teacher badge stability through search, course levels, note dates, denied access, offline saves and corrections. All six focused course and account checks passed on Chromium desktop and mobile after the suite surfaced stale field selectors and cancellation timing. Production deployment and smoke verification will be recorded on the PR.
 
+## 2026-11-29 12:15 Asia/Damascus - Open Wartaq immediately with a temporary password
+
+The owner requested one phone and password sign-in for invited and reset accounts. Both private messages now open the phone form directly, including on a device with an existing session. Successful sign-in opens the workspace with a small warning and a link to change the password later. Saving a personal password clears the warning, preserves the active browser session and revokes other sessions. Pending invitations keep their existing status. The generated-reset status applies to resets made after deployment.
+
+`npm run verify:release` passed 158 unit and 269 browser checks on the original branch. Chromium desktop and phone checks exercised the direct link, account switching, attendance, both languages and password changes. Rust and Node passed the invitation, reset, sync and MCP checks against disposable PostgreSQL. The transfer check round-tripped the reset status and verified older-format comparison. Railway migration 026 applied over private SSH, and the current deployment stayed healthy. Production sign-in and exact deployment verification follow the PR merge. Physical phone password managers were outside these checks.
+
+At 12:33 Asia/Damascus, PR #239's Core and Production web image jobs exposed two remaining fixture assumptions. The student-name upgrade fixture now applies migration 026 and checks backup version 16. The Telegram integration checks that temporary-password browser sessions receive the expected student attendance and assigned teacher roster while retaining the bot's access checks. The corrected fixtures passed on disposable PostgreSQL with Node and with the Rust web binary for Telegram.
+
 ## 2026-11-29 12:16 Asia/Damascus - Clear the bottom menu of the viewport scrollbar
 
 The owner reported that the installed window's scrollbar covered the bottom menu. At widths up to 700px, the notebook hides the viewport scrollbar when the fixed menu is present. The page still scrolls, and wider layouts and the public homepage retain the default scrollbar.

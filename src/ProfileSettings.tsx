@@ -5,7 +5,7 @@ import { returnToParent } from './queryState'
 import type { Profile } from './ProfileMenu'
 import { WorkspaceNavigation } from './WorkspaceNavigation'
 import { WorkspacePageHeader } from './WorkspacePageHeader'
-import { InvitationProfileForm } from './InvitationProfile'
+import { InvitationProfileForm, TemporaryPasswordForm } from './InvitationProfile'
 
 async function prepareImage(file: File) {
   if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type) || file.size > 8 * 1024 * 1024)
@@ -38,10 +38,12 @@ export function ProfileSettings({
 }) {
   const { language, t } = useLanguage()
   const ar = language === 'ar'
+  const temporaryPasswordLogin = profile.temporaryPasswordLogin
   const [name, setName] = useState(profile.name)
   const [image, setImage] = useState(profile.image)
   const [error, setError] = useState('')
   const [saved, setSaved] = useState(false)
+  const [passwordChanged, setPasswordChanged] = useState(false)
   const [busy, setBusy] = useState(false)
   const [preparing, setPreparing] = useState(false)
   const [failedImage, setFailedImage] = useState<string | null>(null)
@@ -54,6 +56,16 @@ export function ProfileSettings({
   )
   const form = (
     <section className="profile-settings panel">
+      {temporaryPasswordLogin && (
+        <TemporaryPasswordForm
+          phone={temporaryPasswordLogin.phone}
+          changePassword={async (password) => {
+            await temporaryPasswordLogin.changePassword(password)
+            setPasswordChanged(true)
+          }}
+        />
+      )}
+      {passwordChanged && <p role="status">{ar ? 'تم تغيير كلمة المرور.' : 'Password changed.'}</p>}
       <form
         onSubmit={async (event) => {
           event.preventDefault()
@@ -153,7 +165,11 @@ export function ProfileSettings({
         </button>
       </form>
       {profile.invitation && profile.updateInvitation && (
-        <InvitationProfileForm invitation={profile.invitation} update={profile.updateInvitation} />
+        <InvitationProfileForm
+          invitation={profile.invitation}
+          update={profile.updateInvitation}
+          canChangePassword={!temporaryPasswordLogin}
+        />
       )}
     </section>
   )

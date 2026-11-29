@@ -630,7 +630,8 @@ parity(
         'UPDATE app_accounts SET invitation_request_id = $2, invitation_requires_setup = true WHERE auth_user_id = $1',
         [users[2], uuid()],
       )
-      await same('/api/student/attendance', 403, { headers: student })
+      await same('/api/student/attendance', 400, { headers: student })
+      await same('/api/me', 200, { headers: student })
       await same('/api/me/invitation-profile', 400, jsonPost(student, { newPassword: password }))
       const otherStudentSession = await signIn('+12025550183', users[2], rust.origin)
       const invitation = await fetch(

@@ -14,6 +14,10 @@ export type Profile = {
   image: string | null
   update: (name: string, image?: string | null) => Promise<void>
   invitation?: InvitationProfile
+  temporaryPasswordLogin?: {
+    phone: string | null
+    changePassword: (newPassword: string) => Promise<void>
+  }
   openChanges?: () => void
   updateInvitation?: (details: z.input<typeof invitationProfileInputSchema>) => Promise<void>
 }

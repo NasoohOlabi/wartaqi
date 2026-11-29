@@ -72,15 +72,17 @@ export const invitationResponseSchema = z.object({
   ),
 })
 
+export const phoneSignInPath = '/?page=app&login=phone'
+
 export function invitationMessage(
   item: z.infer<typeof invitationResponseSchema>['invitations'][number],
   ar: boolean,
   origin: string,
 ) {
   const identifier = item.phone
-  const url = `${origin}/?page=app`
+  const url = origin + phoneSignInPath
   if (ar) {
-    return `مرحباً ${item.firstName} ${item.lastName}،\nهذا رابط الدخول إلى حسابك في وارتق:\n${url}\nرقم الهاتف: ${identifier}\nكلمة المرور المؤقتة: ${item.temporaryPassword}\nعند أول دخول، اختر كلمة مرور خاصة بك.`
+    return `مرحباً ${item.firstName} ${item.lastName}،\nافتح الرابط وأدخل رقم هاتفك وكلمة المرور للدخول إلى وارتق.\n${url}\nرقم الهاتف: ${identifier}\nكلمة المرور المؤقتة: ${item.temporaryPassword}`
   }
-  return `Hello ${item.firstName} ${item.lastName},\nHere is your Wartaq sign-in link:\n${url}\nPhone: ${identifier}\nTemporary password: ${item.temporaryPassword}\nOn your first sign-in, choose a personal password.`
+  return `Hello ${item.firstName} ${item.lastName},\nOpen this link and enter your phone number and password to use Wartaq.\n${url}\nPhone: ${identifier}\nTemporary password: ${item.temporaryPassword}`
 }

@@ -667,6 +667,10 @@ async function manage(db: PoolClient, path: string, body: unknown, subject: stri
       [authUserId, hash],
     )
     if (updated.rowCount !== 1) throw new HttpError(400)
+    await db.query('UPDATE app_accounts SET password_is_temporary = $2 WHERE auth_user_id = $1', [
+      authUserId,
+      generated,
+    ])
     await db.query('DELETE FROM neon_auth.session WHERE "userId"::text = $1', [authUserId])
     await revokeTelegramGrants(db, authUserId)
     if (generated) {
@@ -993,7 +997,7 @@ export function createHandler(
         const result = await db.query(
           `SELECT role, teacher_id, student_id, active, expires_at,
             invitation_request_id, invitation_username IS NOT NULL AS "hasLegacyInvitation", verified_phone AS "verifiedPhone", invitation_phone AS phone,
-            invitation_requires_setup AS "requiresSetup"
+            invitation_requires_setup AS "requiresSetup", password_is_temporary AS "passwordIsTemporary"
            FROM app_accounts WHERE auth_user_id = $1 FOR UPDATE`,
           [subject],
         )
@@ -1028,6 +1032,11 @@ export function createHandler(
           result.rows[0].hasLegacyInvitation || result.rows[0].invitation_request_id
             ? invitationProfileSchema.parse(result.rows[0])
             : undefined
+        const temporary = result.rows[0].requiresSetup || result.rows[0].passwordIsTemporary
+        const temporaryPasswordLogin =
+          temporary && !telegramCredential
+            ? { phone: z.string().nullable().parse(result.rows[0].verifiedPhone) }
+            : undefined
         if (path === '/api/me/invitation-profile') {
           const eligible =
             account.role === 'student'
@@ -1039,8 +1048,8 @@ export function createHandler(
                   [account.teacher_id],
                 )
           if (!eligible.rowCount) throw new HttpError(403)
-          if (!invitationProfile) throw new HttpError(403)
-          if (invitationProfile.requiresSetup && !sessionId) throw new HttpError(403)
+          if (!invitationProfile && !temporary) throw new HttpError(403)
+          if (invitationProfile?.requiresSetup && !sessionId) throw new HttpError(403)
           if (sessionId) {
             // A reset or sign-out may revoke this session while the request waits for the lock.
             const session = await db.query(
@@ -1050,9 +1059,12 @@ export function createHandler(
             if (!session.rowCount) throw new HttpError(401)
           }
           const body = await readBody(request)
-          const edit = invitationProfile.requiresSetup
-            ? null
-            : invitationProfileInputSchema.parse(body)
+          const passwordOnly =
+            temporary &&
+            !!sessionId &&
+            z.strictObject({ newPassword: z.unknown() }).safeParse(body).success
+          if (!passwordOnly && !invitationProfile) throw new HttpError(403)
+          const edit = passwordOnly ? null : invitationProfileInputSchema.parse(body)
           const newPassword = edit
             ? edit.newPassword
             : invitationSetupInputSchema.parse(body).newPassword
@@ -1068,8 +1080,8 @@ export function createHandler(
           )
             throw new HttpError(400)
           await db.query(
-            'UPDATE app_accounts SET invitation_phone = $2, invitation_requires_setup = false WHERE auth_user_id = $1',
-            [subject, edit?.phone ?? invitationProfile.phone],
+            'UPDATE app_accounts SET invitation_phone = $2, invitation_requires_setup = CASE WHEN $3 THEN false ELSE invitation_requires_setup END, password_is_temporary = CASE WHEN $3 THEN false ELSE password_is_temporary END WHERE auth_user_id = $1',
+            [subject, edit?.phone ?? invitationProfile?.phone ?? null, !!newPassword],
           )
           if (newPassword) {
             const hash = await hashPassword(newPassword)
@@ -1086,8 +1098,6 @@ export function createHandler(
           await db.query('COMMIT')
           return reply({ saved: true, sessionRevoked: !!newPassword && !sessionId })
         }
-        if (invitationProfile?.requiresSetup && path !== '/api/me' && !telegramCredential)
-          throw new HttpError(403)
         if (account.role === 'student') {
           if (!account.student_id) throw new HttpError(403)
           const result = await db.query(
@@ -1105,6 +1115,7 @@ export function createHandler(
             canWrite: false,
             expiresAt: account.expires_at?.toISOString() ?? null,
             ...(invitationProfile ? { invitationProfile } : {}),
+            ...(temporaryPasswordLogin ? { temporaryPasswordLogin } : {}),
           }
           if (path === '/api/me') {
             await db.query('COMMIT')
@@ -1158,6 +1169,7 @@ export function createHandler(
           return reply({
             account: {
               ...teacher,
+              ...(temporaryPasswordLogin ? { temporaryPasswordLogin } : {}),
               // The phone grant does not expose website credential setup to the bot.
               ...(invitationProfile && telegramCredential?.role !== 'teacher'
                 ? { invitationProfile }

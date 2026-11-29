@@ -36,7 +36,7 @@ export function registerAccountHandoffs(
           'Open private browser setup for the signed-in account. Do not share passwords with the MCP client.',
         annotations: { readOnlyHint: true },
       },
-      () => handoff('Open this link and sign in as the account being set up:', link()),
+      () => handoff('Open this link and sign in as the account being set up:', link('profile')),
     )
   if (write && account.invitationProfile && ready)
     server.registerTool(

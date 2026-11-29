@@ -212,7 +212,7 @@ async fn execute(
         ("GET", "/mcp/handoff/setup") if profile_pending => {
             json!(format!(
                 "Open this link and sign in as the account being set up: {}",
-                link(origin, &[])?
+                link(origin, &[("view", "profile")])?
             ))
         }
         ("GET", "/mcp/handoff/profile")

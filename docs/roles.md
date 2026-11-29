@@ -4,7 +4,7 @@ Sign in with your verified phone number and password. Syrian mobile numbers can 
 
 ### Switch between signed-in accounts
 
-Open **Profile → Sign in to another account** and enter that account's phone number and password. Cancel returns to the current workspace. For a new invitation, finish the first-login form to open that person's workspace.
+Open **Profile → Sign in to another account** and enter that account's phone number and password. Cancel returns to the current workspace. An invitation or reset link opens the same phone sign-in form when another account is already signed in.
 
 Open **Profile** again and select a saved name to switch back. Each name includes the sign-in phone number. **Current account** marks the identity in use. This browser can keep up to five signed-in accounts. Switching opens the selected account's default workspace and updates other open app tabs. **Sign out** removes the current account. Other valid accounts remain available on the sign-in screen.
 
@@ -14,7 +14,7 @@ Open **Settings → Accounts → Create accounts**. Enter the recipient's name a
 
 Use **Copy message** and send the message privately to the recipient. The message contains the phone sign-in link, their number and their temporary password. If the browser blocks clipboard access, copy the selected message manually. Leaving the screen clears the message. If the creation response is lost, **Retry safely** uses the same request. Look up the phone number under Accounts and reset its password if the account was created.
 
-At first sign-in, the recipient sees their read-only sign-in phone and chooses a new password. Saving opens the workspace in the same session. **Profile settings** lets recipients update personal contact details or change their password. A student invitation creates a fresh, unassigned roster record. To link the account to an existing student, select the correct roster record under **Accounts → Manage**.
+The recipient enters the phone number and temporary password once and lands in their workspace. A small warning links to **Change password** in **Profile settings**. They can keep working and change the password later. Saving a new password clears the warning and keeps their current session. A student invitation creates a fresh, unassigned roster record. To link the account to an existing student, select the correct roster record under **Accounts → Manage**.
 
 | Role          | Access                                                                                                                                                       |
 | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -26,7 +26,7 @@ Settings is an explicit destination. The Administrator starts on the notebook da
 
 Open **Settings → Accounts → Manage** to update an account. **Save teacher** saves the teacher's name, role and optional access expiry. Other roles use **Save account**. To change a sign-in phone, check the new number directly with the account holder and select **Confirm phone**. A phone change signs the account out of existing sessions. Use the private CLI to change the acting administrator's phone.
 
-To reset another account, verify its sign-in phone and select **Reset password** under **Manage**. The server generates a replacement and signs the recipient out of existing sessions. **Copy message** includes the sign-in link, verified phone number and replacement password. Send the message privately. Closing the box clears the displayed password. The password works until it is changed or reset again. Invited accounts that still need setup finish it using the new password.
+To reset another account, verify its sign-in phone and select **Reset password** under **Manage**. The server generates a replacement and signs the recipient out of existing sessions. **Copy message** includes the sign-in link, verified phone number and replacement password. Send the message privately. Closing the box clears the displayed password. The replacement opens the workspace immediately and shows the same optional password-change warning.
 
 Access changes trigger revalidation on connected clients. Disconnected devices enforce the last known expiry and reconcile access when they reconnect. The administrator directory is limited to 1,000 accounts. See [Railway setup](railway-setup.md) for provisioning and [architecture](architecture.md) for event semantics.
 
