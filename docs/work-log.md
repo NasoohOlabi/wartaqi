@@ -2796,3 +2796,5 @@ The published branch passed `bun run verify:release` with the Rust parity and hy
 The owner requested automatic refresh in place of the update banner and button. An active replacement worker now refreshes the current page and a short English or Arabic toast confirms the update. Returning to the tab or reconnecting checks for updates. A tab still running the old banner needs a final refresh to switch behavior. Saved notebook data and queued changes stay in browser storage. An automatic refresh can clear edits that exist only in an open form.
 
 The browser regression replaces real workers in open home and notebook tabs, checks both languages and confirms the updated shell opens offline. It also checks the first install, ordinary refresh, deep link and storage. The four focused desktop and mobile Chromium checks and `npm run verify` passed. Browser verification uses synthetic records. Physical installed-app behavior requires a device check.
+
+The wider browser suite caught a course save toast using the original fixed-position class. Both toast classes now share the positioning rule, and the course and app update scenarios passed on desktop and mobile.
