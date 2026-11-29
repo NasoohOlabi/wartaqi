@@ -15,6 +15,7 @@ import {
   neonAdminGrantSchema,
   neonAdminGeneratedPasswordResetResponseSchema,
   neonAdminStudentSchema,
+  neonAdminStudentEnrollmentsSchema,
 } from '../shared/neon'
 import { useLanguage } from './useLanguage'
 import type { Profile } from './ProfileMenu'
@@ -31,6 +32,7 @@ import { returnToParent, setQuery, useQueryState } from './queryState'
 type Board = z.infer<typeof neonAdminBoardSchema>
 type Account = Board['accounts'][number]
 type Student = Board['students'][number]
+type NewEnrollments = z.infer<typeof neonAdminStudentEnrollmentsSchema>['enrollments']
 const maximumBirthYear = new Date().getFullYear()
 export function AdminConsole({
   userId,
@@ -68,7 +70,6 @@ export function AdminConsole({
   const [creating, setCreating] = useState(initialCreateStudent)
   const courseName = ledger.courses.find((course) => course.id === courseId)?.name ?? ''
   const courseError = courseId && !courseName ? ledger.error : ''
-  const [enrollmentId] = useState(() => crypto.randomUUID())
   const editingStudentId = initialCreateStudent || query.account ? '' : query.student
   const linkedStudent = editingStudentId
     ? board?.students.find((student) => student.studentId === editingStudentId)
@@ -361,18 +362,19 @@ export function AdminConsole({
                 )}
                 {(creating || activeEditing) && (
                   <StudentForm
-                    key={activeEditing?.studentId ?? 'new'}
+                    key={activeEditing?.studentId ?? (courseId || 'new')}
                     student={activeEditing ?? null}
                     teachers={board.teachers}
                     busy={busy || offline || (!!courseId && !courseName)}
                     ar={ar}
-                    courseName={courseId ? courseName : ''}
-                    save={async (value) => {
+                    courseId={courseId}
+                    courses={ledger.courses}
+                    save={async (value, enrollments) => {
                       const source = window.location.search
-                      const path = courseId ? '/api/admin/students/enroll' : '/api/admin/students'
-                      const body = courseId
-                        ? { student: value, enrollment: { id: enrollmentId, courseId } }
-                        : value
+                      const path = enrollments.length
+                        ? '/api/admin/students/enroll'
+                        : '/api/admin/students'
+                      const body = enrollments.length ? { student: value, enrollments } : value
                       if ((await save(path, body)) && window.location.search === source) {
                         if (initialCreateStudent) {
                           returnFromNewStudent()
@@ -826,15 +828,17 @@ function StudentForm({
   ar,
   save,
   cancel,
-  courseName,
+  courseId,
+  courses,
 }: {
   student: Student | null
   teachers: Board['teachers']
   busy: boolean
   ar: boolean
-  save: (value: z.infer<typeof neonAdminStudentSchema>) => void
+  save: (value: z.infer<typeof neonAdminStudentSchema>, enrollments: NewEnrollments) => void
   cancel: () => void
-  courseName: string
+  courseId: string
+  courses: ReturnType<typeof useStaffReplica>['courses']
 }) {
   const [studentId] = useState(() => student?.studentId ?? crypto.randomUUID())
   const [firstName, setFirstName] = useState(student?.firstName ?? '')
@@ -846,11 +850,25 @@ function StudentForm({
   const [birthYear, setBirthYear] = useState(student?.birthYear?.toString() ?? '')
   const [teacherId, setTeacherId] = useState(student?.teacherId ?? '')
   const [active, setActive] = useState(student?.active ?? true)
+  const [selectedCourses, setSelectedCourses] = useState<
+    Record<string, { id: string; teacherId: string; selected: boolean }>
+  >(() =>
+    courseId && !student
+      ? { [courseId]: { id: crypto.randomUUID(), teacherId: '', selected: true } }
+      : {},
+  )
+  const courseChoices = courses.filter(
+    (course) => course.open || course.id === courseId || selectedCourses[course.id]?.selected,
+  )
+  const unavailableCourses = Object.entries(selectedCourses).filter(
+    ([id, entry]) => entry.selected && !courseChoices.some((course) => course.id === id),
+  )
   return (
     <form
       className="role-editor"
       onSubmit={(e) => {
         e.preventDefault()
+        if (busy || unavailableCourses.length) return
         if (!firstName.trim()) {
           setNameError('required')
           return
@@ -868,17 +886,22 @@ function StudentForm({
           whatsapp: whatsapp || null,
           location: location || null,
           birthYear: birthYear ? Number(birthYear) : null,
-          teacherId: teacherId || null,
+          teacherId: student ? teacherId || null : null,
           active,
         })
-        if (value.success) save(value.data)
+        if (value.success)
+          save(
+            value.data,
+            Object.entries(selectedCourses)
+              .filter(([, entry]) => entry.selected)
+              .map(([courseId, entry]) => ({
+                id: entry.id,
+                courseId,
+                teacherId: entry.teacherId || null,
+              })),
+          )
       }}
     >
-      {courseName && (
-        <p>
-          {ar ? 'الدورة' : 'Course'}: <strong dir="auto">{courseName}</strong>
-        </p>
-      )}
       <div className="role-fields">
         <label>
           {ar ? 'الاسم الأول' : 'First name'}
@@ -939,24 +962,108 @@ function StudentForm({
             onChange={(e) => setBirthYear(e.target.value)}
           />
         </label>
-        <label>
-          {ar ? 'المعلم' : 'Teacher'}
-          <select value={teacherId} onChange={(e) => setTeacherId(e.target.value)}>
-            <option value="">{ar ? 'غير معين' : 'Unassigned'}</option>
-            {teachers
-              .filter((teacher) => teacher.active || teacher.teacherId === student?.teacherId)
-              .map((teacher) => (
-                <option key={teacher.teacherId} value={teacher.teacherId}>
-                  {teacher.name}
-                </option>
-              ))}
-          </select>
-        </label>
+        {student && (
+          <label>
+            {ar ? 'المعلم' : 'Teacher'}
+            <select value={teacherId} onChange={(e) => setTeacherId(e.target.value)}>
+              <option value="">{ar ? 'غير معين' : 'Unassigned'}</option>
+              {teachers
+                .filter((teacher) => teacher.active || teacher.teacherId === student?.teacherId)
+                .map((teacher) => (
+                  <option key={teacher.teacherId} value={teacher.teacherId}>
+                    {teacher.name}
+                  </option>
+                ))}
+            </select>
+          </label>
+        )}
         <label className="min-h-11 flex-row items-center self-end">
           <input type="checkbox" checked={active} onChange={(e) => setActive(e.target.checked)} />{' '}
           {ar ? 'نشط' : 'Active'}
         </label>
       </div>
+      {!student && (
+        <fieldset className="mt-4 min-w-0">
+          <legend>{ar ? 'الدورات (اختياري)' : 'Courses (optional)'}</legend>
+          {courseChoices.length === 0 && !courseId && (
+            <p className="muted">{ar ? 'لا توجد دورات مفتوحة.' : 'No open courses.'}</p>
+          )}
+          <div className="flex flex-wrap items-start gap-x-4 gap-y-2">
+            {courseChoices.map((course) => {
+              const entry = selectedCourses[course.id]
+              return (
+                <div key={course.id} className="min-w-0 max-w-full">
+                  <label className="min-h-11 flex-row items-center">
+                    <input
+                      type="checkbox"
+                      checked={entry?.selected ?? false}
+                      disabled={course.id === courseId}
+                      onChange={(event) =>
+                        setSelectedCourses((current) => ({
+                          ...current,
+                          [course.id]: {
+                            id: current[course.id]?.id ?? crypto.randomUUID(),
+                            teacherId: current[course.id]?.teacherId ?? '',
+                            selected: event.target.checked,
+                          },
+                        }))
+                      }
+                    />
+                    <span className="wrap-anywhere" dir="auto">
+                      {course.name}
+                    </span>
+                  </label>
+                  {entry?.selected && (
+                    <label className="wrap-anywhere">
+                      {ar ? `المعلم للدورة ${course.name}` : `Teacher for ${course.name}`}
+                      <select
+                        value={entry.teacherId}
+                        onChange={(event) =>
+                          setSelectedCourses((current) => ({
+                            ...current,
+                            [course.id]: { ...entry, teacherId: event.target.value },
+                          }))
+                        }
+                      >
+                        <option value="">{ar ? 'غير معين' : 'Unassigned'}</option>
+                        {teachers
+                          .filter((teacher) => teacher.active)
+                          .map((teacher) => (
+                            <option key={teacher.teacherId} value={teacher.teacherId}>
+                              {teacher.name}
+                            </option>
+                          ))}
+                      </select>
+                    </label>
+                  )}
+                </div>
+              )
+            })}
+          </div>
+          {unavailableCourses.length > 0 && !unavailableCourses.some(([id]) => id === courseId) && (
+            <div className="mt-2">
+              <p role="alert">
+                {ar ? 'بعض الدورات المختارة غير متاحة.' : 'Some selected courses are unavailable.'}
+              </p>
+              <button
+                className="secondary"
+                type="button"
+                onClick={() =>
+                  setSelectedCourses((current) =>
+                    Object.fromEntries(
+                      Object.entries(current).filter(([id]) =>
+                        courseChoices.some((course) => course.id === id),
+                      ),
+                    ),
+                  )
+                }
+              >
+                {ar ? 'إزالة الدورات غير المتاحة' : 'Remove unavailable courses'}
+              </button>
+            </div>
+          )}
+        </fieldset>
+      )}
       {nameError && (
         <p role="alert">
           {nameError === 'required'
@@ -969,7 +1076,7 @@ function StudentForm({
         </p>
       )}
       <div className="role-actions">
-        <button className="primary" disabled={busy}>
+        <button className="primary" disabled={busy || unavailableCourses.length > 0}>
           {ar ? 'حفظ الطالب' : 'Save student'}
         </button>
         <button className="secondary" type="button" onClick={cancel}>

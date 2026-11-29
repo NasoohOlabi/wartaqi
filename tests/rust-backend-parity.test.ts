@@ -23,6 +23,7 @@ parity(
     const adminId = uuid()
     const studentId = uuid()
     const historicalId = uuid()
+    const createdStudentIds = [uuid(), uuid()]
     const courseIds = Array.from({ length: 3 }, uuid)
     const enrollmentIds = Array.from({ length: 3 }, uuid)
     const users: string[] = []
@@ -484,6 +485,71 @@ parity(
         (await pool.query('SELECT level FROM course_enrollments WHERE id = $1', [enrollmentIds[0]]))
           .rows,
       ).toEqual([{ level: '' }])
+      const [firstCourse, secondCourse] = courseIds.slice(0, 2).sort()
+      for (const [index, endpoint] of endpoints.entries()) {
+        const combined = {
+          student: {
+            studentId: createdStudentIds[index],
+            firstName: 'Synthetic',
+            lastName: 'Multi-course enrollment',
+            group: '2',
+            active: true,
+            teacherId: null,
+          },
+          enrollments: [
+            { id: uuid(), courseId: secondCourse, teacherId: null },
+            { id: uuid(), courseId: firstCourse, teacherId },
+          ],
+        }
+        const enroll = (principal: typeof admin, body: unknown) =>
+          fetch(`${endpoint}/api/admin/students/enroll`, post(principal, body))
+        expect((await enroll(teacher, combined)).status).toBe(403)
+        expect(
+          (
+            await enroll(admin, {
+              ...combined,
+              enrollments: [
+                { ...combined.enrollments[0], teacherId: uuid() },
+                combined.enrollments[1],
+              ],
+            })
+          ).status,
+        ).toBe(400)
+        expect(
+          (
+            await enroll(admin, {
+              ...combined,
+              enrollments: [
+                { ...combined.enrollments[0], courseId: firstCourse },
+                combined.enrollments[1],
+              ],
+            })
+          ).status,
+        ).toBe(400)
+        const id = combined.student.studentId
+        expect((await pool.query('SELECT id FROM students WHERE id = $1', [id])).rows).toEqual([])
+        expect((await enroll(admin, combined)).status).toBe(200)
+        expect((await enroll(admin, combined)).status).toBe(200)
+        expect(
+          (
+            await pool.query(
+              `SELECT ce.id, ce.course_id, ce.teacher_id, ce.level, ce.active, s.teacher_id AS roster_teacher
+               FROM course_enrollments ce JOIN students s ON s.id = ce.student_id
+               WHERE ce.student_id = $1 ORDER BY ce.course_id`,
+              [id],
+            )
+          ).rows,
+        ).toEqual(
+          [...combined.enrollments].reverse().map((entry) => ({
+            id: entry.id,
+            course_id: entry.courseId,
+            teacher_id: entry.teacherId,
+            level: '2',
+            active: true,
+            roster_teacher: null,
+          })),
+        )
+      }
       await same(
         '/api/admin/enrollments/assignment',
         200,
@@ -660,10 +726,13 @@ parity(
         receipts,
       ])
       await pool.query('DELETE FROM app_accounts WHERE auth_user_id = ANY($1::text[])', [users])
-      await pool.query('DELETE FROM course_enrollments WHERE id = ANY($1::uuid[])', [enrollmentIds])
+      await pool.query(
+        'DELETE FROM course_enrollments WHERE id = ANY($1::uuid[]) OR student_id = ANY($2::uuid[])',
+        [enrollmentIds, createdStudentIds],
+      )
       await pool.query('DELETE FROM courses WHERE id = ANY($1::uuid[])', [courseIds])
       await pool.query('DELETE FROM students WHERE id = ANY($1::uuid[])', [
-        [studentId, historicalId],
+        [studentId, historicalId, ...createdStudentIds],
       ])
       await pool.query('DELETE FROM teachers WHERE id = ANY($1::uuid[])', [[teacherId, adminId]])
       await pool.query('DELETE FROM neon_auth."user" WHERE id = ANY($1::uuid[])', [users])

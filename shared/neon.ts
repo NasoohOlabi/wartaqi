@@ -229,6 +229,18 @@ export const neonAdminStudentEnrollSchema = z.strictObject({
   student: neonAdminStudentSchema,
   enrollment: enrollmentMembershipSchema.omit({ studentId: true, active: true }),
 })
+export const neonAdminStudentEnrollmentsSchema = z
+  .strictObject({
+    student: neonAdminStudentSchema,
+    enrollments: z.array(neonAdminStudentEnrollSchema.shape.enrollment).min(1),
+  })
+  .refine(
+    ({ enrollments }) =>
+      new Set(enrollments.map(({ courseId }) => courseId.toLowerCase())).size ===
+        enrollments.length &&
+      new Set(enrollments.map(({ id }) => id.toLowerCase())).size === enrollments.length,
+  )
+
 export const neonAdminBoardSchema = z.object({
   accounts: z.array(
     z.object({

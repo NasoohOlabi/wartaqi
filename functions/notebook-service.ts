@@ -41,6 +41,7 @@ import {
   neonAdminGeneratedPasswordResetSchema,
   neonAdminStudentSchema,
   neonAdminStudentEnrollSchema,
+  neonAdminStudentEnrollmentsSchema,
   neonBatchSchema,
   neonSnapshotSchema,
   neonStudentSchema,
@@ -684,11 +685,19 @@ async function manage(db: PoolClient, path: string, body: unknown, subject: stri
     await revokeTelegramGrants(db, authUserId)
   } else {
     const combined =
-      path === '/api/admin/students/enroll' ? neonAdminStudentEnrollSchema.parse(body) : null
-    if (combined)
-      await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [
-        combined.enrollment.courseId,
-      ])
+      path === '/api/admin/students/enroll'
+        ? z.union([neonAdminStudentEnrollSchema, neonAdminStudentEnrollmentsSchema]).parse(body)
+        : null
+    const enrollments = (
+      combined ? ('enrollment' in combined ? [combined.enrollment] : combined.enrollments) : []
+    ).map((entry) => ({
+      ...entry,
+      id: entry.id.toLowerCase(),
+      courseId: entry.courseId.toLowerCase(),
+    }))
+    enrollments.sort((a, b) => a.courseId.localeCompare(b.courseId))
+    for (const enrollment of enrollments)
+      await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [enrollment.courseId])
     const student = combined ? combined.student : neonAdminStudentSchema.parse(body)
     const firstName = 'firstName' in student ? student.firstName : null
     const lastName = 'lastName' in student ? student.lastName : null
@@ -733,12 +742,12 @@ async function manage(db: PoolClient, path: string, body: unknown, subject: stri
         student.birthYear !== undefined,
       ],
     )
-    if (combined) {
+    for (const enrollment of enrollments) {
       await manage(
         db,
         '/api/admin/enrollments/membership',
         {
-          ...combined.enrollment,
+          ...enrollment,
           studentId: student.studentId,
           active: true,
         },
