@@ -2906,3 +2906,11 @@ The owner reported mismatched attendance button corners, a cramped date with a v
 Sixteen focused Chromium checks passed. The synthetic layout check covers 320, 390, 430 and 1280px in English and Arabic, and opens and dismisses the correction dialog. Existing checks cover changing the session date, saving marks and submitting a correction. Physical phone picker behavior and authenticated production sessions are outside these checks. The PR tracks the release gate and Railway deployment.
 
 The 390px Chromium screenshot showed that the native date editor kept its own left-to-right alignment. The compact Arabic field now aligns the editor's contents on the right while retaining digit order. Four focused checks passed on the follow-up, including opening the native picker by clicking or tapping the date.
+
+## 2026-11-29 18:48 Asia/Damascus - Use shadcn toasts for notebook feedback
+
+The owner highlighted the Arabic attendance confirmation banner and asked for shadcn toasts. A shared Base UI toaster now displays attendance and notebook saves, course and grade saves, app updates, and transient notebook warnings. Toasts have localized close buttons and sit clear of the phone navigation and Copy link. The workspace still shows offline status, pending changes, and recovery controls while they apply.
+
+The core gate passed 158 tests. The first release run passed 266 Chromium cases and surfaced eight failures involving the old status and dialog selectors or overlapping close labels. After those fixes, all 18 focused desktop and phone checks passed, covering Arabic attendance delivery, keyboard dismissal, repeated warnings, storage failures, grade dialogs, attendance filters, and localized app updates. The release PR records CI and deployment results. The browser fixtures use synthetic records.
+
+At 19:10 Asia/Damascus, merged the phone attendance layout from `main` and retained both work log entries. The full local release gate passed with 274 Chromium cases before the merge. On the combined branch, `npm run verify` and ten focused Chromium checks passed for the phone attendance controls, correction dialog, search, unrecorded rows, and toast feedback.

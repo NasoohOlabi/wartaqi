@@ -6,20 +6,23 @@ import { HomePage } from './HomePage'
 import { InstallApp } from './InstallApp'
 import { AppUpdatedToast } from './AppUpdate'
 import { WorkspaceLoading } from './WorkspaceLoading'
+import { Toaster } from './Toast'
 
 const Workspace = lazy(() => import('./Workspace'))
 
 export function App() {
   return (
     <LanguageProvider>
-      <div className="wartaq-site">
-        <a className="skip-link" href="#main-content">
-          <SkipText />
-        </a>
-        <InstallApp />
-        <AppUpdatedToast />
-        <AppContent />
-      </div>
+      <Toaster>
+        <div className="wartaq-site">
+          <a className="skip-link" href="#main-content">
+            <SkipText />
+          </a>
+          <InstallApp />
+          <AppUpdatedToast />
+          <AppContent />
+        </div>
+      </Toaster>
     </LanguageProvider>
   )
 }

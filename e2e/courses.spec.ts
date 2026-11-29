@@ -377,7 +377,7 @@ async function setupCourses(page: Page) {
     }
     return route.fulfill({ json: snapshot })
   })
-  const savedToast = page.getByRole('status').filter({ hasText: /^(Saved|تم الحفظ)$/ })
+  const savedToast = page.locator('[data-slot="toast"]').getByText(/^(Saved|تم الحفظ)$/)
   return {
     board,
     students,
@@ -1221,7 +1221,7 @@ test('course enrollment and same-day attendance stay separate', async ({ page },
   await expect.poll(() => enrollments.length).toBe(3)
   expect(enrollments[2].teacherId).toBe(teacherId)
   await expect(savedToast).toHaveText('Saved')
-  await expect(savedToast).toHaveCSS('position', 'fixed')
+  await expect(page.locator('[data-slot="toast-viewport"]')).toHaveCSS('position', 'fixed')
   expect(await headingTop()).toBeCloseTo(beforeSave)
   await page.clock.fastForward(4_000)
   await expect(savedToast).toBeHidden()
@@ -1950,7 +1950,7 @@ test('grades, attendance, and withdrawal preserve course history', async ({ page
     })
     .toBe(0)
   await clickRecordAction(compactGradeRow, 'Override result')
-  const dialog = page.getByRole('dialog')
+  const dialog = page.getByRole('dialog', { name: /^(Override result|تعديل النتيجة)/ })
   await expect(dialog).toBeVisible()
   await expect(dialog.getByRole('button', { name: 'Save decision' })).toBeDisabled()
   await dialog.getByLabel('Decision note (required)').fill('   ')
@@ -1981,25 +1981,22 @@ test('grades, attendance, and withdrawal preserve course history', async ({ page
   await page.reload()
   await expect(compactGradeRow).toContainText('Effective: Pass')
   await clickRecordAction(compactGradeRow, 'Override result')
-  await page.getByRole('dialog').getByRole('combobox').selectOption('fail')
-  await page
-    .getByRole('dialog')
-    .getByLabel('Decision note (required)')
-    .fill('Reviewed failure\nSecond line')
-  await page.getByRole('dialog').getByRole('button', { name: 'Save decision' }).click()
+  await dialog.getByRole('combobox').selectOption('fail')
+  await dialog.getByLabel('Decision note (required)').fill('Reviewed failure\nSecond line')
+  await dialog.getByRole('button', { name: 'Save decision' }).click()
   await expect(compactGradeRow).toContainText('Effective: Fail')
   await expect(compactGradeRow).toHaveCSS('background-color', 'rgb(252, 238, 238)')
   await expect(compactGradeRow.locator('span.grade-fail')).toHaveCSS('color', 'rgb(161, 27, 27)')
   await clickRecordAction(compactGradeRow, 'Override result')
-  await page.getByRole('dialog').getByRole('combobox').selectOption('calculated')
-  await page.getByRole('dialog').getByLabel('Decision note (required)').fill('Restore')
-  await page.getByRole('dialog').getByRole('button', { name: 'Save decision' }).click()
+  await dialog.getByRole('combobox').selectOption('calculated')
+  await dialog.getByLabel('Decision note (required)').fill('Restore')
+  await dialog.getByRole('button', { name: 'Save decision' }).click()
   await clickRecordAction(compactGradeRow, 'Override result')
   const storedDecisions = enrollmentSchema.parse(enrollments[0]).gradeDecisions
   const requestCount = decisionRequests.length
-  await page.getByRole('dialog').getByText('Decision history').click()
-  await expect(page.getByRole('dialog')).toContainText('Reviewed')
-  await expect(page.getByRole('dialog')).toContainText('Restore')
+  await dialog.getByText('Decision history').click()
+  await expect(dialog).toContainText('Reviewed')
+  await expect(dialog).toContainText('Restore')
   const history = dialog.locator('.decision-history')
   const decisions = history.locator('li')
   await expect(decisions).toHaveCount(3)
@@ -2039,8 +2036,8 @@ test('grades, attendance, and withdrawal preserve course history', async ({ page
   await expect(page.getByText('+12025550174')).toBeVisible()
   await page.goBack()
   await clickRecordAction(compactGradeRow, 'Override result')
-  await page.getByRole('dialog').getByText('Decision history').click()
-  const phoneFallback = page.getByRole('dialog').getByRole('link', {
+  await dialog.getByText('Decision history').click()
+  const phoneFallback = dialog.getByRole('link', {
     name: '+12025550173',
   })
   await expect(phoneFallback).toHaveAttribute(
@@ -2053,7 +2050,7 @@ test('grades, attendance, and withdrawal preserve course history', async ({ page
   board.accounts[0].profileName = 'Other Admin'
   await page.goBack()
   await clickRecordAction(compactGradeRow, 'Override result')
-  await page.getByRole('dialog').getByText('Decision history').click()
+  await dialog.getByText('Decision history').click()
   expect(enrollmentSchema.parse(enrollments[0]).gradeDecisions).toEqual(storedDecisions)
   expect(decisionRequests).toHaveLength(requestCount)
   await page.screenshot({
@@ -2061,7 +2058,7 @@ test('grades, attendance, and withdrawal preserve course history', async ({ page
   })
   const resultCell = compactGradeRow.locator('td[data-label="Result"]')
   await expect(compactGradeRow.locator('td').first()).toHaveCSS('vertical-align', 'top')
-  await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click()
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
   const checkGradeOrder = async (theory: string, practical: string) => {
     const headers = page.locator('thead th')
     await expect(headers.nth(4)).toContainText(theory)
@@ -2105,7 +2102,7 @@ test('grades, attendance, and withdrawal preserve course history', async ({ page
   const mobileOverrideBounds = await arabicOverride.boundingBox()
   expect(mobileOverrideBounds?.y).toBe(mobileSaveBounds?.y)
   await clickRecordAction(compactGradeRow, 'تعديل النتيجة')
-  await expect(page.getByRole('dialog')).toBeVisible()
+  await expect(dialog).toBeVisible()
   await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'dark'))
   await dialog.locator('.decision-history > summary').click()
   await expect(dialog.locator('.decision-history li')).toHaveCount(3)
@@ -2122,16 +2119,16 @@ test('grades, attendance, and withdrawal preserve course history', async ({ page
     path: `.artifacts/verification/admin-name-link-320-ar-dark-${testInfo.project.name}.png`,
   })
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
-  await page.getByRole('dialog').getByRole('button', { name: 'إلغاء' }).click()
+  await dialog.getByRole('button', { name: 'إلغاء' }).click()
   await expect(arabicOverride).toBeFocused()
   await clickAccountAction(page, 'English')
   await checkGradeSave('Save grades')
   await checkGradeOrder('Theory', 'Practical')
   await clickRecordAction(compactGradeRow, 'Override result')
-  await page.getByRole('dialog').getByLabel('Decision note (required)').fill('x'.repeat(300))
-  await page.getByRole('dialog').getByRole('button', { name: 'Save decision' }).click()
+  await dialog.getByLabel('Decision note (required)').fill('x'.repeat(300))
+  await dialog.getByRole('button', { name: 'Save decision' }).click()
   await clickRecordAction(compactGradeRow, 'Override result')
-  await page.getByRole('dialog').getByText('Decision history').click()
+  await dialog.getByText('Decision history').click()
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   await expect(dialog.locator('.decision-history li').first().locator('p')).toHaveText(
     'x'.repeat(300),
@@ -2152,7 +2149,7 @@ test('grades, attendance, and withdrawal preserve course history', async ({ page
     }
   }
   expect(await resultCell.evaluate((cell) => cell.scrollWidth <= cell.clientWidth)).toBe(true)
-  await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click()
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
   await clickAccountAction(page, '\u0627\u0644\u0639\u0631\u0628\u064a\u0629')
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   await clickAccountAction(page, 'English')
@@ -2171,12 +2168,9 @@ test('grades, attendance, and withdrawal preserve course history', async ({ page
   }
   if (originalViewport) await page.setViewportSize(originalViewport)
   await clickRecordAction(compactGradeRow, 'Override result')
-  await page.getByRole('dialog').getByRole('combobox').selectOption('calculated')
-  await page
-    .getByRole('dialog')
-    .getByLabel('Decision note (required)')
-    .fill('Resume calculated grading')
-  await page.getByRole('dialog').getByRole('button', { name: 'Save decision' }).click()
+  await dialog.getByRole('combobox').selectOption('calculated')
+  await dialog.getByLabel('Decision note (required)').fill('Resume calculated grading')
+  await dialog.getByRole('button', { name: 'Save decision' }).click()
   await expect(page.getByRole('button', { name: 'Close course' })).toBeDisabled()
   await expect(page.getByText('Unavailable', { exact: true })).toBeVisible()
   await page.getByLabel('Minimum attendance %').fill('60')
@@ -2378,9 +2372,9 @@ test('grades, attendance, and withdrawal preserve course history', async ({ page
   await expect(gradeRow).not.toContainText('Practical grade below passing')
   await expect(gradeRow.getByText('50.0%')).toHaveCSS('color', 'rgb(161, 27, 27)')
   await clickRecordAction(gradeRow, 'Override result')
-  await page.getByRole('dialog').getByRole('combobox').selectOption('pass')
-  await page.getByRole('dialog').getByLabel('Decision note (required)').fill('Attendance reviewed')
-  await page.getByRole('dialog').getByRole('button', { name: 'Save decision' }).click()
+  await dialog.getByRole('combobox').selectOption('pass')
+  await dialog.getByLabel('Decision note (required)').fill('Attendance reviewed')
+  await dialog.getByRole('button', { name: 'Save decision' }).click()
   await expect(gradeRow).toContainText('Calculated: Fail')
   await expect(gradeRow).toContainText('Effective: Pass')
   await expect(gradeRow).toHaveCSS('background-color', 'rgb(234, 247, 237)')
@@ -2389,8 +2383,8 @@ test('grades, attendance, and withdrawal preserve course history', async ({ page
   await clickAccountAction(page, 'Dark')
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
   await clickRecordAction(gradeRow, 'Override result')
-  await expect(page.getByRole('dialog')).toHaveCSS('background-color', 'rgb(45, 48, 50)')
-  await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click()
+  await expect(dialog).toHaveCSS('background-color', 'rgb(45, 48, 50)')
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
   await expect(gradeRow).toHaveCSS('background-color', 'rgb(38, 56, 45)')
   await expect(gradeRow.getByText('50.0%')).toHaveCSS('color', 'rgb(255, 193, 197)')
   await expect(page.getByLabel('Practical: Synthetic Student')).toHaveCSS(
@@ -2402,12 +2396,9 @@ test('grades, attendance, and withdrawal preserve course history', async ({ page
     fullPage: true,
   })
   await clickRecordAction(gradeRow, 'Override result')
-  await page.getByRole('dialog').getByRole('combobox').selectOption('calculated')
-  await page
-    .getByRole('dialog')
-    .getByLabel('Decision note (required)')
-    .fill('Restore calculated attendance')
-  await page.getByRole('dialog').getByRole('button', { name: 'Save decision' }).click()
+  await dialog.getByRole('combobox').selectOption('calculated')
+  await dialog.getByLabel('Decision note (required)').fill('Restore calculated attendance')
+  await dialog.getByRole('button', { name: 'Save decision' }).click()
   await expect(gradeRow).toHaveCSS('background-color', 'rgb(62, 41, 45)')
   await clickAccountAction(page, 'العربية')
   await page.setViewportSize({ width: 320, height: 844 })

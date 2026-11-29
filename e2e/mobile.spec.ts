@@ -124,12 +124,42 @@ test('phone layouts keep every notebook view usable in English and Arabic', asyn
       .getByRole('button', { name: 'غائب', exact: true })
       .click()
     await expect(page.getByRole('button', { name: /حفظ الحضور/ })).toHaveCount(0)
-    await expect(status.filter({ hasText: 'حُفظت على هذا الجهاز. بانتظار المزامنة.' })).toBeVisible()
+    await expect(
+      status.filter({ hasText: 'تغييرات محفوظة على الجهاز بانتظار المزامنة.' }),
+    ).toBeVisible()
     await expect(status.getByRole('button', { name: 'تغييراتي', exact: true })).toBeVisible()
   } finally {
     delivery.resolve()
   }
-  await expect(status.filter({ hasText: 'قبلت وارتقِ التغييرات.' })).toBeVisible()
+  const toast = page.locator('[data-slot="toast"][data-type="success"]').filter({
+    has: page.getByText('قبلت وارتقِ التغييرات.', { exact: true }),
+  })
+  await expect(toast).toBeVisible()
+  await expect(page.locator('main').getByText('قبلت وارتقِ التغييرات.')).toHaveCount(0)
+  expect(await toast.evaluate((element) => getComputedStyle(element).direction)).toBe('rtl')
+  await expect(toast).toBeInViewport({ ratio: 1 })
+  expect(
+    await toast.evaluate((element) => {
+      const navigation = document.querySelector('.workspace-rail nav')
+      const copyLink = document.querySelector('.copy-view-link > button')
+      const bounds = element.getBoundingClientRect()
+      return (
+        navigation &&
+        copyLink &&
+        bounds.bottom < navigation.getBoundingClientRect().top &&
+        bounds.left > copyLink.getBoundingClientRect().right
+      )
+    }),
+  ).toBe(true)
+  const closeToast = toast.getByRole('button', { name: 'إخفاء الإشعار' })
+  await expect(closeToast).toBeVisible()
+  await usableLayout(page)
+  await testInfo.attach('Arabic attendance confirmation', {
+    body: await page.screenshot(),
+    contentType: 'image/png',
+  })
+  await closeToast.click()
+  await expect(toast).toBeHidden()
   await student.click()
   await page.getByRole('button', { name: 'إضافة ملاحظة', exact: true }).click()
   for (const size of [

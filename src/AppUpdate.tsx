@@ -1,22 +1,20 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useEffectEvent } from 'react'
 import { useLanguage } from './useLanguage'
 import { appWasUpdated } from './pwa'
+import { Toast } from '@base-ui/react/toast'
 
 export function AppUpdatedToast() {
   const { language } = useLanguage()
-  const [visible, setVisible] = useState(appWasUpdated)
+  const { add } = Toast.useToastManager()
+  const notifyUpdated = useEffectEvent(() => {
+    add({
+      id: 'app-updated',
+      type: 'success',
+      title: language === 'ar' ? 'تم تحديث التطبيق' : 'App updated',
+    })
+  })
   useEffect(() => {
-    if (!visible) return
-    const timeout = window.setTimeout(() => setVisible(false), 4000)
-    return () => window.clearTimeout(timeout)
-  }, [visible])
-
-  if (!visible) return null
-  return (
-    <div className="status-toast" role="status">
-      <span className="rounded-lg bg-[var(--dark-active,#004d57)] px-4 py-2.5 text-sm font-medium text-white shadow-lg">
-        {language === 'ar' ? 'تم تحديث التطبيق' : 'App updated'}
-      </span>
-    </div>
-  )
+    if (appWasUpdated) notifyUpdated()
+  }, [])
+  return null
 }
