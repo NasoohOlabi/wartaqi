@@ -2853,4 +2853,4 @@ The owner highlighted the redundant **Attendance & notes** heading and student c
 
 The owner requested removal of the compact attendance legend. Hovering, tapping, clicking or using the keyboard on the colored level badge now reveals that row's teacher. Wider compact rows show the teacher beside the badge. Desktop retains its sortable Teacher column.
 
-Synthetic Chromium checks passed in English and Arabic for hover, click, tap, Escape, search, popup placement at 320px, inline names at 700px and the desktop Teacher column. The PR records release and Railway verification. Physical phones and authenticated production sessions were outside the local checks.
+Synthetic Chromium checks passed in English and Arabic for hover, click, tap, Escape, search, popup placement at 320px, inline names at 700px and the desktop Teacher column. The mobile keyboard check covers the new Tab stop between the student name and the mark buttons. The PR records release and Railway verification. Physical phones and authenticated production sessions were outside the local checks.
