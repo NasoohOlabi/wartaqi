@@ -28,7 +28,7 @@ function AttendanceRow({
       )
       const nextFocus =
         neighbor?.querySelector<HTMLButtonElement>('.attendance-segment[tabindex="0"]') ??
-        row.closest('section')?.querySelector<HTMLButtonElement>('.unmarked-toggle')
+        row.closest('section')?.querySelector<HTMLButtonElement>('.attendance-filter-trigger')
       nextFocus?.focus({ preventScroll: true })
     }
     row.inert = true

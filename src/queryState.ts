@@ -1,6 +1,8 @@
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import { z } from 'zod'
 
+const registrationSchema = z.enum(['all', 'recorded', 'unmarked'])
+export type Registration = z.infer<typeof registrationSchema>
 const tabSchema = z.enum(['dashboard', 'attendance', 'roster', 'summary'])
 const settingsSectionSchema = z.enum(['accounts', 'students']).catch('accounts')
 export type Tab = z.infer<typeof tabSchema>
@@ -33,6 +35,9 @@ export function useQueryState() {
         'changes',
       ])
       .safeParse(query.get('view')).data ?? 'notebook'
+  const registration =
+    registrationSchema.safeParse(query.get('registration')).data ??
+    (query.get('unmarked') === '1' ? 'unmarked' : 'all')
   return {
     page: z.enum(['home', 'app']).safeParse(query.get('page')).data ?? 'home',
     phoneSignIn: query.get('login') === 'phone',
@@ -60,7 +65,8 @@ export function useQueryState() {
       z.enum(['all', 'groups', 'books']).safeParse(query.get('studentMode')).data ?? 'all',
     all: query.get('all') === '1',
     missingScores: query.get('missing') === '1',
-    unmarked: query.get('unmarked') === '1',
+    registration,
+    unmarked: registration === 'unmarked',
     before:
       z
         .string()
@@ -88,6 +94,7 @@ const allowedKeys = new Set([
   'all',
   'missing',
   'unmarked',
+  'registration',
   'tables',
   'before',
 ])

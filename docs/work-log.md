@@ -2848,3 +2848,9 @@ The regression failed before the fix and passed afterward on desktop and mobile 
 The owner highlighted the redundant **Attendance & notes** heading and student count. Session and Course summary now open on their tabs, with each panel's existing title as the page heading. The offline browser test uses the course attendance title to confirm the session has loaded.
 
 `npm run verify:release` passed with 158 unit-suite and 267 browser checks before merging the compact attendance layout from `main`. Browser coverage checks both tabs in English and Arabic and exercises session controls at 320, 390 and 1280px with synthetic records. Verification of the combined layout and production deployment is tracked on PR #241.
+
+## 2026-11-29 13:18 Asia/Damascus - Move registration status into attendance filters
+
+The owner asked to remove the standalone **Show unmarked** button and supplied a filter menu reference. **Registration status** now offers **All**, **Recorded** and **Unrecorded** in the attendance filter menu, with a checked selection and side-by-side Add and Clear actions. The filter works with session search and column criteria. Continue attendance and old `unmarked=1` links open the unrecorded view, where newly marked rows still leave after a brief confirmation.
+
+The local core gate and focused Chromium checks passed. The browser exercised all three choices, clearing a combined filter, reload, Escape focus return, and the existing unrecorded row transition. English and Arabic fit at 320, 390 and 1280px. Screenshots used synthetic records. The release gate and exact Railway deployment are tracked on the PR.

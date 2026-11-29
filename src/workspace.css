@@ -1429,8 +1429,4 @@
     width: 100%;
     padding-inline: 0.375rem;
   }
-  .attendance-session-controls .unmarked-toggle {
-    grid-column: 1 / -1;
-    justify-self: start;
-  }
 }
