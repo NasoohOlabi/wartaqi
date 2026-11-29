@@ -2829,6 +2829,12 @@ The owner approved the compact attendance mockup. Phone rows show the full stude
 
 The running synthetic preview exercised an Arabic phone attendance tap, navigation to the named student's profile, saving a note and return to the session. Browser checks cover English and Arabic layout, untruncated names, 44px targets, teacher badge stability through search, course levels, note dates, denied access, offline saves and corrections. All six focused course and account checks passed on Chromium desktop and mobile after the suite surfaced stale field selectors and cancellation timing. Production deployment and smoke verification will be recorded on the PR.
 
+## 2026-11-29 12:16 Asia/Damascus - Clear the bottom menu of the viewport scrollbar
+
+The owner reported that the installed window's scrollbar covered the bottom menu. At widths up to 700px, the notebook hides the viewport scrollbar when the fixed menu is present. The page still scrolls, and wider layouts and the public homepage retain the default scrollbar.
+
+The regression failed before the fix and passed afterward on desktop and mobile Chromium with synthetic records. It checks keyboard scrolling and the bottom menu in English and Arabic at 404px, plus the default scrollbar on the homepage and the 1280px notebook. The native installed window was not tested. Production verification follows the PR merge on #240.
+
 ## 2026-11-29 12:21 Asia/Damascus - Remove the attendance header strip
 
 The owner highlighted the redundant **Attendance & notes** heading and student count. Session and Course summary now open on their tabs, with each panel's existing title as the page heading. The offline browser test uses the course attendance title to confirm the session has loaded.

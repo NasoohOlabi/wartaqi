@@ -361,6 +361,10 @@
   }
 }
 @media (max-width: 700px) {
+  /* Keep the viewport scrollbar clear of the fixed bottom navigation. */
+  :root:has(.workspace-rail nav) {
+    scrollbar-width: none;
+  }
   .workspace-rail nav {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
