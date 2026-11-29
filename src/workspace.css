@@ -1299,13 +1299,6 @@
   overflow-wrap: anywhere;
 }
 
-.attendance-teacher-key {
-  display: none;
-  flex-wrap: wrap;
-  gap: 0.25rem 0.55rem;
-  margin-block: 0.5rem;
-  font-size: 0.75rem;
-}
 .attendance-teacher-badge {
   display: inline-flex;
   align-items: center;
@@ -1345,12 +1338,14 @@
   color: #536368;
   background: #e9eeee;
 }
-.attendance-mobile-badge {
+.attendance-mobile-badge,
+.attendance-teacher-positioner {
   display: none;
 }
 @media (max-width: 64rem) {
-  .attendance-teacher-key {
-    display: flex;
+  .attendance-teacher-positioner:not([data-anchor-hidden]) {
+    display: block;
+    z-index: 45;
   }
   .attendance-table.mobile-record-table tbody tr {
     grid-template-columns: minmax(0, 1fr) 134px;
@@ -1393,7 +1388,26 @@
   .attendance-mobile-badge {
     display: flex;
     flex: none;
-    max-width: 40%;
+    align-items: center;
+    min-width: 44px;
+    max-width: 45%;
+  }
+  .attendance-badge-trigger {
+    display: grid;
+    place-items: center;
+    min-width: 44px;
+    min-height: 44px;
+    max-width: min(100%, 7rem);
+    padding: 0;
+    border: 0;
+    background: transparent;
+    cursor: pointer;
+  }
+  .attendance-badge-trigger .attendance-teacher-badge {
+    max-width: 100%;
+  }
+  .attendance-teacher-inline {
+    display: none;
   }
   .attendance-row-controls {
     flex-wrap: wrap;
@@ -1411,7 +1425,7 @@
     align-items: start;
   }
 }
-.attendance-session-search + .table-toolbar {
+.attendance-session-search[data-has-focused='true'] + .table-toolbar {
   animation: reveal-attendance-toolbar 0s 80ms backwards;
 }
 /* A pointer press can blur search before the click reaches the row. */
@@ -1434,5 +1448,25 @@
   }
   .attendance-session .table-toolbar .title {
     font-size: 1.125rem;
+  }
+}
+
+.attendance-teacher-popup {
+  max-width: min(18rem, calc(100vw - 1rem));
+  overflow-wrap: anywhere;
+  padding: 0.4rem 0.6rem;
+  border-radius: 0.35rem;
+  background: #263a40;
+  color: white;
+  font-size: 0.8rem;
+  box-shadow: 0 2px 8px #0003;
+}
+@media (min-width: 600px) and (max-width: 64rem) {
+  .attendance-teacher-inline {
+    display: block;
+    min-width: 0;
+    max-width: 12rem;
+    overflow-wrap: anywhere;
+    font-size: 0.75rem;
   }
 }

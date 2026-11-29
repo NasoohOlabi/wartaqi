@@ -1453,6 +1453,7 @@ function AttendanceView({
 }) {
   const { t, language } = useLanguage()
   const query = useQueryState()
+  const [searchHasFocused, setSearchHasFocused] = useState(false)
   const [showUnmarked, setShowUnmarked] = useState(query.unmarked)
   const [retainedRows, setRetainedRows] = useState<
     Partial<Record<string, { status: Status; exiting: boolean }>>
@@ -1551,13 +1552,9 @@ function AttendanceView({
           retainedRows[student.studentId],
       )
     : searchedRows
-  const teacherKey = [
-    ...new Map(
-      enrollments
-        .filter((entry) => entry.teacherId)
-        .map((entry) => [entry.teacherId, entry.teacherName ?? '']),
-    ).entries(),
-  ].sort(([a], [b]) => (a ?? '').localeCompare(b ?? ''))
+  const teacherIds = [
+    ...new Set(enrollments.flatMap((entry) => (entry.teacherId ? [entry.teacherId] : []))),
+  ].sort((a, b) => a.localeCompare(b))
   const attendanceRows = visible.map((student) => ({
     id: student.studentId,
     name: student.name,
@@ -1631,9 +1628,11 @@ function AttendanceView({
       </dialog>
       <input
         className="attendance-session-search mb-2 w-full"
+        data-has-focused={searchHasFocused}
         aria-label={t('Find a student')}
         type="search"
         value={query.q}
+        onFocus={() => setSearchHasFocused(true)}
         onChange={(event) => setQuery({ q: event.target.value })}
         dir="auto"
         enterKeyHint="search"
@@ -1685,7 +1684,7 @@ function AttendanceView({
           <DirectionProvider direction={language === 'ar' ? 'rtl' : 'ltr'}>
             <AttendanceRows
               rows={attendanceRows}
-              teacherKey={teacherKey}
+              teacherIds={teacherIds}
               exitingRows={exitingRows}
               header={<TableHeader model={attendanceTable} />}
               canCorrect={canCorrect}

@@ -17,11 +17,25 @@ test('Show unmarked confirms the mark and removes rows without a scroll jump', a
   await page.addInitScript(
     (language) => {
       localStorage.setItem('halaqa-language-preference', language)
+      const observer = new MutationObserver(() => {
+        const toolbar = document.querySelector('.attendance-session > .table-toolbar')
+        if (!toolbar) return
+        toolbar.setAttribute(
+          'data-visible-on-mount',
+          String(toolbar.getBoundingClientRect().height > 0),
+        )
+        observer.disconnect()
+      })
+      observer.observe(document, { childList: true, subtree: true })
     },
     ar ? 'ar' : 'en',
   )
   await mockSyntheticNotebook(page, { names, role: 'teacher' })
   await page.goto(`/?page=app&tab=attendance&course=${courseId}&unmarked=1`)
+  await expect(page.locator('.attendance-session > .table-toolbar')).toHaveAttribute(
+    'data-visible-on-mount',
+    'true',
+  )
 
   const attendance = (index: number) =>
     page.getByRole('group', {

@@ -2849,8 +2849,16 @@ The owner highlighted the redundant **Attendance & notes** heading and student c
 
 `npm run verify:release` passed with 158 unit-suite and 267 browser checks before merging the compact attendance layout from `main`. Browser coverage checks both tabs in English and Arabic and exercises session controls at 320, 390 and 1280px with synthetic records. Verification of the combined layout and production deployment is tracked on PR #241.
 
+## 2026-11-29 13:11 Asia/Damascus - Show teacher names on attendance badges
+
+The owner requested removal of the compact attendance legend. Hovering, tapping, clicking or using the keyboard on the colored level badge now reveals that row's teacher. Wider compact rows show the teacher beside the badge. Desktop retains its sortable Teacher column.
+
+Synthetic Chromium checks passed in English and Arabic for hover, click, tap, Escape, search, popup placement at 320px, inline names at 700px and the desktop Teacher column. The mobile keyboard check covers the new Tab stop between the student name and the mark buttons. The PR records release and Railway verification. Physical phones and authenticated production sessions were outside the local checks.
+
 ## 2026-11-29 13:18 Asia/Damascus - Free space for attendance search results
 
 The owner asked to see more students while the phone keyboard is open. Session now starts with a full-width search field. Search and session date retain localized accessible names without visible labels. Focusing search collapses the attendance title, Sort and Filter. The toolbar returns when focus leaves search, after any in-progress tap or click reaches its target. Date and Show unmarked remain available.
 
 The focused synthetic Chromium checks reproduced a missed mark when the toolbar returned mid-click and passed after delaying its return. The attendance search scenario checks desktop English, mobile Arabic, short viewports and keyboard focus. Production deployment is checked through the release PR. The physical phone keyboard is outside the synthetic checks.
+
+At 13:36 Asia/Damascus, PR #244's third browser shard exposed a 44px scroll jump while marking a student with **Show unmarked**. The jump reproduced in three of eight mobile runs. The reveal delay now starts only after search has received focus, and the browser check asserts that the toolbar is visible on its first render. The branch also incorporates `main`'s interactive teacher badges and keeps both the badge and search checks.

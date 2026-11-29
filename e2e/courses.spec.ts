@@ -963,7 +963,7 @@ test('course enrollment and same-day attendance stay separate', async ({ page },
     .filter({ hasText: 'Synthetic Student' })
   const attendanceLevel =
     testInfo.project.name === 'mobile'
-      ? attendanceRow.locator('.attendance-mobile-badge bdi')
+      ? attendanceRow.locator('.attendance-teacher-badge bdi')
       : attendanceRow.getByRole('cell').nth(1)
   await expect(attendanceLevel).toHaveText('Advanced')
   await expect(
@@ -2261,7 +2261,7 @@ test('grades, attendance, and withdrawal preserve course history', async ({ page
     .getByRole('row')
     .filter({ hasText: 'Synthetic Student' })
   if (testInfo.project.name === 'mobile')
-    await expect(attendanceRow.getByRole('img', { name: /Teacher: Admin$/ })).toBeVisible()
+    await expect(attendanceRow.getByRole('button', { name: /Teacher: Admin$/ })).toBeVisible()
   else await expect(attendanceRow.getByRole('cell').nth(2)).toHaveText('Admin')
   await page
     .getByLabel('Attendance for Synthetic Student')
