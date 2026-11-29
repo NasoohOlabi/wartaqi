@@ -2874,3 +2874,9 @@ The owner asked to remove the standalone **Show unmarked** button and supplied a
 The local core gate and focused Chromium checks passed. The browser exercised all three choices, clearing a combined filter, reload, Escape focus return, and the existing unrecorded row transition. English and Arabic fit at 320, 390 and 1280px. Screenshots used synthetic records. Before merging the teacher badge change from `main`, `npm run verify:release` passed 158 unit checks and 271 browser checks. The combined CI and exact Railway deployment are tracked on PR #243.
 
 At 13:38 Asia/Damascus, PR #243 merged `38cb53a` into its branch to combine the filter and teacher badge changes. The core gate and filter checks passed on the combined branch. The phone badge test reported a fractional viewport ratio for a fully visible popup. It now checks the popup's four viewport edges directly and passed three runs each on desktop and mobile Chromium.
+
+## 2026-11-29 15:36 Asia/Damascus - Put the session date beside attendance search
+
+The owner asked for more room to search and a shorter attendance layout. The title, Sort and Filter sit above a shared row with twice as much space for search as the session date. Focusing search scrolls the shared row toward the top of the viewport. Scroll back up to reach the toolbar. Short rosters scroll only as far as the page allows.
+
+`npm run verify` passed 158 tests. The focused synthetic desktop and mobile Chromium checks passed in English and Arabic, including the 2:1 layout down to 320px, changing the session date, scrolling past the toolbar, and saving a mark on the first tap. Native phone keyboards and authenticated production sessions are outside the local checks.

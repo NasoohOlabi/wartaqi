@@ -8,7 +8,12 @@ test('session search composes with attendance controls', async ({ page }, testIn
     ar ? 'ar' : 'en',
   )
   await mockSyntheticNotebook(page, {
-    names: ['Omar', 'Samira', 'إبراهيم'],
+    names: [
+      'Omar',
+      'Samira',
+      'إبراهيم',
+      ...Array.from({ length: 20 }, (_, index) => `Practice student ${index + 1}`),
+    ],
     role: 'teacher',
   })
   await page.setViewportSize({ width: ar ? 320 : 1280, height: 800 })
@@ -48,14 +53,25 @@ test('session search composes with attendance controls', async ({ page }, testIn
   for (const input of [search, date]) {
     expect(await input.evaluate((element) => element.closest('label'))).toBeNull()
   }
-  const rowTop = await attendance(target).evaluate((row) => row.getBoundingClientRect().top)
-  await search.focus()
-  await expect(title).toBeHidden()
-  await expect(sort).toBeHidden()
-  await expect(filter).toBeHidden()
-  expect(await attendance(target).evaluate((row) => row.getBoundingClientRect().top)).toBeLessThan(
-    rowTop,
-  )
+  await expect(title).toBeInViewport()
+  if (ar) await search.tap()
+  else await search.click()
+  await expect(search).toBeFocused()
+  await expect(search).toBeInViewport({ ratio: 1 })
+  await expect(date).toBeInViewport({ ratio: 1 })
+  for (const control of [title, sort, filter]) {
+    await expect(control).toBeVisible()
+    await expect(control).not.toBeInViewport()
+  }
+  const scrollTop = await page.evaluate(() => scrollY)
+  await search.blur()
+  expect(await page.evaluate(() => scrollY)).toBe(scrollTop)
+  await page.evaluate(() => scrollTo(0, 0))
+  await expect(filter).toBeInViewport()
+  const originalDate = await date.inputValue()
+  await date.fill('2026-11-20')
+  await expect(page).toHaveURL(/date=2026-11-20/)
+  await date.fill(originalDate)
   await search.fill(target)
   const markAbsent = attendance(target).getByRole('button', { name: absent, exact: true })
   if (ar) await markAbsent.tap()
@@ -109,7 +125,7 @@ test('session search composes with attendance controls', async ({ page }, testIn
   await search.fill('Samira')
   await expect(attendance('Samira')).toBeVisible()
   await search.press('Tab')
-  await expect(search).not.toBeFocused()
+  await expect(date).toBeFocused()
   await expect(title).toBeVisible()
   await expect(sort).toBeVisible()
   for (const width of [320, 390, 1280]) {
@@ -117,6 +133,11 @@ test('session search composes with attendance controls', async ({ page }, testIn
     await expect(search).toBeVisible()
     await expect(date).toBeVisible()
     await expect(filter).toBeVisible()
+    if (width === 320) {
+      await page.screenshot({
+        path: `.artifacts/verification/attendance-search-date-${ar ? 'ar' : 'en'}.png`,
+      })
+    }
     await filter.click()
     const bounds = await menu.boundingBox()
     expect(bounds && bounds.x >= 0 && bounds.x + bounds.width <= width).toBe(true)
@@ -137,7 +158,12 @@ test('session search composes with attendance controls', async ({ page }, testIn
     const searchBox = await search.boundingBox()
     const dateBox = await date.boundingBox()
     if (!searchBox || !dateBox) throw new Error('Expected visible search and date controls')
-    expect(searchBox.y + searchBox.height).toBeLessThanOrEqual(dateBox.y)
+    expect(searchBox.y).toBe(dateBox.y)
+    expect(searchBox.width / dateBox.width).toBeCloseTo(2)
+    expect(ar ? dateBox.x + dateBox.width : searchBox.x + searchBox.width).toBeLessThanOrEqual(
+      ar ? searchBox.x : dateBox.x,
+    )
+    expect((await filter.boundingBox())?.y).toBeLessThan(searchBox.y)
   }
   const summary = pages.getByRole('button', { name: ar ? 'الملخص' : 'Summary' })
   await summary.click()

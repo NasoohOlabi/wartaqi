@@ -1425,22 +1425,6 @@
     align-items: start;
   }
 }
-.attendance-session-search[data-has-focused='true'] + .table-toolbar {
-  animation: reveal-attendance-toolbar 0s 80ms backwards;
-}
-/* A pointer press can blur search before the click reaches the row. */
-.attendance-session:active > .table-toolbar {
-  animation-play-state: paused;
-}
-.attendance-session-search:focus + .table-toolbar {
-  animation: none;
-  display: none;
-}
-@keyframes reveal-attendance-toolbar {
-  from {
-    display: none;
-  }
-}
 @media (max-width: 700px) {
   .workspace .attendance-session {
     margin-inline: -0.625rem;
@@ -1448,6 +1432,15 @@
   }
   .attendance-session .table-toolbar .title {
     font-size: 1.125rem;
+  }
+  .attendance-session-date {
+    padding-inline: 0.25rem;
+    font-size: 0.875rem;
+  }
+}
+@media (max-width: 360px) {
+  .attendance-session-date {
+    font-size: 0.75rem;
   }
 }
 
