@@ -16,6 +16,9 @@ import {
   enrollmentSchema,
   enrollmentAssignmentSchema,
   courseSchema,
+  neonAdminBoardSchema,
+  neonAdminStudentEnrollmentsSchema,
+  neonStudentSchema,
   type Enrollment,
   type EnrollmentAssignment,
 } from '../shared/neon'
@@ -80,7 +83,7 @@ async function setupCourses(page: Page) {
     canWrite: true,
     expiresAt: null,
   }
-  const students = [
+  const students: input<typeof neonStudentSchema>[] = [
     {
       kind: 'student',
       studentId,
@@ -127,7 +130,7 @@ async function setupCourses(page: Page) {
       gradeDecisions: [],
     },
   ]
-  const board = {
+  const board: input<typeof neonAdminBoardSchema> = {
     accounts: [
       {
         authUserId: otherAdminId,
@@ -167,6 +170,8 @@ async function setupCourses(page: Page) {
   let holdNotebook: (() => Promise<void>) | undefined
   let failAssignment = false
   let dropCourseResponse = true
+  let dropStudentResponse = false
+  const attemptedStudentEnrollments: unknown[] = []
   let identity: string | null = teacherId
   let administratorId = teacherId
   await page.route('**/api/auth/**', async (route) => {
@@ -336,24 +341,41 @@ async function setupCourses(page: Page) {
       return route.fulfill({ json: { status: 'accepted' } })
     }
     if (path === '/api/admin/students/enroll') {
-      const body = route.request().postDataJSON()
-      expect(body.enrollment).not.toHaveProperty('level')
-      const student = {
-        ...body.student,
-        name: `${body.student.firstName} ${body.student.lastName}`,
-        kind: 'student',
+      const body = neonAdminStudentEnrollmentsSchema.parse(route.request().postDataJSON())
+      attemptedStudentEnrollments.push(body)
+      const student = body.student
+      const fields = 'name' in student ? { firstName: student.name, lastName: '' } : student
+      const record = {
+        ...student,
+        firstName: fields.firstName,
+        lastName: fields.lastName,
+        name: [fields.firstName, fields.lastName].filter(Boolean).join(' '),
       }
-      students.push(student)
-      board.students.push(student)
-      enrollments.push({
-        ...body.enrollment,
-        level: student.group,
-        studentId: student.studentId,
-        active: true,
-        practical: null,
-        theory: null,
-        handbookReceived: false,
-      })
+      if (!students.some((entry) => entry.studentId === student.studentId)) {
+        students.push({ ...record, kind: 'student' })
+        board.students.push(record)
+        for (const enrollment of body.enrollments) {
+          expect(enrollment).not.toHaveProperty('level')
+          enrollments.push(
+            enrollmentSchema.parse({
+              ...enrollment,
+              teacherName:
+                board.teachers.find((teacher) => teacher.teacherId === enrollment.teacherId)
+                  ?.name ?? null,
+              level: student.group,
+              studentId: student.studentId,
+              active: true,
+              practical: null,
+              theory: null,
+              handbookReceived: false,
+            }),
+          )
+        }
+      }
+      if (dropStudentResponse) {
+        dropStudentResponse = false
+        return route.abort('failed')
+      }
       return route.fulfill({ json: board })
     }
     if (path === '/api/events') events.push(...route.request().postDataJSON().events)
@@ -383,6 +405,10 @@ async function setupCourses(page: Page) {
     students,
     courses,
     enrollments,
+    attemptedStudentEnrollments,
+    dropNextStudentResponse: () => {
+      dropStudentResponse = true
+    },
     events,
     attemptedCourseIds,
     savedToast,
@@ -412,6 +438,88 @@ async function setupCourses(page: Page) {
     },
   }
 }
+
+test('Add student saves courses with independent teachers and reuses IDs on retry', async ({
+  page,
+}, testInfo) => {
+  const { board, courses, enrollments, attemptedStudentEnrollments, dropNextStudentResponse } =
+    await setupCourses(page)
+  const otherTeacherId = crypto.randomUUID()
+  board.teachers.push({ teacherId: otherTeacherId, name: 'Second teacher', active: true })
+  courses.push({ id: crypto.randomUUID(), name: 'Closed course', open: false })
+  await page.setViewportSize({
+    width: testInfo.project.name === 'mobile' ? 320 : 1440,
+    height: 844,
+  })
+  await page.goto('/?page=app')
+  await page.getByRole('button', { name: 'Add student', exact: true }).click()
+  const form = page.locator('form.role-editor')
+  const course = (name: string) => form.getByRole('checkbox', { name, exact: true })
+  const teacher = (name: string) =>
+    form.getByRole('combobox', { name: `Teacher for ${name}`, exact: true })
+  await expect(form.getByRole('combobox')).toHaveCount(0)
+  await expect(course('Closed course')).toHaveCount(0)
+  await form.getByLabel('First name').fill('Synthetic Enrollment')
+  await form.getByLabel('Level', { exact: true }).fill('2')
+  await course('Course A').check()
+  await expect(teacher('Course B')).toHaveCount(0)
+  await teacher('Course A').selectOption(teacherId)
+  await course('Course B').check()
+  await teacher('Course B').selectOption(otherTeacherId)
+  await course('Course B').uncheck()
+  await expect(teacher('Course B')).toHaveCount(0)
+  await expect(teacher('Course A')).toHaveValue(teacherId)
+  await course('Course B').check()
+  await teacher('Course B').selectOption(otherTeacherId)
+
+  for (const [language, label] of [
+    ['English', 'Teacher for'],
+    ['العربية', 'المعلم للدورة'],
+  ]) {
+    if (language === 'العربية') await clickAccountAction(page, language)
+    await expect(course('Course A')).toBeChecked()
+    await expect(course('Course B')).toBeChecked()
+    await expect(
+      form.getByRole('combobox', { name: `${label} Course A`, exact: true }),
+    ).toHaveValue(teacherId)
+    await expect(
+      form.getByRole('combobox', { name: `${label} Course B`, exact: true }),
+    ).toHaveValue(otherTeacherId)
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+    await form.screenshot({
+      path: `.artifacts/verification/add-student-courses-${testInfo.project.name}-${language === 'English' ? 'en' : 'ar'}.png`,
+    })
+  }
+  await clickAccountAction(page, 'English')
+  dropNextStudentResponse()
+  const save = form.getByRole('button', { name: 'Save student' })
+  await save.click()
+  await expect(page.getByRole('alert')).toBeVisible()
+  await expect(teacher('Course A')).toHaveValue(teacherId)
+  await expect(teacher('Course B')).toHaveValue(otherTeacherId)
+  await save.click()
+  await expect(page.getByRole('button', { name: 'Take attendance' })).toBeVisible()
+  expect(attemptedStudentEnrollments).toHaveLength(2)
+  expect(attemptedStudentEnrollments[1]).toEqual(attemptedStudentEnrollments[0])
+  const student = board.students.filter((entry) => entry.firstName === 'Synthetic Enrollment')
+  expect(student).toHaveLength(1)
+  expect(student[0].teacherId).toBeNull()
+  expect(enrollments.filter((entry) => entry.studentId === student[0].studentId)).toMatchObject([
+    { courseId: courseA, teacherId, level: '2', active: true },
+    { courseId: courseB, teacherId: otherTeacherId, level: '2', active: true },
+  ])
+  for (const [courseId, teacherName] of [
+    [courseA, 'Admin'],
+    [courseB, 'Second teacher'],
+  ]) {
+    await page.goto(`/?page=app&view=courses&course=${courseId}&courseView=groups`)
+    const group = page
+      .locator('details')
+      .filter({ has: page.locator('summary', { hasText: teacherName }) })
+    await group.locator('summary').click()
+    await expect(group.getByText('Synthetic Enrollment', { exact: true })).toBeVisible()
+  }
+})
 
 test('offline grades survive reload and replay from the dashboard with review', async ({
   page,
@@ -1287,7 +1395,8 @@ test('course enrollment and same-day attendance stay separate', async ({ page },
   }
   await page.getByRole('button', { name: 'Add new student to this course' }).click()
   await page.reload()
-  await expect(page.getByText('Created course')).toBeVisible()
+  await expect(page.getByRole('checkbox', { name: 'Created course', exact: true })).toBeChecked()
+  await expect(page.getByRole('checkbox', { name: 'Created course', exact: true })).toBeDisabled()
   await expect(page.getByLabel('Role', { exact: true })).toHaveCount(0)
   await page.getByRole('button', { name: 'Cancel' }).click()
   await expect(page.getByRole('heading', { name: /Manage students/ })).toBeVisible()
@@ -1299,7 +1408,9 @@ test('course enrollment and same-day attendance stay separate', async ({ page },
   await page.getByLabel('WhatsApp number').fill('+963 123')
   await page.getByLabel('Location').fill('Area')
   await page.getByLabel('Birth year').fill('2000')
-  await page.getByLabel('Teacher').selectOption(teacherId)
+  await page
+    .getByRole('combobox', { name: 'Teacher for Created course', exact: true })
+    .selectOption(teacherId)
   await page.getByRole('button', { name: 'Save student' }).click()
   await expect(page.getByRole('heading', { name: /Manage students/ })).toBeVisible()
   await expect.poll(() => enrollments.length).toBe(4)
@@ -1307,6 +1418,7 @@ test('course enrollment and same-day attendance stay separate', async ({ page },
     whatsapp: '+963 123',
     location: 'Area',
     birthYear: 2000,
+    teacherId: null,
   })
   const coursesNavigation = page.getByRole('button', { name: 'Courses', exact: true })
   await coursesNavigation.click()

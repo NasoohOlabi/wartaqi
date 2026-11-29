@@ -2920,3 +2920,9 @@ At 19:10 Asia/Damascus, merged the phone attendance layout from `main` and retai
 The owner asked for a level badge on each student row in Manage groups. The badge uses the selected course's saved enrollment level and is omitted for blank levels. The name and badge can wrap between the drag grip and the Move button.
 
 `npm run verify:release` passed with 278 Chromium cases before merging the notebook toast changes from `main`. Seven focused Chromium checks passed after the merge. They cover different levels across courses, a blank level, long values at 320px and 1280px in English and Arabic, and the existing group Move and drag controls. These checks use synthetic records and emulated viewports. The PR tracks release checks and deployment.
+
+## 2026-11-29 22:28 Asia/Damascus — Enroll students in courses when adding them
+
+The owner asked to choose courses while adding a student and to pick a teacher for each course. Add student offers optional course selections and one teacher field per selected course. Opening the form from a course preselects it. The Rust and TypeScript services save the roster entry and all selected enrollments in one transaction. Course teachers use the saved enrollment assignments, and roster access remains editable on Edit student.
+
+Focused Chromium checks passed at 320px and 1440px in Arabic and English. They verified two teachers, course group readback and retry with stable IDs after a lost response. Disposable PostgreSQL tests passed for both services, including a rejected second teacher, duplicate course validation, rollback and retry. Browser fixtures and the disposable database use synthetic records. The PR records the full release gate and deployment checks.
