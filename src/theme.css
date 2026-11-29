@@ -210,15 +210,13 @@
 }
 :root[data-theme='dark'] .bg-amber-50,
 :root[data-theme='dark'] .bg-amber-100,
-:root[data-theme='dark'] .update-notice,
 :root[data-theme='dark'] .bg-red-50,
 :root[data-theme='dark'] .bg-emerald-50 {
   background: var(--dark-card);
   border-inline-start: 2px solid currentColor;
 }
 :root[data-theme='dark'] .text-amber-800,
-:root[data-theme='dark'] .text-amber-900,
-:root[data-theme='dark'] .update-notice {
+:root[data-theme='dark'] .text-amber-900 {
   color: var(--dark-excused);
 }
 :root[data-theme='dark'] .border-amber-300 {

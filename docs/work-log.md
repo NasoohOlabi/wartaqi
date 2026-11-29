@@ -2791,6 +2791,14 @@ Published web and Telegram Cargo suites passed (28 and 4 tests). The candidate w
 
 The published branch passed `bun run verify:release` with the Rust parity and hybrid browser binaries enabled: 170 tests passed and one optional integration skipped. Chromium desktop and mobile passed 264 cases with six skips. All 27 relative Markdown links in the indexed audit documents resolved. Railway deployment verification for this documentation change follows the PR merge.
 
+## 2026-11-29 08:47 Asia/Damascus - Refresh the app automatically after an update
+
+The owner requested automatic refresh in place of the update banner and button. An active replacement worker now refreshes the current page and a short English or Arabic toast confirms the update. Returning to the tab or reconnecting checks for updates. A tab still running the old banner needs a final refresh to switch behavior. Saved notebook data and queued changes stay in browser storage. An automatic refresh can clear edits that exist only in an open form.
+
+The browser regression replaces real workers in open home and notebook tabs, checks both languages and confirms the updated shell opens offline. It also checks the first install, ordinary refresh, deep link and storage. The four focused desktop and mobile Chromium checks and `npm run verify` passed. Browser verification uses synthetic records. Physical installed-app behavior requires a device check.
+
+The wider browser suite caught a course save toast using the original fixed-position class. Both toast classes now share the positioning rule, and the course and app update scenarios passed on desktop and mobile.
+
 ## 2026-11-29 08:52 Asia/Damascus - Compact mobile student search
 
 The owner asked to see more than one student match above the phone keyboard. Notebook Students now shows compact, tappable names during a mobile search, with search, Group and Refresh on one row and the roster toolbar alongside its heading. A match opens the existing student profile. Back keeps the query and focus, and clearing the query restores the detailed roster. Desktop searches retain the labelled fields.

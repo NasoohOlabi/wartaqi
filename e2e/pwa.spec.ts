@@ -68,7 +68,9 @@ test.beforeAll(async () => {
       file === 'sw.js'
         ? legacyWorker
           ? legacyWorkerSource
-          : body.toString() + `\n// synthetic update ${workerRevision}`
+          : body
+              .toString()
+              .replace(/(const cacheName = prefix \+ "[a-f0-9]+)"/, `$1-${workerRevision}"`)
         : file === 'index.html'
           ? body
               .toString()
@@ -94,42 +96,10 @@ async function openInEnglish(page: Page) {
   await page.getByRole('button', { name: 'English', exact: true }).click()
 }
 
-async function activateWorkerUpdate(page: Page, serveUpdate: () => void) {
-  const previous = await page.evaluateHandle(
-    async () => (await navigator.serviceWorker.ready).active,
-  )
-  try {
-    serveUpdate()
-    await page.evaluate(async () => {
-      await (await navigator.serviceWorker.ready).update()
-    })
-    await expect
-      .poll(
-        () =>
-          previous.evaluate(async (worker) => {
-            const registration = await navigator.serviceWorker.getRegistration()
-            return {
-              previous: worker?.state,
-              installing: registration?.installing?.state,
-              waiting: registration?.waiting?.state,
-              active: registration?.active?.state,
-            }
-          }),
-        // Chromium can wait for the outgoing worker to become idle before activation.
-        {
-          message: 'replacement worker activates after precaching',
-          timeout: workerActivationTimeout,
-        },
-      )
-      .toEqual({
-        previous: 'redundant',
-        installing: undefined,
-        waiting: undefined,
-        active: 'activated',
-      })
-  } finally {
-    await previous.dispose()
-  }
+async function checkForWorkerUpdate(page: Page) {
+  await page.evaluate(() => {
+    void navigator.serviceWorker.ready.then((registration) => registration.update())
+  })
 }
 
 test('repository-scoped PWA installs its real manifest and opens the public shell offline', async ({
@@ -138,10 +108,11 @@ test('repository-scoped PWA installs its real manifest and opens the public shel
 }) => {
   await page.goto(origin + prefix)
   await page.evaluate(() => navigator.serviceWorker.ready)
-  await page.reload()
   await expect
     .poll(() => page.evaluate(() => navigator.serviceWorker.controller?.scriptURL))
     .toBe(origin + prefix + 'sw.js')
+  await expect(page.locator('main h1')).toBeVisible()
+  await expect(page.locator('.status-toast')).toHaveCount(0)
   const manifestUrl = await page
     .locator('link[rel=manifest]')
     .evaluate((element) => element.getAttribute('href'))
@@ -287,7 +258,7 @@ test('cached public shell opens without waiting for a stalled navigation', async
   }
 })
 
-test('normal refresh upgrades a legacy worker without disturbing another tab', async ({
+test('worker upgrades refresh open tabs and show a one-time localized toast', async ({
   page,
   context,
 }) => {
@@ -298,28 +269,29 @@ test('normal refresh upgrades a legacy worker without disturbing another tab', a
     await openInEnglish(page)
     await page.evaluate(() => navigator.serviceWorker.ready)
     await page.reload()
+    await expect(page.getByRole('status').filter({ hasText: 'App updated' })).toHaveCount(0)
     await expect(page.locator('meta[name=test-version]')).toHaveAttribute('content', 'one')
     const secondPage = await context.newPage()
     await mockSyntheticNotebook(secondPage, { role: 'teacher' })
     await secondPage.goto(origin + prefix + '?page=app')
     await secondPage.getByRole('button', { name: 'Attendance', exact: true }).click()
-    await secondPage.getByRole('button', { name: 'Add note for Omar', exact: true }).click()
-    await secondPage.getByLabel('Note', { exact: true }).fill('Unsaved synthetic note')
+    const notebookUrl = secondPage.url()
     await page.evaluate(async () => {
       await caches.open('other-project-sentinel')
       const legacy = await caches.open('wartaq-' + encodeURIComponent('/notebook/') + '-legacy')
       await legacy.put('./assets/old-lazy.js', new Response('old lazy asset'))
       localStorage.setItem('synthetic-pending', 'preserved')
     })
-    await activateWorkerUpdate(page, () => {
-      htmlVersion = 'two'
-      legacyWorker = false
-    })
-    await page.reload()
+    htmlVersion = 'two'
+    legacyWorker = false
+    await checkForWorkerUpdate(page)
+    const englishToast = page.getByRole('status').filter({ hasText: 'App updated' })
+    await expect(englishToast).toBeVisible({ timeout: workerActivationTimeout })
     await expect(page.locator('meta[name=test-version]')).toHaveAttribute('content', 'two')
-    await expect(secondPage.getByLabel('Note', { exact: true })).toHaveValue(
-      'Unsaved synthetic note',
-    )
+    await expect(page.locator('.update-notice')).toHaveCount(0)
+    await expect(page.getByRole('button', { name: 'Refresh', exact: true })).toHaveCount(0)
+    await expect(secondPage.locator('meta[name=test-version]')).toHaveAttribute('content', 'two')
+    await expect(secondPage).toHaveURL(notebookUrl)
     expect(await page.evaluate(() => caches.has('other-project-sentinel'))).toBe(true)
     expect(
       await page.evaluate(() => fetch('./assets/old-lazy.js').then((response) => response.text())),
@@ -327,26 +299,22 @@ test('normal refresh upgrades a legacy worker without disturbing another tab', a
     expect(await secondPage.evaluate(() => localStorage.getItem('synthetic-pending'))).toBe(
       'preserved',
     )
-    await activateWorkerUpdate(page, () => {
-      workerRevision++
-    })
-    await expect(page.locator('.update-notice')).toContainText('refresh this page')
-    await expect(page.getByRole('button', { name: 'Refresh', exact: true })).toBeVisible()
+    await expect(englishToast).toBeHidden({ timeout: 6000 })
     await page.getByRole('button', { name: 'العربية', exact: true }).click()
-    await expect(page.locator('.update-notice')).toContainText('حدّث الصفحة')
-    await expect(page.getByRole('button', { name: 'Refresh', exact: true })).toHaveCount(0)
     htmlVersion = 'three'
-    await expect(page.locator('meta[name=test-version]')).toHaveAttribute('content', 'two')
-    await Promise.all([
-      page.waitForEvent('load'),
-      page.getByRole('button', { name: 'تحديث', exact: true }).click(),
-    ])
+    workerRevision++
+    await page.evaluate(() => window.dispatchEvent(new Event('online')))
+    const arabicToast = page.getByRole('status').filter({ hasText: 'تم تحديث التطبيق' })
+    await expect(arabicToast).toBeVisible({ timeout: workerActivationTimeout })
     await expect(page.locator('meta[name=test-version]')).toHaveAttribute('content', 'three')
+    await expect(page.locator('html')).toHaveAttribute('dir', 'rtl')
     await context.setOffline(true)
     await page.reload()
-    await expect(page.locator('meta[name=test-version]')).toHaveAttribute('content', 'two')
+    await expect(page.locator('meta[name=test-version]')).toHaveAttribute('content', 'three')
+    await expect(arabicToast).toHaveCount(0)
     await context.setOffline(false)
   } finally {
+    workerRevision = 0
     legacyWorker = false
     htmlVersion = 'one'
   }

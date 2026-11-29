@@ -206,7 +206,8 @@
     padding-bottom: 1rem;
   }
 }
-.course-save-status {
+.course-save-status,
+.status-toast {
   position: fixed;
   z-index: 40;
   inset-inline-end: max(1rem, env(safe-area-inset-left), env(safe-area-inset-right));
@@ -216,7 +217,8 @@
 }
 
 @media (max-width: 700px) {
-  .course-save-status {
+  .course-save-status,
+  .status-toast {
     inset-block-end: calc(5rem + env(safe-area-inset-bottom));
   }
 }

@@ -1,38 +1,48 @@
-let waiting = false
-let initialized = false
-const listeners = new Set<() => void>()
+const updateKey = 'wartaq-app-updated'
 
-function setWaiting(value: boolean) {
-  if (waiting === value) return
-  waiting = value
-  listeners.forEach((listener) => listener())
+function takeUpdateConfirmation() {
+  try {
+    const updated = sessionStorage.getItem(updateKey) === 'true'
+    sessionStorage.removeItem(updateKey)
+    return updated
+  } catch {
+    return false
+  }
 }
 
-export function subscribeToPwaUpdate(listener: () => void) {
-  listeners.add(listener)
-  return () => listeners.delete(listener)
-}
-
-export function hasWaitingPwaUpdate() {
-  return waiting
-}
+export const appWasUpdated = takeUpdateConfirmation()
 
 export function registerPwa() {
-  if (initialized || !import.meta.env.PROD || !('serviceWorker' in navigator)) return
-  initialized = true
-  const hadController = !!navigator.serviceWorker.controller
-  void navigator.serviceWorker
+  if (!import.meta.env.PROD || !('serviceWorker' in navigator)) return
+
+  const workers = navigator.serviceWorker
+  let controller = workers.controller
+  workers.addEventListener('controllerchange', function refreshOnUpdate() {
+    const next = workers.controller
+    if (!next || next === controller) return
+
+    const replacing = controller !== null
+    controller = next
+    if (!replacing) return
+
+    workers.removeEventListener('controllerchange', refreshOnUpdate)
+    try {
+      sessionStorage.setItem(updateKey, 'true')
+    } catch {
+      // The update can still reload this page if storage is blocked.
+    }
+    window.location.reload()
+  })
+
+  void workers
     .register(`${import.meta.env.BASE_URL}sw.js`)
     .then((registration) => {
-      const watchInstalling = () => {
-        const worker = registration.installing
-        worker?.addEventListener('statechange', () => {
-          if (hadController && worker.state === 'activated') setWaiting(true)
-        })
-        if (hadController && registration.waiting) setWaiting(true)
+      const checkForUpdate = () => {
+        if (document.visibilityState === 'visible' && navigator.onLine)
+          void registration.update().catch(() => {})
       }
-      registration.addEventListener('updatefound', watchInstalling)
-      watchInstalling()
+      document.addEventListener('visibilitychange', checkForUpdate)
+      window.addEventListener('online', checkForUpdate)
     })
     .catch(() => {})
 }

@@ -1,23 +1,22 @@
-import { useSyncExternalStore } from 'react'
+import { useEffect, useState } from 'react'
 import { useLanguage } from './useLanguage'
-import { hasWaitingPwaUpdate, subscribeToPwaUpdate } from './pwa'
-import './update.css'
+import { appWasUpdated } from './pwa'
 
-export function AppUpdate() {
+export function AppUpdatedToast() {
   const { language } = useLanguage()
-  const waiting = useSyncExternalStore(subscribeToPwaUpdate, hasWaitingPwaUpdate)
-  if (!waiting) return null
+  const [visible, setVisible] = useState(appWasUpdated)
+  useEffect(() => {
+    if (!visible) return
+    const timeout = window.setTimeout(() => setVisible(false), 4000)
+    return () => window.clearTimeout(timeout)
+  }, [visible])
 
+  if (!visible) return null
   return (
-    <div className="update-notice" role="status">
-      <span>
-        {language === 'ar'
-          ? 'يتوفر إصدار أحدث. احفظ عملك ثم حدّث الصفحة للتحديث.'
-          : 'A newer version is available. Save your work, then refresh this page to update.'}
+    <div className="status-toast" role="status">
+      <span className="rounded-lg bg-[var(--dark-active,#004d57)] px-4 py-2.5 text-sm font-medium text-white shadow-lg">
+        {language === 'ar' ? 'تم تحديث التطبيق' : 'App updated'}
       </span>
-      <button type="button" onClick={() => window.location.reload()}>
-        {language === 'ar' ? 'تحديث' : 'Refresh'}
-      </button>
     </div>
   )
 }
