@@ -2823,8 +2823,14 @@ The attendance search PR surfaced two races in the offline attendance browser ch
 
 Each controlled test failed before its fix and passed on desktop and mobile Chromium afterward. `npm run verify:release` passed with 158 unit-suite and 267 browser checks. Sixteen unit-suite and seven browser cases skipped locally. The browser checks used mocked requests and synthetic records. CI and Railway verification are tracked on PR #236.
 
+## 2026-11-29 12:08 Asia/Damascus - Compact the attendance session rows
+
+The owner approved the compact attendance mockup. Phone rows show the full student name, the enrollment level and three direct mark targets without repeated labels. Longer names wrap. The teacher key matches level badges by color and symbol, and desktop keeps its separate Teacher column. Administrators retain mark correction. Student profiles are the only place to add notebook notes, including notes dated to the session they were opened from.
+
+The running synthetic preview exercised an Arabic phone attendance tap, navigation to the named student's profile, saving a note and return to the session. Browser checks cover English and Arabic layout, untruncated names, 44px targets, teacher badge stability through search, course levels, note dates, denied access, offline saves and corrections. All six focused course and account checks passed on Chromium desktop and mobile after the suite surfaced stale field selectors and cancellation timing. Production deployment and smoke verification will be recorded on the PR.
+
 ## 2026-11-29 12:21 Asia/Damascus - Remove the attendance header strip
 
 The owner highlighted the redundant **Attendance & notes** heading and student count. Session and Course summary now open on their tabs, with each panel's existing title as the page heading. The offline browser test uses the course attendance title to confirm the session has loaded.
 
-Browser coverage checks both tabs in English and Arabic and exercises session controls at 320, 390 and 1280px. These checks use synthetic records. Production deployment evidence is tracked on the PR.
+`npm run verify:release` passed with 158 unit-suite and 267 browser checks before merging the compact attendance layout from `main`. Browser coverage checks both tabs in English and Arabic and exercises session controls at 320, 390 and 1280px with synthetic records. Verification of the combined layout and production deployment is tracked on PR #241.

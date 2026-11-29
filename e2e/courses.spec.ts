@@ -961,12 +961,18 @@ test('course enrollment and same-day attendance stay separate', async ({ page },
     .getByRole('region', { name: 'Attendance list' })
     .getByRole('row')
     .filter({ hasText: 'Synthetic Student' })
-  await expect(attendanceRow.getByRole('cell').nth(1)).toHaveText('Advanced')
-  await expect(attendanceRow.getByRole('cell').first()).toHaveText('Synthetic Student')
+  const attendanceLevel =
+    testInfo.project.name === 'mobile'
+      ? attendanceRow.locator('.attendance-mobile-badge bdi')
+      : attendanceRow.getByRole('cell').nth(1)
+  await expect(attendanceLevel).toHaveText('Advanced')
+  await expect(
+    attendanceRow.getByRole('button', { name: 'Synthetic Student', exact: true }),
+  ).toBeVisible()
   await expectCompactLevel(page.getByRole('region', { name: 'Attendance list' }))
   await page.getByRole('button', { name: 'Attendance', exact: true }).click()
   await makeCurrent(page, 'Course A')
-  await expect(attendanceRow.getByRole('cell').nth(1)).toHaveText('—')
+  await expect(attendanceLevel).toHaveText('—')
   await page.getByRole('button', { name: 'Students', exact: true }).click()
   await clickAccountAction(page, 'العربية')
   const arabicList = page.getByRole('region', { name: 'قائمة الطلاب' })
@@ -2250,14 +2256,13 @@ test('grades, attendance, and withdrawal preserve course history', async ({ page
   await expect(legacyRecord.locator('pre')).toBeHidden()
   await page.getByRole('button', { name: 'Attendance', exact: true }).click()
   await makeCurrent(page, 'Course B')
-  await expect(
-    page
-      .getByRole('region', { name: 'Attendance list' })
-      .getByRole('row')
-      .filter({ hasText: 'Synthetic Student' })
-      .getByRole('cell')
-      .nth(2),
-  ).toHaveText('Admin')
+  const attendanceRow = page
+    .getByRole('region', { name: 'Attendance list' })
+    .getByRole('row')
+    .filter({ hasText: 'Synthetic Student' })
+  if (testInfo.project.name === 'mobile')
+    await expect(attendanceRow.getByRole('img', { name: /Teacher: Admin$/ })).toBeVisible()
+  else await expect(attendanceRow.getByRole('cell').nth(2)).toHaveText('Admin')
   await page
     .getByLabel('Attendance for Synthetic Student')
     .getByRole('button', { name: 'absent', exact: true })

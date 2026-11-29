@@ -225,13 +225,16 @@ test('the full roster, attendance, notes and profile edits survive a cold offlin
     .poll(() => page.evaluate(() => Boolean(localStorage.getItem('halaqa-offline-access'))))
     .toBe(true)
 
-  await test.step('keeps the same attendance form and draft during a stale offline signal', async () => {
+  await test.step('keeps the same student note form and draft during a stale offline signal', async () => {
     await page.addInitScript(() => {
       if (sessionStorage.getItem('stale-offline-status'))
         Object.defineProperty(navigator, 'onLine', { configurable: true, value: false })
     })
-    await page.getByRole('button', { name: `Add note for ${names[0]}`, exact: true }).click()
-    const draft = page.getByRole('dialog').getByRole('textbox', { name: 'Note', exact: true })
+    await page.getByRole('button', { name: names[0], exact: true }).click()
+    const studentHeading = page.getByRole('heading', { name: 'Student information' })
+    const notes = page.getByRole('region', { name: 'Student notes' })
+    await notes.getByRole('button', { name: 'Add note', exact: true }).click()
+    const draft = notes.getByRole('textbox', { name: 'Note', exact: true })
     await draft.fill('Unsaved draft')
     networkAvailable = false
     await page.evaluate(() => {
@@ -239,13 +242,14 @@ test('the full roster, attendance, notes and profile edits survive a cold offlin
       window.dispatchEvent(new Event('offline'))
     })
     await expect(page.getByText('Offline', { exact: true })).toBeVisible()
-    await expect(attendanceHeading).toBeVisible()
+    await expect(studentHeading).toBeVisible()
     await expect(draft).toHaveValue('Unsaved draft')
     networkAvailable = true
     await expect(page.getByText('Offline', { exact: true })).toHaveCount(0, { timeout: 15_000 })
     await expect(draft).toHaveValue('Unsaved draft')
     expect(await page.evaluate(() => navigator.onLine)).toBe(false)
-    await page.getByRole('dialog').getByRole('button', { name: 'Cancel', exact: true }).click()
+    await notes.getByRole('button', { name: 'Cancel', exact: true }).click()
+    await page.goBack()
 
     networkAvailable = false
     await page.evaluate(() => {
