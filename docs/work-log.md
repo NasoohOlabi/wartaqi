@@ -2848,3 +2848,9 @@ The regression failed before the fix and passed afterward on desktop and mobile 
 The owner highlighted the redundant **Attendance & notes** heading and student count. Session and Course summary now open on their tabs, with each panel's existing title as the page heading. The offline browser test uses the course attendance title to confirm the session has loaded.
 
 `npm run verify:release` passed with 158 unit-suite and 267 browser checks before merging the compact attendance layout from `main`. Browser coverage checks both tabs in English and Arabic and exercises session controls at 320, 390 and 1280px with synthetic records. Verification of the combined layout and production deployment is tracked on PR #241.
+
+## 2026-11-29 13:11 Asia/Damascus - Show teacher names on attendance badges
+
+The owner requested removal of the compact attendance legend. Hovering, tapping, clicking or using the keyboard on the colored level badge now reveals that row's teacher. Wider compact rows show the teacher beside the badge. Desktop retains its sortable Teacher column.
+
+Synthetic Chromium checks passed in English and Arabic for hover, click, tap, Escape, search, popup placement at 320px, inline names at 700px and the desktop Teacher column. The PR records release and Railway verification. Physical phones and authenticated production sessions were outside the local checks.
