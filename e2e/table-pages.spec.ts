@@ -843,6 +843,7 @@ test('compact attendance shows teachers on badges and inline when space allows',
       await page.keyboard.press('Escape')
       await expect(popup).toBeHidden()
     }
+    await expect(heading).toBeVisible()
     for (const width of [320, 390, 430]) {
       await page.setViewportSize({ width, height: 844 })
       const titleBox = await heading.boundingBox()
@@ -883,6 +884,7 @@ test('compact attendance shows teachers on badges and inline when space allows',
     await expect(table.getByRole('row').filter({ hasText: 'Alpha Family' })).toHaveCount(0)
     await expect(zuluBadge).toHaveClass(/attendance-teacher-0/)
     await search.clear()
+    await search.blur()
     await page.setViewportSize({ width: 700, height: 844 })
     const inlineTeacher = row.locator('.attendance-teacher-inline')
     await expect(inlineTeacher).toBeVisible()
@@ -902,6 +904,7 @@ test('compact attendance shows teachers on badges and inline when space allows',
   }
   if (testInfo.project.name === 'mobile') {
     await page.setViewportSize({ width: 390, height: 844 })
+    await expect(toolbar).toBeVisible()
     await toolbar.evaluate((element) => element.closest('section')?.scrollIntoView())
     await mkdir('.artifacts/verification', { recursive: true })
     await page.screenshot({ path: '.artifacts/verification/attendance-table-toolbar-ar.png' })

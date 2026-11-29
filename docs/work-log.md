@@ -2855,6 +2855,18 @@ The owner requested removal of the compact attendance legend. Hovering, tapping,
 
 Synthetic Chromium checks passed in English and Arabic for hover, click, tap, Escape, search, popup placement at 320px, inline names at 700px and the desktop Teacher column. The mobile keyboard check covers the new Tab stop between the student name and the mark buttons. The PR records release and Railway verification. Physical phones and authenticated production sessions were outside the local checks.
 
+## 2026-11-29 13:18 Asia/Damascus - Free space for attendance search results
+
+The owner asked to see more students while the phone keyboard is open. Session now starts with a full-width search field. Search and session date retain localized accessible names without visible labels. Focusing search collapses the attendance title, Sort and Filter. The toolbar returns when focus leaves search, after any in-progress tap or click reaches its target. Date and Show unmarked remain available.
+
+The focused synthetic Chromium checks reproduced a missed mark when the toolbar returned mid-click and passed after delaying its return. The attendance search scenario checks desktop English, mobile Arabic, short viewports and keyboard focus. Production deployment is checked through the release PR. The physical phone keyboard is outside the synthetic checks.
+
+At 13:36 Asia/Damascus, PR #244's third browser shard exposed a 44px scroll jump while marking a student with **Show unmarked**. The jump reproduced in three of eight mobile runs. The reveal delay now starts only after search has received focus, and the browser check asserts that the toolbar is visible on its first render. The branch also incorporates `main`'s interactive teacher badges and keeps both the badge and search checks.
+
+The updated search and unmarked checks passed four runs each on desktop and mobile. In the merged teacher badge check, mobile Chromium rounded a fully visible popup to an intersection ratio of `0.99999994`. The test allows subpixel rounding and still checks the popup's placement beside the badge.
+
+At 13:49 Asia/Damascus, PR #244 incorporated the registration filter from `main`. The title, Sort and Filter still collapse during search, and the selected registration filter continues to narrow results. The date stays visible during search. The standalone toggle is removed as requested in PR #243. Eight focused browser checks passed across desktop and mobile Chromium, covering search, registration and table filters, teacher badges and unrecorded row removal.
+
 ## 2026-11-29 13:18 Asia/Damascus - Move registration status into attendance filters
 
 The owner asked to remove the standalone **Show unmarked** button and supplied a filter menu reference. **Registration status** now offers **All**, **Recorded** and **Unrecorded** in the attendance filter menu, with a checked selection and side-by-side Add and Clear actions. The filter works with session search and column criteria. Continue attendance and old `unmarked=1` links open the unrecorded view, where newly marked rows still leave after a brief confirmation.

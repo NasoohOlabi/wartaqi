@@ -1454,6 +1454,7 @@ function AttendanceView({
 }) {
   const { t, language } = useLanguage()
   const query = useQueryState()
+  const [searchHasFocused, setSearchHasFocused] = useState(false)
   const [showUnmarked, setShowUnmarked] = useState(query.unmarked)
   const [retainedRows, setRetainedRows] = useState<
     Partial<Record<string, { status: Status; exiting: boolean }>>
@@ -1626,6 +1627,18 @@ function AttendanceView({
           </form>
         )}
       </dialog>
+      <input
+        className="attendance-session-search mb-2 w-full"
+        data-has-focused={searchHasFocused}
+        aria-label={t('Find a student')}
+        type="search"
+        value={query.q}
+        onFocus={() => setSearchHasFocused(true)}
+        onChange={(event) => setQuery({ q: event.target.value })}
+        dir="auto"
+        enterKeyHint="search"
+        placeholder={t('Find a student')}
+      />
       <TableToolbar
         model={candidates.length ? attendanceTable : undefined}
         registration={{
@@ -1644,30 +1657,16 @@ function AttendanceView({
           )}
         </h1>
       </TableToolbar>
-      <div className="attendance-session-controls mb-6 mt-2 flex flex-wrap items-end justify-between gap-4">
-        <label>
-          {t('Session date')}
-          <input
-            type="date"
-            required
-            value={date}
-            onChange={(event) => {
-              if (event.target.value) setQuery({ date: event.target.value })
-            }}
-          />
-        </label>
-        <label className="min-w-0 grow basis-28">
-          {t('Find a student')}
-          <input
-            type="search"
-            value={query.q}
-            onChange={(event) => setQuery({ q: event.target.value })}
-            dir="auto"
-            enterKeyHint="search"
-            placeholder={t('Name / اسم الطالب')}
-          />
-        </label>
-      </div>
+      <input
+        className="mb-2 block md:mb-6"
+        aria-label={t('Session date')}
+        type="date"
+        required
+        value={date}
+        onChange={(event) => {
+          if (event.target.value) setQuery({ date: event.target.value })
+        }}
+      />
       {!candidates.length ? (
         <Empty
           text={
