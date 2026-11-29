@@ -2892,3 +2892,9 @@ The owner asked for more room to search and a shorter attendance layout. The tit
 The first 320px screenshot showed a clipped year. Tightened the date padding on narrow phones and compacted the browser's date text and icon while retaining the workspace's 16px input size. Ten focused Chromium checks passed for search, unrecorded marking, and mobile layout. The final 320px screenshots showed the full date and icon in English and Arabic.
 
 At 16:40 Asia/Damascus, reconciled the work log after merging the Students roster search from `main`. The original local release run stopped before the browser suite finished. Attendance retains its name search and Students has its own separate search state.
+
+## 2026-11-29 17:39 Asia/Damascus - Clean up agent processes after merging
+
+The owner asked agents to clean up their processes after implementation and merge. Two leftover Bun processes had held disposable worktrees open on Windows. `AGENTS.md` now requires agents to stop background processes they started and verify that they exited before handback.
+
+The core `npm run verify` gate passed with 158 tests. The diff contains only the instruction and this log entry. Release and deployment results are tracked on the PR.
