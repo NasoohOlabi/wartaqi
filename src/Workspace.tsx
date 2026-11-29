@@ -7,7 +7,7 @@ import { courseContacts, downloadContacts } from './courseContacts'
 import { downloadRosterCsv, downloadRosterExcel, rosterRows } from './rosterExport'
 import { TableHeader, TableToolbar } from './DataTable'
 import { useDataTable } from './useDataTable'
-import { matchesText } from './studentSearch'
+import { matchesRosterStudent, matchesText } from './studentSearch'
 import {
   ArrowLeft,
   Cake,
@@ -44,6 +44,7 @@ import {
   openChildView,
   returnToParent,
   setQuery,
+  useRosterSearch,
   useCoursePreference,
   useQueryState,
 } from './queryState'
@@ -235,12 +236,14 @@ function Notebook({
 }) {
   const { t, language, errorMessage } = useLanguage()
   const query = useQueryState()
+  const { rosterQ, setRosterSearch } = useRosterSearch(query)
   const administrator = neon.teacher.role === 'administrator'
   const settingsHistory = query.view === 'history' && administrator
   const courseHistory = query.view === 'courses' && query.courseView === 'history' && administrator
   const history = settingsHistory || courseHistory
   const tab = history ? 'history' : query.tab
   const attendancePage = tab === 'attendance' || tab === 'summary'
+  const rosterPage = query.view === 'notebook' && tab === 'roster'
   const showingUnmarkedAttendance =
     tab === 'attendance' && query.view === 'notebook' && query.unmarked
   useEffect(() => {
@@ -364,7 +367,8 @@ function Notebook({
       (includeInactive || query.all || student.active) &&
       (tab === 'attendance' || !query.student || student.studentId === query.student) &&
       (tab === 'attendance' || !query.group || student.group === query.group) &&
-      (tab === 'attendance' || matchesText(student.name, query.q)),
+      (tab === 'attendance' ||
+        (rosterPage ? matchesRosterStudent(student, rosterQ) : matchesText(student.name, query.q))),
   )
   const visibleIds = new Set(students.map((student) => student.studentId))
   const markedToday = projected.attendance.filter(
@@ -496,9 +500,7 @@ function Notebook({
       </div>
     )
   return (
-    <div
-      className={`workspace${query.view === 'notebook' && tab === 'roster' && query.q.trim() ? ' roster-search-active' : ''}`}
-    >
+    <div className={`workspace${rosterPage && rosterQ.trim() ? ' roster-search-active' : ''}`}>
       {navigation}
       <main id="main-content" tabIndex={-1} className="workspace-main">
         {offlineNotice}
@@ -554,11 +556,21 @@ function Notebook({
             {t('Find a student')}
             <input
               type="search"
-              value={query.q}
-              onChange={(event) => setQuery({ q: event.target.value })}
+              value={rosterPage ? rosterQ : query.q}
+              onChange={(event) =>
+                rosterPage
+                  ? setRosterSearch(event.target.value)
+                  : setQuery({ q: event.target.value })
+              }
               dir="auto"
               enterKeyHint="search"
-              placeholder={t('Name / اسم الطالب')}
+              placeholder={
+                rosterPage
+                  ? language === 'ar'
+                    ? 'الاسم، الهاتف، الموقع'
+                    : 'Name, phone or location'
+                  : t('Name / اسم الطالب')
+              }
             />
           </label>
           <label>

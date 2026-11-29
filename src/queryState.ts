@@ -1,6 +1,20 @@
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import { z } from 'zod'
 
+export function useRosterSearch(
+  query: Pick<ReturnType<typeof useQueryState>, 'q' | 'view' | 'tab'>,
+) {
+  const [privateSearch, setPrivateSearch] = useState<string | null>(null)
+  const active = query.view === 'student' || (query.view === 'notebook' && query.tab === 'roster')
+  if (!active && privateSearch !== null) setPrivateSearch(null)
+  function setRosterSearch(value: string) {
+    const privateTerm = /\p{Nd}/u.test(value) || /^[\s+().-]+$/.test(value)
+    setPrivateSearch(privateTerm ? value : null)
+    setQuery({ q: privateTerm ? '' : value })
+  }
+  return { rosterQ: privateSearch ?? query.q, setRosterSearch }
+}
+
 const registrationSchema = z.enum(['all', 'recorded', 'unmarked'])
 export type Registration = z.infer<typeof registrationSchema>
 const tabSchema = z.enum(['dashboard', 'attendance', 'roster', 'summary'])

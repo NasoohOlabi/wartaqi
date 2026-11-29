@@ -211,6 +211,54 @@ test('individual marks persist across student navigation and can be corrected', 
   ).toHaveAccessibleName('excused')
 })
 
+test('roster search matches private phone digits and location', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+  await mockSyntheticNotebook(page, {
+    names: ['Maya', 'Omar'],
+    role: 'teacher',
+    details: [{ whatsapp: '+1 202 555 0111', location: 'District 7' }, { whatsapp: '05550122' }],
+  })
+  await page.goto('/?page=app')
+  await page.getByRole('button', { name: 'Students', exact: true }).click()
+  const search = page.getByRole('searchbox', { name: 'Find a student' })
+  const rows = page.locator('.roster-students-table tbody tr')
+  for (const term of [
+    '+1 (202) 555-0111',
+    '\u0660\u0660\u0661 \u0662\u0660\u0662 \u0665\u0665\u0665 \u0660\u0661\u0661\u0661',
+    '\u06f0\u06f0\u06f1\u06f2\u06f0\u06f2\u06f5\u06f5\u06f5\u06f0\u06f1\u06f1\u06f1',
+  ]) {
+    await search.fill(term)
+    await expect(rows).toHaveCount(1)
+    await expect(rows.first()).toContainText('Maya')
+    expect(new URL(page.url()).searchParams.has('q')).toBe(false)
+  }
+  await page.locator('.copy-view-link > button').click()
+  expect(
+    new URL(await page.evaluate(() => navigator.clipboard.readText())).searchParams.has('q'),
+  ).toBe(false)
+  await rows
+    .first()
+    .getByRole('button', { name: /^Open student/ })
+    .click()
+  await page.goBack()
+  await expect(search).toHaveValue(
+    '\u06f0\u06f0\u06f1\u06f2\u06f0\u06f2\u06f5\u06f5\u06f5\u06f0\u06f1\u06f1\u06f1',
+  )
+  await search.fill('055501')
+  await expect(rows).toHaveCount(1)
+  await expect(rows.first()).toContainText('Omar')
+  await search.fill('00')
+  await expect(rows).toHaveCount(0)
+  await search.fill('+1 (202) 555-0110')
+  await expect(rows).toHaveCount(0)
+  await search.fill('District 7')
+  await expect(rows).toHaveCount(1)
+  await expect(rows.first()).toContainText('Maya')
+  expect(new URL(page.url()).searchParams.has('q')).toBe(false)
+  await search.fill('Maya')
+  expect(new URL(page.url()).searchParams.get('q')).toBe('Maya')
+})
+
 test('student search finds a normalized Arabic family name', async ({ page }) => {
   await mockSyntheticNotebook(page, { names: ['أحمد', 'Omar', 'سلمى إبراهيم'] })
   await page.goto('/?page=app')
