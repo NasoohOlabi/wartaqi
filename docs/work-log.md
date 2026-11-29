@@ -2848,3 +2848,9 @@ The regression failed before the fix and passed afterward on desktop and mobile 
 The owner highlighted the redundant **Attendance & notes** heading and student count. Session and Course summary now open on their tabs, with each panel's existing title as the page heading. The offline browser test uses the course attendance title to confirm the session has loaded.
 
 `npm run verify:release` passed with 158 unit-suite and 267 browser checks before merging the compact attendance layout from `main`. Browser coverage checks both tabs in English and Arabic and exercises session controls at 320, 390 and 1280px with synthetic records. Verification of the combined layout and production deployment is tracked on PR #241.
+
+## 2026-11-29 13:18 Asia/Damascus - Free space for attendance search results
+
+The owner asked to see more students while the phone keyboard is open. Session now starts with a full-width search field. Search and session date retain localized accessible names without visible labels. Focusing search collapses the attendance title, Sort and Filter. The toolbar returns when focus leaves search, after any in-progress tap or click reaches its target. Date and Show unmarked remain available.
+
+The focused synthetic Chromium checks reproduced a missed mark when the toolbar returned mid-click and passed after delaying its return. The attendance search scenario checks desktop English, mobile Arabic, short viewports and keyboard focus. Production deployment is checked through the release PR. The physical phone keyboard is outside the synthetic checks.
