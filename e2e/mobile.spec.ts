@@ -85,6 +85,8 @@ test('phone layouts keep every notebook view usable in English and Arabic', asyn
   const absent = marks.getByRole('button', { name: 'غائب', exact: true })
   await student.focus()
   await page.keyboard.press('Tab')
+  await expect(row.locator('.attendance-badge-trigger')).toBeFocused()
+  await page.keyboard.press('Tab')
   await expect(present).toBeFocused()
   await page.keyboard.press('ArrowLeft')
   await expect(absent).toBeFocused()

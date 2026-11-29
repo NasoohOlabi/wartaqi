@@ -768,10 +768,9 @@ test('compact roster opens by student name and sorts from its toolbar', async ({
   expect(writes).toEqual([])
 })
 
-test('attendance keeps names, teacher badges and marks inline on phones', async ({
+test('compact attendance shows teachers on badges and inline when space allows', async ({
   page,
 }, testInfo) => {
-  test.skip(testInfo.project.name !== 'mobile')
   const { writes } = await syntheticTables(page, 'administrator', 'Alpha course', false, {
     attendanceTeachers: true,
   })
@@ -779,35 +778,83 @@ test('attendance keeps names, teacher badges and marks inline on phones', async 
   const table = page.getByRole('region', { name: /Attendance list|قائمة الحضور/ })
   const row = table.locator('tbody tr').first()
   const toolbar = page.locator('.table-toolbar')
-  const teacherKey = page.locator('.attendance-teacher-key')
+  const popup = page.locator('.attendance-teacher-popup')
   const zulu = table.getByRole('row').filter({ hasText: 'Zulu Family' })
   const zuluBadge = zulu.locator('.attendance-mobile-badge .attendance-teacher-badge')
+  const narrowViewport = { width: 320, height: 844 }
   for (const ar of [false, true]) {
     if (ar) await clickAccountAction(page, 'العربية')
     const heading = toolbar.getByRole('heading')
     const title = row.getByRole('button', { name: 'Alpha Family', exact: true })
+    const badge = row.getByRole('button', { name: /Maha Saleh/ })
     const level = row.locator('.attendance-mobile-badge .attendance-teacher-badge')
     const segments = row.getByRole('group').getByRole('button')
+    await page.setViewportSize(narrowViewport)
     await expect(level.locator('bdi')).toHaveText('2')
     await expect(zuluBadge.locator('bdi')).toHaveText('2')
     await expect(level).toHaveClass(/attendance-teacher-1/)
     await expect(zuluBadge).toHaveClass(/attendance-teacher-0/)
-    await expect(teacherKey.getByText('Maha Saleh', { exact: true })).toBeVisible()
-    await expect(teacherKey.getByText('Ahmad Mansour', { exact: true })).toBeVisible()
+    await expect(page.locator('.attendance-teacher-key')).toHaveCount(0)
+    await expect(row.locator('.attendance-teacher-inline')).toBeHidden()
+    await expect(popup).toBeHidden()
     expect(await level.locator('[aria-hidden="true"]').textContent()).not.toBe(
       await zuluBadge.locator('[aria-hidden="true"]').textContent(),
     )
     await expect(row.getByRole('button', { name: /Add note|إضافة ملاحظة/ })).toHaveCount(0)
     await expect(table.locator('thead')).toBeHidden()
+    if (testInfo.project.name === 'mobile') {
+      await badge.tap()
+    } else {
+      await badge.hover()
+    }
+    await expect(popup).toBeVisible()
+    await expect(popup).toHaveText('Maha Saleh')
+    const popupBounds = await popup.boundingBox()
+    const triggerBounds = await badge.boundingBox()
+    if (!popupBounds || !triggerBounds) throw new Error('Attendance tooltip or badge is hidden')
+    expect(popupBounds.x).toBeGreaterThanOrEqual(0)
+    expect(popupBounds.y).toBeGreaterThanOrEqual(0)
+    expect(popupBounds.x + popupBounds.width).toBeLessThanOrEqual(narrowViewport.width)
+    expect(popupBounds.y + popupBounds.height).toBeLessThanOrEqual(narrowViewport.height)
+    const triggerCenter = triggerBounds.x + triggerBounds.width / 2
+    expect(triggerCenter).toBeGreaterThan(popupBounds.x)
+    expect(triggerCenter).toBeLessThan(popupBounds.x + popupBounds.width)
+    const verticalGap = Math.max(
+      popupBounds.y - (triggerBounds.y + triggerBounds.height),
+      triggerBounds.y - (popupBounds.y + popupBounds.height),
+    )
+    expect(verticalGap).toBeGreaterThanOrEqual(0)
+    expect(verticalGap).toBeLessThanOrEqual(8)
+    if (testInfo.project.name === 'mobile') {
+      await heading.tap()
+    } else {
+      await heading.hover()
+    }
+    await expect(popup).toBeHidden()
+    if (testInfo.project.name !== 'mobile') {
+      await badge.click()
+      await heading.hover()
+      await expect(popup).toHaveText('Maha Saleh')
+      await page.keyboard.press('Escape')
+      await expect(popup).toBeHidden()
+      await zulu.getByRole('button', { name: /Ahmad Mansour/ }).press('Enter')
+      await expect(popup).toBeVisible()
+      await expect(popup).toHaveText('Ahmad Mansour')
+      await page.keyboard.press('Escape')
+      await expect(popup).toBeHidden()
+    }
     for (const width of [320, 390, 430]) {
       await page.setViewportSize({ width, height: 844 })
       const titleBox = await heading.boundingBox()
       const nameBox = await title.boundingBox()
       const levelBox = await level.boundingBox()
-      if (!titleBox || !nameBox || !levelBox)
+      const badgeBox = await badge.boundingBox()
+      if (!titleBox || !nameBox || !levelBox || !badgeBox)
         throw new Error('Attendance heading or name is hidden')
       const centerY = nameBox.y + nameBox.height / 2
       expect(Math.abs(levelBox.y + levelBox.height / 2 - centerY)).toBeLessThan(2)
+      expect(badgeBox.width).toBeGreaterThanOrEqual(44)
+      expect(badgeBox.height).toBeGreaterThanOrEqual(44)
       for (const trigger of await toolbar.locator('.table-control-trigger').all()) {
         const bounds = await trigger.boundingBox()
         if (!bounds) throw new Error('Attendance table control is hidden')
@@ -836,11 +883,29 @@ test('attendance keeps names, teacher badges and marks inline on phones', async 
     await expect(table.getByRole('row').filter({ hasText: 'Alpha Family' })).toHaveCount(0)
     await expect(zuluBadge).toHaveClass(/attendance-teacher-0/)
     await search.clear()
+    await page.setViewportSize({ width: 700, height: 844 })
+    const inlineTeacher = row.locator('.attendance-teacher-inline')
+    await expect(inlineTeacher).toBeVisible()
+    await expect(inlineTeacher).toHaveText('Maha Saleh')
+    const inlineBox = await inlineTeacher.boundingBox()
+    const badgeBox = await badge.boundingBox()
+    if (!inlineBox || !badgeBox) throw new Error('Attendance teacher or badge is hidden')
+    expect(
+      Math.abs(inlineBox.y + inlineBox.height / 2 - badgeBox.y - badgeBox.height / 2),
+    ).toBeLessThan(2)
+    if (ar) expect(inlineBox.x + inlineBox.width).toBeLessThanOrEqual(badgeBox.x)
+    else expect(inlineBox.x).toBeGreaterThanOrEqual(badgeBox.x + badgeBox.width)
+    await page.setViewportSize({ width: 1280, height: 844 })
+    await expect(badge).toBeHidden()
+    await expect(table.getByRole('columnheader', { name: ar ? /المعلم/ : /Teacher/ })).toBeVisible()
+    await expect(row.getByRole('cell', { name: 'Maha Saleh', exact: true })).toBeVisible()
   }
-  await page.setViewportSize({ width: 390, height: 844 })
-  await toolbar.evaluate((element) => element.closest('section')?.scrollIntoView())
-  await mkdir('.artifacts/verification', { recursive: true })
-  await page.screenshot({ path: '.artifacts/verification/attendance-table-toolbar-ar.png' })
+  if (testInfo.project.name === 'mobile') {
+    await page.setViewportSize({ width: 390, height: 844 })
+    await toolbar.evaluate((element) => element.closest('section')?.scrollIntoView())
+    await mkdir('.artifacts/verification', { recursive: true })
+    await page.screenshot({ path: '.artifacts/verification/attendance-table-toolbar-ar.png' })
+  }
   expect(writes).toEqual([])
 })
 

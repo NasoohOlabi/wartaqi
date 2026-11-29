@@ -2849,8 +2849,16 @@ The owner highlighted the redundant **Attendance & notes** heading and student c
 
 `npm run verify:release` passed with 158 unit-suite and 267 browser checks before merging the compact attendance layout from `main`. Browser coverage checks both tabs in English and Arabic and exercises session controls at 320, 390 and 1280px with synthetic records. Verification of the combined layout and production deployment is tracked on PR #241.
 
+## 2026-11-29 13:11 Asia/Damascus - Show teacher names on attendance badges
+
+The owner requested removal of the compact attendance legend. Hovering, tapping, clicking or using the keyboard on the colored level badge now reveals that row's teacher. Wider compact rows show the teacher beside the badge. Desktop retains its sortable Teacher column.
+
+Synthetic Chromium checks passed in English and Arabic for hover, click, tap, Escape, search, popup placement at 320px, inline names at 700px and the desktop Teacher column. The mobile keyboard check covers the new Tab stop between the student name and the mark buttons. The PR records release and Railway verification. Physical phones and authenticated production sessions were outside the local checks.
+
 ## 2026-11-29 13:18 Asia/Damascus - Move registration status into attendance filters
 
 The owner asked to remove the standalone **Show unmarked** button and supplied a filter menu reference. **Registration status** now offers **All**, **Recorded** and **Unrecorded** in the attendance filter menu, with a checked selection and side-by-side Add and Clear actions. The filter works with session search and column criteria. Continue attendance and old `unmarked=1` links open the unrecorded view, where newly marked rows still leave after a brief confirmation.
 
-The local core gate and focused Chromium checks passed. The browser exercised all three choices, clearing a combined filter, reload, Escape focus return, and the existing unrecorded row transition. English and Arabic fit at 320, 390 and 1280px. Screenshots used synthetic records. The release gate and exact Railway deployment are tracked on the PR.
+The local core gate and focused Chromium checks passed. The browser exercised all three choices, clearing a combined filter, reload, Escape focus return, and the existing unrecorded row transition. English and Arabic fit at 320, 390 and 1280px. Screenshots used synthetic records. Before merging the teacher badge change from `main`, `npm run verify:release` passed 158 unit checks and 271 browser checks. The combined CI and exact Railway deployment are tracked on PR #243.
+
+At 13:38 Asia/Damascus, PR #243 merged `38cb53a` into its branch to combine the filter and teacher badge changes. The core gate and filter checks passed on the combined branch. The phone badge test reported a fractional viewport ratio for a fully visible popup. It now checks the popup's four viewport edges directly and passed three runs each on desktop and mobile Chromium.

@@ -1552,13 +1552,9 @@ function AttendanceView({
       (query.unmarked ? !recorded || !!retainedRows[student.studentId] : recorded)
     )
   })
-  const teacherKey = [
-    ...new Map(
-      enrollments
-        .filter((entry) => entry.teacherId)
-        .map((entry) => [entry.teacherId, entry.teacherName ?? '']),
-    ).entries(),
-  ].sort(([a], [b]) => (a ?? '').localeCompare(b ?? ''))
+  const teacherIds = [
+    ...new Set(enrollments.flatMap((entry) => (entry.teacherId ? [entry.teacherId] : []))),
+  ].sort((a, b) => a.localeCompare(b))
   const attendanceRows = visible.map((student) => ({
     id: student.studentId,
     name: student.name,
@@ -1685,7 +1681,7 @@ function AttendanceView({
           <DirectionProvider direction={language === 'ar' ? 'rtl' : 'ltr'}>
             <AttendanceRows
               rows={attendanceRows}
-              teacherKey={teacherKey}
+              teacherIds={teacherIds}
               exitingRows={exitingRows}
               header={<TableHeader model={attendanceTable} />}
               canCorrect={canCorrect}

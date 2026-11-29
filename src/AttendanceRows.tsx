@@ -1,4 +1,5 @@
 import { DirectionProvider } from '@base-ui/react/direction-provider'
+import { Popover } from '@base-ui/react/popover'
 import { Toggle } from '@base-ui/react/toggle'
 import { ToggleGroup } from '@base-ui/react/toggle-group'
 import { Check, X, CircleMinus, Pencil } from 'lucide-react'
@@ -58,7 +59,7 @@ function AttendanceRow({
 
 export function AttendanceRows({
   rows,
-  teacherKey,
+  teacherIds,
   header,
   canCorrect,
   disabled,
@@ -76,7 +77,7 @@ export function AttendanceRows({
     saved: Status | null
     draft: Status | null
   }[]
-  teacherKey: [string | null, string][]
+  teacherIds: string[]
   header?: ReactNode
   canCorrect: boolean
   disabled?: boolean
@@ -91,8 +92,8 @@ export function AttendanceRows({
   const levelLabel = ar ? 'المستوى' : 'Level'
   const unassignedLabel = ar ? 'بلا معلّم' : 'Unassigned'
   const symbols = ['\u25cf', '\u25c6', '\u25a0', '\u25b2', '\u2726', '\u2b1f']
-  const badge = (teacherId: string | null, level?: string) => {
-    const index = teacherKey.findIndex(([id]) => id === teacherId)
+  const badge = (teacherId: string | null, level: string) => {
+    const index = teacherIds.findIndex((id) => id === teacherId)
     return (
       <span
         className={`attendance-teacher-badge attendance-teacher-${index < 0 ? 'none' : index % symbols.length}`}
@@ -100,26 +101,12 @@ export function AttendanceRows({
         <span aria-hidden="true">
           {index < 0 ? '\u25cb' : (symbols[index] ?? String(index + 1))}
         </span>
-        {level !== undefined && <bdi>{level || '\u2014'}</bdi>}
+        <bdi>{level || '—'}</bdi>
       </span>
     )
   }
   return (
     <DirectionProvider direction={language === 'ar' ? 'rtl' : 'ltr'}>
-      {teacherKey.length > 0 && rows.length > 0 && (
-        <div className="attendance-teacher-key" role="group" aria-label={teacherLabel}>
-          {teacherKey.map(([id, name]) => (
-            <span key={id}>
-              {badge(id)} <bdi>{name || teacherLabel}</bdi>
-            </span>
-          ))}
-          {rows.some((row) => !row.teacherId) && (
-            <span>
-              {badge(null)} {unassignedLabel}
-            </span>
-          )}
-        </div>
-      )}
       <div
         className="role-table-scroll"
         role="region"
@@ -140,6 +127,8 @@ export function AttendanceRows({
           {header}
           <tbody>
             {rows.map((row) => {
+              const teacherName =
+                row.teacherName || (row.teacherId ? teacherLabel : unassignedLabel)
               return (
                 <AttendanceRow key={row.id} id={row.id} exiting={exitingRows?.has(row.id) ?? false}>
                   <td className="record-title" data-label={t('Student')}>
@@ -153,12 +142,33 @@ export function AttendanceRows({
                           <bdi>{row.name}</bdi>
                         </button>
                       </div>
-                      <span
-                        className="attendance-mobile-badge"
-                        role="img"
-                        aria-label={`${levelLabel}: ${row.level || '—'}, ${teacherLabel}: ${row.teacherName || (row.teacherId ? teacherLabel : unassignedLabel)}`}
-                      >
-                        {badge(row.teacherId, row.level)}
+                      <span className="attendance-mobile-badge">
+                        <Popover.Root>
+                          <Popover.Trigger
+                            className="attendance-badge-trigger"
+                            openOnHover
+                            aria-label={`${levelLabel}: ${row.level || '—'}, ${teacherLabel}: ${teacherName}`}
+                          >
+                            {badge(row.teacherId, row.level)}
+                          </Popover.Trigger>
+                          <Popover.Portal>
+                            <Popover.Positioner
+                              className="attendance-teacher-positioner"
+                              sideOffset={4}
+                              collisionPadding={8}
+                            >
+                              <Popover.Popup
+                                className="attendance-teacher-popup"
+                                aria-label={teacherName}
+                              >
+                                <bdi>{teacherName}</bdi>
+                              </Popover.Popup>
+                            </Popover.Positioner>
+                          </Popover.Portal>
+                        </Popover.Root>
+                        <span className="attendance-teacher-inline">
+                          <bdi>{teacherName}</bdi>
+                        </span>
                       </span>
                     </div>
                   </td>
