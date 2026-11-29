@@ -1,7 +1,7 @@
 import { DirectionProvider } from '@base-ui/react/direction-provider'
 import { Toggle } from '@base-ui/react/toggle'
 import { ToggleGroup } from '@base-ui/react/toggle-group'
-import { Check, X, CircleMinus, Pencil, StickyNote } from 'lucide-react'
+import { Check, X, CircleMinus, Pencil } from 'lucide-react'
 import { useLayoutEffect, useRef, type ReactNode } from 'react'
 import { statuses, type Status } from '../shared/ledger'
 import { useLanguage } from './useLanguage'
@@ -58,11 +58,11 @@ function AttendanceRow({
 
 export function AttendanceRows({
   rows,
+  teacherKey,
   header,
   canCorrect,
   disabled,
   onOpenStudent,
-  onNote,
   onMark,
   onCorrect,
   exitingRows,
@@ -72,28 +72,61 @@ export function AttendanceRows({
     name: string
     level: string
     teacherName: string
+    teacherId: string | null
     saved: Status | null
     draft: Status | null
   }[]
+  teacherKey: [string | null, string][]
   header?: ReactNode
   canCorrect: boolean
   disabled?: boolean
   onOpenStudent: (id: string, element: HTMLElement) => void
-  onNote: (id: string) => void
   onMark: (id: string, value: string[]) => void
   onCorrect: (id: string) => void
   exitingRows?: ReadonlySet<string>
 }) {
   const { t, language } = useLanguage()
+  const ar = language === 'ar'
+  const teacherLabel = ar ? 'المعلّم' : 'Teacher'
+  const levelLabel = ar ? 'المستوى' : 'Level'
+  const unassignedLabel = ar ? 'بلا معلّم' : 'Unassigned'
+  const symbols = ['\u25cf', '\u25c6', '\u25a0', '\u25b2', '\u2726', '\u2b1f']
+  const badge = (teacherId: string | null, level?: string) => {
+    const index = teacherKey.findIndex(([id]) => id === teacherId)
+    return (
+      <span
+        className={`attendance-teacher-badge attendance-teacher-${index < 0 ? 'none' : index % symbols.length}`}
+      >
+        <span aria-hidden="true">
+          {index < 0 ? '\u25cb' : (symbols[index] ?? String(index + 1))}
+        </span>
+        {level !== undefined && <bdi>{level || '\u2014'}</bdi>}
+      </span>
+    )
+  }
   return (
     <DirectionProvider direction={language === 'ar' ? 'rtl' : 'ltr'}>
+      {teacherKey.length > 0 && rows.length > 0 && (
+        <div className="attendance-teacher-key" role="group" aria-label={teacherLabel}>
+          {teacherKey.map(([id, name]) => (
+            <span key={id}>
+              {badge(id)} <bdi>{name || teacherLabel}</bdi>
+            </span>
+          ))}
+          {rows.some((row) => !row.teacherId) && (
+            <span>
+              {badge(null)} {unassignedLabel}
+            </span>
+          )}
+        </div>
+      )}
       <div
         className="role-table-scroll"
         role="region"
         aria-label={language === 'ar' ? 'قائمة الحضور' : 'Attendance list'}
         tabIndex={0}
       >
-        <table className="mobile-record-table role-table roster-table">
+        <table className="mobile-record-table role-table roster-table attendance-table">
           <colgroup>
             <col />
             <col className="roster-level-column" />
@@ -107,18 +140,6 @@ export function AttendanceRows({
           {header}
           <tbody>
             {rows.map((row) => {
-              const note = (
-                <button
-                  type="button"
-                  className="attendance-note-button"
-                  aria-label={`${t('Add note for')} ${row.name}`}
-                  title={t('Add note')}
-                  aria-haspopup="dialog"
-                  onClick={() => onNote(row.id)}
-                >
-                  <StickyNote size={18} aria-hidden="true" />
-                </button>
-              )
               return (
                 <AttendanceRow key={row.id} id={row.id} exiting={exitingRows?.has(row.id) ?? false}>
                   <td className="record-title" data-label={t('Student')}>
@@ -132,16 +153,23 @@ export function AttendanceRows({
                           <bdi>{row.name}</bdi>
                         </button>
                       </div>
+                      <span
+                        className="attendance-mobile-badge"
+                        role="img"
+                        aria-label={`${levelLabel}: ${row.level || '—'}, ${teacherLabel}: ${row.teacherName || (row.teacherId ? teacherLabel : unassignedLabel)}`}
+                      >
+                        {badge(row.teacherId, row.level)}
+                      </span>
                     </div>
                   </td>
-                  <td data-label={language === 'ar' ? 'المستوى' : 'Level'}>
+                  <td data-label={levelLabel}>
                     <div className="attendance-cell">
                       <div>
                         <bdi>{row.level || '—'}</bdi>
                       </div>
                     </div>
                   </td>
-                  <td data-label={language === 'ar' ? 'المعلم' : 'Teacher'}>
+                  <td data-label={teacherLabel}>
                     <div className="attendance-cell">
                       <div>
                         <bdi>{row.teacherName || '—'}</bdi>
@@ -152,7 +180,6 @@ export function AttendanceRows({
                     <div className="attendance-cell">
                       <div>
                         <div className="attendance-row-controls">
-                          {language === 'ar' && note}
                           <ToggleGroup
                             className="attendance-segments"
                             aria-label={`${t('Attendance for')} ${row.name}`}
@@ -176,7 +203,6 @@ export function AttendanceRows({
                               )
                             })}
                           </ToggleGroup>
-                          {language === 'en' && note}
                           {canCorrect && row.saved && (
                             <button
                               type="button"

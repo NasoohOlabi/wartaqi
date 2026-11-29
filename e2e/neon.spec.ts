@@ -271,12 +271,12 @@ test('sign in, reload and switch teacher without mixing notebook data', async ({
   const sessionDate = '2026-11-18'
   await page.goto(`${origin}/?page=app&tab=notes&course=${courseId}&date=${sessionDate}&tag=legacy`)
   await expect(page.getByLabel('Session date')).toHaveValue(sessionDate)
-  const addNote = page.getByRole('button', { name: 'Add note for Alpha Student' })
-  await addNote.click()
-  const dialog = page.getByRole('dialog', { name: 'Student note for Alpha Student' })
-  await dialog.getByLabel('Note', { exact: true }).fill('Synthetic attendance note')
-  await dialog.getByRole('button', { name: 'Save note' }).click()
-  await expect(dialog).toBeHidden()
+  await page.getByRole('button', { name: 'Alpha Student', exact: true }).click()
+  const notes = page.getByRole('region', { name: 'Student notes' })
+  await notes.getByRole('button', { name: 'Add note', exact: true }).click()
+  await notes.getByRole('textbox', { name: 'Note', exact: true }).fill('Synthetic attendance note')
+  await notes.getByRole('button', { name: 'Save note' }).click()
+  await expect(notes.getByRole('textbox', { name: 'Note', exact: true })).toHaveCount(0)
   await expect(page.getByText('Changes accepted by Wartaq.')).toBeVisible()
   expect(events[users[0].id]).toHaveLength(2)
   expect(attempts.get(events[users[0].id][1].id)).toBe(2)
@@ -290,27 +290,26 @@ test('sign in, reload and switch teacher without mixing notebook data', async ({
     },
   ])
   await page.reload()
-  await page.getByRole('button', { name: 'Alpha Student', exact: true }).click()
   await expect(
     page.getByRole('list', { name: 'Student notes' }).getByText('Synthetic attendance note'),
   ).toBeVisible()
-  let releasePreviousRequest = () => {}
-  const previousRequest = new Promise<void>((resolve) => {
-    releasePreviousRequest = resolve
-  })
+  await page.getByRole('navigation').getByRole('button', { name: 'Students' }).click()
+  const previousRequestHeld = Promise.withResolvers<void>()
+  const releasePreviousRequest = Promise.withResolvers<void>()
+  const previousRequestDelivered = Promise.withResolvers<void>()
   await page.route(
     `${api}/notebook`,
     async (route) => {
-      await previousRequest
+      previousRequestHeld.resolve()
+      await releasePreviousRequest.promise
       await route.fulfill({ status: 403, json: { error: 'Previous account is no longer active' } })
+      previousRequestDelivered.resolve()
     },
     { times: 1 },
   )
-  await page.getByRole('navigation').getByRole('button', { name: 'Students' }).click()
   const sessionsBeforeRefresh = sessionRequests
-  const refreshing = page.waitForRequest(`${api}/notebook`)
   await page.getByRole('button', { name: 'Refresh', exact: true }).click()
-  await refreshing
+  await previousRequestHeld.promise
   expect(sessionRequests).toBe(sessionsBeforeRefresh)
   await clickAccountAction(page, 'Profile settings')
   await clickAccountAction(page, 'Sign out')
@@ -322,11 +321,9 @@ test('sign in, reload and switch teacher without mixing notebook data', async ({
   await page.getByRole('button', { name: 'Take attendance' }).click()
   await page.getByLabel('Change course').click()
   await page.getByRole('button', { name: 'Synthetic course', exact: true }).click()
-  const denied = page.waitForResponse(
-    (response) => response.url() === `${api}/notebook` && response.status() === 403,
-  )
-  releasePreviousRequest()
-  await denied
+  releasePreviousRequest.resolve()
+  // The previous account's background read can be cancelled during sign-out.
+  await previousRequestDelivered.promise
   await expect(page.getByText('Beta Student')).toBeVisible()
   await expect(page.getByText('Alpha Student')).toHaveCount(0)
   await expect(
@@ -334,11 +331,10 @@ test('sign in, reload and switch teacher without mixing notebook data', async ({
       .getByLabel('Attendance for Beta Student')
       .getByRole('button', { name: 'present', exact: true }),
   ).toBeDisabled()
-  await page.getByRole('button', { name: 'Add note for Beta Student' }).click()
-  const betaNote = page.getByRole('dialog', { name: 'Student note for Beta Student' })
-  await expect(betaNote.getByLabel('Note', { exact: true })).toBeDisabled()
-  await expect(betaNote.getByRole('button', { name: 'Save note' })).toBeDisabled()
-  await expect(betaNote.getByText('Synthetic attendance note')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Beta Student', exact: true }).click()
+  await expect(notes).toBeVisible()
+  await expect(notes.getByRole('button', { name: 'Add note', exact: true })).toHaveCount(0)
+  await expect(notes.getByText('Synthetic attendance note')).toHaveCount(0)
   expect(events[users[0].id]).toHaveLength(2)
   for (const route of ['view=history', 'tab=history']) {
     await page.goto(`${origin}/?page=app&${route}`)
