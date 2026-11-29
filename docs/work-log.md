@@ -2898,3 +2898,9 @@ At 16:40 Asia/Damascus, reconciled the work log after merging the Students roste
 The owner asked agents to clean up their processes after implementation and merge. Two leftover Bun processes had held disposable worktrees open on Windows. `AGENTS.md` now requires agents to stop background processes they started and verify that they exited before handback.
 
 The core `npm run verify` gate passed with 158 tests. The diff contains only the instruction and this log entry. Release and deployment results are tracked on the PR.
+
+## 2026-11-29 18:43 Asia/Damascus - Align attendance controls on phones
+
+The owner reported mismatched attendance button corners, a cramped date with a visible arrow and a correction pencil that wrapped below the marks. The track now follows the end buttons' rounded shape. The pencil sits beside the marks, on their right in Arabic and left in English. Recorded and unrecorded mark groups stay aligned. The phone date uses the full field for its text, aligns toward search in Arabic and keeps the native picker.
+
+Sixteen focused Chromium checks passed. The synthetic layout check covers 320, 390, 430 and 1280px in English and Arabic, and opens and dismisses the correction dialog. Existing checks cover changing the session date, saving marks and submitting a correction. Physical phone picker behavior and authenticated production sessions are outside these checks. The PR tracks the release gate and Railway deployment.

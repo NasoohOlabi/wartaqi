@@ -560,6 +560,7 @@
 .attendance-row-controls {
   display: flex;
   align-items: center;
+  justify-content: flex-end;
   gap: 4px;
 }
 .attendance-segments {
@@ -1353,6 +1354,9 @@
     align-items: center;
     padding: 0.15rem;
   }
+  .attendance-table.mobile-record-table:has(.roster-attendance-correction-column) tbody tr {
+    grid-template-columns: minmax(0, 1fr) 182px;
+  }
   .attendance-table.mobile-record-table tbody td::before {
     display: none;
   }
@@ -1409,20 +1413,9 @@
   .attendance-teacher-inline {
     display: none;
   }
-  .attendance-row-controls {
-    flex-wrap: wrap;
-    gap: 0;
-  }
   .attendance-segments {
     padding: 0;
-    border-radius: 0.4rem;
     box-shadow: none;
-  }
-  .attendance-row-controls .attendance-correct-button {
-    margin-inline-start: auto;
-  }
-  .attendance-table tr:has(.attendance-correct-button) {
-    align-items: start;
   }
 }
 @media (max-width: 700px) {
@@ -1434,18 +1427,26 @@
     font-size: 1.125rem;
   }
   .workspace input.attendance-session-date {
-    --attendance-date-display-size: 0.875rem;
+    position: relative;
+    appearance: none;
     padding-inline: 0.25rem;
+    text-align: start;
   }
-  .attendance-session-date::-webkit-datetime-edit,
+  .attendance-session-date::-webkit-datetime-edit {
+    padding: 0;
+    font-size: 0.875rem;
+  }
+  .attendance-session-date::-webkit-date-and-time-value {
+    text-align: start;
+  }
   .attendance-session-date::-webkit-calendar-picker-indicator {
-    font-size: var(--attendance-date-display-size);
-  }
-}
-@media (max-width: 375px) {
-  .workspace input.attendance-session-date {
-    --attendance-date-display-size: 0.75rem;
-    padding-inline: 0.125rem;
+    position: absolute;
+    inset: 0;
+    width: auto;
+    height: auto;
+    margin: 0;
+    padding: 0;
+    opacity: 0;
   }
 }
 
