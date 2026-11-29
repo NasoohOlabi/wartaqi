@@ -2822,3 +2822,9 @@ The owner requested a fuzzy search bar on course Attendance. **Find a student** 
 The attendance search PR surfaced two races in the offline attendance browser check. An explicit **Sync now** retry now waits for a concurrent background drain and runs under the same access grant. Disconnecting invalidates notebook reads that began earlier so an older response cannot clear the Offline status. The browser regression reproduces each CI failure by holding the matching notebook response at the relevant step.
 
 Each controlled test failed before its fix and passed on desktop and mobile Chromium afterward. `npm run verify:release` passed with 158 unit-suite and 267 browser checks. Sixteen unit-suite and seven browser cases skipped locally. The browser checks used mocked requests and synthetic records. CI and Railway verification are tracked on PR #236.
+
+## 2026-11-29 12:08 Asia/Damascus - Compact the attendance session rows
+
+The owner approved the compact attendance mockup. Phone rows show the full student name, the enrollment level and three direct mark targets without repeated labels. Longer names wrap. The teacher key matches level badges by color and symbol, and desktop keeps its separate Teacher column. Administrators retain mark correction. Student profiles are the only place to add notebook notes, including notes dated to the session they were opened from.
+
+The running synthetic preview exercised an Arabic phone attendance tap, navigation to the named student's profile, saving a note and return to the session. Browser checks cover English and Arabic layout, untruncated names, 44px targets, teacher badge stability through search, course levels, note dates, denied access, offline saves and corrections. All six focused course and account checks passed on Chromium desktop and mobile after the suite surfaced stale field selectors and cancellation timing. Production deployment and smoke verification will be recorded on the PR.
