@@ -264,7 +264,7 @@ test('sign in, reload and switch teacher without mixing notebook data', async ({
     .getByLabel('Attendance for Alpha Student')
     .getByRole('button', { name: 'present', exact: true })
     .click()
-  await expect(page.getByText('Saved on this device. Waiting to sync.')).toBeVisible()
+  await expect(page.getByText('Changes saved on this device are waiting to sync.')).toBeVisible()
   await expect(page.getByText('Changes accepted by Wartaq.')).toBeVisible()
   expect(events[users[0].id]).toHaveLength(1)
   expect(attempts.get(events[users[0].id][0].id)).toBe(2)
@@ -703,7 +703,7 @@ test('storage write failure prevents authenticated writes', async ({ page }) => 
     posts++
   })
   await saveAttendance(page)
-  await expect(page.getByRole('alert').first()).toContainText(
+  await expect(page.locator('[data-slot="toast"][data-type="warning"]')).toContainText(
     'Could not save these changes on this device',
   )
   const present = page
@@ -839,7 +839,9 @@ test('a second tab can queue locally while the first tab holds network delivery'
     await saveAttendance(page)
     await expect.poll(() => posts).toBe(1)
     await saveAttendance(second, 'absent')
-    await expect(second.getByText('Saved on this device. Waiting to sync.')).toBeVisible()
+    await expect(
+      second.getByText('Changes saved on this device are waiting to sync.'),
+    ).toBeVisible()
     expect(posts).toBe(1)
     release()
     await expect.poll(() => posts).toBe(2)
@@ -850,6 +852,7 @@ test('a second tab can queue locally while the first tab holds network delivery'
 
 test('a legacy account lock prevents a new client from sending', async ({ context, page }) => {
   let posts = 0
+  await page.addInitScript(() => localStorage.setItem('halaqa-theme', 'dark'))
   const oldTab = await context.newPage()
   try {
     await mockTeacher(page, async () => {
@@ -867,7 +870,23 @@ test('a legacy account lock prevents a new client from sending', async ({ contex
       })
     }, users[0].id)
     await saveAttendance(page)
-    await expect(page.getByRole('alert')).toContainText('Another tab is saving')
+    const message = 'Another tab is saving this account. Wait and try again.'
+    const warning = page.locator('[data-slot="toast"][data-type="warning"]').filter({
+      has: page.getByText(message, { exact: true }),
+    })
+    await expect(warning).toBeInViewport({ ratio: 1 })
+    await expect(page.locator('main').getByText(message)).toHaveCount(0)
+    await expect(warning).toHaveCSS('background-color', 'rgb(36, 38, 40)')
+    await page.keyboard.press('F6')
+    await expect(page.getByRole('region', { name: 'Notifications' })).toBeFocused()
+    await page.keyboard.press('Tab')
+    await expect(warning).toBeFocused()
+    await page.keyboard.press('Tab')
+    await expect(warning.getByRole('button', { name: 'Dismiss notification' })).toBeFocused()
+    await page.keyboard.press('Escape')
+    await expect(warning).toBeHidden()
+    await saveAttendance(page)
+    await expect(warning).toBeVisible()
     expect(posts).toBe(0)
   } finally {
     await oldTab.evaluate(() => window.dispatchEvent(new Event('release-test-lock')))

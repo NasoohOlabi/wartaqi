@@ -2898,3 +2898,9 @@ At 16:40 Asia/Damascus, reconciled the work log after merging the Students roste
 The owner asked agents to clean up their processes after implementation and merge. Two leftover Bun processes had held disposable worktrees open on Windows. `AGENTS.md` now requires agents to stop background processes they started and verify that they exited before handback.
 
 The core `npm run verify` gate passed with 158 tests. The diff contains only the instruction and this log entry. Release and deployment results are tracked on the PR.
+
+## 2026-11-29 18:48 Asia/Damascus - Use shadcn toasts for notebook feedback
+
+The owner highlighted the Arabic attendance confirmation banner and asked for shadcn toasts. A shared Base UI toaster now displays attendance and notebook saves, course and grade saves, app updates, and transient notebook warnings. Toasts have localized close buttons and sit clear of the phone navigation and Copy link. The workspace still shows offline status, pending changes, and recovery controls while they apply.
+
+The core gate passed 158 tests. The first release run passed 266 Chromium cases and surfaced eight failures involving the old status and dialog selectors or overlapping close labels. After those fixes, all 18 focused desktop and phone checks passed, covering Arabic attendance delivery, keyboard dismissal, repeated warnings, storage failures, grade dialogs, attendance filters, and localized app updates. The release PR records CI and deployment results. The browser fixtures use synthetic records.

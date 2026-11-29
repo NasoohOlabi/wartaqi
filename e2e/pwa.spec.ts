@@ -112,7 +112,7 @@ test('repository-scoped PWA installs its real manifest and opens the public shel
     .poll(() => page.evaluate(() => navigator.serviceWorker.controller?.scriptURL))
     .toBe(origin + prefix + 'sw.js')
   await expect(page.locator('main h1')).toBeVisible()
-  await expect(page.locator('.status-toast')).toHaveCount(0)
+  await expect(page.locator('[data-slot="toast"]')).toHaveCount(0)
   const manifestUrl = await page
     .locator('link[rel=manifest]')
     .evaluate((element) => element.getAttribute('href'))
@@ -269,7 +269,8 @@ test('worker upgrades refresh open tabs and show a one-time localized toast', as
     await openInEnglish(page)
     await page.evaluate(() => navigator.serviceWorker.ready)
     await page.reload()
-    await expect(page.getByRole('status').filter({ hasText: 'App updated' })).toHaveCount(0)
+    const toast = page.locator('[data-slot="toast"]')
+    await expect(toast.getByText('App updated', { exact: true })).toHaveCount(0)
     await expect(page.locator('meta[name=test-version]')).toHaveAttribute('content', 'one')
     const secondPage = await context.newPage()
     await mockSyntheticNotebook(secondPage, { role: 'teacher' })
@@ -285,7 +286,7 @@ test('worker upgrades refresh open tabs and show a one-time localized toast', as
     htmlVersion = 'two'
     legacyWorker = false
     await checkForWorkerUpdate(page)
-    const englishToast = page.getByRole('status').filter({ hasText: 'App updated' })
+    const englishToast = toast.getByText('App updated', { exact: true })
     await expect(englishToast).toBeVisible({ timeout: workerActivationTimeout })
     await expect(page.locator('meta[name=test-version]')).toHaveAttribute('content', 'two')
     await expect(page.locator('.update-notice')).toHaveCount(0)
@@ -301,10 +302,12 @@ test('worker upgrades refresh open tabs and show a one-time localized toast', as
     )
     await expect(englishToast).toBeHidden({ timeout: 6000 })
     await page.getByRole('button', { name: 'العربية', exact: true }).click()
+    await expect(page.locator('html')).toHaveAttribute('dir', 'rtl')
+    await expect(toast).toHaveCount(0)
     htmlVersion = 'three'
     workerRevision++
     await page.evaluate(() => window.dispatchEvent(new Event('online')))
-    const arabicToast = page.getByRole('status').filter({ hasText: 'تم تحديث التطبيق' })
+    const arabicToast = toast.getByText('تم تحديث التطبيق', { exact: true })
     await expect(arabicToast).toBeVisible({ timeout: workerActivationTimeout })
     await expect(page.locator('meta[name=test-version]')).toHaveAttribute('content', 'three')
     await expect(page.locator('html')).toHaveAttribute('dir', 'rtl')
