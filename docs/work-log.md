@@ -2906,3 +2906,9 @@ The owner reported mismatched attendance button corners, a cramped date with a v
 Sixteen focused Chromium checks passed. The synthetic layout check covers 320, 390, 430 and 1280px in English and Arabic, and opens and dismisses the correction dialog. Existing checks cover changing the session date, saving marks and submitting a correction. Physical phone picker behavior and authenticated production sessions are outside these checks. The PR tracks the release gate and Railway deployment.
 
 The 390px Chromium screenshot showed that the native date editor kept its own left-to-right alignment. The compact Arabic field now aligns the editor's contents on the right while retaining digit order. Four focused checks passed on the follow-up, including opening the native picker by clicking or tapping the date.
+
+## 2026-11-29 19:12 Asia/Damascus — Show course levels in Manage groups
+
+The owner asked for a level badge on each student row in Manage groups. The badge uses the selected course's saved enrollment level and is omitted for blank levels. The name and badge can wrap between the drag grip and the Move button.
+
+`npm run verify` passed. Synthetic Chromium checks cover different levels across courses, a blank level, and long values at 320px and 1280px in English and Arabic. The group move and drag checks exercise existing controls. These checks use synthetic records and emulated viewports. The PR tracks release checks and deployment.
