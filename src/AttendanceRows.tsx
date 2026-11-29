@@ -190,6 +190,19 @@ export function AttendanceRows({
                     <div className="attendance-cell">
                       <div>
                         <div className="attendance-row-controls">
+                          {canCorrect && row.saved && (
+                            <button
+                              type="button"
+                              className="attendance-correct-button"
+                              aria-label={`${language === 'ar' ? 'تصحيح العلامة' : 'Correct this mark'}: ${row.name}`}
+                              title={language === 'ar' ? 'تصحيح العلامة' : 'Correct this mark'}
+                              aria-haspopup="dialog"
+                              disabled={disabled}
+                              onClick={() => onCorrect(row.id)}
+                            >
+                              <Pencil size={16} aria-hidden="true" />
+                            </button>
+                          )}
                           <ToggleGroup
                             className="attendance-segments"
                             aria-label={`${t('Attendance for')} ${row.name}`}
@@ -213,19 +226,6 @@ export function AttendanceRows({
                               )
                             })}
                           </ToggleGroup>
-                          {canCorrect && row.saved && (
-                            <button
-                              type="button"
-                              className="attendance-correct-button"
-                              aria-label={`${language === 'ar' ? 'تصحيح العلامة' : 'Correct this mark'}: ${row.name}`}
-                              title={language === 'ar' ? 'تصحيح العلامة' : 'Correct this mark'}
-                              aria-haspopup="dialog"
-                              disabled={disabled}
-                              onClick={() => onCorrect(row.id)}
-                            >
-                              <Pencil size={16} aria-hidden="true" />
-                            </button>
-                          )}
                         </div>
                       </div>
                     </div>

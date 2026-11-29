@@ -1,6 +1,70 @@
 import { expect, test } from '@playwright/test'
 import { courseId, mockSyntheticNotebook } from './syntheticNotebook'
 
+test('attendance controls stay inline and the phone date has room for its value', async ({
+  page,
+}, testInfo) => {
+  const ar = testInfo.project.name === 'mobile'
+  await page.addInitScript(
+    (language) => localStorage.setItem('halaqa-language-preference', language),
+    ar ? 'ar' : 'en',
+  )
+  const student = ar ? 'طالب تجريبي باسم طويل' : 'Practice Student With a Long Name'
+  await mockSyntheticNotebook(page, { names: [student, 'Omar'] })
+  await page.goto(`/?page=app&tab=attendance&course=${courseId}`)
+  const correctionLabel = ar ? 'تصحيح العلامة' : 'Correct this mark'
+  const correction = page.getByRole('button', { name: `${correctionLabel}: ${student}` })
+  const group = page.getByRole('group', {
+    name: `${ar ? 'الحضور للطالب' : 'Attendance for'} ${student}`,
+  })
+  const unmarked = page.getByRole('group', {
+    name: `${ar ? 'الحضور للطالب' : 'Attendance for'} Omar`,
+  })
+  const date = page.getByLabel(ar ? 'تاريخ الجلسة' : 'Session date')
+  await expect(correction).toBeVisible()
+  await expect(group.getByRole('button', { pressed: true })).toBeVisible()
+
+  for (const width of [320, 390, 430, 1280]) {
+    await page.setViewportSize({ width, height: 800 })
+    const marks = await group.boundingBox()
+    const pencil = await correction.boundingBox()
+    const unmarkedBox = await unmarked.boundingBox()
+    if (!marks || !pencil || !unmarkedBox) throw new Error('Expected visible attendance controls')
+    expect(pencil.y + pencil.height / 2).toBeCloseTo(marks.y + marks.height / 2)
+    expect(pencil.width).toBeGreaterThanOrEqual(44)
+    expect(pencil.height).toBeGreaterThanOrEqual(44)
+    expect(ar ? pencil.x : marks.x).toBeGreaterThanOrEqual(
+      ar ? marks.x + marks.width : pencil.x + pencil.width,
+    )
+    expect(marks.x).toBeCloseTo(unmarkedBox.x)
+    expect(marks.x).toBeGreaterThanOrEqual(0)
+    expect(marks.x + marks.width).toBeLessThanOrEqual(width)
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      width,
+    )
+
+    if (width === 320) {
+      const radius = await group.evaluate(
+        (element) => getComputedStyle(element).borderTopLeftRadius,
+      )
+      expect(Number.parseFloat(radius)).toBeGreaterThanOrEqual(marks.height / 2)
+      await expect(date).toHaveCSS('appearance', 'none')
+      await page.screenshot({
+        path: `.artifacts/verification/attendance-controls-${ar ? 'ar' : 'en'}.png`,
+      })
+    }
+  }
+  await page.setViewportSize({ width: 390, height: 800 })
+  if (ar) await date.tap()
+  else await date.click()
+  await expect(date.and(page.locator(':open'))).toBeVisible()
+  await page.keyboard.press('Escape')
+  await correction.click()
+  await expect(page.getByRole('dialog', { name: `${correctionLabel} · ${student}` })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(correction).toBeFocused()
+})
+
 test('session search composes with attendance controls', async ({ page }, testInfo) => {
   const ar = testInfo.project.name === 'mobile'
   await page.addInitScript(
