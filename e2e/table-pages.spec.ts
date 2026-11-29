@@ -808,7 +808,8 @@ test('compact attendance shows teachers on badges and inline when space allows',
     }
     await expect(popup).toBeVisible()
     await expect(popup).toHaveText('Maha Saleh')
-    await expect(popup).toBeInViewport({ ratio: 1 })
+    // Fractional bounds can round the intersection ratio below 1.
+    await expect(popup).toBeInViewport({ ratio: 0.999 })
     const popupBounds = await popup.boundingBox()
     const triggerBounds = await badge.boundingBox()
     if (!popupBounds || !triggerBounds) throw new Error('Attendance tooltip or badge is hidden')
