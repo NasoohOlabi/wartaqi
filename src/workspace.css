@@ -1434,14 +1434,18 @@
     font-size: 1.125rem;
   }
   .workspace input.attendance-session-date {
+    --attendance-date-display-size: 0.875rem;
     padding-inline: 0.25rem;
-    font-size: 0.875rem;
+  }
+  .attendance-session-date::-webkit-datetime-edit,
+  .attendance-session-date::-webkit-calendar-picker-indicator {
+    font-size: var(--attendance-date-display-size);
   }
 }
 @media (max-width: 375px) {
   .workspace input.attendance-session-date {
+    --attendance-date-display-size: 0.75rem;
     padding-inline: 0.125rem;
-    font-size: 0.75rem;
   }
 }
 

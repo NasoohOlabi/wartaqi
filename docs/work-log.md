@@ -2881,4 +2881,4 @@ The owner asked for more room to search and a shorter attendance layout. The tit
 
 `npm run verify` passed 158 tests. The focused synthetic desktop and mobile Chromium checks passed in English and Arabic, including the 2:1 layout down to 320px, changing the session date, scrolling past the toolbar, and saving a mark on the first tap. Native phone keyboards and authenticated production sessions are outside the local checks.
 
-The first 320px screenshot showed a clipped year. Scoped the date sizing over the workspace's standard input sizing and tightened its padding on narrow phones, keeping the search field and calendar control at their intended widths.
+The first 320px screenshot showed a clipped year. Tightened the date padding on narrow phones and compacted the browser's date text and icon while retaining the workspace's 16px input size. Ten focused Chromium checks passed for search, unrecorded marking, and mobile layout. The final 320px screenshots showed the full date and icon in English and Arabic.
