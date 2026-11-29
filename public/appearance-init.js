@@ -25,10 +25,9 @@ applyTheme()
 
 const themeColor = document.querySelector('meta[name="theme-color"]')
 if (themeColor) {
-  const lightThemeColor = themeColor.content
+  // The caption sits on the teal header in light mode. Dark keeps the page color.
   const syncThemeColor = () => {
-    themeColor.content =
-      document.documentElement.dataset.theme === 'dark' ? '#181a1b' : lightThemeColor
+    themeColor.content = document.documentElement.dataset.theme === 'dark' ? '#181a1b' : '#004d57'
   }
   syncThemeColor()
   new MutationObserver(syncThemeColor).observe(document.documentElement, {
