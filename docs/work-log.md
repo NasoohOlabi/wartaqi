@@ -2882,3 +2882,13 @@ The owner pasted a formatted international phone number into the Students search
 The deployed baseline reproduced the missing phone match using synthetic staff and roster responses. The core verification gate passed 158 tests. Focused Chromium checks covered formatted and partial numbers, Arabic-Indic digits, location, returning from a student's profile and copied-link privacy. The full suite, production deployment and retest against the deployed bundle are tracked on the PR. Browser checks use synthetic records.
 
 The local browser suite exposed a race in the attendance-badge test. After search blur, the delayed toolbar could return between measuring the inline teacher name and its badge. The test now waits for the toolbar before measuring both elements.
+
+## 2026-11-29 15:36 Asia/Damascus - Put the session date beside attendance search
+
+The owner asked for more room to search and a shorter attendance layout. The title, Sort and Filter sit above a shared row with twice as much space for search as the session date. Focusing search scrolls the shared row toward the top of the viewport. Scroll back up to reach the toolbar. Short rosters scroll only as far as the page allows.
+
+`npm run verify` passed 158 tests. The focused synthetic desktop and mobile Chromium checks passed in English and Arabic, including the 2:1 layout down to 320px, changing the session date, scrolling past the toolbar, and saving a mark on the first tap. Native phone keyboards and authenticated production sessions are outside the local checks.
+
+The first 320px screenshot showed a clipped year. Tightened the date padding on narrow phones and compacted the browser's date text and icon while retaining the workspace's 16px input size. Ten focused Chromium checks passed for search, unrecorded marking, and mobile layout. The final 320px screenshots showed the full date and icon in English and Arabic.
+
+At 16:40 Asia/Damascus, reconciled the work log after merging the Students roster search from `main`. The original local release run stopped before the browser suite finished. Attendance retains its name search and Students has its own separate search state.
