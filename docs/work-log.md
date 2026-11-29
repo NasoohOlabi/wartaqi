@@ -2880,3 +2880,5 @@ At 13:38 Asia/Damascus, PR #243 merged `38cb53a` into its branch to combine the 
 The owner asked for more room to search and a shorter attendance layout. The title, Sort and Filter sit above a shared row with twice as much space for search as the session date. Focusing search scrolls the shared row toward the top of the viewport. Scroll back up to reach the toolbar. Short rosters scroll only as far as the page allows.
 
 `npm run verify` passed 158 tests. The focused synthetic desktop and mobile Chromium checks passed in English and Arabic, including the 2:1 layout down to 320px, changing the session date, scrolling past the toolbar, and saving a mark on the first tap. Native phone keyboards and authenticated production sessions are outside the local checks.
+
+The first 320px screenshot showed a clipped year. Scoped the date sizing over the workspace's standard input sizing and tightened its padding on narrow phones, keeping the search field and calendar control at their intended widths.

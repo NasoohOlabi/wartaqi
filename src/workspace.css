@@ -1433,13 +1433,14 @@
   .attendance-session .table-toolbar .title {
     font-size: 1.125rem;
   }
-  .attendance-session-date {
+  .workspace input.attendance-session-date {
     padding-inline: 0.25rem;
     font-size: 0.875rem;
   }
 }
-@media (max-width: 360px) {
-  .attendance-session-date {
+@media (max-width: 375px) {
+  .workspace input.attendance-session-date {
+    padding-inline: 0.125rem;
     font-size: 0.75rem;
   }
 }
