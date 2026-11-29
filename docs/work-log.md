@@ -2810,3 +2810,9 @@ Chromium checks with synthetic students showed three full matches in the space a
 The owner requested a fuzzy search bar on course Attendance. **Find a student** filters the current session roster by name using the shared fuzzy matcher. The query is saved in the view URL, and it works with sorting, column filters and **Show unmarked**. Clearing it restores the rows allowed by the other filters.
 
 `npm run verify:release` passed with 158 unit-suite and 267 browser checks. The new regression covers an English typo, Arabic name normalization, empty results, clearing, saved marks and the unmarked toggle. The session controls fit at 320, 390 and 1280px in both languages. Sixteen unit-suite and seven browser cases skipped locally. Browser tests use synthetic records. Production deployment verification is recorded on the PR.
+
+## 2026-11-29 10:52 Asia/Damascus - Preserve offline sync across background reads
+
+The attendance search PR surfaced two races in the offline attendance browser check. An explicit **Sync now** retry now waits for a concurrent background drain and runs under the same access grant. Disconnecting invalidates notebook reads that began earlier so an older response cannot clear the Offline status. The browser regression reproduces each CI failure by holding the matching notebook response at the relevant step.
+
+Each controlled test failed before its fix and passed on desktop and mobile Chromium afterward. `npm run verify:release` passed with 158 unit-suite and 267 browser checks. Sixteen unit-suite and seven browser cases skipped locally. The browser checks used mocked requests and synthetic records. CI and Railway verification are tracked on PR #236.

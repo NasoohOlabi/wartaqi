@@ -99,6 +99,13 @@ test('the full roster, attendance, notes and profile edits survive a cold offlin
   let lostNoteReply = false
   let rejectFirstStudent = true
   let networkAvailable = true
+  let notebookHold: { captured: () => void; release: Promise<void> } | undefined
+  function holdNotebookRead() {
+    const captured = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    notebookHold = { captured: captured.resolve, release: release.promise }
+    return { captured: captured.promise, resume: release.resolve }
+  }
   await context.route('**/api/**', async (route) => {
     if (!networkAvailable) return route.abort('internetdisconnected')
     const path = new URL(route.request().url()).pathname
@@ -106,7 +113,13 @@ test('the full roster, attendance, notes and profile edits survive a cold offlin
     if (path === '/api/device-accounts') return route.fulfill({ json: { accounts: [] } })
     expect(route.request().headers()['x-user-id']).toBe(accountId)
     if (path === '/api/me') return route.fulfill({ json: { account: teacher, teacher } })
-    if (path === '/api/notebook')
+    if (path === '/api/notebook') {
+      const held = notebookHold
+      if (held) {
+        notebookHold = undefined
+        held.captured()
+        await held.release
+      }
       return route.fulfill({
         json: {
           ...snapshot,
@@ -122,6 +135,7 @@ test('the full roster, attendance, notes and profile edits survive a cold offlin
           events: [...accepted.values(), ...notes.values()],
         },
       })
+    }
     if (path === '/api/student/sync') {
       const { operation } = offlineStudentSyncSchema.parse(route.request().postDataJSON())
       if (operation.kind === 'note') {
@@ -389,7 +403,14 @@ test('the full roster, attendance, notes and profile edits survive a cold offlin
   expect(studentAttempts).toHaveLength(3)
 
   rejectFirstStudent = false
-  await offlinePage.getByRole('button', { name: 'Sync now' }).click()
+  const backgroundRead = holdNotebookRead()
+  try {
+    await offlinePage.evaluate(() => window.dispatchEvent(new Event('focus')))
+    await backgroundRead.captured
+    await offlinePage.getByRole('button', { name: 'Sync now' }).click()
+  } finally {
+    backgroundRead.resume()
+  }
   await expect(offlinePage.getByText('2 pending sync')).toBeVisible()
   expect(accepted.size).toBe(1)
   expect(attempts.filter((id) => id === [...accepted.keys()][0]).length).toBeGreaterThanOrEqual(2)
@@ -444,9 +465,28 @@ test('the full roster, attendance, notes and profile edits survive a cold offlin
   await expect
     .poll(() => offlinePage.evaluate(() => Boolean(localStorage.getItem('halaqa-offline-access'))))
     .toBe(true)
-  networkAvailable = false
+  await expect(firstRow).toHaveCount(0)
+  const staleRead = holdNotebookRead()
+  const staleResponse = offlinePage.waitForResponse('**/api/notebook')
+  const offlineNotice = offlinePage.getByText('Offline', { exact: true })
+  try {
+    await offlinePage.evaluate(() => window.dispatchEvent(new Event('focus')))
+    await staleRead.captured
+    networkAvailable = false
+    await offlinePage.evaluate(() => window.dispatchEvent(new Event('offline')))
+    await expect(offlineNotice).toBeVisible()
+  } finally {
+    staleRead.resume()
+  }
+  const response = await staleResponse
+  expect(response.ok()).toBe(true)
+  await response.finished()
+  await offlinePage.evaluate(
+    () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())),
+  )
+  await expect(offlineNotice).toBeVisible({ timeout: 1_000 })
   await context.setOffline(true)
-  await expect(offlinePage.getByText('Offline', { exact: true })).toBeVisible()
+  await expect(offlineNotice).toBeVisible()
   await expect(firstRow).toHaveCount(0)
   const clockStart = Date.now()
   await offlinePage.clock.install({ time: clockStart })
