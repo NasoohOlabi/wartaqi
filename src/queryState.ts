@@ -35,6 +35,7 @@ export function useQueryState() {
       .safeParse(query.get('view')).data ?? 'notebook'
   return {
     page: z.enum(['home', 'app']).safeParse(query.get('page')).data ?? 'home',
+    phoneSignIn: query.get('login') === 'phone',
     view: view === 'notebook' && query.get('tab') === 'history' ? 'history' : view,
     settingsSection: settingsSectionSchema.parse(query.get('settingsSection')),
     tab: explicitTab ?? 'dashboard',

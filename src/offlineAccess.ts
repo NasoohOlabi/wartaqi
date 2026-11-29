@@ -44,7 +44,6 @@ export function localGrant(userId?: string) {
 export function authorizeLocalGrant(userId: string, account: NeonAccount) {
   if (
     !account.canRead ||
-    account.invitationProfile?.requiresSetup ||
     (account.expiresAt !== null && Date.parse(account.expiresAt) <= Date.now())
   ) {
     clearOfflineAccess()

@@ -349,6 +349,18 @@ export function WorkspaceNavigation({
           </>
         )}
       </nav>
+      {profile?.temporaryPasswordLogin && query.view !== 'profile' && (
+        <div className="temporary-password-notice">
+          <span role="status">
+            {language === 'ar'
+              ? 'كلمة مرورك مؤقتة. غيّرها لحماية حسابك.'
+              : 'Your temporary password puts your account at risk.'}
+          </span>
+          <button type="button" onClick={() => openChildView({ view: 'profile' })}>
+            {language === 'ar' ? 'تغيير كلمة المرور' : 'Change password'}
+          </button>
+        </div>
+      )}
       <div className="workspace-identity">
         <span>{t('Attendance & notes')}</span>
       </div>

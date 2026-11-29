@@ -13,6 +13,8 @@ pub(crate) struct Grant {
     expires_at: Option<String>,
     invitation: Option<Value>,
     requires_setup: bool,
+    temporary_password: bool,
+    verified_phone: Option<String>,
 }
 
 impl Grant {
@@ -31,6 +33,14 @@ impl Grant {
         } else {
             json!({ "account": account, "teacher": self.view() })
         }
+    }
+
+    pub(crate) fn browser_me(&self) -> Value {
+        let mut result = self.me();
+        if self.temporary_password {
+            result["account"]["temporaryPasswordLogin"] = json!({"phone": self.verified_phone});
+        }
+        result
     }
 
     pub(crate) fn requires_setup(&self) -> bool {
@@ -81,7 +91,7 @@ pub(crate) async fn load_with_lock(
             &r#"SELECT role, teacher_id::text, student_id::text, active,
                   floor(extract(epoch from expires_at) * 1000)::bigint AS expires_ms,
                   invitation_username IS NOT NULL OR invitation_request_id IS NOT NULL AS invited,
-                  verified_phone, invitation_phone, invitation_requires_setup,
+                  verified_phone, invitation_phone, invitation_requires_setup, password_is_temporary,
                   to_char(expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS expiry
            FROM app_accounts WHERE auth_user_id = $1 FOR UPDATE"#
                 .replace(" FOR UPDATE", if lock { " FOR UPDATE" } else { "" }),
@@ -164,6 +174,8 @@ pub(crate) async fn load_with_lock(
         expires_at,
         invitation,
         requires_setup: invited && setup,
+        temporary_password: setup || account.get::<_, bool>("password_is_temporary"),
+        verified_phone: account.get("verified_phone"),
     }))
 }
 

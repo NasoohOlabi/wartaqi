@@ -35,12 +35,10 @@ export async function diagnostics(
     .object({
       account: z.object({
         role: z.literal('administrator'),
-        invitationProfile: z.object({ requiresSetup: z.boolean() }).optional(),
       }),
     })
     .safeParse(await me.json())
-  if (!account.success || account.data.account.invitationProfile?.requiresSetup)
-    return reply({ error: 'Forbidden' }, 403)
+  if (!account.success) return reply({ error: 'Forbidden' }, 403)
   const before = url.searchParams.get('before')
   if (before !== null && (!/^[1-9]\d{0,18}$/.test(before) || BigInt(before) > 9223372036854775807n))
     return reply({ error: 'Invalid cursor' }, 400)

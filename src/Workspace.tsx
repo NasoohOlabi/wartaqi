@@ -105,7 +105,7 @@ export default function Workspace({ goHome }: { goHome: () => void }) {
   const query = useQueryState()
   const { language, t } = useLanguage()
   return (
-    <NeonAuth onSignOut={goHome}>
+    <NeonAuth onSignOut={goHome} phoneSignIn={query.phoneSignIn}>
       {(userId, account, signOut, profile, cached) => {
         const administrator = account.role === 'administrator'
         const liveOnly =

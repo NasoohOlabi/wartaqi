@@ -531,7 +531,7 @@ export async function handle(request: Request): Promise<Response> {
   if (url.pathname === '/health' && request.method === 'GET') {
     try {
       await pool.query(
-        'SELECT course_enrollments.teacher_id, course_enrollments.active, course_enrollments.handbook_received, course_enrollments.notes, course_enrollments.grade_decisions, app_accounts.invitation_request_id, app_accounts.invitation_username, app_accounts.verified_phone, app_accounts.invitation_phone, app_accounts.invitation_birth_date, app_accounts.invitation_requires_setup, students.whatsapp, students.location, students.birth_year, courses.open, courses.attendance_minimum, courses.practical_minimum, courses.theory_minimum, telegram_conversation_turns.turn FROM app_accounts, teachers, students, courses, course_enrollments, events, telegram_conversation_turns, neon_auth."user", neon_auth.account, neon_auth.session, neon_auth.verification LIMIT 0',
+        'SELECT course_enrollments.teacher_id, course_enrollments.active, course_enrollments.handbook_received, course_enrollments.notes, course_enrollments.grade_decisions, app_accounts.invitation_request_id, app_accounts.invitation_username, app_accounts.verified_phone, app_accounts.invitation_phone, app_accounts.invitation_birth_date, app_accounts.invitation_requires_setup, app_accounts.password_is_temporary, students.whatsapp, students.location, students.birth_year, courses.open, courses.attendance_minimum, courses.practical_minimum, courses.theory_minimum, telegram_conversation_turns.turn FROM app_accounts, teachers, students, courses, course_enrollments, events, telegram_conversation_turns, neon_auth."user", neon_auth.account, neon_auth.session, neon_auth.verification LIMIT 0',
       )
       await authPool.query(
         'SELECT 1 FROM "oauthClient", "oauthClientResource", "oauthResource", "oauthAccessToken", "oauthRefreshToken", "oauthConsent", "oauthClientAssertion" LIMIT 0',
@@ -667,7 +667,7 @@ export async function handle(request: Request): Promise<Response> {
       const session = await auth.api.getSession({ headers: request.headers })
       if (session?.user.id) {
         const invited = await pool.query(
-          'SELECT 1 FROM app_accounts WHERE auth_user_id = $1 AND (invitation_username IS NOT NULL OR invitation_request_id IS NOT NULL)',
+          'SELECT 1 FROM app_accounts WHERE auth_user_id = $1 AND (invitation_username IS NOT NULL OR invitation_request_id IS NOT NULL OR password_is_temporary)',
           [session.user.id],
         )
         if (invited.rowCount) return Response.json({ error: 'Forbidden' }, { status: 403 })
@@ -828,14 +828,7 @@ export function workspaceServer(server: HttpServer) {
       headers.set('x-user-id', userId)
       const response = await notebook(new Request(new URL('/api/me', origin), { headers }))
       if (!response.ok) return false
-      const grant = z
-        .object({
-          account: z.object({
-            invitationProfile: z.object({ requiresSetup: z.boolean() }).optional(),
-          }),
-        })
-        .safeParse(await response.json())
-      return grant.success && !grant.data.account.invitationProfile?.requiresSetup
+      return true
     },
   })
 }

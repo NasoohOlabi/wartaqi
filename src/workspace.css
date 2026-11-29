@@ -71,6 +71,40 @@
   border-top: 1px solid #34727a;
   overflow-wrap: anywhere;
 }
+.temporary-password-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 12px;
+  margin-block: 16px 8px;
+  padding: 6px 10px 0;
+  border-radius: 8px;
+  background: #fef3c7;
+  color: #78350f;
+  font-size: 0.875rem;
+}
+.temporary-password-notice button {
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-weight: 700;
+  text-decoration: underline;
+}
+.temporary-password-notice button:focus-visible {
+  outline-color: currentColor;
+}
+:root[data-theme='dark'] .temporary-password-notice {
+  background: #413021;
+  color: #ffe2a3;
+}
+@media (max-width: 700px) {
+  .temporary-password-notice {
+    margin-block: 0 8px;
+    padding-block: 2px;
+  }
+}
 .workspace-main {
   min-width: 0;
   flex: 1;

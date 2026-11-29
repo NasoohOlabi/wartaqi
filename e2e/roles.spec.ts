@@ -681,7 +681,7 @@ test('administrator assigns roles and creates an assigned student', async ({ pag
     const value = await message.inputValue()
     expect(value).toContain(verifiedPhone)
     expect(value).toContain(temporaryPassword)
-    expect(value.split('\n')).toContain(`${origin}/?page=app`)
+    expect(value.split('\n')).toContain(`${origin}/?page=app&login=phone`)
     for (const width of testInfo.project.name === 'mobile' ? [320, 390] : [1440]) {
       await page.setViewportSize({ width, height: 900 })
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(

@@ -68,13 +68,17 @@ test('local grant generations rotate when role, assignment or authorization chan
     authorizeLocalGrant(userId, { ...account, expiresAt: '2000-01-01T00:00:00Z' })
     expect(localGrant(userId)).toBeNull()
     authorizeLocalGrant(userId, account)
-    expect(localGrant(userId)?.generation).not.toBe(generation)
+    const renewed = localGrant(userId)
+    expect(renewed?.generation).not.toBe(generation)
 
     authorizeLocalGrant(userId, {
       ...account,
       invitationProfile: { requiresSetup: true, phone: null, verifiedPhone: null },
+      temporaryPasswordLogin: { phone: '+12025550101' },
     })
-    expect(localGrant(userId)).toBeNull()
+    expect(localGrant(userId)).toEqual(renewed)
+    expect(storage.get(grantStorageKey)).not.toContain('temporaryPasswordLogin')
+    expect(storage.get(grantStorageKey)).not.toContain('+12025550101')
 
     authorizeLocalGrant(userId, account)
     clearOfflineAccess()

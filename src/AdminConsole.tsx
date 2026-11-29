@@ -7,6 +7,7 @@ import { useDataTable } from './useDataTable'
 import { ChevronDown, Copy, Pencil, RefreshCw, UserRoundPlus } from 'lucide-react'
 import { useEffect, useId, useRef, useState } from 'react'
 import { z } from 'zod'
+import { phoneSignInPath } from '../shared/invitations'
 import {
   accountProfileLabel,
   neonAdminBoardSchema,
@@ -757,7 +758,7 @@ function PasswordResetMessage({
   const message = useRef<HTMLTextAreaElement>(null)
   const [copyStatus, setCopyStatus] = useState<'idle' | 'copied' | 'manual'>('idle')
   useEffect(() => dialog.current?.showModal(), [])
-  const url = `${window.location.origin}/?page=app`
+  const url = window.location.origin + phoneSignInPath
   const phone =
     credentials.loginMethod === 'phone'
       ? credentials.loginIdentifier
@@ -765,8 +766,8 @@ function PasswordResetMessage({
         ? 'رقم الهاتف غير متاح'
         : 'Phone unavailable'
   const text = ar
-    ? `مرحباً ${name}?\nتمت إعادة تعيين كلمة المرور.\n${url}\nرقم الهاتف: ${phone}\nكلمة المرور المؤقتة: ${credentials.temporaryPassword}`
-    : `Hello ${name},\nYour Wartaq password has been reset.\n${url}\nPhone: ${phone}\nTemporary password: ${credentials.temporaryPassword}`
+    ? `مرحباً ${name}،\nتمت إعادة تعيين كلمة المرور. افتح الرابط وأدخل رقم هاتفك وكلمة المرور للدخول إلى وارتق.\n${url}\nرقم الهاتف: ${phone}\nكلمة المرور المؤقتة: ${credentials.temporaryPassword}`
+    : `Hello ${name},\nYour Wartaq password has been reset. Open this link and enter your phone number and password to use Wartaq.\n${url}\nPhone: ${phone}\nTemporary password: ${credentials.temporaryPassword}`
   async function copy() {
     try {
       await navigator.clipboard.writeText(text)

@@ -71,7 +71,12 @@ function columnsFor(
 ): readonly string[] {
   const editColumns = version >= 15 ? ['edit_time', 'edit_id'] : []
   if (table.name === 'public.app_accounts' && version >= 12)
-    return [...table.columns, ...invitationColumns, ...(version >= 13 ? ['verified_phone'] : [])]
+    return [
+      ...table.columns,
+      ...invitationColumns,
+      ...(version >= 13 ? ['verified_phone'] : []),
+      ...(version >= 16 ? ['password_is_temporary'] : []),
+    ]
   if (table.name === 'public.students' && version >= 2)
     return [
       ...table.columns,
@@ -119,6 +124,7 @@ const backupSchema = z.strictObject({
     z.literal(13),
     z.literal(14),
     z.literal(15),
+    z.literal(16),
   ]),
   createdAt: z.iso.datetime(),
   tables: z.array(z.strictObject({ name: z.string(), rows: z.array(rowSchema) })),
@@ -241,6 +247,8 @@ async function schemaVersion(db: PoolClient): Promise<Version> {
     (SELECT count(*)::int FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'grade_sync_receipts') AS grade_receipt_columns,
     (SELECT count(*)::int FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'grade_sync_receipts' AND is_nullable = 'NO' AND ((column_name = 'request_id' AND data_type = 'uuid') OR (column_name = 'fingerprint' AND data_type = 'text'))) AS grade_receipt_fields,
     (SELECT count(*)::int FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'app_accounts' AND column_name = 'verified_phone' AND data_type = 'text' AND is_nullable = 'YES') AS verified_phone,
+    (SELECT count(*)::int FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'app_accounts' AND column_name = 'password_is_temporary') AS temporary_password_column,
+    (SELECT count(*)::int FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'app_accounts' AND column_name = 'password_is_temporary' AND data_type = 'boolean' AND is_nullable = 'NO' AND column_default = 'false') AS temporary_password,
     (SELECT count(*)::int FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'app_accounts' AND column_name = ANY($1::text[])) AS invitation_columns,
     (SELECT count(*)::int FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'app_accounts' AND (
       (is_nullable = 'YES' AND ((column_name = 'invitation_request_id' AND data_type = 'uuid')
@@ -276,6 +284,8 @@ async function schemaVersion(db: PoolClient): Promise<Version> {
     grade_receipt_columns,
     grade_receipt_fields,
     verified_phone,
+    temporary_password_column,
+    temporary_password,
     invitation_columns,
     invitation_fields,
     teacher_column,
@@ -305,6 +315,8 @@ async function schemaVersion(db: PoolClient): Promise<Version> {
       grade_receipt_columns: z.number(),
       grade_receipt_fields: z.number(),
       verified_phone: z.number(),
+      temporary_password_column: z.number(),
+      temporary_password: z.number(),
       invitation_columns: z.number(),
       invitation_fields: z.number(),
       teacher_column: z.number(),
@@ -367,9 +379,15 @@ async function schemaVersion(db: PoolClient): Promise<Version> {
       !invitation_columns)
   )
     throw new Error('Incomplete grade receipt migration')
+  if (
+    temporary_password !== temporary_password_column ||
+    (temporary_password && (!grade_receipts || !editColumnCount))
+  )
+    throw new Error('Incomplete temporary password migration')
   if (invitation_columns > 0) {
     if (!enrollment_teacher || invitation_fields !== invitationColumns.length)
       throw new Error('Incomplete account invitation migration')
+    if (temporary_password) return 16
     return grade_receipts ? (editColumnCount ? 15 : 14) : verified_phone ? 13 : 12
   }
   if (enrollment_teacher) return 11
@@ -543,6 +561,13 @@ async function main() {
            UNION ALL SELECT 1 FROM events WHERE edit_time IS NOT NULL LIMIT 1`,
         )
         if (versions.rowCount) throw new Error('Legacy backup cannot represent edit versions')
+      }
+      if (backup.version < 16 && targetVersion >= 16) {
+        const temporary = await db.query(
+          'SELECT 1 FROM app_accounts WHERE password_is_temporary LIMIT 1',
+        )
+        if (temporary.rowCount)
+          throw new Error('Legacy backup cannot represent temporary passwords')
       }
       const actual = await snapshot(db, backup.version)
       for (const [index, table] of backup.tables.entries()) {

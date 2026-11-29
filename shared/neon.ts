@@ -152,7 +152,13 @@ export const neonStudentAccountSchema = z.object({
   canWrite: z.literal(false),
   expiresAt: expiry,
 })
-export const neonAccountSchema = z.union([neonTeacherSchema, neonStudentAccountSchema])
+const passwordState = {
+  temporaryPasswordLogin: z.object({ phone: z.string().nullable() }).optional(),
+}
+export const neonAccountSchema = z.union([
+  neonTeacherSchema.extend(passwordState),
+  neonStudentAccountSchema.extend(passwordState),
+])
 export type NeonAccount = z.infer<typeof neonAccountSchema>
 export const neonStudentAttendanceSchema = z.object({
   student: z.object({ studentId: z.uuid(), name: z.string(), group: z.string() }),

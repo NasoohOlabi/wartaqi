@@ -4,27 +4,20 @@ import type { Profile } from './ProfileMenu'
 import type { InvitationProfile } from './neon'
 import { phoneNumber } from './phoneFormat'
 
-export function InvitationSetupForm({
-  invitation,
-  complete,
-  signOut,
-}: {
-  invitation: InvitationProfile
-  complete: (newPassword: string) => Promise<void>
-  signOut: () => void
-}) {
+export function TemporaryPasswordForm({
+  phone,
+  changePassword,
+}: NonNullable<Profile['temporaryPasswordLogin']>) {
   const { language } = useLanguage()
   const ar = language === 'ar'
   const [busy, setBusy] = useState(false)
   const [failed, setFailed] = useState(false)
-  const phone = invitation.verifiedPhone
   return (
     <form
-      id="invitation-setup-form"
       method="post"
-      aria-labelledby="invitation-setup-title"
+      aria-labelledby="temporary-password-title"
       aria-busy={busy}
-      className="panel space-y-3"
+      className="space-y-3"
       onSubmit={async (event) => {
         event.preventDefault()
         if (busy) return
@@ -34,7 +27,7 @@ export function InvitationSetupForm({
         setBusy(true)
         setFailed(false)
         try {
-          await complete(newPassword)
+          await changePassword(newPassword)
           form.reset()
         } catch {
           setFailed(true)
@@ -43,7 +36,7 @@ export function InvitationSetupForm({
         }
       }}
     >
-      <h2 id="invitation-setup-title">{ar ? 'اختر كلمة مرور جديدة' : 'Choose a new password'}</h2>
+      <h2 id="temporary-password-title">{ar ? 'اختر كلمة مرور جديدة' : 'Choose a new password'}</h2>
       {phone && (
         <label htmlFor="invitation-sign-in-phone">
           {ar ? 'رقم الهاتف' : 'Phone'}
@@ -79,14 +72,9 @@ export function InvitationSetupForm({
             : 'Could not save your password. Choose a password different from your temporary password and try again.'}
         </p>
       )}
-      <div className="flex flex-wrap gap-3">
-        <button type="submit" className="primary" disabled={busy}>
-          {busy ? (ar ? 'يرجى الانتظار…' : 'Please wait…') : ar ? 'حفظ البيانات' : 'Save details'}
-        </button>
-        <button type="button" className="secondary" disabled={busy} onClick={signOut}>
-          {ar ? 'تسجيل الخروج' : 'Sign out'}
-        </button>
-      </div>
+      <button type="submit" className="primary" disabled={busy}>
+        {busy ? (ar ? 'يرجى الانتظار…' : 'Please wait…') : ar ? 'حفظ كلمة المرور' : 'Save password'}
+      </button>
     </form>
   )
 }
@@ -94,9 +82,11 @@ export function InvitationSetupForm({
 export function InvitationProfileForm({
   invitation,
   update,
+  canChangePassword,
 }: {
   invitation: InvitationProfile
   update: NonNullable<Profile['updateInvitation']>
+  canChangePassword: boolean
 }) {
   const { language } = useLanguage()
   const ar = language === 'ar'
@@ -109,6 +99,7 @@ export function InvitationProfileForm({
   return (
     <form
       className="space-y-3"
+      aria-labelledby="invitation-personal-details"
       onSubmit={async (event) => {
         event.preventDefault()
         if (busy) return
@@ -124,7 +115,7 @@ export function InvitationProfileForm({
           await update({
             phone,
             currentPassword,
-            ...(newPassword ? { newPassword } : {}),
+            ...(canChangePassword && newPassword ? { newPassword } : {}),
           })
           setCurrentPassword('')
           setNewPassword('')
@@ -140,7 +131,7 @@ export function InvitationProfileForm({
         }
       }}
     >
-      <h2>{ar ? 'البيانات الشخصية' : 'Personal details'}</h2>
+      <h2 id="invitation-personal-details">{ar ? 'البيانات الشخصية' : 'Personal details'}</h2>
       <label>
         {ar ? 'رقم الهاتف' : 'Phone'}
         <input
@@ -165,23 +156,27 @@ export function InvitationProfileForm({
           onChange={(event) => setCurrentPassword(event.target.value)}
         />
       </label>
-      <label>
-        {ar ? 'كلمة المرور الجديدة' : 'New password'}
-        <input
-          minLength={8}
-          maxLength={128}
-          type="password"
-          autoComplete="new-password"
-          dir="ltr"
-          value={newPassword}
-          onChange={(event) => setNewPassword(event.target.value)}
-        />
-      </label>
-      <p>
-        {ar
-          ? 'اترك كلمة المرور الجديدة فارغة للاحتفاظ بكلمة المرور الحالية.'
-          : 'Leave the new password blank to keep your current password.'}
-      </p>
+      {canChangePassword && (
+        <>
+          <label>
+            {ar ? 'كلمة المرور الجديدة' : 'New password'}
+            <input
+              minLength={8}
+              maxLength={128}
+              type="password"
+              autoComplete="new-password"
+              dir="ltr"
+              value={newPassword}
+              onChange={(event) => setNewPassword(event.target.value)}
+            />
+          </label>
+          <p>
+            {ar
+              ? 'اترك كلمة المرور الجديدة فارغة للاحتفاظ بكلمة المرور الحالية.'
+              : 'Leave the new password blank to keep your current password.'}
+          </p>
+        </>
+      )}
       {error && <p role="alert">{error}</p>}
       {saved && <p role="status">{ar ? 'تم حفظ البيانات.' : 'Details saved.'}</p>}
       <button className="primary" disabled={busy}>

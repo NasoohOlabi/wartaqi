@@ -605,6 +605,11 @@ async fn reset(
     if changed != 1 {
         return Err(Error::Invalid);
     }
+    tx.execute(
+        "UPDATE app_accounts SET password_is_temporary = $2 WHERE auth_user_id = $1",
+        &[&target, &generated],
+    )
+    .await?;
     revoke_access(tx, target, true).await?;
     Ok(result)
 }

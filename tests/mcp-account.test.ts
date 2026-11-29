@@ -45,7 +45,7 @@ test('pending setup links to browser and does not expose administrator tools', a
     'complete_invitation_setup',
   ])
   const result = await client.callTool({ name: 'complete_invitation_setup' })
-  expect(JSON.stringify(result)).toContain('https://wartaq.example/?page=app')
+  expect(JSON.stringify(result)).toContain('https://wartaq.example/?page=app&view=profile')
   expect(calls).toEqual([])
   await client.close()
   await server.close()

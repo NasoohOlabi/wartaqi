@@ -138,10 +138,10 @@ impl Api {
         let Ok(tx) = client.transaction().await else {
             return false;
         };
-        let Ok(Some(grant)) = access::load(&tx, expected).await else {
+        let Ok(Some(_grant)) = access::load(&tx, expected).await else {
             return false;
         };
-        !grant.requires_setup() && tx.commit().await.is_ok()
+        tx.commit().await.is_ok()
     }
 }
 
@@ -576,13 +576,12 @@ async fn authorized(
     let Some(grant) = access::load_with_lock(&tx, &subject, !conditional_read).await? else {
         return Ok(error(StatusCode::FORBIDDEN, "Forbidden"));
     };
-    let allowed = !grant.requires_setup()
-        && match route {
-            Route::Notebook => !grant.is_student() && grant.can_read(),
-            Route::Admin => grant.is_admin() && grant.can_read() && grant.can_write(),
-            Route::StudentAttendance => grant.student_name_and_group().is_some(),
-            _ => false,
-        };
+    let allowed = match route {
+        Route::Notebook => !grant.is_student() && grant.can_read(),
+        Route::Admin => grant.is_admin() && grant.can_read() && grant.can_write(),
+        Route::StudentAttendance => grant.student_name_and_group().is_some(),
+        _ => false,
+    };
     let validator = if conditional_read && allowed {
         // Admin's teacher-active projection also changes when a grant expires without a write.
         let target = parts
@@ -612,8 +611,7 @@ async fn authorized(
         None
     };
     let response: Value = match route {
-        Route::Me => grant.me(),
-        _ if grant.requires_setup() => return Err(Error::Forbidden),
+        Route::Me => grant.browser_me(),
         Route::Diagnostics => {
             if !grant.is_admin() {
                 return Err(Error::Forbidden);

@@ -18,7 +18,7 @@ import {
   sessionChangeEvent,
   sessionChangeSource,
 } from './neon'
-import { InvitationSetupForm } from './InvitationProfile'
+import { setQuery } from './queryState'
 import { WorkspaceLoading } from './WorkspaceLoading'
 import type { Profile } from './ProfileMenu'
 import { WartaqLogo } from './brand/components'
@@ -72,8 +72,10 @@ function cachedAccount(): { userId: string; value: NeonAccount } | null {
 export function NeonAuth({
   children,
   onSignOut,
+  phoneSignIn,
 }: {
   onSignOut: () => void
+  phoneSignIn: boolean
   children: (
     userId: string,
     teacher: NeonAccount,
@@ -118,6 +120,7 @@ export function NeonAuth({
   const [logout, setLogout] = useState<'idle' | 'pending' | 'failed'>('idle')
   const [accountAttempt, setAccountAttempt] = useState(0)
   const [addingAccount, setAddingAccount] = useState(false)
+  const switchingAccount = addingAccount || (phoneSignIn && Boolean(userId))
   const [choosingAccount, setChoosingAccount] = useState(false)
   const addAccount = () => {
     clearOfflineAccess()
@@ -202,7 +205,7 @@ export function NeonAuth({
   }, [session.isPending, retrying, attempt])
   if (stalled && !session.isPending && !retrying) setStalled(false)
   useEffect(() => {
-    if (!userId || logout !== 'idle' || addingAccount || sessionDenied) return
+    if (!userId || logout !== 'idle' || switchingAccount || sessionDenied) return
     let cancelled = false
     const refresh = async () => {
       const attempt = ++validation.current
@@ -237,7 +240,7 @@ export function NeonAuth({
       cancelled = true
       unsubscribe()
     }
-  }, [userId, accountAttempt, logout, addingAccount, sessionDenied])
+  }, [userId, accountAttempt, logout, switchingAccount, sessionDenied])
   useEffect(() => {
     const denied = (event: Event) => {
       if (
@@ -314,7 +317,8 @@ export function NeonAuth({
   }
   if (
     logout === 'idle' &&
-    !addingAccount &&
+    !switchingAccount &&
+    !phoneSignIn &&
     !choosingAccount &&
     !sessionDenied &&
     !sessionMissing &&
@@ -373,7 +377,7 @@ export function NeonAuth({
         </button>
       </main>
     )
-  if (userId && !addingAccount) {
+  if (userId && !switchingAccount) {
     if (choosingAccount)
       return (
         <main id="main-content" tabIndex={-1} className="workspace-auth panel space-y-3">
@@ -411,6 +415,7 @@ export function NeonAuth({
     if (!account || account.userId !== userId || account.kind !== 'ready')
       return <WorkspaceLoading message={t('Checking your access…')} />
     const invitation = account.value.invitationProfile
+    const temporaryPasswordLogin = account.value.temporaryPasswordLogin
     const updateInvitation = async (
       details:
         z.input<typeof invitationProfileInputSchema> | z.input<typeof invitationSetupInputSchema>,
@@ -419,21 +424,6 @@ export function NeonAuth({
       setAccountAttempt((value) => value + 1)
       if (details.newPassword) announceSessionChange()
     }
-    if (invitation?.requiresSetup)
-      return (
-        <main id="main-content" tabIndex={-1} className="workspace-auth">
-          <AuthHeader />
-          <InvitationSetupForm
-            key={userId}
-            invitation={invitation}
-            complete={(newPassword) => updateInvitation({ newPassword })}
-            signOut={signOut}
-          />
-          <button className="secondary" onClick={() => setChoosingAccount(true)}>
-            {language === 'ar' ? 'تبديل الحساب' : 'Switch account'}
-          </button>
-        </main>
-      )
     if (!account.value.canRead)
       return (
         <main id="main-content" tabIndex={-1} className="workspace-auth panel space-y-3">
@@ -453,6 +443,10 @@ export function NeonAuth({
       )
     return children(userId, account.value, signOut, {
       invitation,
+      temporaryPasswordLogin: temporaryPasswordLogin && {
+        phone: temporaryPasswordLogin.phone,
+        changePassword: (newPassword) => updateInvitation({ newPassword }),
+      },
       accounts: { currentUserId: userId, add: addAccount },
       updateInvitation: invitation ? updateInvitation : undefined,
       name: session.data?.user.name ?? '',
@@ -470,14 +464,15 @@ export function NeonAuth({
   return (
     <main id="main-content" tabIndex={-1} className="workspace-auth auth-welcome">
       <AuthHeader />
-      {!addingAccount && <AccountChoices add={addAccount} />}
-      {addingAccount && (
+      {!switchingAccount && !phoneSignIn && <AccountChoices add={addAccount} />}
+      {switchingAccount && (
         <button
           type="button"
           className="secondary"
           disabled={busy}
           onClick={() => {
             setAddingAccount(false)
+            if (phoneSignIn) setQuery({ login: '' })
             setError('')
           }}
         >
@@ -485,7 +480,7 @@ export function NeonAuth({
         </button>
       )}
       <form
-        key={addingAccount ? 'add-account' : 'sign-in'}
+        key={switchingAccount ? 'add-account' : 'sign-in'}
         id="sign-in-form"
         method="post"
         aria-labelledby="sign-in-title"
@@ -514,9 +509,10 @@ export function NeonAuth({
               return
             }
             form.reset()
-            if (addingAccount) {
+            if (switchingAccount) {
               resetWorkspace()
             } else {
+              if (phoneSignIn) setQuery({ login: '' })
               announceSessionChange()
               await session.refetch()
             }
@@ -533,7 +529,7 @@ export function NeonAuth({
         }}
       >
         <h1 id="sign-in-title" className="title">
-          {addingAccount ? t('Sign in to another account') : t('Sign in')}
+          {switchingAccount ? t('Sign in to another account') : t('Sign in')}
         </h1>
         <label htmlFor="sign-in-phone">
           {language === 'ar' ? 'رقم الهاتف' : 'Phone number'}

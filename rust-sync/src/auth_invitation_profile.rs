@@ -213,16 +213,25 @@ pub(crate) async fn save_with_access(
     value: Result<Value, Error>,
 ) -> Result<Value, Error> {
     let account = tx.query_opt(
-        "SELECT invitation_username IS NOT NULL OR invitation_request_id IS NOT NULL, invitation_requires_setup, invitation_phone FROM app_accounts WHERE auth_user_id = $1",
+        "SELECT invitation_username IS NOT NULL OR invitation_request_id IS NOT NULL, invitation_requires_setup, invitation_phone, password_is_temporary FROM app_accounts WHERE auth_user_id = $1",
         &[&user_id],
     ).await?.ok_or(Error::Forbidden)?;
-    let setup: bool = account.get(1);
-    if !account.get::<_, bool>(0) || (setup && session_id.is_none()) {
+    let setup: bool = account.get::<_, bool>(1) || account.get::<_, bool>(3);
+    if (!account.get::<_, bool>(0) && !setup) || (account.get::<_, bool>(1) && session_id.is_none())
+    {
         return Err(Error::Forbidden);
     }
     let previous_phone: Option<String> = account.get(2);
     let value = value?;
-    let data = input(&value, setup).ok_or(Error::Invalid)?;
+    let password_only = setup
+        && session_id.is_some()
+        && value
+            .as_object()
+            .is_some_and(|obj| obj.len() == 1 && obj.contains_key("newPassword"));
+    if !password_only && !account.get::<_, bool>(0) {
+        return Err(Error::Forbidden);
+    }
+    let data = input(&value, password_only).ok_or(Error::Invalid)?;
     let row = tx.query_opt(
         r#"SELECT password FROM neon_auth.account WHERE "userId"::text = $1 AND "providerId" = 'credential' LIMIT 1 FOR UPDATE"#,
         &[&user_id],
@@ -248,8 +257,8 @@ pub(crate) async fn save_with_access(
     .await
     .map_err(|error| Error::Other(error.into()))??;
     let phone = data.phone.or(previous_phone.as_deref());
-    tx.execute("UPDATE app_accounts SET invitation_phone = $2, invitation_requires_setup = false WHERE auth_user_id = $1", &[&user_id, &phone]).await?;
     let rotated = hash.is_some();
+    tx.execute("UPDATE app_accounts SET invitation_phone = $2, invitation_requires_setup = CASE WHEN $3 THEN false ELSE invitation_requires_setup END, password_is_temporary = CASE WHEN $3 THEN false ELSE password_is_temporary END WHERE auth_user_id = $1", &[&user_id, &phone, &rotated]).await?;
     if let Some(hash) = hash {
         tx.execute(r#"UPDATE neon_auth.account SET password = $2, "updatedAt" = now() WHERE "userId"::text = $1 AND "providerId" = 'credential'"#, &[&user_id, &hash]).await?;
         tx.execute(r#"DELETE FROM neon_auth.session WHERE "userId"::text = $1 AND id IS DISTINCT FROM $2::text::uuid"#, &[&user_id, &session_id]).await?;

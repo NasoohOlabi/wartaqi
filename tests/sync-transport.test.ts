@@ -235,7 +235,9 @@ integration(
         'UPDATE app_accounts SET invitation_request_id = $2, invitation_requires_setup = true WHERE auth_user_id = $1',
         [userId, crypto.randomUUID()],
       )
-      expect(await connect(socket('websocket', firstCookie, userId))).toBe('Unauthorized')
+      const pending = socket('websocket', firstCookie, userId)
+      expect(await connect(pending)).toBe('connected')
+      pending.disconnect()
       await pool.query(
         'UPDATE app_accounts SET invitation_request_id = NULL, invitation_requires_setup = false WHERE auth_user_id = $1',
         [userId],
