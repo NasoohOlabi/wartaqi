@@ -2836,3 +2836,9 @@ The owner requested one phone and password sign-in for invited and reset account
 `npm run verify:release` passed 158 unit and 269 browser checks on the original branch. Chromium desktop and phone checks exercised the direct link, account switching, attendance, both languages and password changes. Rust and Node passed the invitation, reset, sync and MCP checks against disposable PostgreSQL. The transfer check round-tripped the reset status and verified older-format comparison. Railway migration 026 applied over private SSH, and the current deployment stayed healthy. Production sign-in and exact deployment verification follow the PR merge. Physical phone password managers were outside these checks.
 
 At 12:33 Asia/Damascus, PR #239's Core and Production web image jobs exposed two remaining fixture assumptions. The student-name upgrade fixture now applies migration 026 and checks backup version 16. The Telegram integration checks that temporary-password browser sessions receive the expected student attendance and assigned teacher roster while retaining the bot's access checks. The corrected fixtures passed on disposable PostgreSQL with Node and with the Rust web binary for Telegram.
+
+## 2026-11-29 12:16 Asia/Damascus - Clear the bottom menu of the viewport scrollbar
+
+The owner reported that the installed window's scrollbar covered the bottom menu. At widths up to 700px, the notebook hides the viewport scrollbar when the fixed menu is present. The page still scrolls, and wider layouts and the public homepage retain the default scrollbar.
+
+The regression failed before the fix and passed afterward on desktop and mobile Chromium with synthetic records. It checks keyboard scrolling and the bottom menu in English and Arabic at 404px, plus the default scrollbar on the homepage and the 1280px notebook. The native installed window was not tested. Production verification follows the PR merge on #240.
