@@ -2790,3 +2790,9 @@ On disposable Postgres 17, the same synthetic teacher read one event before migr
 Published web and Telegram Cargo suites passed (28 and 4 tests). The candidate web, worker and shared search suites passed (47, 15 and 1). Eleven release-binary integration and parity tests passed across nine files. Three integration tests had exceeded their time limits with a debug binary. Testing used disposable databases and a complete archive of the candidate with frozen dependencies. The private LM Studio integration and live account or worker operations were outside this audit.
 
 The published branch passed `bun run verify:release` with the Rust parity and hybrid browser binaries enabled: 170 tests passed and one optional integration skipped. Chromium desktop and mobile passed 264 cases with six skips. All 27 relative Markdown links in the indexed audit documents resolved. Railway deployment verification for this documentation change follows the PR merge.
+
+## 2026-11-29 08:52 Asia/Damascus - Compact mobile student search
+
+The owner asked to see more than one student match above the phone keyboard. Notebook Students now shows compact, tappable names during a mobile search, with search, Group and Refresh on one row and the roster toolbar alongside its heading. A match opens the existing student profile. Back keeps the query and focus, and clearing the query restores the detailed roster. Desktop searches retain the labelled fields.
+
+Chromium checks with synthetic students showed three full matches in the space above a simulated keyboard at 390×490 and two unobstructed targets on a 320×460 viewport in English and Arabic. The check also verifies the 44px targets, student navigation, focus restoration and no horizontal overflow. The on-screen keyboard on a physical phone and live account behavior are unverified.
