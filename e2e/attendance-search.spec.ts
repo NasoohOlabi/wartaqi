@@ -55,6 +55,10 @@ test('attendance controls stay inline and the phone date has room for its value'
     }
   }
   await page.setViewportSize({ width: 390, height: 800 })
+  if (ar) await date.tap()
+  else await date.click()
+  await expect(date.and(page.locator(':open'))).toBeVisible()
+  await page.keyboard.press('Escape')
   await correction.click()
   await expect(page.getByRole('dialog', { name: `${correctionLabel} · ${student}` })).toBeVisible()
   await page.keyboard.press('Escape')
