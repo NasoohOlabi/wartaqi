@@ -60,8 +60,14 @@ type GroupMoveMember = {
   teacherId: Enrollment['teacherId']
 }
 
+type Group = {
+  name: string
+  members: (Pick<GroupMoveMember, 'name' | 'enrollmentId'> & Pick<Enrollment, 'level'>)[]
+}
+
 function GroupMember({
   name,
+  level,
   enrollmentId,
   teacherId,
   canMove,
@@ -69,6 +75,7 @@ function GroupMember({
   disabled,
   openMove,
 }: GroupMoveMember & {
+  level: Enrollment['level']
   canMove: boolean
   ar: boolean
   disabled: boolean
@@ -96,7 +103,15 @@ function GroupMember({
           <GripVertical size={18} aria-hidden="true" />
         </button>
       )}
-      <bdi className="min-w-0 flex-1 [overflow-wrap:anywhere]">{name}</bdi>
+      <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+        <bdi>{name}</bdi>{' '}
+        {level && (
+          <span className="roster-course-badge m-0! max-w-full align-middle text-sm">
+            <span className="sr-only">{ar ? 'المستوى: ' : 'Level: '}</span>
+            <bdi>{formatLevel(level)}</bdi>
+          </span>
+        )}
+      </span>
       {canMove && (
         <button
           type="button"
@@ -125,7 +140,7 @@ function GroupSection({
 }: {
   teacherId: Enrollment['teacherId']
   eligible: boolean
-  group: { name: string; members: { name: string; enrollmentId: string }[] }
+  group: Group
   canMove: boolean
   ar: boolean
   disabled: boolean
@@ -148,10 +163,10 @@ function GroupSection({
       </summary>
       {group.members.length ? (
         <ul className="space-y-2 pb-3">
-          {group.members.map(({ name, enrollmentId }) => (
+          {group.members.map(({ name, enrollmentId, level }) => (
             <GroupMember
               key={enrollmentId}
-              {...{ name, enrollmentId, teacherId, canMove, ar, disabled, openMove }}
+              {...{ name, level, enrollmentId, teacherId, canMove, ar, disabled, openMove }}
             />
           ))}
         </ul>
@@ -187,10 +202,7 @@ function CourseGroups({
   }
 
   const unassigned = ar ? 'غير معيّن' : 'Unassigned'
-  const groups = new Map<
-    Enrollment['teacherId'],
-    { name: string; members: { name: string; enrollmentId: string }[] }
-  >()
+  const groups = new Map<Enrollment['teacherId'], Group>()
   for (const teacher of board.teachers)
     groups.set(teacher.teacherId, { name: teacher.name, members: [] })
   groups.set(null, { name: unassigned, members: [] })
@@ -204,7 +216,7 @@ function CourseGroups({
       name: entry.teacherName ?? (ar ? 'معلم غير متاح' : 'Unavailable teacher'),
       members: [],
     }
-    group.members.push({ name: student.name, enrollmentId: entry.id })
+    group.members.push({ name: student.name, enrollmentId: entry.id, level: entry.level })
     groups.set(entry.teacherId, group)
   }
   const destinations = [

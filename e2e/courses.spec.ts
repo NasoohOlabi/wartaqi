@@ -1404,6 +1404,50 @@ test('course management updates an existing enrollment for an inactive roster st
   expect(students[0].active).toBe(false)
 })
 
+test('course group badges show only the selected enrollment level', async ({ page }, testInfo) => {
+  const { enrollments } = await setupCourses(page)
+  enrollments[0].level = '4.0'
+  enrollments[1].level = 'Advanced'.repeat(12)
+  enrollments.push({
+    ...enrollments[0],
+    id: '40000000-0000-4000-8000-000000000003',
+    studentId: secondStudentId,
+    level: '',
+  })
+  const width = testInfo.project.name === 'mobile' ? 320 : 1280
+  await page.setViewportSize({ width, height: 844 })
+  await mkdir('.artifacts/verification', { recursive: true })
+  await page.goto('/?page=app&view=courses')
+
+  for (const language of ['en', 'ar']) {
+    await page.evaluate(
+      (value) => localStorage.setItem('halaqa-language-preference', value),
+      language,
+    )
+    for (const [courseId, level] of [
+      [courseA, '4'],
+      [courseB, enrollments[1].level],
+    ]) {
+      await page.goto(`/?page=app&view=courses&course=${courseId}&courseView=groups`)
+      await expect(page.locator('html')).toHaveAttribute('lang', language)
+      await page.locator('summary[data-course-group="unassigned"]').click()
+      const row = page.locator('.course-group-member').filter({ hasText: 'Synthetic Student' })
+      const badge = row.locator('.roster-course-badge')
+      await expect(badge.locator('bdi')).toHaveText(level)
+      await expect(badge).toContainText(language === 'ar' ? 'المستوى' : 'Level')
+      if (courseId === courseA) {
+        const blank = page.locator('.course-group-member').filter({ hasText: 'New Student' })
+        await expect(blank).toBeVisible()
+        await expect(blank.locator('.roster-course-badge')).toHaveCount(0)
+        await row.screenshot({
+          path: `.artifacts/verification/course-level-${language}-${width}.png`,
+        })
+      }
+      expect(await row.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true)
+    }
+  }
+})
+
 test('course group move modal cancels and retries one enrollment assignment', async ({
   page,
 }, testInfo) => {
@@ -1473,12 +1517,15 @@ test('course group move modal cancels and retries one enrollment assignment', as
   await expect(unassigned.getByText('New Student', { exact: true })).toBeVisible()
   await expect(destination).toHaveCount(0)
   const moveBounds = await move.boundingBox()
-  const nameBounds = await source.getByText('Synthetic Student', { exact: true }).boundingBox()
-  if (!moveBounds || !nameBounds) throw new Error('Missing student row')
+  const contentBounds = await source
+    .getByText('Synthetic Student', { exact: true })
+    .locator('..')
+    .boundingBox()
+  if (!moveBounds || !contentBounds) throw new Error('Missing student row')
   expect(moveBounds.height).toBeGreaterThanOrEqual(44)
   expect(moveBounds.width).toBeGreaterThanOrEqual(44)
   expect(
-    Math.abs(moveBounds.y + moveBounds.height / 2 - nameBounds.y - nameBounds.height / 2),
+    Math.abs(moveBounds.y + moveBounds.height / 2 - contentBounds.y - contentBounds.height / 2),
   ).toBeLessThan(2)
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
     await page.evaluate(() => window.innerWidth),

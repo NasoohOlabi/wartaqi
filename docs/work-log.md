@@ -2914,3 +2914,9 @@ The owner highlighted the Arabic attendance confirmation banner and asked for sh
 The core gate passed 158 tests. The first release run passed 266 Chromium cases and surfaced eight failures involving the old status and dialog selectors or overlapping close labels. After those fixes, all 18 focused desktop and phone checks passed, covering Arabic attendance delivery, keyboard dismissal, repeated warnings, storage failures, grade dialogs, attendance filters, and localized app updates. The release PR records CI and deployment results. The browser fixtures use synthetic records.
 
 At 19:10 Asia/Damascus, merged the phone attendance layout from `main` and retained both work log entries. The full local release gate passed with 274 Chromium cases before the merge. On the combined branch, `npm run verify` and ten focused Chromium checks passed for the phone attendance controls, correction dialog, search, unrecorded rows, and toast feedback.
+
+## 2026-11-29 19:12 Asia/Damascus — Show course levels in Manage groups
+
+The owner asked for a level badge on each student row in Manage groups. The badge uses the selected course's saved enrollment level and is omitted for blank levels. The name and badge can wrap between the drag grip and the Move button.
+
+`npm run verify:release` passed with 278 Chromium cases before merging the notebook toast changes from `main`. Seven focused Chromium checks passed after the merge. They cover different levels across courses, a blank level, long values at 320px and 1280px in English and Arabic, and the existing group Move and drag controls. These checks use synthetic records and emulated viewports. The PR tracks release checks and deployment.
