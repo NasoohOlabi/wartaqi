@@ -545,6 +545,61 @@
   }
 }
 
+@media (max-width: 700px) {
+  .roster-search-active .workspace-main > .workspace-page-header {
+    display: none;
+  }
+  .roster-search-active .workspace-main {
+    padding-block-start: 0.5rem;
+  }
+  .roster-search-active .workspace-student-filters {
+    flex-wrap: wrap;
+    gap: 0.375rem;
+    margin-bottom: 0.5rem;
+  }
+  .roster-search-active .workspace-student-filters label:first-child {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+  .roster-search-active .workspace-student-filters label:nth-child(2) {
+    flex: 0 1 clamp(7.5rem, 38%, 10rem);
+    min-width: 0;
+  }
+  .roster-search-active .workspace-student-filters :is(input, select) {
+    width: 100%;
+    min-width: 0;
+  }
+  .roster-search-active .workspace-student-filters select {
+    padding-inline-start: 0.5rem;
+    text-overflow: ellipsis;
+  }
+  .roster-search-active .workspace-student-filters > button {
+    flex: none;
+  }
+  .roster-search-active .workspace-student-filters > button.secondary {
+    order: 1;
+    flex-basis: 100%;
+  }
+  .roster-search-active .panel:has(.roster-students-table) {
+    padding: 0.5rem;
+  }
+  .roster-search-active .table-toolbar {
+    margin-bottom: 0.25rem;
+  }
+  .roster-search-active .table-toolbar .title {
+    font-size: 1.125rem;
+  }
+  .roster-search-active .roster-students-table tbody tr {
+    padding-block: 0;
+  }
+  .roster-search-active .role-table.roster-students-table tbody td:not(.roster-student-name) {
+    display: none;
+  }
+  .roster-search-active .role-table.roster-students-table tbody .roster-student-name {
+    padding-block: 0;
+  }
+}
+
 .table-sort:focus:not(:focus-visible) {
   outline: none;
 }

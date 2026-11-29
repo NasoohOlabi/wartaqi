@@ -495,7 +495,9 @@ function Notebook({
       </div>
     )
   return (
-    <div className="workspace">
+    <div
+      className={`workspace${query.view === 'notebook' && tab === 'roster' && query.q.trim() ? ' roster-search-active' : ''}`}
+    >
       {navigation}
       <main id="main-content" tabIndex={-1} className="workspace-main">
         {offlineNotice}
@@ -538,7 +540,7 @@ function Notebook({
           </p>
         )}
         <div
-          className="mb-6 flex flex-wrap items-end gap-3"
+          className="workspace-student-filters mb-6 flex flex-wrap items-end gap-3"
           hidden={
             tab === 'dashboard' ||
             tab === 'attendance' ||

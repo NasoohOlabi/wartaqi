@@ -26,6 +26,8 @@ The Student portal also keeps Student and Roster level in separate labelled fiel
 
 On desktop and an emulated Arabic phone, search `ابرا` for a synthetic student with the family name `إبراهيم`. Verify the partial name and a typo both find the student, an unrelated query shows the empty state, and clearing restores the list. Check the search combines with group and course scope, and that free-text column filters handle typos while phone lookups stay literal.
 
+In notebook **Students**, type a name on a phone and check that matches show as compact, tappable name rows. Keep Group and Refresh next to the search and retain the roster toolbar. At 390×490, representing the space above the keyboard, three matching names fit fully in view. At 320×460, at least two fit with no horizontal overflow. Verify in English and Arabic. Open a match and return to the same query with focus on the student's name. Clearing the query restores the labelled fields, and desktop shows those fields during search. `e2e/notebook.spec.ts` covers these paths with synthetic records.
+
 Run `e2e/roles.spec.ts` for Administrator student creation and editing. Run `e2e/notebook.spec.ts` to verify Arabic roster search and attendance and notes for enrolled students.
 
 ## Gotchas

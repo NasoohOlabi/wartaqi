@@ -2798,3 +2798,9 @@ The owner requested automatic refresh in place of the update banner and button. 
 The browser regression replaces real workers in open home and notebook tabs, checks both languages and confirms the updated shell opens offline. It also checks the first install, ordinary refresh, deep link and storage. The four focused desktop and mobile Chromium checks and `npm run verify` passed. Browser verification uses synthetic records. Physical installed-app behavior requires a device check.
 
 The wider browser suite caught a course save toast using the original fixed-position class. Both toast classes now share the positioning rule, and the course and app update scenarios passed on desktop and mobile.
+
+## 2026-11-29 08:52 Asia/Damascus - Compact mobile student search
+
+The owner asked to see more than one student match above the phone keyboard. Notebook Students now shows compact, tappable names during a mobile search, with search, Group and Refresh on one row and the roster toolbar alongside its heading. A match opens the existing student profile. Back keeps the query and focus, and clearing the query restores the detailed roster. Desktop searches retain the labelled fields.
+
+Chromium checks with synthetic students showed three full matches in the space above a simulated keyboard at 390×490 and two unobstructed targets on a 320×460 viewport in English and Arabic. The check also verifies the 44px targets, student navigation, focus restoration and no horizontal overflow. The on-screen keyboard on a physical phone and live account behavior are unverified.

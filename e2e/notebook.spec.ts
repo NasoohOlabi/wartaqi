@@ -231,6 +231,79 @@ test('student search finds a normalized Arabic family name', async ({ page }) =>
   await expect(rows).toHaveCount(3)
 })
 
+test('several student search matches fit above the mobile keyboard', async ({
+  page,
+  hasTouch,
+}, testInfo) => {
+  const ar = hasTouch
+  const matches = ar
+    ? ['أحمد إبراهيم', 'سلمى إبراهيم', 'عمر إبراهيم']
+    : ['Alex Ibrahim', 'Lina Ibrahim', 'Omar Ibrahim']
+  await mockSyntheticNotebook(page, { names: [...matches, 'Unrelated Student'] })
+  if (ar) await page.addInitScript(() => localStorage.setItem('halaqa-language-preference', 'ar'))
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/?page=app&tab=roster')
+  const search = page.getByRole('searchbox', { name: ar ? 'ابحث عن طالب' : 'Find a student' })
+  const list = page.getByRole('region', { name: ar ? 'قائمة الطلاب' : 'Student list' })
+  const rows = list.locator('tbody tr')
+  const openStudent = (name: string) =>
+    list.getByRole('button', {
+      name: `${ar ? 'فتح الطالب' : 'Open student'}: ${name}`,
+      exact: true,
+    })
+  const attendance = rows.first().locator('td[data-label="Attendance"], td[data-label="الحضور"]')
+  await expect(rows).toHaveCount(4)
+  await expect(attendance).toBeVisible()
+  const term = ar ? 'ابرا' : 'Ibrahim'
+  await search.fill(term)
+  await expect(rows).toHaveCount(3)
+
+  // Clip the visible area without moving the fixed navigation up over the results.
+  const aboveKeyboard = { x: 0, y: 0, width: 390, height: 490 }
+  for (const name of matches) {
+    const button = openStudent(name)
+    await expect(button).toBeInViewport({ ratio: 1 })
+    const bounds = await button.boundingBox()
+    expect(bounds?.height).toBeGreaterThanOrEqual(44)
+    expect(bounds && bounds.y + bounds.height).toBeLessThanOrEqual(aboveKeyboard.height)
+  }
+  await testInfo.attach('mobile student search', {
+    body: await page.screenshot({ clip: aboveKeyboard }),
+    contentType: 'image/png',
+  })
+  await page.setViewportSize({ width: 320, height: 460 })
+  const matchButtons = list.getByRole('button', { name: /^(فتح الطالب|Open student):/ })
+  for (let index = 0; index < 2; index++) {
+    const button = matchButtons.nth(index)
+    await expect(button).toBeInViewport({ ratio: 1 })
+    expect(
+      await button.evaluate((element) => {
+        const { x, y, width, height } = element.getBoundingClientRect()
+        return element.contains(document.elementFromPoint(x + width / 2, y + height / 2))
+      }),
+    ).toBe(true)
+  }
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320)
+  await page.setViewportSize({ width: 390, height: 844 })
+
+  const student = openStudent(matches[2])
+  if (hasTouch) await student.tap()
+  else await student.click()
+  await expect(
+    page.getByRole('heading', { name: ar ? 'معلومات الطالب' : 'Student information' }),
+  ).toBeVisible()
+  await page.getByRole('button', { name: ar ? 'العودة إلى الطلاب' : 'Back to students' }).click()
+  await expect(search).toHaveValue(term)
+  await expect(student).toBeFocused()
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await expect(attendance).toBeVisible()
+  await page.setViewportSize({ width: 390, height: 844 })
+  await search.clear()
+  await search.blur()
+  await expect(rows).toHaveCount(4)
+  await expect(attendance).toBeVisible()
+})
+
 test('a signed-in view copies its own address without stray parameters', async ({
   page,
   context,
