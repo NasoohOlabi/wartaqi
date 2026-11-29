@@ -187,6 +187,33 @@ test('phone layouts keep every notebook view usable in English and Arabic', asyn
   expect(errors).toEqual([])
 })
 
+test('narrow attendance scrolls with the bottom menu clear of the scrollbar', async ({ page }) => {
+  await page.setViewportSize({ width: 404, height: 814 })
+  const root = page.locator('html')
+  await page.goto('/')
+  await expect(root).toHaveCSS('scrollbar-width', 'auto')
+
+  const names = Array.from({ length: 12 }, (_, index) => `Student ${index + 1}`)
+  await mockSyntheticNotebook(page, { names })
+  await page.goto('/?page=app')
+  await page.getByRole('button', { name: 'Attendance', exact: true }).click()
+  const bottomMenu = page.locator('.workspace-rail nav')
+  for (const language of ['en', 'ar']) {
+    await expect(root).toHaveAttribute('lang', language)
+    await expect(root).toHaveCSS('scrollbar-width', 'none')
+    await page.locator('#main-content').focus()
+    await page.keyboard.press('Home')
+    await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0)
+    await page.keyboard.press('End')
+    await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(0)
+    await expect(bottomMenu).toBeInViewport({ ratio: 1 })
+    if (language === 'en') await clickAccountAction(page, 'العربية')
+  }
+
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await expect(root).toHaveCSS('scrollbar-width', 'auto')
+})
+
 test('language switching works when preference storage is unavailable', async ({ page }) => {
   await page.addInitScript(() => {
     Storage.prototype.setItem = () => {

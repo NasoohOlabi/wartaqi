@@ -2822,3 +2822,9 @@ The owner requested a fuzzy search bar on course Attendance. **Find a student** 
 The attendance search PR surfaced two races in the offline attendance browser check. An explicit **Sync now** retry now waits for a concurrent background drain and runs under the same access grant. Disconnecting invalidates notebook reads that began earlier so an older response cannot clear the Offline status. The browser regression reproduces each CI failure by holding the matching notebook response at the relevant step.
 
 Each controlled test failed before its fix and passed on desktop and mobile Chromium afterward. `npm run verify:release` passed with 158 unit-suite and 267 browser checks. Sixteen unit-suite and seven browser cases skipped locally. The browser checks used mocked requests and synthetic records. CI and Railway verification are tracked on PR #236.
+
+## 2026-11-29 12:16 Asia/Damascus - Clear the bottom menu of the viewport scrollbar
+
+The owner reported that the installed window's scrollbar covered the bottom menu. At widths up to 700px, the notebook hides the viewport scrollbar when the fixed menu is present. The page still scrolls, and wider layouts and the public homepage retain the default scrollbar.
+
+The regression failed before the fix and passed afterward on desktop and mobile Chromium with synthetic records. It checks keyboard scrolling and the bottom menu in English and Arabic at 404px, plus the default scrollbar on the homepage and the 1280px notebook. The native installed window was not tested. Production verification follows the PR merge.
