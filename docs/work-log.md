@@ -2842,3 +2842,9 @@ At 12:33 Asia/Damascus, PR #239's Core and Production web image jobs exposed two
 The owner reported that the installed window's scrollbar covered the bottom menu. At widths up to 700px, the notebook hides the viewport scrollbar when the fixed menu is present. The page still scrolls, and wider layouts and the public homepage retain the default scrollbar.
 
 The regression failed before the fix and passed afterward on desktop and mobile Chromium with synthetic records. It checks keyboard scrolling and the bottom menu in English and Arabic at 404px, plus the default scrollbar on the homepage and the 1280px notebook. The native installed window was not tested. Production verification follows the PR merge on #240.
+
+## 2026-11-29 12:21 Asia/Damascus - Remove the attendance header strip
+
+The owner highlighted the redundant **Attendance & notes** heading and student count. Session and Course summary now open on their tabs, with each panel's existing title as the page heading. The offline browser test uses the course attendance title to confirm the session has loaded.
+
+`npm run verify:release` passed with 158 unit-suite and 267 browser checks before merging the compact attendance layout from `main`. Browser coverage checks both tabs in English and Arabic and exercises session controls at 320, 390 and 1280px with synthetic records. Verification of the combined layout and production deployment is tracked on PR #241.
