@@ -2822,3 +2822,9 @@ The owner requested a fuzzy search bar on course Attendance. **Find a student** 
 The attendance search PR surfaced two races in the offline attendance browser check. An explicit **Sync now** retry now waits for a concurrent background drain and runs under the same access grant. Disconnecting invalidates notebook reads that began earlier so an older response cannot clear the Offline status. The browser regression reproduces each CI failure by holding the matching notebook response at the relevant step.
 
 Each controlled test failed before its fix and passed on desktop and mobile Chromium afterward. `npm run verify:release` passed with 158 unit-suite and 267 browser checks. Sixteen unit-suite and seven browser cases skipped locally. The browser checks used mocked requests and synthetic records. CI and Railway verification are tracked on PR #236.
+
+## 2026-11-29 12:21 Asia/Damascus - Remove the attendance header strip
+
+The owner highlighted the redundant **Attendance & notes** heading and student count. Session and Course summary now open on their tabs, with each panel's existing title as the page heading. The offline browser test uses the course attendance title to confirm the session has loaded.
+
+Browser coverage checks both tabs in English and Arabic and exercises session controls at 320, 390 and 1280px. These checks use synthetic records. Production deployment evidence is tracked on the PR.

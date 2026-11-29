@@ -10,6 +10,8 @@ Sign in to open the dashboard. Use **Take attendance** and choose an open course
 
 ## Driving it with Playwright
 
+Check that Session and Course summary open directly on the attendance tabs, without the shared Attendance & notes heading and Students count above them.
+
 Hold the notebook read after one online mark is accepted. Mark another student and check that the second request succeeds while the read remains stalled. Reload and verify both marks.
 
 Open Attendance without a course and follow the course selection action. In Courses, choose an open course as current, then open Attendance and read the alphabetical roster without typing or expanding a group. Check the enrollment-specific Teacher and Level cells and mark a student by name. Check both Arabic and English on desktop and at 320/390/430px. A closed course permits historical inspection only.

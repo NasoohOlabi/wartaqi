@@ -13,6 +13,10 @@ test('session search composes with attendance controls', async ({ page }, testIn
   })
   await page.setViewportSize({ width: ar ? 320 : 1280, height: 800 })
   await page.goto(`/?page=app&tab=attendance&course=${courseId}`)
+  const pages = page.getByRole('navigation', { name: ar ? 'صفحات الحضور' : 'Attendance pages' })
+  const removedHeading = page.getByRole('heading', {
+    name: ar ? 'الحضور والملاحظات' : 'Attendance & notes',
+  })
   const search = page.getByRole('searchbox', { name: ar ? 'ابحث عن طالب' : 'Find a student' })
   const unmarked = page.getByRole('button', {
     name: ar ? 'عرض غير المسجلين' : 'Show unmarked',
@@ -22,6 +26,10 @@ test('session search composes with attendance controls', async ({ page }, testIn
   const target = ar ? 'إبراهيم' : 'Omar'
   const absent = ar ? 'غائب' : 'absent'
   await search.fill(target)
+  await expect(removedHeading).toHaveCount(0)
+  await expect(
+    page.getByRole('heading', { level: 1, name: ar ? /^الحضور ·/ : /^Attendance ·/ }),
+  ).toBeVisible()
   await attendance(target).getByRole('button', { name: absent, exact: true }).click()
   await search.fill(ar ? 'ابراهيم' : 'Omer')
   await expect(attendance(target)).toBeVisible()
@@ -53,4 +61,14 @@ test('session search composes with attendance controls', async ({ page }, testIn
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
     if (width >= 390) expect((await search.boundingBox())?.y).toBe((await date.boundingBox())?.y)
   }
+  const summary = pages.getByRole('button', { name: ar ? 'الملخص' : 'Summary' })
+  await summary.click()
+  await expect(summary).toHaveAttribute('aria-current', 'page')
+  await expect(removedHeading).toHaveCount(0)
+  await expect(
+    page.getByRole('heading', {
+      level: 1,
+      name: ar ? 'نظرة عامة على الحضور' : 'Attendance overview',
+    }),
+  ).toBeVisible()
 })
