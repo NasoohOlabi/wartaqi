@@ -4,7 +4,7 @@ import { useLanguage } from './useLanguage'
 import { navigatePage, useQueryState } from './queryState'
 import { HomePage } from './HomePage'
 import { InstallApp } from './InstallApp'
-import { AppUpdate } from './AppUpdate'
+import { AppUpdatedToast } from './AppUpdate'
 import { WorkspaceLoading } from './WorkspaceLoading'
 
 const Workspace = lazy(() => import('./Workspace'))
@@ -17,7 +17,7 @@ export function App() {
           <SkipText />
         </a>
         <InstallApp />
-        <AppUpdate />
+        <AppUpdatedToast />
         <AppContent />
       </div>
     </LanguageProvider>

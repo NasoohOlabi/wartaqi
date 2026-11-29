@@ -2790,3 +2790,9 @@ On disposable Postgres 17, the same synthetic teacher read one event before migr
 Published web and Telegram Cargo suites passed (28 and 4 tests). The candidate web, worker and shared search suites passed (47, 15 and 1). Eleven release-binary integration and parity tests passed across nine files. Three integration tests had exceeded their time limits with a debug binary. Testing used disposable databases and a complete archive of the candidate with frozen dependencies. The private LM Studio integration and live account or worker operations were outside this audit.
 
 The published branch passed `bun run verify:release` with the Rust parity and hybrid browser binaries enabled: 170 tests passed and one optional integration skipped. Chromium desktop and mobile passed 264 cases with six skips. All 27 relative Markdown links in the indexed audit documents resolved. Railway deployment verification for this documentation change follows the PR merge.
+
+## 2026-11-29 08:47 Asia/Damascus - Refresh the app automatically after an update
+
+The owner requested automatic refresh in place of the update banner and button. An active replacement worker now refreshes the current page and a short English or Arabic toast confirms the update. Returning to the tab or reconnecting checks for updates. A tab still running the old banner needs a final refresh to switch behavior. Saved notebook data and queued changes stay in browser storage. An automatic refresh can clear edits that exist only in an open form.
+
+The browser regression replaces real workers in open home and notebook tabs, checks both languages and confirms the updated shell opens offline. It also checks the first install, ordinary refresh, deep link and storage. The four focused desktop and mobile Chromium checks and `npm run verify` passed. Browser verification uses synthetic records. Physical installed-app behavior requires a device check.
