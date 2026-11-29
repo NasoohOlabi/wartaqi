@@ -21,9 +21,6 @@
   text-decoration: underline;
   text-underline-offset: 0.2em;
 }
-.unmarked-toggle[aria-pressed='true'] {
-  box-shadow: inset 0 -3px currentColor;
-}
 @media (max-width: 700px) {
   .attendance-session :is(button, select) {
     scroll-margin-bottom: calc(8.5rem + env(safe-area-inset-bottom));
@@ -55,4 +52,63 @@
     padding-block: 0;
     transition: padding 260ms ease;
   }
+}
+.table-control-popup.attendance-filter-popup {
+  --attendance-filter-divider: #d8d2ba;
+  --attendance-filter-selection: #f0eedf;
+  --attendance-filter-text: #394029;
+
+  width: min(18rem, calc(100vw - 2rem));
+  color: var(--attendance-filter-text);
+  background: #fffefb;
+  border-color: var(--attendance-filter-divider);
+  box-shadow: 0 8px 24px #39402926;
+}
+.attendance-filter-popup .table-popup-header {
+  border-color: var(--attendance-filter-divider);
+}
+.attendance-filter-popup .filter-popup-content {
+  align-items: stretch;
+}
+.registration-filter {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+.registration-filter legend {
+  padding: 0;
+  margin-block-end: 0.125rem;
+  font-weight: 600;
+}
+.attendance-filter-popup .registration-filter button {
+  display: flex;
+  width: 100%;
+  justify-content: flex-start;
+  gap: 0.5rem;
+  padding: 0.5rem;
+  border-radius: 0.5rem;
+  color: var(--attendance-filter-text);
+  text-align: start;
+}
+.registration-filter button span {
+  flex: 1;
+}
+.attendance-filter-popup .registration-filter button[aria-pressed='true'] {
+  background: var(--attendance-filter-selection);
+}
+.attendance-filter-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.25rem;
+  padding-block-start: 0.5rem;
+  border-block-start: 1px solid var(--attendance-filter-divider);
+  font-size: 0.875rem;
+}
+:root[data-theme='dark'] .attendance-filter-popup {
+  --attendance-filter-divider: var(--dark-border);
+  --attendance-filter-selection: #3b4437;
+  --attendance-filter-text: var(--dark-text);
 }

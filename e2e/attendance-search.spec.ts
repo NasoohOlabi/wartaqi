@@ -24,14 +24,23 @@ test('session search composes with attendance controls', async ({ page }, testIn
     name: ar ? /^الحضور ·/ : /^Attendance ·/,
   })
   const sort = page.getByRole('button', { name: ar ? 'خيارات الفرز' : 'Sort options' })
-  const filter = page.getByRole('button', { name: ar ? 'خيارات التصفية' : 'Filter options' })
-  const unmarked = page.getByRole('button', {
-    name: ar ? 'عرض غير المسجلين' : 'Show unmarked',
-  })
+  const filterLabel = ar ? 'خيارات التصفية' : 'Filter options'
+  const filter = page.getByRole('button', { name: filterLabel })
+  const menu = page.getByRole('dialog', { name: filterLabel })
+  const choice = (name: string) => menu.getByRole('button', { name, exact: true })
+  const all = choice(ar ? 'الكل' : 'All')
+  const recorded = choice(ar ? 'تم التسجيل' : 'Recorded')
+  const unrecorded = choice(ar ? 'لم يُسجّل' : 'Unrecorded')
+  const close = menu.getByRole('button', { name: ar ? 'إغلاق' : 'Close' })
+  const clear = menu.getByRole('button', { name: ar ? 'مسح التصفية' : 'Clear filters' })
+  const add = menu.getByLabel(ar ? 'إضافة تصفية' : 'Add filter')
   const attendance = (name: string) =>
     page.getByLabel(`${ar ? 'الحضور للطالب' : 'Attendance for'} ${name}`)
   const target = ar ? 'إبراهيم' : 'Omar'
   const absent = ar ? 'غائب' : 'absent'
+  await expect(
+    page.getByRole('button', { name: ar ? 'عرض غير المسجلين' : 'Show unmarked' }),
+  ).toHaveCount(0)
   await expect(removedHeading).toHaveCount(0)
   await expect(title).toBeVisible()
   await expect(sort).toBeVisible()
@@ -64,32 +73,72 @@ test('session search composes with attendance controls', async ({ page }, testIn
         : 'No matching students. Change the search or filters.',
     ),
   ).toBeVisible()
-  await expect(unmarked).toBeVisible()
   await search.clear()
+  await search.blur()
   await expect(attendance('Samira')).toBeVisible()
   await expect(attendance(target).getByRole('button', { pressed: true })).toHaveAccessibleName(
     absent,
   )
-  await unmarked.click()
+  await filter.click()
+  await expect(
+    menu.getByRole('group', { name: ar ? 'حالة التسجيل' : 'Registration status' }),
+  ).toBeVisible()
+  await expect(all).toHaveAttribute('aria-pressed', 'true')
+  await recorded.click()
+  await expect(attendance(target)).toBeVisible()
+  await expect(attendance('Samira')).toHaveCount(0)
+  await unrecorded.click()
+  await expect(attendance(target)).toHaveCount(0)
+  await all.click()
+  await expect(attendance(target)).toBeVisible()
+  await unrecorded.click()
+  await add.selectOption({ label: ar ? 'الطالب' : 'Student' })
+  const studentFilter = menu.getByRole('searchbox', {
+    name: ar ? 'تصفية الطالب' : 'Filter Student',
+  })
+  await studentFilter.fill('Samira')
+  await expect(attendance('Samira')).toBeVisible()
+  await clear.click()
+  await expect(all).toHaveAttribute('aria-pressed', 'true')
+  await expect(studentFilter).toHaveCount(0)
+  await expect(attendance(target)).toBeVisible()
+  await unrecorded.click()
+  await close.click()
+  await page.reload()
   await expect(attendance(target)).toHaveCount(0)
   await search.fill('Samira')
   await expect(attendance('Samira')).toBeVisible()
+  await search.press('Tab')
+  await expect(search).not.toBeFocused()
+  await expect(title).toBeVisible()
+  await expect(sort).toBeVisible()
   for (const width of [320, 390, 1280]) {
     await page.setViewportSize({ width, height: 500 })
     await expect(search).toBeVisible()
     await expect(date).toBeVisible()
-    await expect(unmarked).toBeVisible()
+    await expect(filter).toBeVisible()
+    await filter.click()
+    const bounds = await menu.boundingBox()
+    expect(bounds && bounds.x >= 0 && bounds.x + bounds.width <= width).toBe(true)
+    await expect(unrecorded).toHaveAttribute('aria-pressed', 'true')
+    expect((await unrecorded.boundingBox())?.height).toBeGreaterThanOrEqual(44)
+    expect((await menu.locator('.sort-add').boundingBox())?.y).toBe((await clear.boundingBox())?.y)
+    if (width === 390) {
+      await all.click()
+      await page.screenshot({
+        path: `.artifacts/verification/attendance-filters-${ar ? 'ar' : 'en'}.png`,
+      })
+      await unrecorded.click()
+    }
+    await page.keyboard.press('Escape')
+    await expect(menu).toBeHidden()
+    await expect(filter).toBeFocused()
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
     const searchBox = await search.boundingBox()
     const dateBox = await date.boundingBox()
     if (!searchBox || !dateBox) throw new Error('Expected visible search and date controls')
     expect(searchBox.y + searchBox.height).toBeLessThanOrEqual(dateBox.y)
   }
-  await search.press('Tab')
-  await expect(search).not.toBeFocused()
-  await expect(title).toBeVisible()
-  await expect(sort).toBeVisible()
-  await expect(filter).toBeVisible()
   const summary = pages.getByRole('button', { name: ar ? 'الملخص' : 'Summary' })
   await summary.click()
   await expect(summary).toHaveAttribute('aria-current', 'page')

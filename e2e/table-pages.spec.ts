@@ -781,6 +781,7 @@ test('compact attendance shows teachers on badges and inline when space allows',
   const popup = page.locator('.attendance-teacher-popup')
   const zulu = table.getByRole('row').filter({ hasText: 'Zulu Family' })
   const zuluBadge = zulu.locator('.attendance-mobile-badge .attendance-teacher-badge')
+  const narrowViewport = { width: 320, height: 844 }
   for (const ar of [false, true]) {
     if (ar) await clickAccountAction(page, 'العربية')
     const heading = toolbar.getByRole('heading')
@@ -788,7 +789,7 @@ test('compact attendance shows teachers on badges and inline when space allows',
     const badge = row.getByRole('button', { name: /Maha Saleh/ })
     const level = row.locator('.attendance-mobile-badge .attendance-teacher-badge')
     const segments = row.getByRole('group').getByRole('button')
-    await page.setViewportSize({ width: 320, height: 844 })
+    await page.setViewportSize(narrowViewport)
     await expect(level.locator('bdi')).toHaveText('2')
     await expect(zuluBadge.locator('bdi')).toHaveText('2')
     await expect(level).toHaveClass(/attendance-teacher-1/)
@@ -808,11 +809,13 @@ test('compact attendance shows teachers on badges and inline when space allows',
     }
     await expect(popup).toBeVisible()
     await expect(popup).toHaveText('Maha Saleh')
-    // Fractional bounds can round the intersection ratio below 1.
-    await expect(popup).toBeInViewport({ ratio: 0.999 })
     const popupBounds = await popup.boundingBox()
     const triggerBounds = await badge.boundingBox()
     if (!popupBounds || !triggerBounds) throw new Error('Attendance tooltip or badge is hidden')
+    expect(popupBounds.x).toBeGreaterThanOrEqual(0)
+    expect(popupBounds.y).toBeGreaterThanOrEqual(0)
+    expect(popupBounds.x + popupBounds.width).toBeLessThanOrEqual(narrowViewport.width)
+    expect(popupBounds.y + popupBounds.height).toBeLessThanOrEqual(narrowViewport.height)
     const triggerCenter = triggerBounds.x + triggerBounds.width / 2
     expect(triggerCenter).toBeGreaterThan(popupBounds.x)
     expect(triggerCenter).toBeLessThan(popupBounds.x + popupBounds.width)

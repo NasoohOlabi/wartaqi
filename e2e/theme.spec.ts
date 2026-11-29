@@ -78,7 +78,12 @@ test('dark attendance uses charcoal surfaces, a blue primary action and red abse
   await mockSyntheticNotebook(page, { role: 'teacher' })
   await page.goto('/?page=app')
   await page.getByRole('button', { name: /Continue attendance/ }).click()
-  await page.getByRole('button', { name: 'Show unmarked', pressed: true }).click()
+  await page.getByRole('button', { name: 'Filter options' }).click()
+  await page.getByRole('button', { name: 'All', exact: true }).click()
+  await page
+    .getByRole('dialog', { name: 'Filter options' })
+    .getByRole('button', { name: 'Close' })
+    .click()
   const group = page.getByRole('group', { name: 'Attendance for Omar' })
   const absent = group.getByRole('button', { name: 'absent', exact: true })
   await expect(group).toHaveCSS('background-color', 'rgb(45, 48, 50)')

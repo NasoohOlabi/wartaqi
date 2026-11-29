@@ -722,7 +722,8 @@ function Notebook({
                     student: '',
                     q: '',
                     group: '',
-                    unmarked: unmarked ? '1' : '',
+                    unmarked: '',
+                    registration: unmarked ? 'unmarked' : '',
                   })
                 }
                 onAdd={() => openChildView({ view: 'add-student', courseView: '', student: '' })}
@@ -1544,14 +1545,14 @@ function AttendanceView({
   }, [query.unmarked])
   const exitingRows = new Set(Object.keys(retainedRows).filter((id) => retainedRows[id]?.exiting))
   const searchedRows = attendanceTable.rows.filter((student) => matchesText(student.name, query.q))
-  const visible = query.unmarked
-    ? searchedRows.filter(
-        (student) =>
-          !current.has(student.studentId) ||
-          pendingMarks[student.studentId]?.status === null ||
-          retainedRows[student.studentId],
-      )
-    : searchedRows
+  const visible = searchedRows.filter((student) => {
+    const pending = pendingMarks[student.studentId]
+    const recorded = pending ? pending.status !== null : current.has(student.studentId)
+    return (
+      query.registration === 'all' ||
+      (query.unmarked ? !recorded || !!retainedRows[student.studentId] : recorded)
+    )
+  })
   const teacherIds = [
     ...new Set(enrollments.flatMap((entry) => (entry.teacherId ? [entry.teacherId] : []))),
   ].sort((a, b) => a.localeCompare(b))
@@ -1638,7 +1639,14 @@ function AttendanceView({
         enterKeyHint="search"
         placeholder={t('Find a student')}
       />
-      <TableToolbar model={candidates.length ? attendanceTable : undefined}>
+      <TableToolbar
+        model={candidates.length ? attendanceTable : undefined}
+        registration={{
+          value: query.registration,
+          onChange: (value) =>
+            setQuery({ registration: value === 'all' ? '' : value, unmarked: '' }, true),
+        }}
+      >
         <h1 className="title">
           {courseName ? (
             <>
@@ -1649,28 +1657,16 @@ function AttendanceView({
           )}
         </h1>
       </TableToolbar>
-      <div className="mb-2 flex flex-wrap items-center gap-2 md:mb-6">
-        <input
-          aria-label={t('Session date')}
-          type="date"
-          required
-          value={date}
-          onChange={(event) => {
-            if (event.target.value) setQuery({ date: event.target.value })
-          }}
-        />
-        {candidates.length > 0 && (
-          <button
-            className="secondary unmarked-toggle"
-            aria-pressed={query.unmarked}
-            onClick={() => setQuery({ unmarked: query.unmarked ? '' : '1' }, true)}
-          >
-            {language === 'ar'
-              ? '\u0639\u0631\u0636 \u063a\u064a\u0631 \u0627\u0644\u0645\u0633\u062c\u0644\u064a\u0646'
-              : 'Show unmarked'}
-          </button>
-        )}
-      </div>
+      <input
+        className="mb-2 block md:mb-6"
+        aria-label={t('Session date')}
+        type="date"
+        required
+        value={date}
+        onChange={(event) => {
+          if (event.target.value) setQuery({ date: event.target.value })
+        }}
+      />
       {!candidates.length ? (
         <Empty
           text={

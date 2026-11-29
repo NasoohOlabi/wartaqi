@@ -2864,3 +2864,13 @@ The focused synthetic Chromium checks reproduced a missed mark when the toolbar 
 At 13:36 Asia/Damascus, PR #244's third browser shard exposed a 44px scroll jump while marking a student with **Show unmarked**. The jump reproduced in three of eight mobile runs. The reveal delay now starts only after search has received focus, and the browser check asserts that the toolbar is visible on its first render. The branch also incorporates `main`'s interactive teacher badges and keeps both the badge and search checks.
 
 The updated search and unmarked checks passed four runs each on desktop and mobile. In the merged teacher badge check, mobile Chromium rounded a fully visible popup to an intersection ratio of `0.99999994`. The test allows subpixel rounding and still checks the popup's placement beside the badge.
+
+At 13:49 Asia/Damascus, PR #244 incorporated the registration filter from `main`. The title, Sort and Filter still collapse during search, and the selected registration filter continues to narrow results. The date stays visible during search. The standalone toggle is removed as requested in PR #243. Eight focused browser checks passed across desktop and mobile Chromium, covering search, registration and table filters, teacher badges and unrecorded row removal.
+
+## 2026-11-29 13:18 Asia/Damascus - Move registration status into attendance filters
+
+The owner asked to remove the standalone **Show unmarked** button and supplied a filter menu reference. **Registration status** now offers **All**, **Recorded** and **Unrecorded** in the attendance filter menu, with a checked selection and side-by-side Add and Clear actions. The filter works with session search and column criteria. Continue attendance and old `unmarked=1` links open the unrecorded view, where newly marked rows still leave after a brief confirmation.
+
+The local core gate and focused Chromium checks passed. The browser exercised all three choices, clearing a combined filter, reload, Escape focus return, and the existing unrecorded row transition. English and Arabic fit at 320, 390 and 1280px. Screenshots used synthetic records. Before merging the teacher badge change from `main`, `npm run verify:release` passed 158 unit checks and 271 browser checks. The combined CI and exact Railway deployment are tracked on PR #243.
+
+At 13:38 Asia/Damascus, PR #243 merged `38cb53a` into its branch to combine the filter and teacher badge changes. The core gate and filter checks passed on the combined branch. The phone badge test reported a fractional viewport ratio for a fully visible popup. It now checks the popup's four viewport edges directly and passed three runs each on desktop and mobile Chromium.
