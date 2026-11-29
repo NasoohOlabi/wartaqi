@@ -28,6 +28,8 @@ On desktop and an emulated Arabic phone, search `ابرا` for a synthetic stude
 
 In notebook **Students**, type a name on a phone and check that matches show as compact, tappable name rows. Keep Group and Refresh next to the search and retain the roster toolbar. At 390×490, representing the space above the keyboard, three matching names fit fully in view. At 320×460, at least two fit with no horizontal overflow. Verify in English and Arabic. Open a match and return to the same query with focus on the student's name. Clearing the query restores the labelled fields, and desktop shows those fields during search. `e2e/notebook.spec.ts` covers these paths with synthetic records.
 
+In the same Students search, paste a formatted international phone number, enter Arabic-Indic digits, and match part of a local number. A changed digit must not match. Verify that opening a result and returning keeps the phone query and that the address and copied link omit it. Clear the input, then search by general location. Use synthetic data on desktop and mobile.
+
 Run `e2e/roles.spec.ts` for Administrator student creation and editing. Run `e2e/notebook.spec.ts` to verify Arabic roster search and attendance and notes for enrolled students.
 
 ## Gotchas

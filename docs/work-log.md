@@ -2874,3 +2874,9 @@ The owner asked to remove the standalone **Show unmarked** button and supplied a
 The local core gate and focused Chromium checks passed. The browser exercised all three choices, clearing a combined filter, reload, Escape focus return, and the existing unrecorded row transition. English and Arabic fit at 320, 390 and 1280px. Screenshots used synthetic records. Before merging the teacher badge change from `main`, `npm run verify:release` passed 158 unit checks and 271 browser checks. The combined CI and exact Railway deployment are tracked on PR #243.
 
 At 13:38 Asia/Damascus, PR #243 merged `38cb53a` into its branch to combine the filter and teacher badge changes. The core gate and filter checks passed on the combined branch. The phone badge test reported a fractional viewport ratio for a fully visible popup. It now checks the popup's four viewport edges directly and passed three runs each on desktop and mobile Chromium.
+
+## 2026-11-29 15:28 Asia/Damascus - Search student phone numbers and locations
+
+The owner pasted a formatted international phone number into the Students search and got no results. The search now matches contiguous phone digits with common formatting and Arabic-Indic digits, and accepts `+` and `00` international prefixes. Names and general locations use the shared fuzzy matcher. Birth year and attendance remain available through the column filters. Search uses the existing group, course and staff access scope. Phone terms stay out of the address and copied links.
+
+The deployed baseline reproduced the missing phone match using synthetic staff and roster responses. The core verification gate passed 158 tests. Focused Chromium checks covered formatted and partial numbers, Arabic-Indic digits, location, returning from a student's profile and copied-link privacy. The full suite, production deployment and retest against the deployed bundle are tracked on the PR. Browser checks use synthetic records.

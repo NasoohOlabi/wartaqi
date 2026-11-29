@@ -14,7 +14,9 @@ export async function mockSyntheticNotebook(
   {
     names = ['أحمد', 'Omar'],
     role = 'administrator',
+    details = [],
   }: {
+    details?: { whatsapp?: string; location?: string }[]
     names?: string[]
     role?: 'administrator' | 'teacher'
   } = {},
@@ -28,6 +30,7 @@ export async function mockSyntheticNotebook(
     expiresAt: null,
   }
   const students = names.map((name, index) => ({
+    ...details[index],
     kind: 'student',
     studentId: crypto.randomUUID(),
     name,
