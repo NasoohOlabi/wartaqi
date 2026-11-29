@@ -403,15 +403,17 @@ export function useLedger(
   }
 
   function drain(retryBlocked = false): Promise<boolean> {
-    if (syncInFlight.current) {
+    const inFlight = syncInFlight.current
+    if (inFlight && !retryBlocked) {
       syncAgain.current = true
-      return syncInFlight.current
+      return inFlight
     }
     const session = active.current
     if (!session || !connected.current || !navigator.locks || storageBlocked)
       return Promise.resolve(false)
     const cacheKey = snapshotKey(neonUserId)
     const isCurrent = () => active.current === session && snapshotKey(neonUserId) === cacheKey
+    if (inFlight) return inFlight.then(() => isCurrent() && drain(true))
     const task = (async () => {
       if (hasForeignPending(key) || localStorage.getItem(key)) return false
       const [attendance, students] = await Promise.all([
@@ -544,6 +546,7 @@ export function useLedger(
     if (offlineRef.current && document.visibilityState === 'visible') void refresh()
   })
   const onDisconnect = useEffectEvent(() => {
+    readEpoch.current += 1
     connected.current = false
     offlineRef.current = true
     setOffline(true)
