@@ -29,7 +29,8 @@ test('theme follows the device, persists a choice, and works in the notebook on 
   await page.setViewportSize({ width: 320, height: 700 })
   await theme.selectOption('light')
   await expect(page.locator('.wartaq-home')).toHaveCSS('background-color', 'rgb(245, 250, 252)')
-  await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', '#f5fafc')
+  await expect(page.locator('.home-header')).toHaveCSS('background-color', 'rgb(0, 77, 87)')
+  await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', '#004d57')
   await theme.selectOption('dark')
   await page.reload()
   await expect(theme).toHaveValue('dark')
@@ -65,7 +66,8 @@ test('theme follows the device, persists a choice, and works in the notebook on 
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
   await page.emulateMedia({ colorScheme: 'light' })
   await expect(page.locator('.workspace')).toHaveCSS('background-color', 'rgb(245, 250, 252)')
-  await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', '#f5fafc')
+  await expect(page.locator('.workspace-rail')).toHaveCSS('background-color', 'rgb(0, 77, 87)')
+  await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', '#004d57')
 })
 
 test('dark attendance uses charcoal surfaces, a blue primary action and red absence tiles', async ({

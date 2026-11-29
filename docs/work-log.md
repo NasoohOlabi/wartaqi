@@ -1,5 +1,11 @@
 # Work log
 
+## 2026-11-29 11:03 Asia/Damascus (UTC+03:00) - Paint the installed title bar with the header teal
+
+The owner showed an installed window whose caption was white above the teal header. That caption followed the light page color, `#f5fafc`. Light mode now requests the header color, `#004d57`. Dark mode still requests the page color, `#181a1b`, so the charcoal notebook does not get a teal caption. The manifest theme color is the teal header. The splash background stays the light page color.
+
+A disposable Chrome 158 installation on Windows sampled the standalone caption. Light mode was rgb(0, 77, 87). Dark mode was rgb(24, 26, 27). `npm run verify` passed. `npm run verify:ui` on port 4273 passed 265 browser cases and skipped 7; port 4173 was already in use and was left running. Physical phones were not checked. An existing installation picks up the color on an online refresh.
+
 ## 2026-11-28 07:24 Asia/Damascus (UTC+03:00) - Drain Socket.IO polling before shutdown
 
 The production-image job timed out in the Rust transport test. A disposable Linux container reproduced a shutdown hang with active long polls. Canceling those polls before Socket.IO closes can prevent Engine.IO from delivering its close packet. Rust now gives Socket.IO two seconds to close before releasing pending HTTP polls. The integration test keeps a polling client connected for the Linux shutdown assertion and bounds fixture cleanup.

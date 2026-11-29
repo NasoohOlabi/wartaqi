@@ -139,8 +139,8 @@ test('repository-scoped PWA installs its real manifest and opens the public shel
   )
   expect(new URL(manifest.scope, origin + prefix).href).toBe(origin + prefix)
   expect(manifest.display).toBe('standalone')
-  expect(manifest.theme_color).toBe('#f5fafc')
-  expect(manifest.theme_color).toBe(manifest.background_color)
+  expect(manifest.theme_color).toBe('#004d57')
+  expect(manifest.background_color).toBe('#f5fafc')
   expect(manifest.related_applications).toContainEqual({
     platform: 'webapp',
     url: './manifest.webmanifest',
