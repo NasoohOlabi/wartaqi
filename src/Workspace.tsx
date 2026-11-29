@@ -1,3 +1,4 @@
+import { Toast } from '@base-ui/react/toast'
 import { DirectionProvider } from '@base-ui/react/direction-provider'
 import { RowActions } from './RowActions'
 import { LevelInput } from './level'
@@ -311,6 +312,26 @@ function Notebook({
     })
   }
   const ledger = useStaffReplica()
+  const { add: addToast } = Toast.useToastManager()
+  const ledgerErrorMessage = errorMessage(ledger.error)
+  useEffect(() => {
+    if (
+      ledger.loaded &&
+      ledger.error &&
+      !ledger.pending.length &&
+      !ledger.storageBlocked &&
+      !ledger.invalidSnapshot
+    )
+      addToast({ id: 'ledger-error', title: ledgerErrorMessage, type: 'warning' })
+  }, [
+    addToast,
+    ledgerErrorMessage,
+    ledger.error,
+    ledger.loaded,
+    ledger.pending.length,
+    ledger.storageBlocked,
+    ledger.invalidSnapshot,
+  ])
   const userId = neon.userId
   const access = ledger.snapshotTeacher ?? neon.teacher
   const canCacheOffline = Boolean(access?.canRead && access.canWrite)
@@ -607,21 +628,10 @@ function Notebook({
             {errorMessage(ledger.storageBlocked)}
           </p>
         )}
-        {ledger.error && (
+        {ledger.error && (ledger.pending.length > 0 || ledger.invalidSnapshot) && (
           <p role="alert" className="mb-4 rounded-lg bg-red-50 p-4 text-red-800">
             {errorMessage(ledger.error)}
           </p>
-        )}
-        {showingUnmarkedAttendance ? (
-          <p role="status" className="sr-only">
-            {ledger.message}
-          </p>
-        ) : (
-          ledger.message && (
-            <p role="status" className="mb-4 rounded-lg bg-emerald-50 p-4 text-emerald-800">
-              {ledger.message}
-            </p>
-          )
         )}
         {projected.conflicts > 0 && (
           <p role="alert" className="mb-4 text-red-800">

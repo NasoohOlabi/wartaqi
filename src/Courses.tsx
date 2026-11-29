@@ -1,3 +1,4 @@
+import { Toast } from '@base-ui/react/toast'
 import './course-sections.css'
 import { WorkspacePageHeader } from './WorkspacePageHeader'
 import { RowActions } from './RowActions'
@@ -18,7 +19,6 @@ import {
 import { useAdminBoardReplica } from './useRoleReplica'
 import {
   ArrowRightLeft,
-  Check,
   ClipboardList,
   Download,
   GripVertical,
@@ -476,7 +476,7 @@ export function Courses({
   }, [offline])
   const [drafts, setDrafts] = useState<Record<string, Draft>>({})
   const [error, setError] = useState('')
-  const [saved, setSaved] = useState(false)
+  const { add: addToast } = Toast.useToastManager()
   const [busy, setBusy] = useState(false)
   const [selected, setSelected] = useState<Record<string, string[]>>({})
   const [bulkTeacher, setBulkTeacher] = useState('unchanged')
@@ -485,11 +485,6 @@ export function Courses({
   const writeQueue = useRef<Promise<void>>(Promise.resolve())
   const readbackQueue = useRef<Promise<void>>(Promise.resolve())
   const pendingSaves = useRef(0)
-  useEffect(() => {
-    if (!saved) return
-    const timer = window.setTimeout(() => setSaved(false), 4_000)
-    return () => window.clearTimeout(timer)
-  }, [saved])
   function submit(
     path: string,
     body: unknown,
@@ -515,7 +510,6 @@ export function Courses({
     writeQueue.current = write.catch(() => undefined)
     const operation = readbackQueue.current.then(async () => {
       setError('')
-      setSaved(false)
       if (saveKey)
         setFailedSaves((current) => {
           const next = { ...current }
@@ -532,7 +526,7 @@ export function Courses({
         if (!(await refreshAfterWrite()) && saveKey)
           throw new Error('Could not refresh student changes')
         onSuccess?.()
-        setSaved(true)
+        addToast({ id: 'course-saved', type: 'success', title: ar ? 'تم الحفظ' : 'Saved' })
         return true
       } catch (cause) {
         if (saveKey)
@@ -642,14 +636,6 @@ export function Courses({
   const retries = Object.values(failedSaves)
   return (
     <section className="panel space-y-5">
-      <div className="course-save-status" role="status">
-        {saved && (
-          <span className="flex items-center gap-2 rounded-lg bg-[var(--dark-active,#004d57)] px-4 py-2.5 text-sm font-medium text-white shadow-lg">
-            <Check aria-hidden="true" size={18} />
-            {ar ? 'تم الحفظ' : 'Saved'}
-          </span>
-        )}
-      </div>
       {!query.courseView && (
         <TableToolbar model={courses.length ? courseTable : undefined}>
           <h1 className="title">{ar ? 'الدورات' : 'Courses'}</h1>

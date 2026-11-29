@@ -1,3 +1,4 @@
+import { Toast } from '@base-ui/react/toast'
 import { useLanguage } from './useLanguage'
 import {
   useCallback,
@@ -117,7 +118,7 @@ export function useLedger(
   const locked = useRef(false)
   const [error, setError] = useState('')
   const [readError, setReadError] = useState('')
-  const [message, setMessage] = useState('')
+  const { add: addToast } = Toast.useToastManager()
   const [offline, setOffline] = useState(startOffline)
   const [offlineExpired, setOfflineExpired] = useState(false)
   const [offlinePrepared, setOfflinePrepared] = useState(false)
@@ -451,11 +452,14 @@ export function useLedger(
           !remainingMarks.length &&
           !remainingStudents.length
         )
-          setMessage(
-            language === 'ar'
-              ? '\u0642\u0628\u0644\u062a \u0648\u0627\u0631\u062a\u0642\u0650 \u0627\u0644\u062a\u063a\u064a\u064a\u0631\u0627\u062a.'
-              : 'Changes accepted by Wartaq.',
-          )
+          addToast({
+            id: 'ledger-saved',
+            type: 'success',
+            title:
+              language === 'ar'
+                ? '\u0642\u0628\u0644\u062a \u0648\u0627\u0631\u062a\u0642\u0650 \u0627\u0644\u062a\u063a\u064a\u064a\u0631\u0627\u062a.'
+                : 'Changes accepted by Wartaq.',
+          })
       }
       const denied = outcomes.some(
         (result) =>
@@ -615,7 +619,6 @@ export function useLedger(
     readEpoch.current += 1
     setBusy(true)
     setError('')
-    setMessage('')
     let writeStarted = false
     try {
       if (!navigator.locks) {
@@ -714,7 +717,14 @@ export function useLedger(
       if (!saved) return false
       setPending([])
       if (confirmed.current?.focus) queueMicrotask(() => void refreshAfterWrite())
-      setMessage(`${batch.length} record${batch.length === 1 ? '' : 's'} saved.`)
+      addToast({
+        id: 'ledger-saved',
+        type: 'success',
+        title:
+          language === 'ar'
+            ? `تم حفظ ${batch.length} من السجلات.`
+            : `${batch.length} record${batch.length === 1 ? '' : 's'} saved.`,
+      })
       return true
     } catch (cause) {
       if (!isCurrent()) return false
@@ -795,11 +805,7 @@ export function useLedger(
       })
       if (!isCurrent()) return true
       writeEpoch.current += 1
-      setMessage(
-        language === 'ar'
-          ? '\u062d\u064f\u0641\u0638\u062a \u0639\u0644\u0649 \u0647\u0630\u0627 \u0627\u0644\u062c\u0647\u0627\u0632. \u0628\u0627\u0646\u062a\u0638\u0627\u0631 \u0627\u0644\u0645\u0632\u0627\u0645\u0646\u0629.'
-          : 'Saved on this device. Waiting to sync.',
-      )
+      notifyOfflineSave()
       await loadOffline().catch(() => false)
       void drain()
       return true
@@ -880,11 +886,7 @@ export function useLedger(
       if (!isCurrent()) return true
       writeEpoch.current += 1
       setError('')
-      setMessage(
-        language === 'ar'
-          ? '\u062d\u064f\u0641\u0638\u062a \u0639\u0644\u0649 \u0647\u0630\u0627 \u0627\u0644\u062c\u0647\u0627\u0632. \u0628\u0627\u0646\u062a\u0638\u0627\u0631 \u0627\u0644\u0645\u0632\u0627\u0645\u0646\u0629.'
-          : 'Saved on this device. Waiting to sync.',
-      )
+      notifyOfflineSave()
       await loadOffline().catch(() => false)
       void drain()
       return true
@@ -892,6 +894,18 @@ export function useLedger(
       if (isCurrent()) setError(errorText(cause))
       return false
     }
+  }
+
+  function notifyOfflineSave() {
+    if (offlineRef.current)
+      addToast({
+        id: 'ledger-saved',
+        type: 'info',
+        title:
+          language === 'ar'
+            ? 'حُفظت على هذا الجهاز. بانتظار المزامنة.'
+            : 'Saved on this device. Waiting to sync.',
+      })
   }
 
   const historyPage = focused?.value.kind === 'history'
@@ -911,7 +925,6 @@ export function useLedger(
     focus: focused?.key === focusKey ? focused?.value : undefined,
     busy,
     error: readError || error,
-    message,
     invalid,
     invalidSnapshot,
     offline,

@@ -206,20 +206,96 @@
     padding-bottom: 1rem;
   }
 }
-.course-save-status,
-.status-toast {
+.toast-viewport {
+  --toast-gutter: max(1rem, env(safe-area-inset-left), env(safe-area-inset-right));
+  --toast-inline-end: var(--toast-gutter);
   position: fixed;
-  z-index: 40;
-  inset-inline-end: max(1rem, env(safe-area-inset-left), env(safe-area-inset-right));
+  z-index: 100;
   inset-block-end: max(1rem, env(safe-area-inset-bottom));
-  margin: 0;
+  inset-inline-end: var(--toast-inline-end);
+  width: min(24rem, calc(100% - var(--toast-gutter) - var(--toast-inline-end)));
+  display: grid;
+  gap: 0.5rem;
+  outline: none;
   pointer-events: none;
 }
-
+:root:has(.copy-view-link) .toast-viewport {
+  --toast-inline-end: calc(var(--toast-gutter) + 3.25rem);
+}
 @media (max-width: 700px) {
-  .course-save-status,
-  .status-toast {
-    inset-block-end: calc(5rem + env(safe-area-inset-bottom));
+  :root:has(.workspace-rail nav) .toast-viewport {
+    inset-block-end: calc(4.75rem + env(safe-area-inset-bottom));
+  }
+}
+.toast-item {
+  pointer-events: auto;
+  --toast-accent: var(--dark-accent, #136c89);
+  color: var(--dark-text, #123a3e);
+  background: var(--dark-card, #fff);
+  border: 1px solid var(--dark-border, #b9d5d1);
+  border-inline-start: 4px solid var(--toast-accent);
+  border-radius: 0.75rem;
+  box-shadow: 0 8px 24px #0003;
+  transition: opacity 150ms ease-out;
+}
+.toast-item[data-type='success'] {
+  --toast-accent: var(--dark-present, #087c70);
+}
+.toast-item[data-type='warning'] {
+  --toast-accent: var(--dark-excused, #99520a);
+}
+.toast-item:is([data-starting-style], [data-ending-style]) {
+  opacity: 0;
+}
+.toast-item[data-ending-style] {
+  pointer-events: none;
+}
+.toast-item[data-limited] {
+  display: none;
+}
+.toast-content {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding-inline-start: 1rem;
+}
+.toast-title {
+  flex: 1;
+  min-width: 0;
+  padding-block: 0.75rem;
+  font-size: 0.875rem;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.toast-icon {
+  flex: none;
+  color: var(--toast-accent);
+}
+.toast-close {
+  display: grid;
+  place-items: center;
+  min-width: 44px;
+  min-height: 44px;
+  color: inherit;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+.toast-close:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -4px;
+}
+.toast-viewport:focus-visible,
+.toast-item:focus-visible {
+  outline: 2px solid var(--dark-accent, #136c89);
+  outline-offset: 2px;
+}
+.toast-close:hover {
+  color: var(--toast-accent);
+}
+@media (prefers-reduced-motion: reduce) {
+  .toast-item {
+    transition: none;
   }
 }
 

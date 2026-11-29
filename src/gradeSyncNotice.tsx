@@ -10,35 +10,32 @@ import {
 } from './gradeSync'
 import { subscribeWorkspaceChanges } from './syncStream'
 import { useLanguage } from './useLanguage'
+import { Toast } from '@base-ui/react/toast'
 
 export function GradeSyncNotice({ userId, confirmed }: { userId: string; confirmed: boolean }) {
   const ar = useLanguage().language === 'ar'
   const items = useGradeQueue(userId)
   const recovered = useGradeQueue(userId, confirmed ? 'recover' : 'hidden')
   const generation = gradeScope(userId)?.generation
-  const [acceptedGeneration, setAcceptedGeneration] = useState<string>()
+  const { add } = Toast.useToastManager()
   const [errorGeneration, setErrorGeneration] = useState<string>()
   useEffect(() => {
     const scope = gradeScope(userId)
     if (!scope || scope.generation !== generation) return
-    let timeout: number | undefined
     function accepted(event: Event) {
       if (!(event instanceof CustomEvent) || event.detail !== generation) return
-      setAcceptedGeneration(generation)
-      window.clearTimeout(timeout)
-      timeout = window.setTimeout(() => setAcceptedGeneration(undefined), 4000)
+      add({ id: 'course-saved', type: 'success', title: ar ? 'تم الحفظ' : 'Saved' })
     }
     const sync = () => replayGrades(scope).catch(() => setErrorGeneration(scope.generation))
     const unsubscribe = subscribeGradeQueue(() => void sync())
     const disconnect = subscribeWorkspaceChanges(userId, sync)
     window.addEventListener(gradeAcceptedEvent, accepted)
     return () => {
-      window.clearTimeout(timeout)
       unsubscribe()
       disconnect()
       window.removeEventListener(gradeAcceptedEvent, accepted)
     }
-  }, [generation, userId])
+  }, [add, ar, generation, userId])
   const scope = gradeScope(userId)
   if (!scope) return null
   const supported = Boolean(navigator.locks)
@@ -49,13 +46,6 @@ export function GradeSyncNotice({ userId, confirmed }: { userId: string; confirm
   }
   return (
     <>
-      {acceptedGeneration === generation && (
-        <div className="course-save-status" role="status">
-          <span className="rounded-lg bg-[var(--dark-active,#004d57)] px-4 py-2.5 text-sm font-medium text-white shadow-lg">
-            {ar ? 'تم الحفظ' : 'Saved'}
-          </span>
-        </div>
-      )}
       {showError && (
         <p className="form-error" role="alert">
           {ar
