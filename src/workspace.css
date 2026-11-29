@@ -548,10 +548,10 @@
   width: 7rem;
 }
 .roster-attendance-column {
-  width: calc(186px + 1.6rem);
+  width: calc(138px + 1.6rem);
 }
 .roster-attendance-correction-column {
-  width: calc(234px + 1.6rem);
+  width: calc(186px + 1.6rem);
 }
 .attendance-row-controls {
   display: flex;
@@ -617,14 +617,6 @@
   background: color-mix(in srgb, currentColor 12%, white);
   box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 38%, var(--attendance-track));
 }
-.attendance-note-button {
-  border: 0;
-  background: transparent;
-  color: #a16207;
-}
-.attendance-note-button:hover {
-  color: #854d0e;
-}
 .attendance-row-controls button:focus-visible {
   outline: 2px solid #475569;
   outline-offset: -4px;
@@ -653,15 +645,6 @@
 }
 :root[data-theme='dark'] .attendance-correct-button:hover:not(:disabled) {
   background: var(--dark-active);
-}
-:root[data-theme='dark'] .attendance-note-button {
-  color: #f5c351;
-}
-:root[data-theme='dark'] .attendance-note-button:hover {
-  color: #fde68a;
-}
-.attendance-note-dialog {
-  overflow-wrap: anywhere;
 }
 .roster-table th:not(:first-child),
 .roster-table td:not(:first-child) {
@@ -1310,4 +1293,140 @@
 .student-course-results table {
   width: 100%;
   overflow-wrap: anywhere;
+}
+
+.attendance-teacher-key {
+  display: none;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.55rem;
+  margin-block: 0.5rem;
+  font-size: 0.75rem;
+}
+.attendance-teacher-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.15rem;
+  padding: 0.15rem 0.3rem;
+  border-radius: 0.3rem;
+  color: #205692;
+  background: #e4edfa;
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+.attendance-teacher-badge bdi {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.attendance-teacher-1 {
+  color: #17654e;
+  background: #e0f2e8;
+}
+.attendance-teacher-2 {
+  color: #8b4520;
+  background: #fbe9db;
+}
+.attendance-teacher-3 {
+  color: #713f89;
+  background: #f0e5f6;
+}
+.attendance-teacher-4 {
+  color: #8b374d;
+  background: #fae4e9;
+}
+.attendance-teacher-5 {
+  color: #52611d;
+  background: #edf2dc;
+}
+.attendance-teacher-none {
+  color: #536368;
+  background: #e9eeee;
+}
+.attendance-mobile-badge {
+  display: none;
+}
+@media (max-width: 64rem) {
+  .attendance-teacher-key {
+    display: flex;
+  }
+  .attendance-table.mobile-record-table tbody tr {
+    grid-template-columns: minmax(0, 1fr) 134px;
+    gap: 0.25rem;
+    align-items: center;
+    padding: 0.15rem;
+  }
+  .attendance-table.mobile-record-table tbody td::before {
+    display: none;
+  }
+  .attendance-table.mobile-record-table tbody td:first-child {
+    grid-column: 1;
+  }
+  .attendance-table.mobile-record-table tbody td:nth-child(2),
+  .attendance-table.mobile-record-table tbody td:nth-child(3) {
+    display: none;
+  }
+  .role-table.attendance-table.mobile-record-table tbody td:last-child {
+    grid-column: 2;
+  }
+  .attendance-table .attendance-cell {
+    min-width: 0;
+  }
+  .attendance-table .record-title .attendance-cell {
+    display: flex;
+    align-items: center;
+    gap: 0.2rem;
+  }
+  .attendance-table .record-title .attendance-cell > div {
+    min-width: 0;
+    flex: 1;
+  }
+  .attendance-table .student-name-link {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    text-align: start;
+    font-size: 0.875rem;
+    line-height: 1.25;
+  }
+  .attendance-mobile-badge {
+    display: flex;
+    flex: none;
+    max-width: 40%;
+  }
+  .attendance-row-controls {
+    flex-wrap: wrap;
+    gap: 0;
+  }
+  .attendance-segments {
+    padding: 0;
+    border-radius: 0.4rem;
+    box-shadow: none;
+  }
+  .attendance-row-controls .attendance-correct-button {
+    margin-inline-start: auto;
+  }
+  .attendance-table tr:has(.attendance-correct-button) {
+    align-items: start;
+  }
+}
+@media (max-width: 700px) {
+  .workspace .attendance-session {
+    margin-inline: -0.625rem;
+    padding-inline: 0.375rem;
+  }
+  .attendance-session .table-toolbar .title {
+    font-size: 1.125rem;
+  }
+  .attendance-session-controls {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.375rem;
+    margin-block-end: 0.5rem;
+  }
+  .attendance-session-controls input {
+    width: 100%;
+    padding-inline: 0.375rem;
+  }
+  .attendance-session-controls .unmarked-toggle {
+    grid-column: 1 / -1;
+    justify-self: start;
+  }
 }
