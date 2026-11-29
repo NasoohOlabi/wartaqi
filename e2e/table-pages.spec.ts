@@ -886,6 +886,7 @@ test('compact attendance shows teachers on badges and inline when space allows',
     await search.clear()
     await search.blur()
     await page.setViewportSize({ width: 700, height: 844 })
+    await expect(toolbar).toBeVisible()
     const inlineTeacher = row.locator('.attendance-teacher-inline')
     await expect(inlineTeacher).toBeVisible()
     await expect(inlineTeacher).toHaveText('Maha Saleh')
