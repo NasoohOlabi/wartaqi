@@ -1546,14 +1546,15 @@ function AttendanceView({
     }
   }, [query.unmarked])
   const exitingRows = new Set(Object.keys(retainedRows).filter((id) => retainedRows[id]?.exiting))
+  const searchedRows = attendanceTable.rows.filter((student) => matchesText(student.name, query.q))
   const visible = query.unmarked
-    ? attendanceTable.rows.filter(
+    ? searchedRows.filter(
         (student) =>
           !current.has(student.studentId) ||
           pendingMarks[student.studentId]?.status === null ||
           retainedRows[student.studentId],
       )
-    : attendanceTable.rows
+    : searchedRows
   const attendanceRows = visible.map((student) => ({
     id: student.studentId,
     name: student.name,
@@ -1736,6 +1737,17 @@ function AttendanceView({
             }}
           />
         </label>
+        <label className="min-w-0 grow basis-28">
+          {t('Find a student')}
+          <input
+            type="search"
+            value={query.q}
+            onChange={(event) => setQuery({ q: event.target.value })}
+            dir="auto"
+            enterKeyHint="search"
+            placeholder={t('Name / اسم الطالب')}
+          />
+        </label>
         {candidates.length > 0 && (
           <button
             className="secondary unmarked-toggle"
@@ -1789,6 +1801,15 @@ function AttendanceView({
               }}
             />
           </DirectionProvider>
+          {query.q.trim() && !visible.length && (
+            <Empty
+              text={
+                language === 'ar'
+                  ? 'لا يوجد طلاب مطابقون. غيّر البحث أو عوامل التصفية.'
+                  : 'No matching students. Change the search or filters.'
+              }
+            />
+          )}
         </>
       )}
     </section>

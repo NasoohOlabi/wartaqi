@@ -2804,3 +2804,9 @@ The wider browser suite caught a course save toast using the original fixed-posi
 The owner asked to see more than one student match above the phone keyboard. Notebook Students now shows compact, tappable names during a mobile search, with search, Group and Refresh on one row and the roster toolbar alongside its heading. A match opens the existing student profile. Back keeps the query and focus, and clearing the query restores the detailed roster. Desktop searches retain the labelled fields.
 
 Chromium checks with synthetic students showed three full matches in the space above a simulated keyboard at 390×490 and two unobstructed targets on a 320×460 viewport in English and Arabic. The check also verifies the 44px targets, student navigation, focus restoration and no horizontal overflow. The on-screen keyboard on a physical phone and live account behavior are unverified.
+
+## 2026-11-29 10:17 Asia/Damascus - Search the attendance session roster
+
+The owner requested a fuzzy search bar on course Attendance. **Find a student** filters the current session roster by name using the shared fuzzy matcher. The query is saved in the view URL, and it works with sorting, column filters and **Show unmarked**. Clearing it restores the rows allowed by the other filters.
+
+`npm run verify:release` passed with 158 unit-suite and 267 browser checks. The new regression covers an English typo, Arabic name normalization, empty results, clearing, saved marks and the unmarked toggle. The session controls fit at 320, 390 and 1280px in both languages. Sixteen unit-suite and seven browser cases skipped locally. Browser tests use synthetic records. Production deployment verification is recorded on the PR.
