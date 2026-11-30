@@ -1,4 +1,16 @@
 \set ON_ERROR_STOP on
+\if :{?courses}
+\else
+\set courses 8
+\endif
+\if :{?enrolled}
+\else
+\set enrolled :students
+\endif
+\if :{?slots}
+\else
+\set slots 2
+\endif
 BEGIN;
 
 CREATE FUNCTION pg_temp.fixture_id(label text) RETURNS uuid
@@ -22,15 +34,15 @@ FROM generate_series(1, :students) AS s(n);
 
 INSERT INTO courses (id, name, open)
 SELECT pg_temp.fixture_id('course-' || n), 'Fixture course ' || n, n <> 8
-FROM generate_series(1, 8) AS s(n);
+FROM generate_series(1, :courses) AS s(n);
 
 CREATE TEMP TABLE fixture_memberships ON COMMIT DROP AS
 SELECT n, membership, pg_temp.fixture_id('student-' || n) AS student,
        pg_temp.fixture_id('teacher-' || (1 + (n - 1) % 12)) AS teacher,
-       pg_temp.fixture_id('course-' || (1 + (n - 1 + membership * 3) % 8)) AS course,
+       pg_temp.fixture_id('course-' || (1 + (n - 1 + membership * 3) % :courses)) AS course,
        pg_temp.fixture_id('enrollment-' || n || '-' || membership) AS enrollment
-FROM generate_series(1, :students) AS students(n)
-CROSS JOIN generate_series(0, 1) AS memberships(membership);
+FROM generate_series(1, :enrolled) AS students(n)
+CROSS JOIN generate_series(0, :slots - 1) AS memberships(membership);
 
 INSERT INTO course_enrollments (id, student_id, course_id, teacher_id, level, practical, theory, active)
 SELECT enrollment, student, course, teacher, (1 + (n - 1) % 6)::text,

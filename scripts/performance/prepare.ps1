@@ -1,13 +1,18 @@
-param([int]$ThroughMigration = [int]::MaxValue)
+param(
+    [int]$ThroughMigration = [int]::MaxValue,
+    [ValidateSet('all', 'audit')][string]$Fixture = 'all'
+)
 
 $ErrorActionPreference = 'Stop'
 Set-Location (Resolve-Path "$PSScriptRoot/../..").Path
 $labDatabase = 'wartaq-perf-db'
 $labNetwork = 'wartaq-perf-lab'
-$fixtures = @(
-    @{ name = 'wartaq_perf_small'; students = 48; days = 24 },
-    @{ name = 'wartaq_perf'; students = 480; days = 120 }
-)
+$fixtures = @()
+if ($Fixture -eq 'all') {
+    $fixtures += @{ name = 'wartaq_perf_small'; students = 48; days = 24; courses = 8; enrolled = 48; slots = 2 }
+    $fixtures += @{ name = 'wartaq_perf'; students = 480; days = 120; courses = 8; enrolled = 480; slots = 2 }
+}
+$fixtures += @{ name = 'wartaq_perf_audit'; students = 134; days = 10; courses = 2; enrolled = 74; slots = 1 }
 
 function Invoke-LabDocker {
     & docker @args
@@ -27,7 +32,7 @@ $runArgs = @(
 Invoke-LabDocker @runArgs
 
 for ($attempt = 0; $attempt -lt 30; $attempt++) {
-    docker exec $labDatabase pg_isready -U postgres -q
+    docker exec $labDatabase pg_isready -h 127.0.0.1 -U postgres -q
     if (!$LASTEXITCODE) { break }
     Start-Sleep -Seconds 1
 }
@@ -44,15 +49,16 @@ Remove-Item Env:WARTAQ_PERF_PASSWORD
 $migrationFiles = @(Get-ChildItem railway -Filter '*.sql' | Sort-Object Name) +
     @(Get-ChildItem neon -Filter '*.sql' | Where-Object { [int]$_.BaseName.Split('-')[0] -le $ThroughMigration } | Sort-Object Name)
 Invoke-LabDocker cp scripts/performance/fixture.sql "$($labDatabase):/tmp/wartaq-fixture.sql"
-foreach ($fixture in $fixtures) {
-    Invoke-LabDocker exec $labDatabase createdb -U postgres $fixture.name
+foreach ($profile in $fixtures) {
+    Invoke-LabDocker exec $labDatabase createdb -U postgres $profile.name
     foreach ($migration in $migrationFiles) {
         Invoke-LabDocker cp $migration.FullName "$($labDatabase):/tmp/wartaq-migration.sql"
-        Invoke-LabDocker exec $labDatabase psql -U postgres -d $fixture.name -v ON_ERROR_STOP=1 -q -f /tmp/wartaq-migration.sql
+        Invoke-LabDocker exec $labDatabase psql -U postgres -d $profile.name -v ON_ERROR_STOP=1 -q -f /tmp/wartaq-migration.sql
     }
     $seedArgs = @(
-        'exec', $labDatabase, 'psql', '-U', 'postgres', '-d', $fixture.name, '-q',
-        '-v', "students=$($fixture.students)", '-v', "days=$($fixture.days)",
+        'exec', $labDatabase, 'psql', '-U', 'postgres', '-d', $profile.name, '-q',
+        '-v', "students=$($profile.students)", '-v', "days=$($profile.days)",
+        '-v', "courses=$($profile.courses)", '-v', "enrolled=$($profile.enrolled)", '-v', "slots=$($profile.slots)",
         '-v', "password_hash=$hash", '-f', '/tmp/wartaq-fixture.sql'
     )
     Invoke-LabDocker @seedArgs
