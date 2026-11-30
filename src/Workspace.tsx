@@ -520,6 +520,17 @@ function Notebook({
         </main>
       </div>
     )
+  const refreshButton = (className: string) => (
+    <button
+      className={className}
+      aria-label={t('Refresh')}
+      title={t('Refresh')}
+      disabled={ledger.busy}
+      onClick={() => void refresh()}
+    >
+      <RefreshCw size={20} strokeWidth={1.6} aria-hidden="true" focusable="false" />
+    </button>
+  )
   return (
     <div className={`workspace${rosterPage && rosterQ.trim() ? ' roster-search-active' : ''}`}>
       {navigation}
@@ -548,10 +559,13 @@ function Notebook({
           <WorkspacePageHeader
             title={t('Attendance & notes')}
             actions={
-              <div className="workspace-count">
-                <strong>{projected.students.length}</strong>
-                <span>{t('Students')}</span>
-              </div>
+              <>
+                {rosterPage && refreshButton('icon-button')}
+                <div className="workspace-count">
+                  <strong>{projected.students.length}</strong>
+                  <span>{t('Students')}</span>
+                </div>
+              </>
             }
           />
         )}
@@ -613,15 +627,7 @@ function Notebook({
               {t('All my students')}
             </button>
           )}
-          <button
-            className="icon-button"
-            aria-label={t('Refresh')}
-            title={t('Refresh')}
-            disabled={ledger.busy}
-            onClick={() => void ledger.refresh()}
-          >
-            <RefreshCw size={20} strokeWidth={1.6} aria-hidden="true" focusable="false" />
-          </button>
+          {refreshButton(rosterPage ? 'icon-button roster-search-refresh' : 'icon-button')}
         </div>
         {ledger.storageBlocked && (
           <p role="alert" className="mb-4 rounded-lg bg-red-50 p-4 text-red-800">

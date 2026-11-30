@@ -2966,3 +2966,9 @@ The owner asked to keep Docker volumes so development containers can be recreate
 The owner asked to move the Create accounts action beside the Accounts heading and show a plus icon. The button sits opposite the heading in English and Arabic, with a localized accessible name and tooltip.
 
 All six focused invitation checks passed in Chromium. They exercised the button and invitation form on desktop and at a 360px phone width with synthetic accounts. These checks used simulated Auth and an emulated phone.
+
+## 2026-11-30 19:50 Asia/Damascus - Move Refresh into the Students header
+
+The owner marked the space between the page title and student count for Refresh. The existing refresh action now sits there. Compact phone search keeps Refresh beside the filters while the header is hidden.
+
+Chromium verified the placement, 44px target, localized tooltip and no horizontal overflow at 320, 390, 430 and 1280px in English and Arabic. The compact search results still fit above the keyboard. The local release gate passed with 280 browser tests and six skips. These browser checks use synthetic records.
