@@ -2952,3 +2952,7 @@ The owner asked for at least 5% less HTTP download during cold H+ teacher sign-i
 Baseline `cold20261130135837-base-full`, `cold20261130135837-base-a` and `cold20261130135837-base-b` measured 770,388, 770,392 and 770,392 bytes. Final candidate `cold20261130135837-indexed-full`, `cold20261130135837-indexed-a` and `cold20261130135837-indexed-b` measured 716,280, 716,276 and 716,284 bytes. The median fell 7.02%, from 770,392 to 716,280 bytes. All six H+ journeys passed. The initial candidate without indexed icons reached 4.78% across four runs, two of which fetched a second full notebook response.
 
 Both final full benchmarks passed all 26 stages and produced a paired chart report. The browser suite passed 281 checks with five configured skips. Two failures in the first candidate's browser suite passed in isolation and in the full retry. The matching runs used Chromium 1255, the same synthetic fixtures and workload protocol, and one vCPU and 512 MiB per service. The H+ model used 600 ms latency, 400 kbit/s down, 100 kbit/s up and 2× browser CPU slowdown. These measurements cover local synthetic behavior. Raw results and the chart remain local.
+
+## 2026-11-30 18:41 Asia/Damascus - Require benchmark container cleanup
+
+The owner asked agents to prioritize Docker cleanup after site benchmarks. AGENTS.md now requires agents to remove containers created by their task and verify their IDs are gone after completion, failure or cancellation. Benchmark evidence and unrelated services are preserved. This is a documentation change.
