@@ -20,6 +20,8 @@ After implementation is complete and the PR is merged, stop the dev servers, wat
 
 On the owner's command, use [benchmark-wartaqi](.agents/skills/benchmark-wartaqi/SKILL.md) to measure the current checkout, or [maintain-wartaqi-benchmark](.agents/skills/maintain-wartaqi-benchmark/SKILL.md) to refresh the workload and coverage. Keep benchmarks opt-in and out of CI. Reuse or extend relevant correctness tests when feature behavior changes.
 
+**Benchmark cleanup is required before handback.** As soon as benchmarking ends, even after failure or cancellation, stop and remove any remaining Docker containers created by this task. Verify their IDs are absent from `docker ps -a`. Preserve benchmark reports and leave containers from other runs and services alone.
+
 Prefer mobile-first, page-oriented navigation: list pages open on saved records, and add/edit, membership and grading actions lead to separate destinations. Keep each page focused, avoid repeated role labels and generic introductory text, and keep the course list's row actions visible on phones.
 
 Use available horizontal space for related controls and panels. Share a row when they fit naturally, then wrap on narrow screens. During UI verification, check wide desktop and narrow phone widths in English and Arabic for stranded controls, wasted rows, and horizontal overflow.
