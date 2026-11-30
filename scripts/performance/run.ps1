@@ -1,8 +1,8 @@
 param(
     [Parameter(Mandatory)][string]$Image,
     [Parameter(Mandatory)][ValidatePattern('^[a-z0-9-]+$')][string]$Label,
-    [Parameter(Mandatory)][ValidateSet('hplus', 'hplus-warm', 'hplus-admin', 'hplus-dashboard', 'lan', 'lan-preparation', 'stress')][string]$Mode,
-    [ValidateSet('small', 'large')][string]$Fixture = 'small',
+    [Parameter(Mandatory)][ValidateSet('hplus', 'hplus-warm', 'hplus-admin', 'hplus-dashboard', 'lan', 'lan-preparation', 'stress', 'audit')][string]$Mode,
+    [ValidateSet('small', 'large', 'audit')][string]$Fixture = 'small',
     [string[]]$Migrations = @(),
     [switch]$ReclaimEvents,
     [switch]$IsolateDatabase,
@@ -12,16 +12,38 @@ param(
 
 $ErrorActionPreference = 'Stop'
 Set-Location (Resolve-Path "$PSScriptRoot/../..").Path
+if ($Mode -eq 'audit') {
+    if (!$PSBoundParameters.ContainsKey('Fixture')) { $Fixture = 'audit' }
+    $IsolateDatabase = $true
+} elseif ($Fixture -eq 'audit') {
+    throw 'The audit fixture is available only in audit mode.'
+}
 $templateDatabase = 'wartaq-perf-db'
 $labDatabase = if ($IsolateDatabase) { 'wartaq-perf-run-db' } else { $templateDatabase }
 $labWeb = 'wartaq-perf-web'
 $shortLabel = $Label.Replace('-', '_')
 $copy = "wartaq_run_$shortLabel"
-$template = if ($Fixture -eq 'small') { 'wartaq_perf_small' } else { 'wartaq_perf' }
+$template = @{ small = 'wartaq_perf_small'; large = 'wartaq_perf'; audit = 'wartaq_perf_audit' }[$Fixture]
 
 function Invoke-LabDocker {
     & docker @args
     if ($LASTEXITCODE) { throw "Docker command failed ($LASTEXITCODE): $($args[0])" }
+}
+
+function Get-AuditStorage([string]$Container, [string]$Database) {
+    $sql = @'
+SELECT json_build_object(
+    'bytes', pg_database_size(current_database()),
+    'students', (SELECT count(*) FROM students),
+    'activeStudents', (SELECT count(*) FROM students WHERE active),
+    'courses', (SELECT count(*) FROM courses),
+    'openCourses', (SELECT count(*) FROM courses WHERE open),
+    'enrollments', (SELECT count(*) FROM course_enrollments),
+    'activeEnrollments', (SELECT count(*) FROM course_enrollments WHERE active),
+    'events', (SELECT count(*) FROM events)
+);
+'@
+    Invoke-LabDocker exec $Container psql -X -U postgres -d $Database -At -v ON_ERROR_STOP=1 -c $sql | ConvertFrom-Json
 }
 
 if (!(Test-Path -LiteralPath '.artifacts/performance/fixture-password.local')) {
@@ -34,6 +56,7 @@ if (docker ps -a --filter "name=^/$labWeb$" --format '{{.Names}}') {
 
 $launchKey = [guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString('N')
 $ownsDatabase = $false
+$ownsWeb = $false
 $dumpPath = ".artifacts/performance/$Label-fixture.dump"
 try {
     if ($IsolateDatabase) {
@@ -47,7 +70,11 @@ try {
         }
         if ($LASTEXITCODE) { throw 'The isolated database did not start.' }
         Invoke-LabDocker exec $templateDatabase pg_dump -U postgres -Fc -f /tmp/wartaq-fixture.dump $template
-        Invoke-LabDocker cp "$($templateDatabase):/tmp/wartaq-fixture.dump" $dumpPath
+        try {
+            Invoke-LabDocker cp "$($templateDatabase):/tmp/wartaq-fixture.dump" $dumpPath
+        } finally {
+            Invoke-LabDocker exec $templateDatabase rm -f /tmp/wartaq-fixture.dump
+        }
         Invoke-LabDocker cp $dumpPath "$($labDatabase):/tmp/wartaq-fixture.dump"
         Invoke-LabDocker exec $labDatabase pg_restore -U postgres -d $copy --exit-on-error /tmp/wartaq-fixture.dump
     } else {
@@ -69,19 +96,29 @@ try {
         '-e', "BETTER_AUTH_SECRET=$launchKey", $Image
     )
     Invoke-LabDocker @runArgs
+    $ownsWeb = $true
     curl.exe --retry 10 --retry-delay 1 --retry-all-errors -fsS "http://127.0.0.1:$AppPort/health"
     if ($LASTEXITCODE) { throw 'The application failed its local Docker health check.' }
     $env:WARTAQ_PERF_WEB = $labWeb
     $env:WARTAQ_PERF_DB = $labDatabase
     if ($Mode -eq 'stress') {
         node scripts/performance/stress.mjs $Label $ProxyPort $AppPort
+        $workloadExit = $LASTEXITCODE
+    } elseif ($Mode -eq 'audit') {
+        $before = Get-AuditStorage $labDatabase $copy
+        node scripts/performance/audit.mjs $Label $ProxyPort $AppPort
+        $workloadExit = $LASTEXITCODE
+        $after = Get-AuditStorage $labDatabase $copy
+        @{ label = $Label; fixture = $Fixture; before = $before; after = $after } |
+            ConvertTo-Json | Set-Content -Encoding ascii -LiteralPath ".artifacts/performance/$Label-storage.json"
     } else {
         node scripts/performance/journey.mjs $Label $Mode $ProxyPort $AppPort
+        $workloadExit = $LASTEXITCODE
     }
-    if ($LASTEXITCODE) { throw "Benchmark $Label failed ($LASTEXITCODE)." }
+    if ($workloadExit) { throw "Benchmark $Label failed ($workloadExit)." }
 } finally {
     try {
-        if (docker ps --filter "name=^/$labWeb$" --format '{{.Names}}') {
+        if ($ownsWeb -and (docker ps --filter "name=^/$labWeb$" --format '{{.Names}}')) {
             Invoke-LabDocker stop $labWeb
         }
     } finally {

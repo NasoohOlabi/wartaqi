@@ -18,6 +18,24 @@ node scripts/performance/report.mjs .artifacts/performance/baseline-a-hplus.json
 
 Run workloads serially and use fresh containers from the same two images in each final comparison. Both services have a one-CPU quota and a 512 MiB limit. The H+ model uses a 600 ms simulated latency, 400 kbit/s download, 100 kbit/s upload, and 2× CPU slowdown on emulated phones. It covers first sign-in, online teacher-to-student delivery, note save, warm reload, offline edits and reconnection. The LAN run also opens administrator Settings. The small fixture has 48 learners and 2,408 events. The stress fixture has 480 learners and 120,729 events. Seven concurrent authorized readers perform 56 validated reads. Multiple tabs can share the same signed-in account.
 
+## Local user-journey audit
+
+Use the audit for an on-demand check of saved roster, course, group, attendance and grade workflows against the Rust Docker app. It runs separately from the Playwright specs and CI. From the repository root, with dependencies and Chromium installed, run:
+
+```powershell
+./scripts/performance/prepare.ps1 -Fixture audit
+./scripts/performance/build.ps1 -Tag wartaq-perf:audit
+./scripts/performance/run.ps1 -Mode audit -Image wartaq-perf:audit -Label roster-audit
+```
+
+Prepare and build once, then reuse the template and image for repeat runs. The audit fixture has 134 synthetic students, two courses, 74 enrollments and 783 ledger events. `prepare.ps1` without `-Fixture audit` prepares all three profiles, and `run.ps1 -Mode audit -Fixture large` selects the stress-scale dataset for the same journeys.
+
+The audit creates a student, finds and edits the student through search, enrolls them, moves their course group and records attendance, grades and a note. Individual undo actions clear, correct, withdraw or close only records created by that run. An attendance correction keeps the original event. Every run uses a fresh database container that is removed on exit, so the synthetic template stays the same size across runs, including when a journey fails. The dev clone and Railway are separate from this lab.
+
+Look in `.artifacts/performance/` for the per-journey timings and the `<label>-storage.json` report with database bytes and record counts before and after the run. Use distinct labels to preserve results for comparison.
+
+## Performance measurements
+
 The proxy counts real HTTP messages, including service-worker fetches and socket upgrades. It counts encoded bodies and HTTP headers and includes WebSocket frames under their connection. It excludes TCP and TLS framing. Simulated network timing comes from Chromium. Container CPU uses the cgroup usage delta, and sampled working set uses current memory minus inactive file pages. Lifetime memory peaks are separate from the sampled working set. Compare equivalent successful jobs and report failed operations alongside byte counts.
 
 Use `storage.sql` with `psql` against the appropriate local fixture. It reports logical row counts, relation bytes, and whole-database bytes. Measure `pg_wal` and the complete data directory separately when comparing Docker volume footprint. Equal rewrites on both databases avoid counting the compacting effect of index rebuilds as a schema saving.
