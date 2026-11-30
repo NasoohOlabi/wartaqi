@@ -6,11 +6,9 @@ export function telegramApi(token: string) {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(
-        method === 'sendMessage'
-          ? { ...body, protect_content: true, link_preview_options: { is_disabled: true } }
-          : method === 'editMessageText'
-            ? { ...body, link_preview_options: { is_disabled: true } }
-            : body,
+        method === 'sendMessage' || method === 'editMessageText'
+          ? { ...body, link_preview_options: { is_disabled: true } }
+          : body,
       ),
       signal: AbortSignal.timeout(method === 'getUpdates' ? 40_000 : 15_000),
       redirect: 'error',
@@ -22,7 +20,6 @@ export function telegramApi(token: string) {
   const document = async (chat: string, file: { name: string; bytes: Uint8Array }) => {
     const form = new FormData()
     form.set('chat_id', chat)
-    form.set('protect_content', 'true')
     form.set('document', new Blob([Uint8Array.from(file.bytes)]), file.name)
     const response = await fetch(`https://api.telegram.org/bot${token}/sendDocument`, {
       method: 'POST',

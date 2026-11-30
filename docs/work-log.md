@@ -2978,3 +2978,9 @@ Chromium verified the placement, 44px target, localized tooltip and no horizonta
 The owner asked to show the teacher's name when the attendance row has room. At phone widths the enrollment teacher's name appears in small text below the level badge when the student and badge cell is wide enough. Longer names can truncate. The badge opens the full name by touch, hover or keyboard. Wider compact layouts show the name beside the badge, and desktop uses the Teacher column.
 
 The local release gate passed with 280 browser tests and six configured skips before integrating the Accounts and Students toolbar changes from `main`. The compact attendance scenario checks the name, badge popover and 44px marking controls in English and Arabic at 320, 390, 430, 700 and 1280px. Browser checks use synthetic records and emulated viewports. The delivery PR records integration and Railway verification.
+
+## 2026-11-30 22:39 Asia/Damascus - Allow screenshots of new Telegram replies
+
+The owner reported that Telegram blocked screenshots in their bot chat. The production Rust worker and TypeScript reference worker now omit `protect_content` for new replies and report attachments. Previously sent messages may still be protected.
+
+`npm run verify` passed. A synthetic TypeScript bot update reproduced the flag and passed after its removal. The Rust worker tests checked the outgoing JSON and multipart requests for the missing flag. Screenshot behavior on a Telegram client requires a newly delivered message. The delivery PR records CI and Railway verification.
