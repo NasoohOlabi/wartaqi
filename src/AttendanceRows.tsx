@@ -150,6 +150,11 @@ export function AttendanceRows({
                             aria-label={`${levelLabel}: ${row.level || '—'}, ${teacherLabel}: ${teacherName}`}
                           >
                             {badge(row.teacherId, row.level)}
+                            {row.teacherName && (
+                              <bdi className="attendance-teacher-inline" aria-hidden="true">
+                                {row.teacherName}
+                              </bdi>
+                            )}
                           </Popover.Trigger>
                           <Popover.Portal>
                             <Popover.Positioner
@@ -166,9 +171,6 @@ export function AttendanceRows({
                             </Popover.Positioner>
                           </Popover.Portal>
                         </Popover.Root>
-                        <span className="attendance-teacher-inline">
-                          <bdi>{teacherName}</bdi>
-                        </span>
                       </span>
                     </div>
                   </td>

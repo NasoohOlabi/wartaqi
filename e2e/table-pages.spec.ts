@@ -788,6 +788,7 @@ test('compact attendance shows teachers on badges and inline when space allows',
     const title = row.getByRole('button', { name: 'Alpha Family', exact: true })
     const badge = row.getByRole('button', { name: /Maha Saleh/ })
     const level = row.locator('.attendance-mobile-badge .attendance-teacher-badge')
+    const inlineTeacher = row.locator('.attendance-teacher-inline')
     const segments = row.getByRole('group').getByRole('button')
     await page.setViewportSize(narrowViewport)
     await expect(level.locator('bdi')).toHaveText('2')
@@ -795,7 +796,13 @@ test('compact attendance shows teachers on badges and inline when space allows',
     await expect(level).toHaveClass(/attendance-teacher-1/)
     await expect(zuluBadge).toHaveClass(/attendance-teacher-0/)
     await expect(page.locator('.attendance-teacher-key')).toHaveCount(0)
-    await expect(row.locator('.attendance-teacher-inline')).toBeHidden()
+    await expect(
+      table
+        .getByRole('row')
+        .filter({ hasText: 'Charlie Family' })
+        .locator('.attendance-teacher-inline'),
+    ).toHaveCount(0)
+    await expect(inlineTeacher).toBeHidden()
     await expect(popup).toBeHidden()
     expect(await level.locator('[aria-hidden="true"]').textContent()).not.toBe(
       await zuluBadge.locator('[aria-hidden="true"]').textContent(),
@@ -853,7 +860,15 @@ test('compact attendance shows teachers on badges and inline when space allows',
       if (!titleBox || !nameBox || !levelBox || !badgeBox)
         throw new Error('Attendance heading or name is hidden')
       const centerY = nameBox.y + nameBox.height / 2
-      expect(Math.abs(levelBox.y + levelBox.height / 2 - centerY)).toBeLessThan(2)
+      expect(Math.abs(badgeBox.y + badgeBox.height / 2 - centerY)).toBeLessThan(2)
+      if (width > narrowViewport.width) {
+        await expect(inlineTeacher).toHaveText('Maha Saleh')
+        const teacherBox = await inlineTeacher.boundingBox()
+        if (!teacherBox) throw new Error('Attendance teacher name is hidden')
+        expect(teacherBox.y).toBeGreaterThanOrEqual(levelBox.y + levelBox.height)
+        expect(teacherBox.x).toBeGreaterThanOrEqual(badgeBox.x)
+        expect(teacherBox.x + teacherBox.width).toBeLessThanOrEqual(badgeBox.x + badgeBox.width)
+      }
       expect(badgeBox.width).toBeGreaterThanOrEqual(44)
       expect(badgeBox.height).toBeGreaterThanOrEqual(44)
       for (const trigger of await toolbar.locator('.table-control-trigger').all()) {
@@ -887,11 +902,10 @@ test('compact attendance shows teachers on badges and inline when space allows',
     await search.blur()
     await page.setViewportSize({ width: 700, height: 844 })
     await expect(toolbar).toBeVisible()
-    const inlineTeacher = row.locator('.attendance-teacher-inline')
     await expect(inlineTeacher).toBeVisible()
     await expect(inlineTeacher).toHaveText('Maha Saleh')
     const inlineBox = await inlineTeacher.boundingBox()
-    const badgeBox = await badge.boundingBox()
+    const badgeBox = await level.boundingBox()
     if (!inlineBox || !badgeBox) throw new Error('Attendance teacher or badge is hidden')
     expect(
       Math.abs(inlineBox.y + inlineBox.height / 2 - badgeBox.y - badgeBox.height / 2),
