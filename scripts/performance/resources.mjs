@@ -9,17 +9,25 @@ async function containerSnapshot(container) {
     'printf "memory_bytes "; cat /sys/fs/cgroup/memory.current',
     'printf "peak_bytes "; cat /sys/fs/cgroup/memory.peak',
     'grep -E "^(anon|inactive_file) " /sys/fs/cgroup/memory.stat',
+    'if test -r /sys/fs/cgroup/io.stat; then cat /sys/fs/cgroup/io.stat; fi',
   ].join('; ')
   const { stdout } = await exec('docker', ['exec', container, 'sh', '-ec', linux])
-  return Object.fromEntries(
-    stdout
-      .trim()
-      .split('\n')
-      .map((line) => {
-        const [key, value] = line.trim().split(' ')
-        return [key, Number(value)]
-      }),
-  )
+  const metrics = {}
+  for (const line of stdout.trim().split('\n')) {
+    const [key, ...values] = line.trim().split(/\s+/)
+    if (!/^\d+:\d+$/.test(key)) {
+      metrics[key] = Number(values[0])
+      continue
+    }
+    for (const counter of values) {
+      const [name, value] = counter.split('=')
+      if (name === 'rbytes' || name === 'wbytes') {
+        const metric = name === 'rbytes' ? 'io_read_bytes' : 'io_write_bytes'
+        metrics[metric] = (metrics[metric] ?? 0) + Number(value)
+      }
+    }
+  }
+  return metrics
 }
 
 export async function sampleResources() {
