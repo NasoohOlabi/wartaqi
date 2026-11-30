@@ -11,6 +11,7 @@ const legacyIcons = new Set([
   'pwa-192x192.png',
   'pwa-512x512.png',
   'pwa-64x64.png',
+  'pwa-maskable-512.png',
 ])
 
 function publicAssets(directory: string, prefix = ''): string[] {
@@ -45,6 +46,8 @@ const prefix = 'wartaq-' + encodeURIComponent(scope.pathname) + '-'
 const cacheName = prefix + ${JSON.stringify(version)}
 const urls = ${JSON.stringify(files)}.map((file) => new URL(file, scope).href)
 const index = new URL('index.html', scope).href
+const maskableIconAlias = new URL('pwa-maskable-512.png', scope).href
+const sharedIcon = new URL('pwa-512.png', scope).href
 const appNavigationKeys = new Set(['page', 'view', 'settingsSection', 'tab', 'course', 'date', 'from', 'to', 'courseView', 'all', 'missing', 'unmarked', 'tables', 'q', 'group', 'student', 'account', 'before'])
 self.addEventListener('install', (event) => {
   event.waitUntil(caches.open(cacheName).then((cache) => cache.addAll(urls)).then(() => self.skipWaiting()))
@@ -79,10 +82,11 @@ self.addEventListener('fetch', (event) => {
     })())
     return
   }
-  if (!url.search && (urls.includes(url.href) || url.pathname.startsWith(new URL('assets/', scope).pathname))) {
+  const cacheKey = url.href === maskableIconAlias ? sharedIcon : request
+  if (!url.search && (url.href === maskableIconAlias || urls.includes(url.href) || url.pathname.startsWith(new URL('assets/', scope).pathname))) {
     event.respondWith((async () => {
       // Precached static files are identical across Origin and Accept-Encoding variants.
-      const current = await (await caches.open(cacheName)).match(request, { ignoreVary: true })
+      const current = await (await caches.open(cacheName)).match(cacheKey, { ignoreVary: true })
       if (current) return current
       const previous = (await caches.keys()).filter((key) => key.startsWith(prefix) && key !== cacheName)
       for (const key of previous) {

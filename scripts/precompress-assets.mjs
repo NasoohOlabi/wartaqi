@@ -9,7 +9,7 @@ for (const name of await readdir(dir)) {
   const file = join(dir, name)
   const bytes = await readFile(file)
   for (const [suffix, compress] of [
-    ['.br', () => brotliCompressSync(bytes, { params: { [constants.BROTLI_PARAM_QUALITY]: 6 } })],
+    ['.br', () => brotliCompressSync(bytes, { params: { [constants.BROTLI_PARAM_QUALITY]: 11 } })],
     ['.gz', () => gzipSync(bytes)],
   ]) {
     const output = file + suffix
