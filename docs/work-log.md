@@ -2956,3 +2956,7 @@ Both final full benchmarks passed all 26 stages and produced a paired chart repo
 ## 2026-11-30 18:41 Asia/Damascus - Require benchmark container cleanup
 
 The owner asked agents to prioritize Docker cleanup after site benchmarks. AGENTS.md now requires agents to remove containers created by their task and verify their IDs are gone after completion, failure or cancellation. Benchmark evidence and unrelated services are preserved. This is a documentation change.
+
+## 2026-11-30 19:00 Asia/Damascus - Preserve volumes during benchmark cleanup
+
+The owner asked to keep Docker volumes so development containers can be recreated with their data. AGENTS.md now requires agents to preserve volumes during container cleanup, record reusable volume names, and verify they remain available. This is a documentation change. No Docker resources were modified.
