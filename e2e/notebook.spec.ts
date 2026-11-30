@@ -305,9 +305,30 @@ test('several student search matches fit above the mobile keyboard', async ({
   const attendance = rows.first().locator('td[data-label="Attendance"], td[data-label="الحضور"]')
   await expect(rows).toHaveCount(4)
   await expect(attendance).toBeVisible()
+  const refreshLabel = ar ? 'تحديث' : 'Refresh'
+  const refresh = page.getByRole('button', { name: refreshLabel, exact: true })
+  const header = page.locator('.workspace-page-header')
+  for (const width of [320, 390, 430, 1280]) {
+    await page.setViewportSize({ width, height: 844 })
+    const heading = await header.getByRole('heading').boundingBox()
+    const button = await header.getByRole('button', { name: refreshLabel }).boundingBox()
+    const count = await header.locator('.workspace-count').boundingBox()
+    if (!heading || !button || !count) throw new Error('Students header is missing a control')
+    expect(button.width).toBeGreaterThanOrEqual(44)
+    expect(button.height).toBeGreaterThanOrEqual(44)
+    expect(button.y + button.height / 2).toBeCloseTo(heading.y + heading.height / 2, 0)
+    const [first, last] = ar ? [count, heading] : [heading, count]
+    expect(first.x + first.width).toBeLessThanOrEqual(button.x)
+    expect(button.x + button.width).toBeLessThanOrEqual(last.x)
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width)
+  }
+  await expect(refresh).toHaveAttribute('title', refreshLabel)
+  await page.setViewportSize({ width: 390, height: 844 })
   const term = ar ? 'ابرا' : 'Ibrahim'
   await search.fill(term)
   await expect(rows).toHaveCount(3)
+  await expect(header).toBeHidden()
+  await expect(refresh).toBeVisible()
 
   // Clip the visible area without moving the fixed navigation up over the results.
   const aboveKeyboard = { x: 0, y: 0, width: 390, height: 490 }
@@ -347,6 +368,7 @@ test('several student search matches fit above the mobile keyboard', async ({
   await expect(search).toHaveValue(term)
   await expect(student).toBeFocused()
   await page.setViewportSize({ width: 1280, height: 800 })
+  await expect(header.getByRole('button', { name: refreshLabel })).toBeVisible()
   await expect(attendance).toBeVisible()
   await page.setViewportSize({ width: 390, height: 844 })
   await search.clear()

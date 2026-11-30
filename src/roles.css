@@ -621,9 +621,16 @@
   }
 }
 
+.workspace-student-filters > .roster-search-refresh {
+  display: none;
+}
+
 @media (max-width: 700px) {
   .roster-search-active .workspace-main > .workspace-page-header {
     display: none;
+  }
+  .roster-search-active .workspace-student-filters > .roster-search-refresh {
+    display: inline-flex;
   }
   .roster-search-active .workspace-main {
     padding-block-start: 0.5rem;
