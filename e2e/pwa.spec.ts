@@ -159,7 +159,12 @@ test('repository-scoped PWA installs its real manifest and opens the public shel
     )
     expect(dimensions).toEqual({ width: size, height: size })
   }
-  expect(manifest.icons.some((icon) => icon.purpose === 'maskable')).toBe(true)
+  expect(manifest.icons).toEqual(
+    expect.arrayContaining([
+      { src: './pwa-512.png', sizes: '512x512', purpose: 'any' },
+      { src: './pwa-512.png', sizes: '512x512', purpose: 'maskable' },
+    ]),
+  )
   const cdp = await context.newCDPSession(page)
   const browserManifest = await cdp.send('Page.getAppManifest')
   expect(browserManifest.errors).toEqual([])
@@ -179,12 +184,14 @@ test('repository-scoped PWA installs its real manifest and opens the public shel
   })
   expect(cachedUrls.every((url) => url.startsWith(origin + prefix))).toBe(true)
   expect(cachedUrls.some((url) => /private|token=|page=|api\//.test(url))).toBe(false)
+  expect(cachedUrls).toContain(origin + prefix + 'pwa-512.png')
   for (const icon of [
     'maskable-icon-512x512.png',
     'favicon.ico',
     'pwa-192x192.png',
     'pwa-512x512.png',
     'pwa-64x64.png',
+    'pwa-maskable-512.png',
   ]) {
     expect(cachedUrls).not.toContain(origin + prefix + icon)
     expect((await page.request.get(origin + prefix + icon)).ok()).toBe(true)
@@ -207,6 +214,21 @@ test('repository-scoped PWA installs its real manifest and opens the public shel
     ),
   )
   expect(bypasses).toEqual([true, true, true, true])
+  const maskableIconMatches = await page.evaluate(async () => {
+    const [icon, alias] = await Promise.all([
+      fetch('./pwa-512.png'),
+      fetch('./pwa-maskable-512.png'),
+    ])
+    const [iconBytes, aliasBytes] = await Promise.all([icon.arrayBuffer(), alias.arrayBuffer()])
+    const aliasView = new Uint8Array(aliasBytes)
+    return (
+      icon.ok &&
+      alias.ok &&
+      iconBytes.byteLength === aliasView.length &&
+      new Uint8Array(iconBytes).every((byte, index) => byte === aliasView[index])
+    )
+  })
+  expect(maskableIconMatches).toBe(true)
   await page.reload()
   await expect(page.locator('.wartaq-home h1')).toBeVisible()
   await page.locator('.home-photo').evaluate(async (image) => {

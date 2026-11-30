@@ -9,7 +9,6 @@ try {
   for (const [size, file] of [
     [192, 'pwa-192.png'],
     [512, 'pwa-512.png'],
-    [512, 'pwa-maskable-512.png'],
   ]) {
     const page = await browser.newPage({
       viewport: { width: size, height: size },

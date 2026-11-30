@@ -2944,3 +2944,11 @@ Docker validation passed core verification, 281 browser specs with five skips, R
 The owner asked for charts and versioned benchmark reports. Each run now produces an offline HTML report with its checkout, benchmark protocol, stage coverage and resource and latency charts. Compatible baselines show paired bars and deltas. The existing generator can rebuild reports from saved measurements.
 
 Local npm verification passed with 158 tests and 16 skips. Chromium opened the saved Docker smoke report and checked paired bars, incomplete and incompatible runs, and layout at 320px and 1280px. These checks reused saved measurements.
+
+## 2026-11-30 18:15 Asia/Damascus - Reduce cold mobile download
+
+The owner asked for at least 5% less HTTP download during cold H+ teacher sign-in and offline preparation. The build uses Brotli quality 11 for hashed JavaScript and CSS. Both 512px manifest entries share one PNG, and the worker still answers the old maskable URL offline. Three PNGs now use exact RGB palettes. Decoded icon pixels, raw build assets and gzip variants matched the baseline.
+
+Baseline `cold20261130135837-base-full`, `cold20261130135837-base-a` and `cold20261130135837-base-b` measured 770,388, 770,392 and 770,392 bytes. Final candidate `cold20261130135837-indexed-full`, `cold20261130135837-indexed-a` and `cold20261130135837-indexed-b` measured 716,280, 716,276 and 716,284 bytes. The median fell 7.02%, from 770,392 to 716,280 bytes. All six H+ journeys passed. The initial candidate without indexed icons reached 4.78% across four runs, two of which fetched a second full notebook response.
+
+Both final full benchmarks passed all 26 stages and produced a paired chart report. The browser suite passed 281 checks with five configured skips. Two failures in the first candidate's browser suite passed in isolation and in the full retry. The matching runs used Chromium 1255, the same synthetic fixtures and workload protocol, and one vCPU and 512 MiB per service. The H+ model used 600 ms latency, 400 kbit/s down, 100 kbit/s up and 2× browser CPU slowdown. These measurements cover local synthetic behavior. Raw results and the chart remain local.
