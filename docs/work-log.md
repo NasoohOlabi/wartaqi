@@ -2961,8 +2961,14 @@ The owner asked agents to prioritize Docker cleanup after site benchmarks. AGENT
 
 The owner asked to keep Docker volumes so development containers can be recreated with their data. AGENTS.md now requires agents to preserve volumes during container cleanup, record reusable volume names, and verify they remain available. This is a documentation change. No Docker resources were modified.
 
+## 2026-11-30 19:47 Asia/Damascus - Use a plus button to create accounts
+
+The owner asked to move the Create accounts action beside the Accounts heading and show a plus icon. The button sits opposite the heading in English and Arabic, with a localized accessible name and tooltip.
+
+All six focused invitation checks passed in Chromium. They exercised the button and invitation form on desktop and at a 360px phone width with synthetic accounts. These checks used simulated Auth and an emulated phone.
+
 ## 2026-11-30 19:54 Asia/Damascus - Show teacher names on phone attendance
 
 The owner asked to show the teacher's name when the attendance row has room. At phone widths the enrollment teacher's name appears in small text below the level badge when the student and badge cell is wide enough. Longer names can truncate. The badge opens the full name by touch, hover or keyboard. Wider compact layouts show the name beside the badge, and desktop uses the Teacher column.
 
-Core verification passed. The compact attendance scenario checks the name, badge popover and 44px marking controls in English and Arabic at 320, 390, 430, 700 and 1280px. Browser checks use synthetic records and emulated viewports. The delivery PR records release and Railway verification.
+The local release gate passed with 280 browser tests and six configured skips before integrating the Accounts button from `main`. The compact attendance scenario checks the name, badge popover and 44px marking controls in English and Arabic at 320, 390, 430, 700 and 1280px. Browser checks use synthetic records and emulated viewports. The delivery PR records integration and Railway verification.
