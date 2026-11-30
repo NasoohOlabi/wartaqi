@@ -10,7 +10,7 @@ Open **Profile** again and select a saved name to switch back. Each name include
 
 ### Invite a user
 
-Open **Settings → Accounts → Create accounts**. Enter the recipient's name and phone number and choose their role. Teacher is preselected. Ask the recipient directly whether the number is theirs, then select **Confirm phone number after asking directly** and **Create account**. Each invitation uses one verified sign-in number. The form accepts Syrian mobile numbers beginning with `09` and international numbers with `+` or `00`.
+Open **Settings → Accounts** and select the **Create accounts** plus icon beside the heading. Enter the recipient's name and phone number and choose their role. Teacher is preselected. Ask the recipient directly whether the number is theirs, then select **Confirm phone number after asking directly** and **Create account**. Each invitation uses one verified sign-in number. The form accepts Syrian mobile numbers beginning with `09` and international numbers with `+` or `00`.
 
 Use **Copy message** and send the message privately to the recipient. The message contains the phone sign-in link, their number and their temporary password. If the browser blocks clipboard access, copy the selected message manually. Leaving the screen clears the message. If the creation response is lost, **Retry safely** uses the same request. Look up the phone number under Accounts and reset its password if the account was created.
 
