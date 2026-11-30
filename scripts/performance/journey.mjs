@@ -34,6 +34,7 @@ const net = network.startsWith('hplus')
   ? { offline: false, latency: 600, downloadThroughput: 50_000, uploadThroughput: 12_500 }
   : null
 const steps = []
+const navigation = []
 const meter = await startMeter(proxyPort, appPort)
 const browser = await chromium.launch()
 const contextOptions = {
@@ -48,13 +49,18 @@ async function device() {
   context.setDefaultTimeout(75_000)
   await context.addInitScript(() => localStorage.setItem('halaqa-language-preference', 'en'))
   const page = await context.newPage()
-  if (net) {
-    const cdp = await context.newCDPSession(page)
+  const cdp = net ? await context.newCDPSession(page) : null
+  if (cdp) {
     await cdp.send('Network.enable')
     await cdp.send('Network.emulateNetworkConditions', net)
     await cdp.send('Emulation.setCPUThrottlingRate', { rate: 2 })
   }
-  return { context, page }
+  return { context, page, cdp }
+}
+
+async function setOffline({ context, cdp }, offline) {
+  await context.setOffline(offline)
+  if (cdp) await cdp.send('Network.emulateNetworkConditions', { ...net, offline })
 }
 
 async function step(label, action) {
@@ -81,6 +87,19 @@ async function signIn(page, destination, phone, ready) {
   await page.getByLabel('Password', { exact: true }).fill(password)
   await page.getByRole('button', { name: 'Sign in', exact: true }).click()
   await ready()
+  await captureNavigation(page, destination)
+}
+
+async function captureNavigation(page, label) {
+  navigation.push({
+    label,
+    ...(await page.evaluate(() => ({
+      firstPaintMs: performance.getEntriesByName('first-paint')[0]?.startTime ?? null,
+      firstContentfulPaintMs:
+        performance.getEntriesByName('first-contentful-paint')[0]?.startTime ?? null,
+      uiReadyMs: performance.now(),
+    }))),
+  })
 }
 
 const checking = expect.configure({ timeout: 60_000 })
@@ -192,12 +211,13 @@ try {
         .getByLabel('Reason', { exact: true })
         .fill('Synthetic administrator browser correction')
       const delivery = administrator.page.waitForResponse(
-        (response) => new URL(response.url()).pathname === '/api/events/correct',
+        (response) =>
+          response.request().method() === 'POST' &&
+          ['/api/events', '/api/events/correct'].includes(new URL(response.url()).pathname),
       )
       await administrator.page.getByRole('button', { name: 'Append correction' }).click()
       const response = await delivery
-      if (!response.ok() || (await response.json()).saved !== 1)
-        throw new Error('The correction was not saved in Postgres')
+      if (!response.ok()) throw new Error('The correction was not saved in Postgres')
       await checking(
         classRow(administrator.page).getByRole('button', { name: 'present', exact: true }),
       ).toHaveAttribute('aria-pressed', 'false')
@@ -269,16 +289,21 @@ try {
       await checking(learnerMark(learner.page, 'present')).toBeVisible()
     })
     await step('teacher-note', async () => {
-      await staff.page.getByRole('button', { name: 'Add note for ' + name, exact: true }).click()
-      const dialog = staff.page.getByRole('dialog', { name: 'Student note for ' + name })
-      await dialog
-        .getByLabel('Note', { exact: true })
-        .fill('Private synthetic follow-up for performance check.')
+      const text = 'Private synthetic follow-up for performance check.'
+      await staff.page.getByRole('button', { name, exact: true }).click()
+      const notes = staff.page.getByRole('region', { name: 'Student notes' })
+      await notes.getByRole('button', { name: 'Add note', exact: true }).click()
+      await notes.getByRole('textbox', { name: 'Note', exact: true }).fill(text)
       const saved = staff.page.waitForResponse(
-        (response) => new URL(response.url()).pathname === '/api/student/sync',
+        (response) =>
+          response.request().method() === 'POST' &&
+          new URL(response.url()).pathname === '/api/student/sync',
       )
-      await dialog.getByRole('button', { name: 'Save note', exact: true }).click()
+      await notes.getByRole('button', { name: 'Save note', exact: true }).click()
       if (!(await saved).ok()) throw new Error('Synthetic note was not saved')
+      await checking(notes.getByText(text, { exact: true })).toBeVisible()
+      await staff.page.goBack()
+      await checking(present).toHaveAttribute('aria-pressed', 'true')
     })
     await step('warm-reload', async () => {
       await staff.page.reload({ waitUntil: 'domcontentloaded' })
@@ -286,18 +311,22 @@ try {
       await checking
         .poll(() => staff.page.evaluate(() => Boolean(navigator.serviceWorker.controller)))
         .toBe(true)
+      await captureNavigation(staff.page, 'warm-reload')
     })
     await step('offline-reload-and-queue', async () => {
-      await staff.context.setOffline(true)
+      await setOffline(staff, true)
       await staff.page.reload({ waitUntil: 'domcontentloaded' })
+      await checking(staff.page.getByText('Offline', { exact: true })).toBeVisible()
       await checking(present).toHaveAttribute('aria-pressed', 'true')
       await absent.click()
-      await checking(staff.page.getByText('Saved on this device. Waiting to sync.')).toBeVisible()
+      await checking(staff.page.getByText(/Offline.*1 pending changes/)).toBeVisible()
+      await checking(absent).toHaveAttribute('aria-pressed', 'true')
       await staff.page.reload({ waitUntil: 'domcontentloaded' })
       await checking(absent).toHaveAttribute('aria-pressed', 'true')
-      await staff.context.setOffline(false)
+      await checking(learnerMark(learner.page, 'present')).toBeVisible()
     })
     await step('reconnect-and-delivery', async () => {
+      await setOffline(staff, false)
       await checking(learnerMark(learner.page, 'absent')).toBeVisible()
       await checking(
         learner.page.getByText('Private synthetic follow-up', { exact: false }),
@@ -321,7 +350,7 @@ try {
   await writeFile(
     output + label + '-' + network + '.json',
     JSON.stringify(
-      { network, net, steps, activePhase, requests: meter.samples, resources },
+      { network, net, steps, navigation, activePhase, requests: meter.samples, resources },
       null,
       2,
     ) + '\n',

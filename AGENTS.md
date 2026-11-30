@@ -14,9 +14,11 @@ Use PowerShell, Bun 1.3.0 for dependencies, and Node.js 24 with npm 11 for scrip
 
 ## Agent routing
 
-The orchestrator scopes tasks, reviews diffs, runs gates and owns final commits/publication. Delegate every new feature implementation to a `gpt-6.1-terra` sub-agent with bounded acceptance criteria and explicit file ownership. If Terra is unavailable, report it; do not silently substitute. Workers implement and verify their unit without spawning further workers or committing shared state; the orchestrator stages and commits serially. Independent workers use disjoint files in this checkout. Small integration fixes and repository tooling can be completed by the orchestrator. Read only the relevant feature map and source; avoid rereading all docs or launching duplicate reviews.
+The orchestrator scopes tasks, reviews diffs, runs gates and owns final commits/publication. Delegate every new feature implementation to a `gpt-6.1-terra` sub-agent with `high` reasoning effort, bounded acceptance criteria and explicit file ownership. If Terra High is unavailable, report it; do not silently substitute. Workers implement and verify their unit without spawning further workers or committing shared state; the orchestrator stages and commits serially. Independent workers use disjoint files in this checkout. Small integration fixes and repository tooling can be completed by the orchestrator. Read only the relevant feature map and source; avoid rereading all docs or launching duplicate reviews.
 
 After implementation is complete and the PR is merged, stop the dev servers, watchers and other background processes you started for the task. Verify they have exited before handing back.
+
+On the owner's command, use [benchmark-wartaqi](.agents/skills/benchmark-wartaqi/SKILL.md) to measure the current checkout, or [maintain-wartaqi-benchmark](.agents/skills/maintain-wartaqi-benchmark/SKILL.md) to refresh the workload and coverage. Keep benchmarks opt-in and out of CI. Reuse or extend relevant correctness tests when feature behavior changes.
 
 Prefer mobile-first, page-oriented navigation: list pages open on saved records, and add/edit, membership and grading actions lead to separate destinations. Keep each page focused, avoid repeated role labels and generic introductory text, and keep the course list's row actions visible on phones.
 

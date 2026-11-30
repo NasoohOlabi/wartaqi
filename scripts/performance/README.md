@@ -2,6 +2,23 @@
 
 Run the lab from PowerShell with Bun 1.3.0, Node.js 24, npm 11, Docker Desktop and Playwright Chromium. It uses dedicated containers on `wartaq-perf-lab`, synthetic logins and a loopback-only web port. Each run clones one database template and drops its clone afterward.
 
+## Full benchmark
+
+Use `$benchmark-wartaqi` when you want to benchmark the checked-out branch. For a before/after comparison, save a baseline before editing, then save a candidate after editing on the same machine. Run from the repository root:
+
+```powershell
+bun install --frozen-lockfile
+npm exec -- playwright install chromium
+./scripts/performance/benchmark.ps1 -Label before-roster-change
+./scripts/performance/benchmark.ps1 -Label after-roster-change -Baseline before-roster-change
+```
+
+The runner builds the current checkout, including local changes, and uses Docker for the app and disposable test databases. The full profile runs repository correctness suites and synthetic fixtures, then measures the real Rust app with browser journeys and concurrent reads. Correctness stages record status and elapsed time. The workload stages measure the web and database containers. `-benchmark.json` records the run setup, `-card.md` summarizes it, and `-card.json` exposes the measurements for comparison. Use a fresh label to preserve each run. `-Profile smoke` exercises the runner with a reduced workload.
+
+Keep the same fixture and protocol, browser, hardware, container limits, and network conditions. Close other heavy workloads for timing comparisons. UI paint and UI ready are separate browser timings, and cross-device sync measures delivery between browser contexts. The H+ mobile transfer figures estimate the encoded HTTP and WebSocket bytes for the scenario. Carrier usage, physical device performance and Railway latency vary independently.
+
+Use [$maintain-wartaqi-benchmark](../../.agents/skills/maintain-wartaqi-benchmark/SKILL.md) when workloads or fixture scale drift. A private production clone can inform synthetic counts and distributions. The benchmark connects only to its own disposable databases and stays outside CI.
+
 Build the baseline image from the pinned source revision before measuring a candidate. This comparison used `7f5ae9a` and PostgreSQL migrations through 022 for its baseline.
 
 ```powershell
