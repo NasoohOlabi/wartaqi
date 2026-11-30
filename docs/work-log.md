@@ -2972,3 +2972,9 @@ All six focused invitation checks passed in Chromium. They exercised the button 
 The owner marked the space between the page title and student count for Refresh. The existing refresh action now sits there. Compact phone search keeps Refresh beside the filters while the header is hidden.
 
 Chromium verified the placement, 44px target, localized tooltip and no horizontal overflow at 320, 390, 430 and 1280px in English and Arabic. The compact search results still fit above the keyboard. The local release gate passed with 280 browser tests and six skips. These browser checks use synthetic records.
+
+## 2026-11-30 19:54 Asia/Damascus - Show teacher names on phone attendance
+
+The owner asked to show the teacher's name when the attendance row has room. At phone widths the enrollment teacher's name appears in small text below the level badge when the student and badge cell is wide enough. Longer names can truncate. The badge opens the full name by touch, hover or keyboard. Wider compact layouts show the name beside the badge, and desktop uses the Teacher column.
+
+The local release gate passed with 280 browser tests and six configured skips before integrating the Accounts and Students toolbar changes from `main`. The compact attendance scenario checks the name, badge popover and 44px marking controls in English and Arabic at 320, 390, 430, 700 and 1280px. Browser checks use synthetic records and emulated viewports. The delivery PR records integration and Railway verification.
