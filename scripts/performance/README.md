@@ -13,7 +13,11 @@ npm exec -- playwright install chromium
 ./scripts/performance/benchmark.ps1 -Label after-roster-change -Baseline before-roster-change
 ```
 
-The runner builds the current checkout, including local changes, and uses Docker for the app and disposable test databases. The full profile runs repository correctness suites and synthetic fixtures, then measures the real Rust app with browser journeys and concurrent reads. Correctness stages record status and elapsed time. The workload stages measure the web and database containers. `-benchmark.json` records the run setup, `-card.md` summarizes it, and `-card.json` exposes the measurements for comparison. Use a fresh label to preserve each run. `-Profile smoke` exercises the runner with a reduced workload.
+The runner builds the current checkout, including local changes, and uses Docker for the app and disposable test databases. The full profile runs repository correctness suites and synthetic fixtures, then measures the real Rust app with browser journeys and concurrent reads. Correctness stages record status and elapsed time. The workload stages measure the web and database containers. Use a fresh label to preserve each run. `-Profile smoke` exercises the runner with a reduced workload.
+
+Open `<label>-report-v1.html` under `.artifacts/performance/` for offline charts of CPU, memory, disk, mobile transfer, UI render, sync, load latency, and stage duration. The report shows the checkout and workload protocol. With `-Baseline`, matching runs get paired bars and current-minus-baseline values. The HTML links to the Markdown card, metrics JSON, and raw run manifest. The `reportVersion` field in the metrics JSON tracks the report format independently of the workload protocol.
+
+Generate a chart report from existing run artifacts with `node scripts/performance/benchmark-card.mjs <label> [<baseline-label>]`. This regenerates the card and HTML using saved measurements.
 
 Keep the same fixture and protocol, browser, hardware, container limits, and network conditions. Close other heavy workloads for timing comparisons. UI paint and UI ready are separate browser timings, and cross-device sync measures delivery between browser contexts. The H+ mobile transfer figures estimate the encoded HTTP and WebSocket bytes for the scenario. Carrier usage, physical device performance and Railway latency vary independently.
 
