@@ -85,6 +85,27 @@ test('administrator creates one invitation and can safely retry it', async ({
   await page.goto('/?page=app')
   await expect(page.getByRole('button', { name: 'Take attendance' })).toBeVisible()
   await clickAccountAction(page, 'Settings')
+  for (const language of ['en', 'ar']) {
+    const ar = language === 'ar'
+    if (ar) await clickAccountAction(page, 'العربية')
+    const label = ar ? 'إنشاء حسابات' : 'Create accounts'
+    const trigger = page.getByRole('button', { name: label, exact: true })
+    const heading = page.getByRole('heading', { name: ar ? 'الحسابات' : 'Accounts', exact: true })
+    await expect(trigger).toHaveAttribute('title', label)
+    await expect(trigger).toHaveText('')
+    await expect(trigger.locator('svg')).toBeVisible()
+    const button = await trigger.boundingBox()
+    const title = await heading.boundingBox()
+    if (!button || !title) throw new Error('Accounts heading or create button is hidden')
+    expect(button.width).toBeGreaterThanOrEqual(44)
+    expect(button.height).toBeGreaterThanOrEqual(44)
+    expect(Math.abs(button.y + button.height / 2 - title.y - title.height / 2)).toBeLessThanOrEqual(
+      1,
+    )
+    expect(ar ? button.x + button.width <= title.x : title.x + title.width <= button.x).toBe(true)
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+  }
+  await clickAccountAction(page, 'English')
   await page.getByRole('button', { name: 'Create accounts' }).click()
   if (testInfo.project.name === 'mobile') {
     await expectMobileBack(page, 'Back to accounts')

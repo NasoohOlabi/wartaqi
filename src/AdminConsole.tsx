@@ -4,7 +4,7 @@ import { formatLevel } from './levelFormat'
 import { PhoneNumber } from './PhoneNumber'
 import { TableHeader, TableToolbar } from './DataTable'
 import { useDataTable } from './useDataTable'
-import { ChevronDown, Copy, Pencil, RefreshCw, UserRoundPlus } from 'lucide-react'
+import { ChevronDown, Copy, Pencil, Plus, RefreshCw, UserRoundPlus } from 'lucide-react'
 import { useEffect, useId, useRef, useState } from 'react'
 import { z } from 'zod'
 import { phoneSignInPath } from '../shared/invitations'
@@ -51,6 +51,7 @@ export function AdminConsole({
 }) {
   const { language, t, errorMessage } = useLanguage()
   const ar = language === 'ar'
+  const createAccountsLabel = ar ? 'إنشاء حسابات' : 'Create accounts'
   const addStudentLabel = ar ? 'إضافة طالب' : 'Add student'
   const editLabel = ar ? 'تعديل' : 'Edit'
   const query = useQueryState()
@@ -202,9 +203,7 @@ export function AdminConsole({
                   ? '\u062a\u0639\u062f\u064a\u0644 \u0627\u0644\u0637\u0627\u0644\u0628'
                   : 'Edit student'
                 : inviting
-                  ? ar
-                    ? '\u0625\u0646\u0634\u0627\u0621 \u062d\u0633\u0627\u0628\u0627\u062a'
-                    : 'Create accounts'
+                  ? createAccountsLabel
                   : query.account
                     ? ar
                       ? '\u0627\u0644\u062d\u0633\u0627\u0628'
@@ -252,7 +251,22 @@ export function AdminConsole({
             {selectedSection === 'accounts' && !initialCreateStudent && (
               <section className="panel role-section">
                 {!inviting && !query.account && (
-                  <h2 className="title">{ar ? 'الحسابات' : 'Accounts'}</h2>
+                  <div className="mb-4 flex items-center justify-between gap-2">
+                    <h2 className="title">{ar ? 'الحسابات' : 'Accounts'}</h2>
+                    <button
+                      type="button"
+                      className="icon-button shrink-0"
+                      aria-label={createAccountsLabel}
+                      title={createAccountsLabel}
+                      disabled={offline}
+                      onClick={() => {
+                        setInviting(true)
+                        window.scrollTo(0, 0)
+                      }}
+                    >
+                      <Plus size={22} aria-hidden="true" />
+                    </button>
+                  </div>
                 )}
                 {inviting ? (
                   <fieldset disabled={offline} hidden={offline}>
@@ -298,16 +312,6 @@ export function AdminConsole({
                   </>
                 ) : (
                   <>
-                    <button
-                      className="primary mb-4"
-                      disabled={offline}
-                      onClick={() => {
-                        setInviting(true)
-                        window.scrollTo(0, 0)
-                      }}
-                    >
-                      {ar ? 'إنشاء حسابات' : 'Create accounts'}
-                    </button>
                     {board.accounts.filter((account) => account.authUserId !== userId).length ===
                       0 && <p>{ar ? 'لا توجد حسابات أخرى.' : 'No other accounts.'}</p>}
                     {board.accounts
