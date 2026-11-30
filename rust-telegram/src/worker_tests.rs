@@ -275,7 +275,7 @@ async fn poller_enforces_phone_ownership_and_attendance_replay() -> Result<()> {
     assert_eq!(mock.count("login-phone"), 1);
     assert_eq!(mock.count("attendance"), 1);
     let sent = mock.last("SendMessage");
-    assert_eq!(sent["protect_content"], true);
+    assert!(sent.get("protect_content").is_none());
     assert!(
         sent["text"]
             .as_str()
