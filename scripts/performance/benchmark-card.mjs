@@ -1,5 +1,6 @@
 ﻿import { readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
+import { renderReport, reportVersion } from './benchmark-report.mjs'
 
 const [label, baseline] = process.argv.slice(2)
 if (!/^[a-z0-9-]+$/.test(label ?? '') || (baseline && !/^[a-z0-9-]+$/.test(baseline)))
@@ -169,12 +170,14 @@ const deltas =
       )
     : null
 const card = {
+  reportVersion,
   label,
   manifest: current.manifest,
   metrics,
   comparison: previous
     ? {
         baseline,
+        baselineCommit: previous.manifest.commit ?? null,
         comparable: !reasons.length,
         reasons,
         schemaChanged: current.manifest.schemaFingerprint !== previous.manifest.schemaFingerprint,
@@ -182,6 +185,7 @@ const card = {
       }
     : null,
 }
+const reportFile = `${label}-report-v${reportVersion}.html`
 const format = (value) =>
   valid(value) ? Number(value.toFixed(2)).toLocaleString('en-US') : 'unavailable'
 const size = (bytes) => {
@@ -190,8 +194,12 @@ const size = (bytes) => {
   if (Math.abs(bytes) >= 1024) return `${format(bytes / 1024)} KiB`
   return `${format(bytes)} B`
 }
+const notes =
+  'Transfer estimates count HTTP headers and encoded bodies and report WebSocket connection bytes separately. They exclude TCP and TLS. A warm interval can include activity from another browser context. RAM is a sampled working set. UI-ready spans navigation to the saved-state assertion, including sign-in on cold start. Propagation includes browser interaction and polling.'
 const lines = [
   `# Benchmark ${label}`,
+  '',
+  `[Charts and report v${reportVersion}](${reportFile})`,
   '',
   `Checkout ${current.manifest.branch || '(detached)'} at ${current.manifest.commit ?? 'unavailable'}${current.manifest.dirty ? ' with local edits' : ''}. Profile ${current.manifest.profile ?? 'unavailable'}, protocol ${current.manifest.protocol ?? 'unavailable'}.`,
   '',
@@ -205,7 +213,7 @@ const lines = [
   `H+ cold first paint / contentful paint / signed-in UI ready: ${format(metrics.coldFirstPaintMs)} / ${format(metrics.coldFirstContentfulPaintMs)} / ${format(metrics.coldUiReadyMs)} ms. Warm reload: ${format(metrics.warmFirstPaintMs)} / ${format(metrics.warmFirstContentfulPaintMs)} / ${format(metrics.warmUiReadyMs)} ms.`,
   `Sync propagation took ${format(metrics.onlinePropagationMs)} ms online and ${format(metrics.reconnectPropagationMs)} ms after reconnect, with one observation each when measured. Load p95 was ${format(metrics.loadP95Ms)} ms (n=${metrics.loadSamples}).`,
   '',
-  'Transfer estimates count HTTP headers and encoded bodies and report WebSocket connection bytes separately. They exclude TCP and TLS. A warm interval can include activity from another browser context. RAM is a sampled working set. UI-ready spans navigation to the saved-state assertion, including sign-in on cold start. Propagation includes browser interaction and polling.',
+  notes,
 ]
 if (previous) {
   lines.push('', `## Compared with ${baseline}`, '')
@@ -237,4 +245,6 @@ if (previous) {
 }
 writeFileSync(join(directory, label + '-card.json'), JSON.stringify(card, null, 2) + '\n')
 writeFileSync(join(directory, label + '-card.md'), lines.join('\n') + '\n')
+writeFileSync(join(directory, reportFile), renderReport(card, old, notes))
 console.log(join(directory, label + '-card.md'))
+console.log(join(directory, reportFile))
