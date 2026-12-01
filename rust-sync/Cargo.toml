@@ -9,7 +9,7 @@ base64 = "0.22"
 chacha20poly1305 = "0.10"
 deadpool-postgres = "0.14"
 futures-util = "0.3"
-flate2 = "1"
+flate2 = { version = "1", features = ["zlib-rs"] }
 httpdate = "1"
 p521 = { version = "0.14", default-features = false, features = ["ecdsa"] }
 regex = "1"

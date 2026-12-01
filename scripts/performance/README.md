@@ -21,6 +21,8 @@ Generate a chart report from existing run artifacts with `node scripts/performan
 
 Keep the same fixture and protocol, browser, hardware, container limits, and network conditions. Close other heavy workloads for timing comparisons. UI paint and UI ready are separate browser timings, and cross-device sync measures delivery between browser contexts. The H+ mobile transfer figures estimate the encoded HTTP and WebSocket bytes for the scenario. Carrier usage, physical device performance and Railway latency vary independently.
 
+Protocol v2 reads cumulative CPU and I/O counters and sampled memory through the local Docker Engine socket used by the CLI. This works with the shell-free production image. Use the same protocol for both runs. The LAN journey checks that a prepared teacher can queue a mark during an isolated PostgreSQL session lookup failure and deliver it after recovery. That check is recorded separately from timed steps. The run manifest records the retained dependency volume after the benchmark containers stop.
+
 Use [$maintain-wartaqi-benchmark](../../.agents/skills/maintain-wartaqi-benchmark/SKILL.md) when workloads or fixture scale drift. A private production clone can inform synthetic counts and distributions. The benchmark connects only to its own disposable databases and stays outside CI.
 
 ### Deployment update benchmark
@@ -57,6 +59,8 @@ Use the audit for an on-demand check of saved roster, course, group, attendance 
 ./scripts/performance/build.ps1 -Tag wartaq-perf:audit
 ./scripts/performance/run.ps1 -Mode audit -Image wartaq-perf:audit -Label roster-audit
 ```
+
+The audit starts with roughly 50 active learners in a synthetic register of 134, archived learners without a teacher assignment, and one open and one closed course. The small and stress workload sizes stay fixed.
 
 Prepare and build once, then reuse the template and image for repeat runs. The audit fixture has 134 synthetic students, two courses, 74 enrollments and 783 ledger events. `prepare.ps1` without `-Fixture audit` prepares all three profiles, and `run.ps1 -Mode audit -Fixture large` selects the stress-scale dataset for the same journeys.
 

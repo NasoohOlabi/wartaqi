@@ -18,6 +18,8 @@ Migration 023 adds a reader for both attendance layouts while leaving existing p
 
 Protected browser requests send the expected account and use the same-origin session cookie. The server checks both with each request. The browser renews an active session through the session endpoint, which can return a refreshed cookie.
 
+A database error during browser session lookup returns HTTP 503. Prepared devices can retain their previously authorized notebook and queue changes while the lookup recovers. Missing or mismatched sessions still fail authorization, and replay checks current access before saving.
+
 The Rust server can validate a repeat read of a notebook, administrator board or student attendance view without rebuilding the response. It checks the current role and uses a consistent PostgreSQL snapshot for the validator and response. The browser holds one conditional response per projection in memory for the active grant. A denial or grant change clears it. Responses remain private and excluded from the service worker.
 
 Administrator notebooks with more than 8,000 events can open a smaller view first. The session view carries the latest six recorded dates and the selected date’s exact mark versions. Summaries carry complete attendance and note counts for their scope, student pages carry that student's ledger, and History loads sequence-ordered pages of 100 records. A limited view is kept in memory. A quick connection can prepare the complete offline notebook in the background. The device continues to use any previously prepared full notebook when opening another view offline.

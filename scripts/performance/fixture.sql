@@ -11,6 +11,14 @@
 \else
 \set slots 2
 \endif
+\if :{?active_students}
+\else
+\set active_students :students
+\endif
+\if :{?open_courses}
+\else
+\set open_courses :courses
+\endif
 BEGIN;
 
 CREATE FUNCTION pg_temp.fixture_id(label text) RETURNS uuid
@@ -28,12 +36,13 @@ INSERT INTO students (id, name, first_name, last_name, teacher_id, group_name, a
 SELECT pg_temp.fixture_id('student-' || n),
        CASE WHEN n % 4 = 0 THEN 'طالب اختباري ' ELSE 'Fixture learner ' END || lpad(n::text, 4, '0'),
        CASE WHEN n % 4 = 0 THEN 'طالب اختباري' ELSE 'Fixture learner' END,
-       lpad(n::text, 4, '0'), pg_temp.fixture_id('teacher-' || (1 + (n - 1) % 12)),
-       'Level ' || (1 + (n - 1) % 6), n % 29 <> 0
+       lpad(n::text, 4, '0'),
+       CASE WHEN n <= :active_students THEN pg_temp.fixture_id('teacher-' || (1 + (n - 1) % 12)) END,
+       'Level ' || (1 + (n - 1) % 6), n <= :active_students AND n % 29 <> 0
 FROM generate_series(1, :students) AS s(n);
 
 INSERT INTO courses (id, name, open)
-SELECT pg_temp.fixture_id('course-' || n), 'Fixture course ' || n, n <> 8
+SELECT pg_temp.fixture_id('course-' || n), 'Fixture course ' || n, n <= :open_courses AND n <> 8
 FROM generate_series(1, :courses) AS s(n);
 
 CREATE TEMP TABLE fixture_memberships ON COMMIT DROP AS

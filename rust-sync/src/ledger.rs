@@ -170,35 +170,51 @@ fn payload(v: &Value) -> Result<Value, InvalidData> {
 }
 
 pub(crate) fn decode_input(input: &Value) -> Result<Value, InvalidData> {
-    let client_time = str_field(input, "clientTime")?;
-    if !iso_datetime(client_time) {
-        return Err(InvalidData);
-    }
     let edit_time = input.get("editTime");
     if edit_time.is_some_and(|v| !v.as_str().is_some_and(iso_datetime)) {
         return Err(InvalidData);
     }
-    let mut event = json!({
-        "id": id(input, "id")?,
-        "actor": clean(input, "actor", 1, 100)?,
-        "clientTime": client_time,
-        "receivedAt": str_field(input, "receivedAt")?,
-        "payload": payload(input.get("payload").ok_or(InvalidData)?)?,
-    });
+    let mut event = canonical_event(
+        str_field(input, "id")?,
+        str_field(input, "actor")?,
+        str_field(input, "clientTime")?,
+        str_field(input, "receivedAt")?,
+        input.get("payload").ok_or(InvalidData)?,
+    )?;
     if let Some(edit_time) = edit_time {
         event["editTime"] = edit_time.clone();
     }
     Ok(event)
 }
 
+fn canonical_event(
+    event_id: &str,
+    actor: &str,
+    client_time: &str,
+    received_at: &str,
+    raw: &Value,
+) -> Result<Value, InvalidData> {
+    let actor = js_trim(actor);
+    if !valid_uuid(event_id) || !bounded(actor, 1, 100) || !iso_datetime(client_time) {
+        return Err(InvalidData);
+    }
+    Ok(json!({
+        "id": event_id,
+        "actor": actor,
+        "clientTime": client_time,
+        "receivedAt": received_at,
+        "payload": payload(raw)?,
+    }))
+}
+
 pub(crate) fn decode_event(row: &Row) -> Result<Value, Error> {
-    let event_id: String = row.try_get("id")?;
-    let actor: String = row.try_get("actor")?;
-    let client_time: String = row.try_get("client_time")?;
-    let received_at: String = row.try_get("received_at")?;
     let raw: Value = row.try_get("payload")?;
-    Ok(decode_input(
-        &json!({"id":event_id,"actor":actor,"clientTime":client_time,"receivedAt":received_at,"payload":raw}),
+    Ok(canonical_event(
+        row.try_get("id")?,
+        row.try_get("actor")?,
+        row.try_get("client_time")?,
+        row.try_get("received_at")?,
+        &raw,
     )?)
 }
 

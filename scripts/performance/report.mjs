@@ -25,7 +25,8 @@ const bytes = (rows) => sum(rows, 'sent') + sum(rows, 'received')
 const samples = result.resources
 const first = samples[0]
 const last = samples.at(-1)
-const cpu = (name) => (last[name]?.usage_usec ?? 0) - (first[name]?.usage_usec ?? 0)
+const cpu = (name) =>
+  first?.[name] && last?.[name] ? last[name].usage_usec - first[name].usage_usec : undefined
 const workingSet = (sample) =>
   ['web', 'database'].reduce(
     (total, name) =>
@@ -44,10 +45,10 @@ console.log({
   httpErrors: requests.filter(({ status }) => status >= 400).length,
   webCpuMicros: cpu('web'),
   dbCpuMicros: cpu('database'),
-  combinedWorkingSetP95: percentile(samples.map(workingSet), 95),
-  combinedWorkingSetPeak: Math.max(...samples.map(workingSet)),
-  webPeak: last.web?.peak_bytes,
-  databasePeak: last.database?.peak_bytes,
+  combinedWorkingSetP95: samples.length ? percentile(samples.map(workingSet), 95) : undefined,
+  combinedWorkingSetPeak: samples.length ? Math.max(...samples.map(workingSet)) : undefined,
+  webPeak: last?.web?.peak_bytes,
+  databasePeak: last?.database?.peak_bytes,
   successfulStressOps: result.operations?.length,
   stressP95:
     result.operations &&

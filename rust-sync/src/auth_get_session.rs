@@ -64,6 +64,14 @@ pub(crate) fn expired_cookies(secure: bool) -> Vec<String> {
         .collect()
 }
 
+pub(crate) fn unavailable() -> Response {
+    response(
+        StatusCode::SERVICE_UNAVAILABLE,
+        json!({"code":"FAILED_TO_GET_SESSION","message":"Failed to get session"}),
+        &[],
+    )
+}
+
 fn renewed_cookie(token: &str, secret: &str, secure: bool) -> String {
     signed_cookie("session_token", token, secret, secure, true)
 }
@@ -126,11 +134,7 @@ pub(crate) async fn get_session(
     };
     match get_session_inner(db, headers, secret, secure, disable_refresh, &token).await {
         Ok(result) => result,
-        Err(_) => response(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            json!({"code":"FAILED_TO_GET_SESSION","message":"Failed to get session"}),
-            &[],
-        ),
+        Err(_) => unavailable(),
     }
 }
 

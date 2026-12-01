@@ -18,7 +18,7 @@ COPY rust-sync/Cargo.toml rust-sync/Cargo.lock ./
 COPY rust-sync/src ./src
 RUN cargo build --release --locked
 
-FROM debian:bookworm-slim
+FROM gcr.io/distroless/cc-debian12:nonroot
 WORKDIR /app
 ENV NODE_ENV=production ASSET_DIR=/app/dist PORT=3000
 COPY --from=build /app/dist ./dist

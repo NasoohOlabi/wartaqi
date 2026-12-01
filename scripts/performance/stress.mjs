@@ -60,8 +60,9 @@ async function runLane(lane) {
   }
 }
 
-const stopMeasurement = await sampleResources()
+let stopMeasurement
 try {
+  stopMeasurement = await sampleResources()
   const teacher = await signIn('+12025551001', '/api/notebook', 'events')
   const learner = await signIn('+12025552001', '/api/student/attendance', 'attendance')
   const administrator = await signIn('+12025551000', '/api/notebook', 'events')
@@ -72,9 +73,13 @@ try {
   for (const run of runs) if (run.status === 'rejected') throw run.reason
 } finally {
   await meter.close()
-  const resources = await stopMeasurement()
-  await writeFile(
-    output + label + '-stress.json',
-    JSON.stringify({ operations, requests: meter.samples, resources }, null, 2) + '\n',
-  )
+  let resources = []
+  try {
+    if (stopMeasurement) resources = await stopMeasurement()
+  } finally {
+    await writeFile(
+      output + label + '-stress.json',
+      JSON.stringify({ operations, requests: meter.samples, resources }, null, 2) + '\n',
+    )
+  }
 }
