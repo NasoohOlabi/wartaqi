@@ -4,6 +4,8 @@
 
 Present, Absent and Excused save on tap. Tap the selected status again to clear that student's mark for the current course and date. Attendance includes a session date, a registration status filter and course-wide summary across all dates. Historical early/late marks display and count as Present while their raw events remain unchanged.
 
+The Summary card on Session shows the active student total, the total marked on the selected date, and counts for Present, Absent and Excused. These counts cover the selected course and date even when search or table filters hide rows.
+
 ## How to get to it (user POV)
 
 Sign in to open the dashboard. Use **Take attendance** and choose an open course on Attendance to mark its enrolled students in name order. **Continue attendance** resumes a partly marked session on the same course and date with **Unrecorded** selected. Verify saved marks survive filters and student lookups. The dashboard lists the current students with the most explicit absences in the last six recorded sessions through the selected date. Open a name to review the student. Reversing an absence changes the outreach list. **Summary** shows all-date totals for the selected course's authorized roster, including inactive memberships, with per-column table filters. Notes remain student-scoped and count across all dates.
@@ -11,6 +13,8 @@ Sign in to open the dashboard. Use **Take attendance** and choose an open course
 ## Driving it with Playwright
 
 Check that Session and Course summary open directly on the attendance tabs, without the shared Attendance & notes heading and Students count above them.
+
+In the Session Summary card, verify that each status starts at zero on an empty date and updates after marking or clearing a student. Change the date and narrow the roster with search or a registration filter. Check that the summary follows the date and still counts marks hidden by the filter. Verify the count labels fit on phones and desktop in English and Arabic.
 
 Hold the notebook read after one online mark is accepted. Mark another student and check that the second request succeeds while the read remains stalled. Reload and verify both marks.
 

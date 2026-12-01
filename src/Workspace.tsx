@@ -391,10 +391,13 @@ function Notebook({
       (tab === 'attendance' ||
         (rosterPage ? matchesRosterStudent(student, rosterQ) : matchesText(student.name, query.q))),
   )
-  const visibleIds = new Set(students.map((student) => student.studentId))
-  const markedToday = projected.attendance.filter(
-    ({ value }) => value.date === query.date && visibleIds.has(value.studentId),
-  ).length
+  const sessionStudentIds = new Set(courseStudents.map((student) => student.studentId))
+  const sessionCounts = { present: 0, absent: 0, excused: 0 } satisfies Record<Status, number>
+  for (const { value } of projected.attendance) {
+    if (value.date === query.date && sessionStudentIds.has(value.studentId))
+      sessionCounts[value.status]++
+  }
+  const markedToday = statuses.reduce((total, status) => total + sessionCounts[status], 0)
   const disabled =
     (ledger.busy && !ledger.offline) ||
     !!ledger.pending.length ||
@@ -942,13 +945,19 @@ function Notebook({
                 <h2>{t('Summary')}</h2>
                 <div className="workspace-metrics">
                   <div>
-                    <strong>{students.filter((student) => student.active).length}</strong>
+                    <strong>{courseStudents.length}</strong>
                     <span>{t('Students')}</span>
                   </div>
                   <div>
                     <strong>{markedToday}</strong>
                     <span>{language === 'ar' ? 'تم تسجيل الحضور' : 'Marked on this date'}</span>
                   </div>
+                  {statuses.map((status) => (
+                    <div key={status}>
+                      <strong>{sessionCounts[status]}</strong>
+                      <span>{t(status).replace(/^./, (initial) => initial.toUpperCase())}</span>
+                    </div>
+                  ))}
                 </div>
               </section>
             </aside>
