@@ -93,7 +93,7 @@ export async function startDeploymentFixture(assets = 'dist') {
     const bytes = files.get(file)
     if (!bytes || (file === 'pwa-192.png' && failPrecache)) {
       if (file === 'pwa-192.png' && failPrecache) counts.failedPrecache++
-      response.writeHead(404).end()
+      response.writeHead(404, { 'cache-control': 'no-store' }).end()
       return
     }
     send(
