@@ -100,7 +100,7 @@ fn short(value: &str, max: usize) -> String {
         .collect()
 }
 
-#[derive(Clone, Copy, Deserialize)]
+#[derive(Clone, Copy, Deserialize, PartialEq)]
 #[serde(rename_all = "lowercase")]
 enum Status {
     #[serde(alias = "early", alias = "late")]
@@ -447,7 +447,7 @@ pub(crate) async fn render(
                 "nb.history" | "nb.history.item" | "nb.reverse.reason" | "nb.reverse.save" => {
                     history(&mcp, &tools, lang, action, input, &notebook).await
                 }
-                "nb.attendance" | "nb.summary" => Ok(choose_course(lang, action, &notebook)),
+                "nb.attendance" | "nb.summary" => Ok(choose_course(lang, action, input, &notebook)),
                 "nb.summary.course" => Ok(summary(
                     lang,
                     action,
@@ -711,7 +711,13 @@ fn roster(
     )
 }
 
-fn choose_course(lang: Language, action: &Action, notebook: &Notebook) -> Screen {
+fn choose_course(
+    lang: Language,
+    action: &Action,
+    input: Option<&str>,
+    notebook: &Notebook,
+) -> Screen {
+    let query = short(input.unwrap_or_else(|| action.value("query")).trim(), 120);
     let summarize = action.route == "nb.summary";
     let courses: Vec<_> = notebook
         .courses
@@ -735,19 +741,45 @@ fn choose_course(lang: Language, action: &Action, notebook: &Notebook) -> Screen
                 "nb.roll"
             })
             .arg("courseId", &course.id)
-            .arg("date", today().to_string()),
+            .arg(
+                "date",
+                if action.value("date").is_empty() {
+                    today().to_string()
+                } else {
+                    action.value("date").to_string()
+                },
+            )
+            .arg("query", &query),
         )]
     }));
-    rows.extend(nav(lang, action.clone(), index, courses.len()));
-    rows.push(vec![home(lang)]);
-    Screen::new(
+    rows.extend(nav(
+        lang,
+        action.clone().arg("query", &query),
+        index,
+        courses.len(),
+    ));
+    rows.push(vec![if summarize {
+        home(lang)
+    } else {
+        choice(lang.text("Cancel", "إلغاء"), Action::new("home"))
+    }]);
+    let screen = Screen::new(
         if summarize {
             lang.text("Choose a course for summary.", "اختر دورة للملخص.")
         } else {
             lang.text("Choose a course for attendance.", "اختر دورة للحضور.")
         },
         rows,
-    )
+    );
+    if summarize {
+        screen
+    } else {
+        screen.prompt(
+            Action::new("nb.attendance")
+                .arg("query", query)
+                .arg("date", action.value("date")),
+        )
+    }
 }
 
 type MarkKey<'a> = (&'a str, Option<&'a str>, NaiveDate);
@@ -927,110 +959,35 @@ async fn roll(
                         "أرسل التاريخ بالصيغة YYYY-MM-DD.",
                     )
                 };
-                return Ok(
-                    Screen::new(text, vec![vec![back(lang, return_to_roll()), home(lang)]]).prompt(
-                        Action::new("nb.date")
-                            .arg("courseId", &course.id)
-                            .arg("date", date.to_string()),
-                    ),
-                );
+                return Ok(Screen::new(
+                    text,
+                    vec![vec![
+                        back(lang, return_to_roll()),
+                        choice(lang.text("Cancel", "إلغاء"), Action::new("home")),
+                    ]],
+                )
+                .prompt(
+                    Action::new("nb.date")
+                        .arg("courseId", &course.id)
+                        .arg("date", date.to_string()),
+                ));
             }
         }
     }
-    let mut saved = None;
-    if action.route == "nb.mark" {
-        if !tools.contains("sync_attendance") {
-            return Ok(unavailable(lang));
-        }
-        let status = match action.value("status") {
-            "present" => Status::Present,
-            "absent" => Status::Absent,
-            "excused" => Status::Excused,
-            _ => return Ok(unavailable(lang)),
-        };
-        let Some(entry) = notebook.enrollments.iter().find(|entry| {
-            entry.id == action.value("enrollmentId") && entry.course_id == course.id && entry.active
-        }) else {
-            return Ok(unavailable(lang));
-        };
-        let Some(student) = notebook
-            .students
-            .iter()
-            .find(|student| student.student_id == entry.student_id && student.active)
-        else {
-            return Ok(unavailable(lang));
-        };
-        let id = action.value("eventId");
-        if !id_shape(id)
-            || chrono::DateTime::parse_from_rfc3339(action.value("time")).is_err()
-            || parse_date(action.value("date")).is_none()
-        {
-            return Ok(unavailable(lang));
-        }
-        let expected = action
-            .args
-            .get("expected")
-            .ok_or("missing attendance version")?;
-        let response: SyncResponse = serde_json::from_value(mcp.call("sync_attendance", json!({
-            "records": [{
-                "event": { "id": id, "clientTime": action.value("time"), "payload": {
-                    "kind": "attendance", "studentId": entry.student_id, "enrollmentId": entry.id,
-                    "date": date.to_string(), "status": status.wire()
-                }},
-                "expectedEventId": if expected.is_empty() { None } else { Some(expected) }
-            }]
-        })).await?)?;
-        if !response.outcomes.iter().any(|outcome| {
-            outcome.id == id && matches!(outcome.kind.as_str(), "saved" | "unchanged")
-        }) {
-            return Ok(Screen::new(lang.text(
-                "Attendance changed or could not be saved. Refresh and review before trying again.",
-                "تغير الحضور أو تعذر حفظه. حدّث وراجع قبل المحاولة مجدداً."
-            ), vec![vec![back(lang, Action::new("nb.roll").arg("courseId", &course.id).arg("date", date.to_string())), home(lang)]]));
-        }
-        saved = Some(format!(
-            "{}: {} · {}\n",
-            lang.text("Attendance saved", "تم حفظ الحضور"),
-            short(&student.name, 100),
-            status.text(lang)
-        ));
-    }
-    let next;
-    let notebook = if saved.is_some() {
-        next = serde_json::from_value(mcp.call("get_notebook", json!({})).await?)?;
-        &next
-    } else {
-        &notebook
+    let base = |route| {
+        Action::new(route)
+            .arg("courseId", &course.id)
+            .arg("date", date.to_string())
     };
-    let course_id = course.id.as_str();
-    let mut screen = roll_screen(
-        lang,
-        action,
-        date,
-        course_id,
-        notebook,
-        tools.contains("sync_attendance"),
-    )?;
-    if let Some(saved) = saved {
-        screen.text.insert_str(0, &saved);
-    }
-    Ok(screen)
-}
-
-fn roll_screen<'a>(
-    lang: Language,
-    action: &Action,
-    date: NaiveDate,
-    course_id: &str,
-    notebook: &'a Notebook,
-    writable: bool,
-) -> Result<Screen> {
-    let Some(course) = notebook
-        .courses
-        .iter()
-        .find(|course| course.id == course_id && course.open)
-    else {
-        return Ok(unavailable(lang));
+    let recovery = |text| {
+        Screen::new(
+            text,
+            vec![vec![choice(
+                lang.text("Cancel", "إلغاء"),
+                Action::new("home"),
+            )]],
+        )
+        .prompt(base("nb.roll"))
     };
     let entries: Vec<_> = notebook
         .enrollments
@@ -1045,69 +1002,162 @@ fn roll_screen<'a>(
         })
         .collect();
     let marks = projected_marks(&notebook.events);
-    let mark_for = |entry: &'a Enrollment| {
-        marks.get(&(entry.student_id.as_str(), Some(entry.id.as_str()), date))
-    };
-    let index = page(action);
-    let base = |route| {
-        Action::new(route)
-            .arg("courseId", &course.id)
-            .arg("date", date.to_string())
-    };
-    let mut rows = Vec::new();
-    for (entry, student) in entries.iter().skip(PAGE * index).take(PAGE) {
-        let current = mark_for(entry);
-        let status = current
-            .and_then(|(_, status)| *status)
-            .map_or("—", |status| status.text(lang));
-        rows.push(vec![choice(
-            &format!("{} · {status}", student.name),
-            Action::new("nb.student").arg("studentId", &student.student_id),
-        )]);
-        if writable {
-            let mut row = Vec::new();
-            for status in [Status::Present, Status::Absent, Status::Excused] {
-                row.push(choice(
-                    status.text(lang),
-                    fresh(
-                        base("nb.mark")
-                            .arg("enrollmentId", &entry.id)
-                            .arg("status", status.wire())
-                            .arg("expected", current.map_or("", |(id, _)| *id))
-                            .arg("page", index.to_string()),
-                    )?,
-                ));
+    if action.route == "nb.mark" {
+        if !tools.contains("sync_attendance") {
+            return Ok(unavailable(lang));
+        }
+        let status = match action.value("status") {
+            "present" => Some(Status::Present),
+            "absent" => Some(Status::Absent),
+            "excused" => Some(Status::Excused),
+            "clear" => None,
+            _ => return Ok(unavailable(lang)),
+        };
+        let Some((entry, student)) = entries
+            .iter()
+            .find(|(entry, _)| entry.id == action.value("enrollmentId"))
+        else {
+            return Ok(recovery(lang.text(
+                "Student is no longer eligible. Send another name.",
+                "الطالب لم يعد مؤهلاً. أرسل اسماً آخر.",
+            )));
+        };
+        let Some(expected) = action.args.get("expected") else {
+            return Ok(unavailable(lang));
+        };
+        let current = marks.get(&(entry.student_id.as_str(), Some(entry.id.as_str()), date));
+        let id = action.value("eventId");
+        if !id_shape(id)
+            || chrono::DateTime::parse_from_rfc3339(action.value("time")).is_err()
+            || parse_date(action.value("date")).is_none()
+            || current.map_or("", |(id, _)| *id) != expected
+        {
+            return Ok(recovery(lang.text(
+                "Attendance changed. Search again to review.",
+                "تغير الحضور. ابحث مجدداً للمراجعة.",
+            )));
+        }
+        let changed = current.and_then(|(_, value)| *value) != status;
+        if changed {
+            let response: SyncResponse = serde_json::from_value(mcp.call("sync_attendance", json!({
+                "records": [{"event": {"id": id, "clientTime": action.value("time"), "payload": {
+                    "kind": "attendance", "studentId": entry.student_id, "enrollmentId": entry.id,
+                    "date": date.to_string(), "status": status.map(Status::wire)
+                }}, "expectedEventId": if expected.is_empty() { None } else { Some(expected) }}]
+            })).await?)?;
+            if !response.outcomes.iter().any(|outcome| {
+                outcome.id == id && matches!(outcome.kind.as_str(), "saved" | "unchanged")
+            }) {
+                return Ok(recovery(lang.text(
+                    "Attendance changed or could not be saved. Search again to review.",
+                    "تعذر حفظ الحضور. ابحث مجدداً.",
+                )));
             }
-            rows.push(row);
+        }
+        let updated: Option<Notebook> = if changed {
+            Some(serde_json::from_value(
+                mcp.call("get_notebook", json!({})).await?,
+            )?)
+        } else {
+            None
+        };
+        let updated_marks = projected_marks(&updated.as_ref().unwrap_or(&notebook).events);
+        let actual = updated_marks.get(&(entry.student_id.as_str(), Some(entry.id.as_str()), date));
+        if actual.and_then(|(_, value)| *value) != status {
+            return Ok(recovery(lang.text(
+                "Attendance changed or could not be verified. Search again.",
+                "تعذر التحقق من الحضور. ابحث مجدداً.",
+            )));
+        }
+        let expected = actual.map_or("", |(id, _)| *id);
+        let mut row = Vec::new();
+        for (label, value) in [
+            (lang.text("Absent", "غائب"), "absent"),
+            (lang.text("Excused", "معذور"), "excused"),
+            (lang.text("Clear", "مسح"), "clear"),
+        ] {
+            row.push(choice(
+                label,
+                fresh(
+                    base("nb.mark")
+                        .arg("enrollmentId", &entry.id)
+                        .arg("status", value)
+                        .arg("expected", expected),
+                )?,
+            ));
+        }
+        return Ok(Screen::new(
+            format!(
+                "{}: {} - {} - {} - {}\n{}",
+                lang.text("Attendance saved", "تم حفظ الحضور"),
+                short(&student.name, 100),
+                short(&course.name, 100),
+                date,
+                status.map_or(lang.text("Cleared", "ممسوح"), |s| s.text(lang)),
+                lang.text("Send the next name.", "أرسل الاسم التالي.")
+            ),
+            vec![
+                row,
+                vec![choice(lang.text("Cancel", "إلغاء"), Action::new("home"))],
+            ],
+        )
+        .prompt(base("nb.roll")));
+    }
+    let query = short(
+        if action.route == "nb.date" {
+            ""
+        } else {
+            input.unwrap_or_else(|| action.value("query"))
+        }
+        .trim(),
+        120,
+    );
+    let mut rows = Vec::new();
+    if !query.is_empty() && tools.contains("sync_attendance") {
+        let matching = rank_by_name(&entries, &query, |(_, student)| &student.name);
+        for (entry, student) in matching.into_iter().take(PAGE) {
+            let current = marks.get(&(entry.student_id.as_str(), Some(entry.id.as_str()), date));
+            rows.push(vec![choice(
+                &student.name,
+                fresh(
+                    base("nb.mark")
+                        .arg("enrollmentId", &entry.id)
+                        .arg("status", "present")
+                        .arg("expected", current.map_or("", |(id, _)| *id)),
+                )?,
+            )]);
         }
     }
-    rows.extend(nav(lang, base("nb.roll"), index, entries.len()));
-    rows.push(vec![choice(
-        lang.text("Change date", "تغيير التاريخ"),
-        base("nb.date"),
-    )]);
-    rows.push(vec![back(lang, Action::new("nb.attendance")), home(lang)]);
-    let marked = entries
-        .iter()
-        .filter(|(entry, _)| mark_for(entry).is_some_and(|(_, mark)| mark.is_some()))
-        .count();
-    Ok(Screen::new(
-        format!(
-            "{} · {date}\n{} {marked}/{}{}",
-            short(&course.name, 200),
-            lang.text("Marked", "تم تسجيل"),
-            entries.len(),
-            if entries.is_empty() {
-                lang.text(
-                    "\nNo active enrolled students.",
-                    "\nلا يوجد طلاب مسجلون نشطون.",
-                )
-            } else {
-                ""
-            }
+    let no_matches = !query.is_empty() && rows.is_empty();
+    rows.push(vec![
+        choice(lang.text("Change date", "تغيير التاريخ"), base("nb.date")),
+        choice(
+            lang.text("Change course", "تغيير الدورة"),
+            Action::new("nb.attendance").arg("date", date.to_string()),
         ),
+    ]);
+    rows.push(vec![choice(
+        lang.text("Cancel", "إلغاء"),
+        Action::new("home"),
+    )]);
+    let message = if query.is_empty() {
+        lang.text("Send a student name.", "أرسل اسم الطالب.")
+    } else if no_matches {
+        lang.text(
+            "No students matched. Send another name.",
+            "لا يوجد طلاب مطابقون. أرسل اسماً آخر.",
+        )
+    } else {
+        lang.text(
+            "Choose a student, or send another name.",
+            "اختر طالباً أو أرسل اسماً آخر.",
+        )
+    };
+    Ok(Screen::new(
+        format!("{} - {date}\n{message}", short(&course.name, 200)),
         rows,
-    ))
+    )
+    .prompt(base("nb.roll")))
 }
 
 async fn note(

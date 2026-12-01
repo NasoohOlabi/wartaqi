@@ -2984,3 +2984,9 @@ The local release gate passed with 280 browser tests and six configured skips be
 The owner reported that Telegram blocked screenshots in their bot chat. The production Rust worker and TypeScript reference worker now omit `protect_content` for new replies and report attachments. Previously sent messages may still be protected.
 
 `npm run verify` passed. A synthetic TypeScript bot update reproduced the flag and passed after its removal. The Rust worker tests checked the outgoing JSON and multipart requests for the missing flag. Screenshot behavior on a Telegram client requires a newly delivered message. The delivery PR records CI and Railway verification.
+
+## 2026-12-01 04:35 Asia/Damascus - Take Telegram attendance by name
+
+The owner asked for the course-first attendance flow used in their other Telegram bot. Wartaq asks for a course even when only one is offered, accepts partial or misspelled student names, and saves Present when the teacher taps a match. The confirmation shows the course and date and offers Absent, Excused, Clear and Cancel. Next names use the same course and date.
+
+`npm run verify` and all 15 native worker tests passed. The synthetic bot test checked zero writes before course selection, Arabic and English lookup, the saved mark and correction controls, replay and stale-record handling, and a changed date. The delivery PR records release checks and Railway verification. Attendance writes were exercised with synthetic records.
