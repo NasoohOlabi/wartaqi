@@ -35,6 +35,14 @@ for (const file of files) {
     throw new Error(`Private manager or source map in ${file}`)
 }
 const html = await readFile('dist/index.html', 'utf8')
+const version = (await readFile('dist/asset-version.txt', 'utf8')).trim()
+const worker = await readFile('dist/sw.js', 'utf8')
+if (
+  !/^[a-f0-9]{16}$/.test(version) ||
+  !html.includes(`<meta name="wartaq-asset-version" content="${version}">`) ||
+  !worker.includes(`const cacheName = prefix + "${version}"`)
+)
+  throw new Error('Deployment build ID differs across shell, worker and server assets')
 if (!html.includes('no-referrer') || !html.includes('Content-Security-Policy'))
   throw new Error('Teacher security policy missing')
 if (/src="\/(?!\/)/.test(html) || /href="\/(?!\/)/.test(html))

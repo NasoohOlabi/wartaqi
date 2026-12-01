@@ -63,6 +63,7 @@
   },
   "overrides": {
     "@better-auth/core": "1.7.25",
+    "cross-spawn": "7.1.0",
     "picomatch": "4.0.7",
     "source-map-js": "^1.2.2"
   },

@@ -1,4 +1,5 @@
 import type { Socket } from 'socket.io-client'
+import { checkDeploymentVersion } from './pwa'
 
 const coalesceMs = 40
 const repairMs = 30_000
@@ -19,16 +20,17 @@ function startStream(userId: string) {
   const foreground = () => {
     if (document.visibilityState !== 'visible') return
     if (socket && !socket.active) connect()
-    notify()
+    if (listeners.size) notify()
   }
   const online = () => {
     connect()
-    notify()
+    if (listeners.size) notify()
   }
   window.addEventListener('focus', foreground)
   window.addEventListener('online', online)
   document.addEventListener('visibilitychange', foreground)
   const timer = window.setInterval(() => {
+    if (!listeners.size) return
     if (socket?.connected && performance.now() - lastRefreshRequested < connectedRepairMs) return
     foreground()
   }, repairMs)
@@ -59,8 +61,16 @@ function startStream(userId: string) {
         client.io.on('open', clearWatchdog)
         client.io.on('error', clearWatchdog)
         client.io.on('reconnect_attempt', armWatchdog)
-        client.on('connect', notify)
+        let lastVersionHint: string | undefined
+        client.on('connect', () => {
+          lastVersionHint = undefined
+          notify()
+        })
         client.on('workspace:changed', notify)
+        client.on('app:version', (version: unknown) => {
+          if (version === lastVersionHint) return
+          lastVersionHint = checkDeploymentVersion(version) ?? lastVersionHint
+        })
         connect = () => {
           if (!client.active) armWatchdog()
           client.connect()
@@ -75,6 +85,7 @@ function startStream(userId: string) {
   return {
     userId,
     listeners,
+    subscribers: 0,
     stop() {
       if (stopped) return
       stopped = true
@@ -92,16 +103,38 @@ function startStream(userId: string) {
 
 let active: ReturnType<typeof startStream> | undefined
 
-export function subscribeWorkspaceChanges(
-  userId: string,
-  refresh: () => Promise<void> | void,
-  options?: { skipLedger?: boolean },
-): () => void {
+function acquireStream(userId: string) {
   if (active?.userId !== userId) {
     active?.stop()
     active = startStream(userId)
   }
   const stream = active
+  stream.subscribers++
+  let released = false
+  return {
+    stream,
+    release() {
+      if (released) return
+      released = true
+      stream.subscribers--
+      if (stream.subscribers === 0 && active === stream) {
+        stream.stop()
+        active = undefined
+      }
+    },
+  }
+}
+
+export function subscribeDeploymentHints(userId: string): () => void {
+  return acquireStream(userId).release
+}
+
+export function subscribeWorkspaceChanges(
+  userId: string,
+  refresh: () => Promise<void> | void,
+  options?: { skipLedger?: boolean },
+): () => void {
+  const { stream, release } = acquireStream(userId)
   let timer: number | undefined
   let running = false
   let trailing = false
@@ -135,9 +168,6 @@ export function subscribeWorkspaceChanges(
   return () => {
     stream.listeners.delete(schedule)
     window.clearTimeout(timer)
-    if (stream.listeners.size === 0 && active === stream) {
-      stream.stop()
-      active = undefined
-    }
+    release()
   }
 }

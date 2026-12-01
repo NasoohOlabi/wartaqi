@@ -23,6 +23,15 @@ Keep the same fixture and protocol, browser, hardware, container limits, and net
 
 Use [$maintain-wartaqi-benchmark](../../.agents/skills/maintain-wartaqi-benchmark/SKILL.md) when workloads or fixture scale drift. A private production clone can inform synthetic counts and distributions. The benchmark connects only to its own disposable databases and stays outside CI.
 
+### Deployment update benchmark
+
+Build the before and after revisions and save each `dist` in a separate directory. Run the same loopback fixture and Chromium on both. Each repetition starts fresh anonymous and signed-in contexts. The signed-in case replaces the worker and closes the socket like a deployment. The JSON report records first visible heading, successful HTTP request and uncompressed body counts after precaching, and deployment-to-new-shell time. A `null` update time means the page was still stale at five seconds. Use the full Docker suite for encoded transfer, container CPU, and notebook sync comparisons.
+
+```powershell
+node --import tsx scripts/performance/deployment-sync.ts .artifacts/assets-before deploy-before 5
+node --import tsx scripts/performance/deployment-sync.ts .artifacts/assets-after deploy-after 5
+```
+
 Build the baseline image from the pinned source revision before measuring a candidate. This comparison used `7f5ae9a` and PostgreSQL migrations through 022 for its baseline.
 
 ```powershell

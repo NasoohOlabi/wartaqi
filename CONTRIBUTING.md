@@ -18,7 +18,7 @@ GitHub Actions runs the core checks and three Playwright shards in parallel on s
 The release audit is `npm run security:audit`. See [Security](SECURITY.md) for the pinned picomatch backport and its checked, advisory-specific exception.
 
 1. Inspect `git status --short` and the existing diff. Identify unrelated/user work and preserve it. Obtain permission before making a worktree.
-2. Create a descriptive `feat/`, `fix/`, `docs/` or `chore/` branch from the intended base. Give each Terra worker disjoint file ownership; the orchestrator is the sole committer in a shared checkout.
+2. Create a descriptive `feat/`, `fix/`, `docs/` or `chore/` branch from the intended base. Follow the agent routing in [AGENTS.md](AGENTS.md). Give workers disjoint file ownership and have the orchestrator commit shared changes.
 3. Make one coherent user outcome or setup change. Keep behavior documentation and meaningful tests with the implementation. Add dated Asia/Damascus notes to `docs/work-log.md` with request, changes, verification and limitations; label recovered work and unknown provenance.
 4. Run `npm run verify`; use the verification skill for affected UI paths. Run `npm run verify:release` for promotion. Stage named paths or hunks, inspect `git diff --cached`, then `git diff --cached --check`. Never stage everything indiscriminately.
 5. Commit with a short imperative subject and a body explaining what changed, why and actual checks. Split unrelated units. Interrupted work gets a clearly labeled WIP commit naming remaining work and failed checks.

@@ -207,10 +207,25 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     )?;
     let routes = api.router();
     let pool = api.pool().clone();
+    let asset_root = env::var_os("ASSET_DIR")
+        .map(|root| PathBuf::from(root).canonicalize())
+        .transpose()?;
+    if asset_root.as_ref().is_some_and(|root| !root.is_dir()) {
+        return Err("ASSET_DIR must be a directory".into());
+    }
+    let asset_version = asset_root
+        .as_deref()
+        .and_then(assets::build_version)
+        .map(Arc::<str>::from);
     let (socket_service, io) = SocketIo::builder().max_payload(4096).build_svc();
     io.ns(
         "/",
-        (async || {}).with(move |socket: SocketRef, TryData(auth): TryData<Auth>| {
+        (move |socket: SocketRef| async move {
+            if let Some(version) = asset_version {
+                let _ = socket.emit("app:version", version.as_ref());
+            }
+        })
+        .with(move |socket: SocketRef, TryData(auth): TryData<Auth>| {
             let api = api.clone();
             async move {
                 let auth = auth.map_err(|_| "Unauthorized")?;
@@ -294,11 +309,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             get(|| async { axum::Json(serde_json::json!({"ok": true})) }),
         );
     }
-    if let Some(root) = env::var_os("ASSET_DIR") {
-        let root = Arc::new(PathBuf::from(root).canonicalize()?);
-        if !root.is_dir() {
-            return Err("ASSET_DIR must be a directory".into());
-        }
+    if let Some(root) = asset_root {
+        let root = Arc::new(root);
         let static_files = Router::new().fallback(move |request: Request| {
             let root = root.clone();
             async move {
