@@ -14,6 +14,7 @@
 !public/**
 !scripts/
 !scripts/precompress-assets.mjs
+!scripts/package-web-runtime.sh
 !Dockerfile
 !rust-sync/
 !rust-sync/Cargo.toml

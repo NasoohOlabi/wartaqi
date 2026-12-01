@@ -3020,3 +3020,13 @@ The combined runtime prototype reduced the image from 87.6 to 38.9 MiB. Typed Po
 All 26 full baseline stages passed at `84ed485`. The maintained audit passed 23 browser steps. The original Rust image returned HTTP 401 when a disposable database session query failed. The combined build returned 503, kept the prepared teacher grant, and delivered a queued mark to a separate student browser after PostgreSQL recovered. The LAN probe records the recovery separately from timed steps. The delivery PR records the full protocol v2 run, release checks and Railway verification.
 
 The protocol v2 run passed 25 of 26 stages, including every measured workload. One Linux mobile browser test timed out after an intentionally failed precache, and the same timeout recurred once in three isolated repetitions. The fixture now marks its synthetic 404 `no-store` so retry can fetch the recovered response. The updated case passed 12 consecutive Linux mobile runs. This fixture change is outside the production image.
+
+## 2026-12-02 00:12 Asia/Damascus - Reduce the production web image
+
+The owner asked to measure the full benchmark and improve one metric by at least 50% within 15 attempts. The web build now strips a copy of the Rust executable and packages its linked Bookworm libraries with their package records and licenses on the distroless static base. The fallback Docker build uses the same packaging script.
+
+The full protocol v2 run measured 40,826,946 bytes on `2a96090` and 19,352,149 bytes on the candidate, a 52.6% reduction. The musl experiment reached 15.41 MiB but used 1.76 s of web CPU in the 56-read stress workload. The Bookworm image used 0.80 s versus 1.04 s on the baseline. Load p95 was 330 versus 541 ms, with one run of 56 reads per image. Treat timing differences as directional. A dependency-download failure produced no measurements.
+
+The selected image passed all seven runtime workloads, native parity, offline delivery and `npm run verify`. The baseline timed out in its mobile administrator workload and passed a focused retry. The full browser gate recorded an account-switch timeout on the baseline and a precache retry timeout on the selected build. The precache case passed 12 isolated Windows Chromium runs. The full chart reports preserve these stage failures. Tests used local synthetic records. The benchmark retained its dependency volumes and removed its containers.
+
+The release audit found `engine.io-client` resolving an affected copy of `ws`. A separate commit pins it to the patched `8.23.1` already present in the lockfile. CI and Railway delivery are recorded on the PR.
