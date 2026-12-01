@@ -17,11 +17,13 @@ COPY rust-common /app/rust-common
 COPY rust-sync/Cargo.toml rust-sync/Cargo.lock ./
 COPY rust-sync/src ./src
 RUN cargo build --release --locked
+COPY scripts/package-web-runtime.sh /tmp/package-web-runtime.sh
+RUN sh /tmp/package-web-runtime.sh target/release/wartaq-workspace-relay /runtime
 
-FROM gcr.io/distroless/cc-debian12:nonroot
+FROM gcr.io/distroless/static-debian12:nonroot
 WORKDIR /app
 ENV NODE_ENV=production ASSET_DIR=/app/dist PORT=3000
 COPY --from=build /app/dist ./dist
-COPY --from=rust-build /app/rust-sync/target/release/wartaq-workspace-relay /usr/local/bin/wartaq-web
+COPY --from=rust-build /runtime/ /
 USER 65532:65532
 CMD ["wartaq-web"]

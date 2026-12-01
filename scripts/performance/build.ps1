@@ -36,12 +36,18 @@ $buildContainerArgs = @(
 docker @buildContainerArgs
 if ($LASTEXITCODE) { throw 'The offline Rust release build failed.' }
 
+Copy-Item -LiteralPath 'scripts/package-web-runtime.sh' -Destination $stagePath
 @'
-FROM gcr.io/distroless/cc-debian12:nonroot
+FROM rust:1.93-bookworm AS package
+COPY --chmod=755 wartaq-web /tmp/wartaq-web
+COPY package-web-runtime.sh /tmp/package-web-runtime.sh
+RUN sh /tmp/package-web-runtime.sh /tmp/wartaq-web /runtime
+
+FROM gcr.io/distroless/static-debian12:nonroot
 WORKDIR /app
 ENV NODE_ENV=production ASSET_DIR=/app/dist PORT=3000
 COPY dist ./dist
-COPY --chmod=755 wartaq-web /usr/local/bin/wartaq-web
+COPY --from=package /runtime/ /
 USER 65532:65532
 CMD ["wartaq-web"]
 '@ | Set-Content -Encoding Ascii -LiteralPath "$stagePath/Dockerfile"
