@@ -240,3 +240,76 @@ test('session search composes with attendance controls', async ({ page }, testIn
     }),
   ).toBeVisible()
 })
+
+test('session summary follows marks and date across roster filters', async ({ page }, testInfo) => {
+  const ar = testInfo.project.name === 'mobile'
+  await page.addInitScript(
+    (language) => localStorage.setItem('halaqa-language-preference', language),
+    ar ? 'ar' : 'en',
+  )
+  await mockSyntheticNotebook(page, { names: ['ليلى', 'Omar', 'Samira'], role: 'teacher' })
+  await page.setViewportSize({ width: ar ? 320 : 1280, height: 800 })
+  await page.goto(`/?page=app&tab=attendance&course=${courseId}`)
+
+  const summary = page.getByRole('complementary', { name: ar ? 'الملخص' : 'Summary' })
+  const metric = (label: string) =>
+    summary.getByText(label, { exact: true }).locator('..').locator('strong')
+  const labels = {
+    marked: ar ? 'تم تسجيل الحضور' : 'Marked on this date',
+    present: ar ? 'حاضر' : 'Present',
+    absent: ar ? 'غائب' : 'Absent',
+    excused: ar ? 'معذور' : 'Excused',
+  }
+  const expectCounts = async (counts: Record<keyof typeof labels, number>) => {
+    await expect(metric(labels.marked)).toHaveText(String(counts.marked))
+    await expect(metric(labels.present)).toHaveText(String(counts.present))
+    await expect(metric(labels.absent)).toHaveText(String(counts.absent))
+    await expect(metric(labels.excused)).toHaveText(String(counts.excused))
+  }
+  const attendance = (name: string) =>
+    page.getByRole('group', { name: `${ar ? 'الحضور للطالب' : 'Attendance for'} ${name}` })
+  const absent = attendance('Omar').getByRole('button', {
+    name: ar ? 'غائب' : 'absent',
+    exact: true,
+  })
+  const excused = attendance('Samira').getByRole('button', {
+    name: ar ? 'معذور' : 'excused',
+    exact: true,
+  })
+
+  await expect(metric(ar ? 'الطلاب' : 'Students')).toHaveText('3')
+  await expectCounts({ marked: 1, present: 1, absent: 0, excused: 0 })
+  await absent.click()
+  await excused.click()
+  await expectCounts({ marked: 3, present: 1, absent: 1, excused: 1 })
+
+  const search = page.getByRole('searchbox', { name: ar ? 'ابحث عن طالب' : 'Find a student' })
+  await search.fill('Omar')
+  await expect(attendance('ليلى')).toHaveCount(0)
+  await expect(attendance('Samira')).toHaveCount(0)
+  await expectCounts({ marked: 3, present: 1, absent: 1, excused: 1 })
+  await absent.click()
+  await expectCounts({ marked: 2, present: 1, absent: 0, excused: 1 })
+
+  await search.clear()
+  const filter = ar ? 'خيارات التصفية' : 'Filter options'
+  await page.getByRole('button', { name: filter }).click()
+  await page
+    .getByRole('dialog', { name: filter })
+    .getByRole('button', { name: ar ? 'لم يُسجّل' : 'Unrecorded', exact: true })
+    .click()
+  await page.keyboard.press('Escape')
+  await expect(attendance('ليلى')).toHaveCount(0)
+  await expect(attendance('Samira')).toHaveCount(0)
+  await expectCounts({ marked: 2, present: 1, absent: 0, excused: 1 })
+
+  const date = page.getByLabel(ar ? 'تاريخ الجلسة' : 'Session date')
+  const sessionDate = await date.inputValue()
+  await date.fill('2001-01-01')
+  await expectCounts({ marked: 0, present: 0, absent: 0, excused: 0 })
+  await date.fill(sessionDate)
+  await expectCounts({ marked: 2, present: 1, absent: 0, excused: 1 })
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+    ar ? 320 : 1280,
+  )
+})

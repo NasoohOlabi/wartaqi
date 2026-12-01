@@ -3004,3 +3004,9 @@ The old build reproduced both stale-page scenarios. The desktop and phone fixtur
 ## 2026-12-01 12:42 Asia/Damascus - Close deployment fixture connections
 
 PR #263 passed nine checks before merging. The `main` browser shard later passed the notebook deployment assertions but timed out tearing down the fixture. A synthetic client holding an incomplete HTTP request reproduced the shutdown stall. The fixture now destroys its remaining TCP connections as it closes Socket.IO. The request closed promptly after the fix, `npm run verify` passed and three repetitions of the desktop and phone suite passed all 18 cases. This changes browser test and benchmark cleanup only. The follow-up PR records CI and Railway status.
+
+## 2026-12-01 15:55 Asia/Damascus - Show attendance counts by status
+
+The owner asked for Present, Absent and Excused counts in the Attendance summary card. The card now breaks down the selected date's marked total for active students in the selected course. Search and table filters leave the totals intact. The status metrics share a row on compact layouts.
+
+`npm run verify` passed. The focused Playwright test passed in desktop English and mobile Arabic, covering marking, clearing, filtering and changing dates. A local Chromium run against the production build verified label fit in both languages at 320, 390, 900 and 1280 pixels. These checks use synthetic records. The delivery PR records release checks and Railway verification.
