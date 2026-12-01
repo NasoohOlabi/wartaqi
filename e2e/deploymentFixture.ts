@@ -1,5 +1,6 @@
 import { readdir, readFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
+import type { Socket } from 'node:net'
 import { extname, join, relative, resolve } from 'node:path'
 import { Server } from 'socket.io'
 
@@ -101,6 +102,11 @@ export async function startDeploymentFixture(assets = 'dist') {
       file.startsWith('assets/') ? 'public, max-age=31536000, immutable' : 'no-cache',
     )
   })
+  const connections = new Set<Socket>()
+  http.on('connection', (socket) => {
+    connections.add(socket)
+    socket.once('close', () => connections.delete(socket))
+  })
   const io = new Server(http, { serveClient: false })
   io.use((socket, next) => {
     counts.socketAttempts++
@@ -138,6 +144,11 @@ export async function startDeploymentFixture(assets = 'dist') {
       for (const socket of io.sockets.sockets.values()) socket.conn.close()
       return publishedAt
     },
-    close: () => io.close(),
+    close() {
+      const closed = io.close()
+      // The browser can still hold precache requests open during fixture teardown.
+      for (const socket of connections) socket.destroy()
+      return closed
+    },
   }
 }
