@@ -129,10 +129,16 @@ impl Api {
     }
 
     pub(crate) async fn authorize_socket(&self, headers: &HeaderMap, expected: &str) -> bool {
+        let Some(token) = session_identity::token(headers, &self.secret, self.secure) else {
+            return false;
+        };
         let Ok(mut client) = self.pool.get().await else {
             return false;
         };
-        if subject(self, &client, headers, expected).await.as_deref() != Some(expected) {
+        if !matches!(
+            session_identity::user_id(&**client, &token).await,
+            Ok(Some(user_id)) if user_id == expected
+        ) {
             return false;
         }
         let Ok(tx) = client.transaction().await else {
@@ -160,19 +166,8 @@ async fn current_session(State(state): State<Api>, request: Request) -> Response
             )
             .await
         }
-        Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "Failed to get session"),
+        Err(_) => auth_get_session::unavailable(),
     }
-}
-
-async fn subject(
-    state: &Api,
-    db: &tokio_postgres::Client,
-    headers: &HeaderMap,
-    expected: &str,
-) -> Option<String> {
-    let token = session_identity::token(headers, &state.secret, state.secure)?;
-    let user_id = session_identity::user_id(db, &token).await.ok()??;
-    (user_id == expected && !expected.is_empty()).then_some(user_id)
 }
 
 #[derive(Clone, Copy)]
@@ -507,24 +502,31 @@ async fn authorized(
 ) -> Result<Response, Error> {
     let headers = &parts.headers;
     let path = parts.uri.path();
-    let Some(expected) = headers
-        .get("x-user-id")
-        .and_then(|value| value.to_str().ok())
-    else {
-        return Ok(error(StatusCode::UNAUTHORIZED, "Unauthorized"));
-    };
-    let mut client = state
-        .pool
-        .get()
-        .await
-        .map_err(|error| Error::Other(error.into()))?;
-    let Some(subject) = subject(state, &client, headers, expected).await else {
+    let unauthorized = || {
         let message = if matches!(route, Route::Diagnostics) {
             "Forbidden"
         } else {
             "Unauthorized"
         };
-        return Ok(error(StatusCode::UNAUTHORIZED, message));
+        error(StatusCode::UNAUTHORIZED, message)
+    };
+    let Some(expected) = headers
+        .get("x-user-id")
+        .and_then(|value| value.to_str().ok())
+        .filter(|value| !value.is_empty())
+    else {
+        return Ok(error(StatusCode::UNAUTHORIZED, "Unauthorized"));
+    };
+    let Some(token) = session_identity::token(headers, &state.secret, state.secure) else {
+        return Ok(unauthorized());
+    };
+    let Ok(mut client) = state.pool.get().await else {
+        return Ok(error(StatusCode::SERVICE_UNAVAILABLE, "Session unavailable"));
+    };
+    let subject = match session_identity::user_id(&**client, &token).await {
+        Ok(Some(user_id)) if user_id == expected => user_id,
+        Ok(_) => return Ok(unauthorized()),
+        Err(_) => return Ok(error(StatusCode::SERVICE_UNAVAILABLE, "Session unavailable")),
     };
     let conditional_read = matches!(
         route,
@@ -542,9 +544,6 @@ async fn authorized(
     };
     if admin_accounts::PATHS.contains(&path) {
         admin_accounts::lock_auth(&tx, path).await?;
-        let Some(token) = session_identity::token(headers, &state.secret, state.secure) else {
-            return Ok(error(StatusCode::UNAUTHORIZED, "Unauthorized"));
-        };
         if session_identity::user_id(&*tx, &token).await?.as_deref() != Some(&subject) {
             return Ok(error(StatusCode::UNAUTHORIZED, "Unauthorized"));
         }

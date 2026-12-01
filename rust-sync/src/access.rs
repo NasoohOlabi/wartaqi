@@ -1,7 +1,7 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
-use tokio_postgres::Transaction;
+use tokio_postgres::{Transaction, types::Type};
 
 pub(crate) struct Grant {
     role: String,
@@ -87,7 +87,7 @@ pub(crate) async fn load_with_lock(
     lock: bool,
 ) -> Result<Option<Grant>, tokio_postgres::Error> {
     let Some(account) = tx
-        .query_opt(
+        .query_typed_opt(
             &r#"SELECT role, teacher_id::text, student_id::text, active,
                   floor(extract(epoch from expires_at) * 1000)::bigint AS expires_ms,
                   invitation_username IS NOT NULL OR invitation_request_id IS NOT NULL AS invited,
@@ -95,7 +95,7 @@ pub(crate) async fn load_with_lock(
                   to_char(expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS expiry
            FROM app_accounts WHERE auth_user_id = $1 FOR UPDATE"#
                 .replace(" FOR UPDATE", if lock { " FOR UPDATE" } else { "" }),
-            &[&subject],
+            &[(&subject, Type::TEXT)],
         )
         .await?
     else {
@@ -118,7 +118,7 @@ pub(crate) async fn load_with_lock(
         let Some(id) = account.get::<_, Option<String>>("student_id") else {
             return Ok(None);
         };
-        let Some(row) = tx.query_opt(&"SELECT id::text, name, group_name FROM students WHERE id = $1::text::uuid AND active FOR SHARE".replace(" FOR SHARE", if lock { " FOR SHARE" } else { "" }), &[&id]).await? else { return Ok(None) };
+        let Some(row) = tx.query_typed_opt(&"SELECT id::text, name, group_name FROM students WHERE id = $1::text::uuid AND active FOR SHARE".replace(" FOR SHARE", if lock { " FOR SHARE" } else { "" }), &[(&id, Type::TEXT)]).await? else { return Ok(None) };
         (
             row.get("id"),
             row.get("name"),
@@ -132,7 +132,7 @@ pub(crate) async fn load_with_lock(
             return Ok(None);
         };
         let Some(row) = tx
-            .query_opt(
+            .query_typed_opt(
                 &r#"SELECT t.id::text, t.name, t.access_mode, t.active,
                       floor(extract(epoch from t.expires_at) * 1000)::bigint AS expires_ms,
                       to_char(LEAST(t.expires_at, a.expires_at) AT TIME ZONE 'UTC',
@@ -143,7 +143,7 @@ pub(crate) async fn load_with_lock(
                         " FOR UPDATE OF t",
                         if lock { " FOR UPDATE OF t" } else { "" },
                     ),
-                &[&id, &subject],
+                &[(&id, Type::TEXT), (&subject, Type::TEXT)],
             )
             .await?
         else {

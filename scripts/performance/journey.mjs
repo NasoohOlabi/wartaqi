@@ -1,7 +1,9 @@
+import { execFile } from 'node:child_process'
 import { readFile, writeFile } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { performance } from 'node:perf_hooks'
 import { setTimeout as pause } from 'node:timers/promises'
+import { promisify } from 'node:util'
 import { chromium, devices, expect } from '@playwright/test'
 import { startMeter } from './meter.mjs'
 import { sampleResources } from './resources.mjs'
@@ -20,14 +22,9 @@ const [proxyPort, appPort] = ports.map(Number)
 const origin = 'http://127.0.0.1:' + proxyPort
 const output = '.artifacts/performance/'
 const password = (await readFile(output + 'fixture-password.local', 'utf8')).trim()
-const courseHash = createHash('md5').update('course-1').digest('hex')
-const course = [
-  courseHash.slice(0, 8),
-  courseHash.slice(8, 12),
-  '4' + courseHash.slice(13, 16),
-  '8' + courseHash.slice(17, 20),
-  courseHash.slice(20),
-].join('-')
+const exec = promisify(execFile)
+const isolatedDatabase = 'wartaq-perf-run-db'
+const course = fixtureId('course-1')
 const date = '2026-11-21'
 const name = 'Fixture learner 0001'
 const net = network.startsWith('hplus')
@@ -42,6 +39,17 @@ const contextOptions = {
   baseURL: origin,
   locale: 'en-US',
   timezoneId: 'Asia/Damascus',
+}
+
+function fixtureId(label) {
+  const hash = createHash('md5').update(label).digest('hex')
+  return [
+    hash.slice(0, 8),
+    hash.slice(8, 12),
+    '4' + hash.slice(13, 16),
+    '8' + hash.slice(17, 20),
+    hash.slice(20),
+  ].join('-')
 }
 
 async function device() {
@@ -105,6 +113,8 @@ async function captureNavigation(page, label) {
 const checking = expect.configure({ timeout: 60_000 })
 let stopMeasurement = await sampleResources()
 let activePhase = null
+let measured
+let sessionRecovery
 const attendanceUrl = '/?page=app&tab=attendance&course=' + course + '&date=' + date
 const classRow = (teacher) => teacher.getByLabel('Attendance for ' + name)
 const learnerMark = (learner, status) =>
@@ -112,6 +122,88 @@ const learnerMark = (learner, status) =>
     .getByRole('row')
     .filter({ has: learner.getByText(date, { exact: true }) })
     .getByText(status, { exact: true })
+
+async function checkSessionRecovery(page, learner, statuses) {
+  await page.bringToFront()
+  const teacherId = fixtureId('staff-login-1')
+  const get = (path, userId = teacherId) =>
+    page.request.get(path, { headers: { 'x-user-id': userId } })
+  const getGrant = () => page.evaluate(() => localStorage.getItem('wartaq-local-grant'))
+  const grant = await getGrant()
+  expect(grant, 'The fixture teacher prepared offline access').toBeTruthy()
+
+  statuses.before = (await get('/api/me')).status()
+  expect(statuses.before, 'The teacher session is valid').toBe(200)
+  statuses.mismatchedIdentity = (await get('/api/me', fixtureId('staff-login-0'))).status()
+  expect(statuses.mismatchedIdentity, 'A mismatched identity is unauthorized').toBe(401)
+  statuses.forbiddenRole = (await get('/api/admin')).status()
+  expect(statuses.forbiddenRole, 'A teacher cannot open administrator data').toBe(403)
+
+  const database = 'wartaq_run_' + label.replaceAll('-', '_')
+  const runSql = (sql) =>
+    exec(
+      'docker',
+      [
+        'exec',
+        isolatedDatabase,
+        'psql',
+        '-X',
+        '-U',
+        'postgres',
+        '-d',
+        database,
+        '-v',
+        'ON_ERROR_STOP=1',
+        '-c',
+        `SET lock_timeout = '5s'; ${sql}`,
+      ],
+      { timeout: 10_000 },
+    )
+  const pending = page.getByText(/Offline.*1 pending changes/)
+  const retry = page.getByRole('button', { name: 'Try again', exact: true })
+  let delivery
+  // The app can connect to PostgreSQL, but its session queries cannot resolve this relation.
+  await runSql('ALTER TABLE neon_auth.session RENAME TO session_perf_outage')
+  try {
+    statuses.accountDuringOutage = (await get('/api/me')).status()
+    expect(statuses.accountDuringOutage, 'A session query failure is retryable').toBe(503)
+    const [session] = await Promise.all([
+      page.waitForResponse(
+        (response) => new URL(response.url()).pathname === '/api/auth/get-session',
+      ),
+      page.reload({ waitUntil: 'domcontentloaded' }),
+    ])
+    statuses.authDuringOutage = session.status()
+    expect(statuses.authDuringOutage, 'Browser session restoration is retryable').toBe(503)
+    await checking(page.getByText('Offline', { exact: true })).toBeVisible()
+    await checking(
+      classRow(page).getByRole('button', { name: 'absent', exact: true }),
+    ).toHaveAttribute('aria-pressed', 'true')
+    expect(await getGrant(), 'The outage preserves the teacher grant').toBe(grant)
+    await classRow(page).getByRole('button', { name: 'excused', exact: true }).click()
+    await checking(pending).toBeVisible()
+    await checking(retry).toBeEnabled()
+    delivery = page.waitForResponse(
+      (response) =>
+        response.ok() &&
+        response.request().method() === 'POST' &&
+        new URL(response.url()).pathname === '/api/attendance/sync',
+    )
+    void delivery.catch(() => {})
+  } finally {
+    await runSql('ALTER TABLE neon_auth.session_perf_outage RENAME TO session')
+  }
+
+  await Promise.race([delivery, retry.click()])
+  const response = await delivery
+  statuses.attendanceDelivery = response.status()
+  expect((await response.json()).outcomes[0]?.kind, 'The queued mark was saved').toBe('saved')
+  await checking(pending).toHaveCount(0)
+  await checking(learnerMark(learner, 'excused')).toBeVisible()
+  statuses.after = (await get('/api/me')).status()
+  expect(statuses.after, 'The same teacher session resumed').toBe(200)
+  expect(await getGrant(), 'Recovery preserves the teacher grant').toBe(grant)
+}
 
 try {
   if (network === 'lan-preparation') {
@@ -322,6 +414,7 @@ try {
       await checking(staff.page.getByText(/Offline.*1 pending changes/)).toBeVisible()
       await checking(absent).toHaveAttribute('aria-pressed', 'true')
       await staff.page.reload({ waitUntil: 'domcontentloaded' })
+      await checking(staff.page.getByText(/Offline.*1 pending changes/)).toBeVisible()
       await checking(absent).toHaveAttribute('aria-pressed', 'true')
       await checking(learnerMark(learner.page, 'present')).toBeVisible()
     })
@@ -342,15 +435,35 @@ try {
         ).toBeVisible()
       })
     }
+    if (network === 'lan' && process.env.WARTAQ_PERF_DB === isolatedDatabase) {
+      measured = { resources: await stopMeasurement(), requests: structuredClone(meter.samples) }
+      console.log('teacher-session-query-recovery')
+      sessionRecovery = { passed: false, statuses: {} }
+      try {
+        await checkSessionRecovery(staff.page, learner.page, sessionRecovery.statuses)
+        sessionRecovery.passed = true
+      } catch (error) {
+        sessionRecovery.error = String(error).slice(0, 1200)
+        throw error
+      }
+    }
   }
 } finally {
   await browser.close()
   await meter.close()
-  const resources = await stopMeasurement()
+  const metrics = measured ?? { requests: meter.samples, resources: await stopMeasurement() }
   await writeFile(
     output + label + '-' + network + '.json',
     JSON.stringify(
-      { network, net, steps, navigation, activePhase, requests: meter.samples, resources },
+      {
+        network,
+        net,
+        steps,
+        navigation,
+        activePhase,
+        ...metrics,
+        ...(sessionRecovery && { sessionRecovery }),
+      },
       null,
       2,
     ) + '\n',

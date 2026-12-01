@@ -3010,3 +3010,11 @@ PR #263 passed nine checks before merging. The `main` browser shard later passed
 The owner asked for Present, Absent and Excused counts in the Attendance summary card. The card now breaks down the selected date's marked total for active students in the selected course. Search and table filters leave the totals intact. The status metrics share a row on compact layouts.
 
 `npm run verify` passed. The focused Playwright test passed in desktop English and mobile Arabic, covering marking, clearing, filtering and changing dates. A local Chromium run against the production build verified label fit in both languages at 320, 390, 900 and 1280 pixels. These checks use synthetic records. The delivery PR records release checks and Railway verification.
+
+## 2026-12-01 19:49 Asia/Damascus - Improve benchmark efficiency and recovery coverage
+
+The owner asked for up to ten rounds or a 50% improvement in five metrics. Ten focused Docker rounds produced nine valid stress samples of 56 reads each. The shell-free runtime exposed a shell dependency in the sampler. Protocol v2 samples through the Docker Engine and records the retained dependency volume. The audit fixture now exercises a register with unassigned archived learners and a closed course. The November 30 private clone informed its approximate shape. Railway SSH authentication was unavailable for a fresh copy.
+
+The combined runtime prototype reduced the image from 87.6 to 38.9 MiB. Typed PostgreSQL reads, direct event decoding and the locked zlib-rs feature reduced web CPU in focused samples. Control p95 varied from 346 to 497 ms. The combined build recorded 389 ms and 0.860 s web CPU in one 56-read confirmation. Only image size reached the 50% target.
+
+All 26 full baseline stages passed at `84ed485`. The maintained audit passed 23 browser steps. The original Rust image returned HTTP 401 when a disposable database session query failed. The combined build returned 503, kept the prepared teacher grant, and delivered a queued mark to a separate student browser after PostgreSQL recovered. The LAN probe records the recovery separately from timed steps. The delivery PR records the full protocol v2 run, release checks and Railway verification.

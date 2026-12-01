@@ -106,7 +106,8 @@ jobs:
           for migration in railway/*.sql neon/*.sql; do psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -q -f "$migration"; done
           export BETTER_AUTH_SECRET="$(openssl rand -hex 32)"
           docker run -d --name wartaq-web --network host -e DATABASE_URL -e BETTER_AUTH_SECRET -e BETTER_AUTH_URL -e PORT wartaq-web
-          docker exec wartaq-web sh -ec '! command -v node && ! command -v bun'
+          docker export wartaq-web | tar -tf - > "$RUNNER_TEMP/wartaq-rootfs"
+          if grep -Eq '(^|/)(node|bun)$' "$RUNNER_TEMP/wartaq-rootfs"; then exit 1; fi
           curl --retry 12 --retry-delay 1 --retry-all-errors -fsS "$BETTER_AUTH_URL/health" | jq -e '.ok == true'
           shell=$(curl -fsS "$BETTER_AUTH_URL/")
           asset=$(printf '%s\n' "$shell" | sed -n 's/.*src="\.\/\(assets\/[^"]*\.js\)".*/\1/p')

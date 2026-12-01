@@ -37,7 +37,7 @@ docker @buildContainerArgs
 if ($LASTEXITCODE) { throw 'The offline Rust release build failed.' }
 
 @'
-FROM debian:bookworm-slim
+FROM gcr.io/distroless/cc-debian12:nonroot
 WORKDIR /app
 ENV NODE_ENV=production ASSET_DIR=/app/dist PORT=3000
 COPY dist ./dist

@@ -52,9 +52,9 @@ $playwrightMatch = [regex]::Match($lockText, '"@playwright/test@([^" ]+)"')
 if (!$playwrightMatch.Success) { throw 'Could not determine Playwright version from bun.lock.' }
 $manifest = [ordered]@{
     label = $Label; commit = (git rev-parse HEAD); branch = (git branch --show-current)
-    dirty = [bool](git status --porcelain); profile = $Profile; protocol = 'wartaq-benchmark-v1'
+    dirty = [bool](git status --porcelain); profile = $Profile; protocol = 'wartaq-benchmark-v2'
     host = [ordered]@{ computer = [Environment]::MachineName; os = [Environment]::OSVersion.VersionString; docker = (docker version --format '{{.Server.Version}}'); resources = (docker info --format '{{.OperatingSystem}};{{.NCPU}};{{.MemTotal}}'); chromium = ('playwright-' + $playwrightMatch.Groups[1].Value + ';revision-unavailable') }
-    fixtureFingerprint = $fixtureFingerprint; schemaFingerprint = $schemaFingerprint; workloadFingerprint = $workloadFingerprint; sourceFingerprint = $sourceFingerprint; stages = @(); disk = $null; log = "$Label-run.log"
+    fixtureFingerprint = $fixtureFingerprint; schemaFingerprint = $schemaFingerprint; workloadFingerprint = $workloadFingerprint; sourceFingerprint = $sourceFingerprint; stages = @(); disk = $null; dependencyVolume = $null; log = "$Label-run.log"
 }
 $planned = @('image', 'harness-image', 'dependencies', 'build', 'verify', 'workspace-sync', 'fixtures', 'sql-fixtures', 'audit', 'hplus', 'source-consistency')
 if ($Profile -eq 'full') { $planned += @('e2e', 'rust-parity', 'rust-endpoints', 'agent-fixtures', 'python-image', 'python-fixtures', 'rust-image', 'rust-sync', 'rust-telegram', 'stress', 'hplus-dashboard', 'hplus-warm', 'hplus-admin', 'lan', 'lan-preparation') }
@@ -95,6 +95,8 @@ try {
         $ownsNetwork = $true
         Docker-Check volume create $volume
         $ownsVolume = $true
+        $manifest.dependencyVolume = $volume
+        Save-Manifest
         Docker-Check run -d --rm --name wartaq-benchmark-db --network $network -e POSTGRES_HOST_AUTH_METHOD=trust -e POSTGRES_DB=notebook_test postgres:17
         $ownsDb = $true
         $ready = $false
@@ -159,7 +161,7 @@ try {
     if ($ownsLab) { foreach ($ownedName in @('wartaq-perf-web', 'wartaq-perf-run-db', 'wartaq-perf-db')) { if (docker ps --filter "name=^/$ownedName$" --format '{{.Names}}') { docker stop $ownedName | Out-Null } }; if (!$labNetworkExisted) { docker network rm wartaq-perf-lab 2>$null | Out-Null }; if ($previousPassword) { [IO.File]::WriteAllBytes($passwordPath, $previousPassword) } elseif (Test-Path $passwordPath) { Remove-Item $passwordPath } }
     if ($ownsDb) { docker stop wartaq-benchmark-db 2>$null | Out-Null }
     if ($ownsNetwork) { docker network rm $network 2>$null | Out-Null }
-    if ($ownsVolume) { docker run --rm --network none --mount "type=volume,source=$volume,target=/workspace" --mount "type=bind,source=$snapshot,target=/output" $harness sh -ec 'mkdir -p /output/.artifacts; if [ -d /workspace/.artifacts ]; then cp -a /workspace/.artifacts/. /output/.artifacts/; fi' | Out-Null; docker volume rm $volume | Out-Null }
+    if ($ownsVolume) { docker run --rm --network none --mount "type=volume,source=$volume,target=/workspace" --mount "type=bind,source=$snapshot,target=/output" $harness sh -ec 'mkdir -p /output/.artifacts; if [ -d /workspace/.artifacts ]; then cp -a /workspace/.artifacts/. /output/.artifacts/; fi' | Out-Null; Write-Host "Retained benchmark dependency volume: $volume" }
     if (Test-Path $binary) { Remove-Item $binary }; if (Test-Path (Join-Path $snapshot '.artifacts')) { Copy-Item -Recurse -Force (Join-Path $snapshot '.artifacts') (Join-Path $artifacts ($Label + '-test-artifacts')) }; if (Test-Path $snapshot) { $resolvedSnapshot = (Resolve-Path -LiteralPath $snapshot).Path; $resolvedRoot = (Resolve-Path -LiteralPath $artifacts).Path.TrimEnd([IO.Path]::DirectorySeparatorChar) + [IO.Path]::DirectorySeparatorChar; if (!$resolvedSnapshot.StartsWith($resolvedRoot, [StringComparison]::OrdinalIgnoreCase)) { throw 'Unsafe snapshot path' }; Remove-Item -Recurse -Force -LiteralPath $resolvedSnapshot }
     Save-Manifest
     Stop-Transcript | Out-Null

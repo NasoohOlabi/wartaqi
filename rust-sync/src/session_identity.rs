@@ -1,6 +1,7 @@
 use axum::http::{HeaderMap, header::COOKIE};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use ring::hmac;
+use tokio_postgres::types::Type;
 
 // Better Call decodes cookie values with decodeURIComponent, preserving the original on error.
 fn decode(value: &str) -> String {
@@ -59,9 +60,9 @@ pub(crate) async fn user_id(
     db: &impl tokio_postgres::GenericClient,
     token: &str,
 ) -> Result<Option<String>, tokio_postgres::Error> {
-    Ok(db.query_opt(
+    Ok(db.query_typed_opt(
         "SELECT s.\"userId\"::text FROM neon_auth.session s JOIN neon_auth.\"user\" u ON u.id = s.\"userId\" WHERE s.token = $1 AND s.\"expiresAt\" > statement_timestamp()",
-        &[&token],
+        &[(&token, Type::TEXT)],
     ).await?.map(|row| row.get(0)))
 }
 
