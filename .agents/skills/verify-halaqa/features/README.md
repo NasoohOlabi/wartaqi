@@ -17,6 +17,7 @@ Run the affected scenarios and the full UI suite as directed by the [verificatio
 | [Assignments](assigned.md)                          | Teacher scope and reassignment.                             |
 | [Website telemetry retirement](diagnostics.md)      | Legacy Settings link and zero website telemetry requests.   |
 | [Telegram conversations](telegram-conversations.md) | Administrator transcript and delivery diagnostics.          |
+| [Telegram attendance](telegram-attendance.md)       | Course choice, name search and saved attendance in chat.    |
 
 `e2e/neon.spec.ts` covers sign-in, session restoration, account switching, failed and uncertain requests, retries, storage denial/corruption, competing tabs, malformed snapshots and reassignment. `e2e/roles.spec.ts` covers Student privacy and denial, Administrator approval, roster management, self-protection and reset validation. `tests/neon-api.test.ts` tests server authorization and projection; `tests/railway-integration.test.ts` exercises password reset against a disposable database. The historically named files exercise Railway-compatible same-origin boundaries.
 

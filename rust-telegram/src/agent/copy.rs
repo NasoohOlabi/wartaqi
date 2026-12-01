@@ -41,8 +41,8 @@ pub(super) fn canned(question: &str, lang: Language) -> Option<&'static str> {
         &question,
     ) {
         return Some(lang.text(
-            r#"Open /menu → Take attendance, choose the course and date, then tap the mark next to the student’s name. The list shows the saved mark."#,
-            r#"افتح /menu ثم تسجيل الحضور. اختر الدورة والتاريخ، واضغط الحالة بجانب اسم الطالب. تظهر العلامة المحفوظة في القائمة."#,
+            r#"Open /menu, choose Take attendance and a course. Send a name and tap the match to save Present. Use Absent, Excused or Clear to correct it. Use Change date or Cancel when needed."#,
+            r#"افتح /menu واختر تسجيل الحضور والدورة. أرسل اسماً واضغط النتيجة لحفظ حاضر. استخدم غائب أو معذور أو مسح للتصحيح. استخدم تغيير التاريخ أو إلغاء عند الحاجة."#,
         ));
     }
     if matches(
@@ -178,8 +178,8 @@ pub(super) fn canned(question: &str, lang: Language) -> Option<&'static str> {
         &question,
     ) {
         return Some(lang.text(
-            r#"Open /menu → Take attendance, choose a course and date, then mark each student Present, Absent or Excused. The refreshed roll shows what was saved. Students can open My attendance to see their own record."#,
-            r#"افتح /menu ثم تسجيل الحضور، واختر الدورة والتاريخ، ثم حدّد لكل طالب حاضر أو غائب أو معذور. تظهر العلامة المحفوظة في القائمة المحدّثة. الطالب يستطيع فتح حضوري لرؤية سجله."#,
+            r#"Open /menu, choose Take attendance and a course. Send a name and tap the match to save Present. Use Absent, Excused or Clear to correct it. Use Change date or Cancel when needed. Students can open My attendance to see their own record."#,
+            r#"افتح /menu واختر تسجيل الحضور والدورة. أرسل اسماً واضغط النتيجة لحفظ حاضر. استخدم غائب أو معذور أو مسح للتصحيح. استخدم تغيير التاريخ أو إلغاء عند الحاجة. يستطيع الطالب فتح حضوري لرؤية سجله."#,
         ));
     }
     if matches(

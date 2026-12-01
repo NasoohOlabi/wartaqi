@@ -13,13 +13,19 @@ Choose a task from the buttons under the message. Type a reply when a screen ask
 | From the menu      | What you can do                                                                                                                                                                                                                    |
 | ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Students           | Search the roster, view or edit a profile, add a tagged note, review history and correct an entry. Administrators can add students.                                                                                                |
-| Take attendance    | Choose a course and date, then tap Present, Absent or Excused. The refreshed roll shows the saved mark and progress. A conflicting mark requires review.                                                                           |
+| Take attendance    | Choose a course, send a student name and tap a match to save Present. Use Absent, Excused or Clear to change the mark.                                                                                                             |
 | Attendance summary | View course totals, six-session follow-up and anonymous attendance charts. Student accounts open their own attendance directly.                                                                                                    |
 | Courses            | Browse courses and memberships. Administrators can create, rename, close or reopen courses, set thresholds, enroll students, assign course teachers, record grades and decisions, track handbooks and download five Excel reports. |
 | Accounts           | Administrators can search accounts, review access and invite someone after confirming their number. The invitation button opens the private one-time message on Wartaq.                                                            |
 | My account         | View or change your display name. The profile button opens the website for photos, phone and password changes. Account access changes and password resets also open Wartaq.                                                        |
 
 Teacher phone sign-in uses the same classroom tools and assignment permissions as [browser linking](mcp.md). Password changes open Wartaq in the browser. Student phone sign-in opens the student's own attendance in Telegram. Offline attendance, chart-image exports and device settings are available in the browser. A message already delivered to Telegram may remain visible after unlinking or withdrawal of access.
+
+## Take attendance by name
+
+1. Tap **Take attendance** and choose the course, even if only one is listed. Today is selected by default. Change the date if you are recording another session.
+2. Send a student name and tap the right match. A partial name or a small typo can still match. If you send the name while the course picker is open, the bot searches for it after you choose a course.
+3. The bot saves **Present** and confirms the student, course and date. Tap **Absent** or **Excused** to change the mark, **Clear** to remove it, or **Cancel** to leave attendance. Send the next name from the confirmation to keep the same course and date.
 
 ## Ask about Wartaq
 
@@ -80,10 +86,12 @@ stateDiagram-v2
     Share --> Home: Confirm verified teacher phone
     Consent --> Code: Sign in and approve on Wartaq
     Code --> Home: Redeem in original chat
-    Home --> Roll: Choose attendance and course
-    Roll --> Roll: Save mark and refresh
-    Roll --> Review: Mark changed elsewhere
-    Review --> Roll: Reopen current roll
+    Home --> CoursePicker: Take attendance
+    CoursePicker --> NameSearch: Choose course
+    NameSearch --> SavedMark: Tap name to save Present
+    SavedMark --> SavedMark: Mark Absent or Excused, or clear
+    SavedMark --> NameSearch: Send next name
+    SavedMark --> Home: Cancel
     Home --> Roster: Students
     Roster --> Profile: Select a name
     Profile --> Tags: Add note
