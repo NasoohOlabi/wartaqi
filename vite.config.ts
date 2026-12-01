@@ -39,11 +39,11 @@ function pwa(): Plugin {
         files.push(name)
         hash.update(name).update(output.type === 'chunk' ? output.code : output.source)
       }
-      const version = hash.digest('hex').slice(0, 16)
-      const source = `
+      const versionPlaceholder = '"__WARTAQ_ASSET_VERSION__"'
+      const worker = `
 const scope = new URL(self.registration.scope)
 const prefix = 'wartaq-' + encodeURIComponent(scope.pathname) + '-'
-const cacheName = prefix + ${JSON.stringify(version)}
+const cacheName = prefix + ${versionPlaceholder}
 const urls = ${JSON.stringify(files)}.map((file) => new URL(file, scope).href)
 const index = new URL('index.html', scope).href
 const maskableIconAlias = new URL('pwa-maskable-512.png', scope).href
@@ -98,7 +98,21 @@ self.addEventListener('fetch', (event) => {
   }
 })
 `
-      this.emitFile({ type: 'asset', fileName: 'sw.js', source })
+      const version = hash.update(worker).digest('hex').slice(0, 16)
+      const shell = bundle['index.html']
+      if (shell?.type !== 'asset' || typeof shell.source !== 'string') {
+        this.error('Missing built HTML shell for the service worker')
+      }
+      shell.source = shell.source.replace(
+        '</head>',
+        `<meta name="wartaq-asset-version" content="${version}">\n</head>`,
+      )
+      this.emitFile({ type: 'asset', fileName: 'asset-version.txt', source: version })
+      this.emitFile({
+        type: 'asset',
+        fileName: 'sw.js',
+        source: worker.replace(versionPlaceholder, JSON.stringify(version)),
+      })
     },
   }
 }

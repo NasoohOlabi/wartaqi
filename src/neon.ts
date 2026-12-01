@@ -5,11 +5,13 @@ import { grantChangeEvent, grantStorageKey, localGrant } from './offlineAccess'
 import { neonAccountSchema, neonBatchSchema, neonSnapshotSchema } from '../shared/neon'
 import type { LedgerEvent } from '../shared/ledger'
 import { notebookSummarySchema } from './notebookSummary'
+import { sessionChangeEvent } from './sessionChange'
+
+export { sessionChangeEvent } from './sessionChange'
 
 export const apiUrl = window.location.origin
 export const authClient = createAuthClient({ sessionOptions: { refetchInterval: 60 * 60 } })
 
-export const sessionChangeEvent = 'halaqa-session-change'
 export const sessionChangeSource = crypto.randomUUID()
 
 export function announceSessionChange() {

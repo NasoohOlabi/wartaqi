@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect } from 'react'
+import { z } from 'zod'
 import { LanguageProvider } from './i18n'
 import { useLanguage } from './useLanguage'
 import { navigatePage, useQueryState } from './queryState'
@@ -7,8 +8,12 @@ import { InstallApp } from './InstallApp'
 import { AppUpdatedToast } from './AppUpdate'
 import { WorkspaceLoading } from './WorkspaceLoading'
 import { Toaster } from './Toast'
+import { canReceiveDeploymentHints } from './pwa'
+import { subscribeSessionChanges } from './sessionChange'
+import { subscribeDeploymentHints } from './syncStream'
 
 const Workspace = lazy(() => import('./Workspace'))
+const homepageSessionSchema = z.object({ user: z.object({ id: z.string().min(1) }) })
 
 export function App() {
   return (
@@ -31,6 +36,9 @@ function AppContent() {
   const { language, t } = useLanguage()
   const query = useQueryState()
   useEffect(() => {
+    if (query.page === 'home' && canReceiveDeploymentHints()) return watchHomepageSession()
+  }, [query.page])
+  useEffect(() => {
     document.title =
       query.page === 'home'
         ? language === 'ar'
@@ -46,6 +54,60 @@ function AppContent() {
       <Workspace goHome={() => navigatePage('home')} />
     </Suspense>
   )
+}
+
+function watchHomepageSession() {
+  let release: (() => void) | undefined
+  let userId: string | undefined
+  let request: AbortController | undefined
+  let timer: number | undefined
+  const setUser = (next?: string) => {
+    if (next === userId) return
+    release?.()
+    userId = next
+    release = next ? subscribeDeploymentHints(next) : undefined
+  }
+  const checkSession = () => {
+    request?.abort()
+    if (!navigator.onLine || timer !== undefined) return
+    timer = window.setTimeout(async () => {
+      timer = undefined
+      const current = new AbortController()
+      request = current
+      try {
+        const response = await fetch('/api/auth/get-session?disableRefresh=true', {
+          cache: 'no-store',
+          signal: current.signal,
+        })
+        if (!response.ok && response.status !== 401 && response.status !== 403) return
+        const data = homepageSessionSchema.safeParse(response.ok ? await response.json() : null)
+        if (!current.signal.aborted) setUser(data.data?.user.id)
+      } catch {
+        // The next online or session-change event can retry.
+      } finally {
+        if (request === current) request = undefined
+      }
+    }, 0)
+  }
+  const sessionChanged = () => {
+    setUser()
+    checkSession()
+  }
+  const onPageShow = (event: PageTransitionEvent) => {
+    if (event.persisted) sessionChanged()
+  }
+  const stopSessionChanges = subscribeSessionChanges(sessionChanged)
+  window.addEventListener('pageshow', onPageShow)
+  window.addEventListener('online', checkSession)
+  checkSession()
+  return () => {
+    window.clearTimeout(timer)
+    request?.abort()
+    release?.()
+    stopSessionChanges()
+    window.removeEventListener('pageshow', onPageShow)
+    window.removeEventListener('online', checkSession)
+  }
 }
 
 function SkipText() {

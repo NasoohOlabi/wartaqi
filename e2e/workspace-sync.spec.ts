@@ -75,6 +75,17 @@ test('offline teacher edits reach a second signed-in student over live sync', as
     ])
     const teacher = await staff.newPage()
     const student = await learner.newPage()
+    let advertisedBuild: string | undefined
+    if (rustBinary) {
+      teacher.on('websocket', (socket) => {
+        if (new URL(socket.url()).pathname !== '/socket.io/') return
+        socket.on('framereceived', ({ payload }) => {
+          if (typeof payload !== 'string') return
+          const build = /^42\["app:version","([a-f0-9]{16})"\]$/.exec(payload)?.[1]
+          if (build) advertisedBuild = build
+        })
+      })
+    }
     const telemetryRequests: string[] = []
     for (const context of [staff, learner]) {
       context.on('request', (request) => {
@@ -85,6 +96,13 @@ test('offline teacher edits reach a second signed-in student over live sync', as
     }
     const attendanceUrl = '/?page=app&tab=attendance&course=' + courseId + '&date=2026-11-18'
     await Promise.all([teacher.goto(attendanceUrl), student.goto('/?page=app')])
+    if (rustBinary) {
+      const shellBuild = await teacher
+        .locator('meta[name="wartaq-asset-version"]')
+        .getAttribute('content')
+      expect(shellBuild).toMatch(/^[a-f0-9]{16}$/)
+      await expect.poll(() => advertisedBuild).toBe(shellBuild)
+    }
     await expect(student.getByRole('heading', { name: 'My attendance' })).toBeVisible()
     const mark = teacher
       .getByLabel('Attendance for Sync Student')

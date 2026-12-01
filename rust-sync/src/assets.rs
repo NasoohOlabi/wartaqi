@@ -223,6 +223,16 @@ fn read_file(root: &Path, relative: &str) -> Option<(PathBuf, Vec<u8>)> {
     Some((file, bytes))
 }
 
+pub(crate) fn build_version(root: &Path) -> Option<String> {
+    let version = std::fs::read_to_string(safe_file(root, "asset-version.txt")?).ok()?;
+    let version = version.trim();
+    (version.len() == 16
+        && version
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f')))
+    .then(|| version.to_owned())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
