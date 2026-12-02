@@ -1,5 +1,7 @@
+use serde::Serialize;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
+use std::io::Write;
 use tokio_postgres::{Row, Transaction};
 
 type Error = Box<dyn std::error::Error + Send + Sync>;
@@ -113,6 +115,9 @@ fn id(v: &Value, key: &str) -> Result<String, InvalidData> {
         Err(InvalidData)
     }
 }
+fn attendance_status(status: &str) -> bool {
+    matches!(status, "present" | "absent" | "excused" | "early" | "late")
+}
 fn payload(v: &Value) -> Result<Value, InvalidData> {
     let kind = str_field(v, "kind")?;
     match kind {
@@ -125,12 +130,7 @@ fn payload(v: &Value) -> Result<Value, InvalidData> {
                 return Err(InvalidData);
             }
             let status = v.get("status").ok_or(InvalidData)?;
-            if !status.is_null()
-                && !matches!(
-                    status.as_str(),
-                    Some("present" | "absent" | "excused" | "early" | "late")
-                )
-            {
+            if !status.is_null() && !status.as_str().is_some_and(attendance_status) {
                 return Err(InvalidData);
             }
             let mut result =
@@ -194,10 +194,7 @@ fn canonical_event(
     received_at: &str,
     raw: &Value,
 ) -> Result<Value, InvalidData> {
-    let actor = js_trim(actor);
-    if !valid_uuid(event_id) || !bounded(actor, 1, 100) || !iso_datetime(client_time) {
-        return Err(InvalidData);
-    }
+    let actor = canonical_actor(event_id, actor, client_time)?;
     Ok(json!({
         "id": event_id,
         "actor": actor,
@@ -205,6 +202,18 @@ fn canonical_event(
         "receivedAt": received_at,
         "payload": payload(raw)?,
     }))
+}
+
+fn canonical_actor<'a>(
+    event_id: &str,
+    actor: &'a str,
+    client_time: &str,
+) -> Result<&'a str, InvalidData> {
+    let actor = js_trim(actor);
+    if !valid_uuid(event_id) || !bounded(actor, 1, 100) || !iso_datetime(client_time) {
+        return Err(InvalidData);
+    }
+    Ok(actor)
 }
 
 pub(crate) fn decode_event(row: &Row) -> Result<Value, Error> {
@@ -216,6 +225,86 @@ pub(crate) fn decode_event(row: &Row) -> Result<Value, Error> {
         row.try_get("received_at")?,
         &raw,
     )?)
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PackedAttendance<'a> {
+    date: &'a str,
+    enrollment_id: &'a str,
+    kind: &'static str,
+    status: Option<&'a str>,
+    student_id: &'a str,
+}
+
+impl<'a> PackedAttendance<'a> {
+    fn new(
+        date_json: &'a str,
+        enrollment_id: &'a str,
+        status_json: &'a str,
+        student_id: &'a str,
+    ) -> Result<Self, InvalidData> {
+        // JSONB text preserves the distinction between null, missing, and strings.
+        let json_string = |raw: &'a str| raw.strip_prefix('"').and_then(|v| v.strip_suffix('"'));
+        let day = json_string(date_json)
+            .filter(|v| date(v))
+            .ok_or(InvalidData)?;
+        let status = if status_json == "null" {
+            None
+        } else {
+            Some(
+                json_string(status_json)
+                    .filter(|v| attendance_status(v))
+                    .ok_or(InvalidData)?,
+            )
+        };
+        if !valid_uuid(student_id) || !valid_uuid(enrollment_id) {
+            return Err(InvalidData);
+        }
+        Ok(Self {
+            date: day,
+            enrollment_id,
+            kind: "attendance",
+            status,
+            student_id,
+        })
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PackedAttendanceEvent<'a> {
+    actor: &'a str,
+    client_time: &'a str,
+    id: &'a str,
+    payload: PackedAttendance<'a>,
+    received_at: &'a str,
+}
+
+pub(crate) fn write_notebook_event(row: &Row, out: &mut impl Write) -> Result<(), Error> {
+    let event_id = row.try_get("id")?;
+    let actor = row.try_get("actor")?;
+    let client_time = row.try_get("client_time")?;
+    let received_at = row.try_get("received_at")?;
+    if let Some(raw) = row.try_get::<_, Option<Value>>("payload")? {
+        let event = canonical_event(event_id, actor, client_time, received_at, &raw)?;
+        serde_json::to_writer(out, &event)?;
+    } else {
+        let event = PackedAttendanceEvent {
+            actor: canonical_actor(event_id, actor, client_time)?,
+            client_time,
+            id: event_id,
+            payload: PackedAttendance::new(
+                row.try_get("packed_date")?,
+                row.try_get("packed_enrollment")?,
+                row.try_get("packed_status")?,
+                row.try_get("packed_student")?,
+            )?,
+            received_at,
+        };
+        serde_json::to_writer(out, &event)?;
+    }
+    Ok(())
 }
 
 pub(crate) fn project(events: &[Value], courses: &HashMap<String, String>) -> Vec<Value> {
@@ -297,6 +386,57 @@ pub(crate) async fn student_attendance(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn packed_attendance_wire_matches_the_canonical_event() {
+        let event_id = "10000000-0000-4000-8000-000000000001";
+        let student_id = "20000000-0000-4000-8000-000000000002";
+        let enrollment_id = "30000000-0000-4000-8000-000000000003";
+        let date = "2024-02-29";
+        let time = "2024-02-29T01:23:45.678Z";
+        let actor = "\u{feff} Teacher اسم ";
+        for status in [
+            None,
+            Some("present"),
+            Some("absent"),
+            Some("excused"),
+            Some("early"),
+            Some("late"),
+        ] {
+            let date_json = serde_json::to_string(date).unwrap();
+            let status_json = serde_json::to_string(&status).unwrap();
+            let packed = PackedAttendanceEvent {
+                actor: canonical_actor(event_id, actor, time).unwrap(),
+                client_time: time,
+                id: event_id,
+                payload: PackedAttendance::new(&date_json, enrollment_id, &status_json, student_id)
+                    .unwrap(),
+                received_at: time,
+            };
+            let raw = json!({
+                "kind": "attendance",
+                "date": date,
+                "enrollmentId": enrollment_id,
+                "status": status,
+                "studentId": student_id,
+            });
+            let full = canonical_event(event_id, actor, time, time, &raw).unwrap();
+            assert_eq!(
+                serde_json::to_vec(&packed).unwrap(),
+                serde_json::to_vec(&full).unwrap()
+            );
+        }
+        for status in ["\"unknown\"", "\"null\"", "true", "", "0"] {
+            assert!(
+                PackedAttendance::new("\"2024-02-29\"", enrollment_id, status, student_id).is_err()
+            );
+        }
+        assert!(
+            PackedAttendance::new("\"2023-02-29\"", enrollment_id, "null", student_id).is_err()
+        );
+        assert!(PackedAttendance::new("\"2024-02-29\"", "invalid", "null", student_id).is_err());
+    }
+
     #[test]
     fn projection_resolves_reversals_clears_and_scopes() {
         let e = |id: &str, payload: Value| json!({"id":id,"payload":payload});

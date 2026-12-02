@@ -2,6 +2,7 @@ import { expect, test } from 'vitest-runner'
 import { createHash, randomBytes } from 'node:crypto'
 import { Pool } from 'pg'
 import { z } from 'zod'
+import { neonSnapshotSchema } from '../shared/neon'
 import { createIdentity } from './integration-identity'
 import { startIntegrationServer } from './integration-server'
 import { startRustBackend } from './rust-backend-server'
@@ -163,12 +164,32 @@ parity(
           principal['x-user-id'],
         ])
       }
-      const teacherFirst = await fetch(`${rust.origin}/api/notebook`, { headers: teacher })
+      const notebookUrl = `${rust.origin}/api/notebook`
+      const teacherFirst = await fetch(notebookUrl, { headers: teacher })
       const teacherTag = teacherFirst.headers.get('etag')
       if (!teacherTag) throw new Error('Missing teacher validator')
+      const teacherSnapshot = neonSnapshotSchema.parse(await teacherFirst.json())
+      const gzipTeacher = { ...teacher, 'accept-encoding': 'gzip' }
+      const identityTeacher = { ...teacher, 'accept-encoding': 'identity' }
+      const [gzipA, gzipB, identity, administrator] = await Promise.all(
+        [gzipTeacher, gzipTeacher, identityTeacher, admin].map((headers) =>
+          fetch(notebookUrl, { headers }),
+        ),
+      )
+      for (const response of [gzipA, gzipB, identity]) {
+        expect(response.status).toBe(200)
+        expect(neonSnapshotSchema.parse(await response.json())).toEqual(teacherSnapshot)
+      }
+      expect(gzipA.headers.get('content-encoding')).toBe('gzip')
+      expect(gzipB.headers.get('content-encoding')).toBe('gzip')
+      expect(identity.headers.get('content-encoding')).toBeNull()
+      expect(administrator.status).toBe(200)
+      expect(neonSnapshotSchema.parse(await administrator.json()).teacher.role).toBe(
+        'administrator',
+      )
       expect(
         (
-          await fetch(`${rust.origin}/api/notebook`, {
+          await fetch(notebookUrl, {
             headers: { ...admin, 'if-none-match': teacherTag },
           })
         ).status,
