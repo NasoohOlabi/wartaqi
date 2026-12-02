@@ -1,8 +1,12 @@
-use std::{sync::Arc, time::Duration};
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex, Weak},
+    time::Duration,
+};
 
 use axum::{
     Json, Router,
-    body::Body,
+    body::{Body, Bytes},
     extract::{Request, State},
     http::{HeaderMap, HeaderValue, Method, StatusCode, header, request::Parts},
     response::{IntoResponse, Response},
@@ -11,6 +15,7 @@ use axum::{
 use deadpool_postgres::{Manager, Pool, Runtime};
 use futures_util::StreamExt;
 use serde_json::{Value, json};
+use tokio::sync::OnceCell;
 use tokio_postgres::NoTls;
 
 use crate::{
@@ -47,6 +52,17 @@ const TELEGRAM_INGEST_PATH: &str = "/api/telegram/conversations";
 const TELEGRAM_CONVERSATIONS_PATH: &str = "/api/diagnostics/telegram/conversations";
 const TELEGRAM_TURNS_PATH: &str = "/api/diagnostics/telegram/turns";
 
+#[derive(Eq, Hash, PartialEq)]
+struct NotebookReadKey {
+    subject: String,
+    target: String,
+    validator: String,
+    gzip: bool,
+}
+
+type NotebookRead = OnceCell<Bytes>;
+type NotebookReads = Mutex<HashMap<NotebookReadKey, Weak<NotebookRead>>>;
+
 #[derive(Clone)]
 pub(crate) struct Api {
     pool: Pool,
@@ -54,6 +70,7 @@ pub(crate) struct Api {
     secret: Arc<str>,
     secure: bool,
     telegram_worker_secret: Option<Arc<str>>,
+    notebook_reads: Arc<NotebookReads>,
 }
 
 pub(crate) fn create(
@@ -80,10 +97,22 @@ pub(crate) fn create(
         secret,
         secure: origin.starts_with("https://"),
         telegram_worker_secret: telegram_worker_secret.map(Into::into),
+        notebook_reads: Arc::default(),
     })
 }
 
 impl Api {
+    fn notebook_read(&self, key: NotebookReadKey) -> Arc<NotebookRead> {
+        let mut reads = self.notebook_reads.lock().expect("notebook read registry");
+        reads.retain(|_, read| read.strong_count() > 0);
+        if let Some(read) = reads.get(&key).and_then(Weak::upgrade) {
+            return read;
+        }
+        let read = Arc::new(OnceCell::new());
+        reads.insert(key, Arc::downgrade(&read));
+        read
+    }
+
     pub(crate) fn pool(&self) -> &Pool {
         &self.pool
     }
@@ -581,12 +610,12 @@ async fn authorized(
         Route::StudentAttendance => grant.student_name_and_group().is_some(),
         _ => false,
     };
+    let target = parts
+        .uri
+        .path_and_query()
+        .map_or(path, |target| target.as_str());
     let validator = if conditional_read && allowed {
         // Admin's teacher-active projection also changes when a grant expires without a write.
-        let target = parts
-            .uri
-            .path_and_query()
-            .map_or(path, |target| target.as_str());
         let row = tx.query_one("SELECT md5('wartaq-private-read-v2:' || $1 || ':' || $2 || ':' || pg_postmaster_start_time()::text || ':' || pg_current_snapshot()::text || ':' || CASE WHEN $3 = '/api/admin' THEN COALESCE((SELECT string_agg(t.id::text || ':' || COALESCE((t.active AND a.role='teacher' AND a.active AND (t.expires_at IS NULL OR t.expires_at>now()) AND (a.expires_at IS NULL OR a.expires_at>now())),false)::text, ',' ORDER BY t.id) FROM teachers t LEFT JOIN app_accounts a ON a.teacher_id=t.id), '') ELSE '' END)", &[&subject, &target, &path]).await?;
         let tag = format!("W/\"{}\"", row.get::<_, String>(0));
         if headers
@@ -620,10 +649,25 @@ async fn authorized(
         }
         Route::Notebook if !grant.is_student() && grant.can_read() => {
             let gzip = accepts_gzip(headers);
-            let slice = notebook_slice(&tx, &grant, parts.uri.query().unwrap_or("")).await?;
-            let bytes = staff_reads::notebook(&tx, &grant, gzip, slice)
-                .await
-                .map_err(Error::Other)?;
+            let encode = || async {
+                let slice = notebook_slice(&tx, &grant, parts.uri.query().unwrap_or("")).await?;
+                staff_reads::notebook(&tx, &grant, gzip, slice)
+                    .await
+                    .map(Bytes::from)
+                    .map_err(Error::Other)
+            };
+            // Only overlapping requests with the same authorized snapshot and representation share work.
+            let bytes = if let Some(tag) = &validator {
+                let read = state.notebook_read(NotebookReadKey {
+                    subject: subject.clone(),
+                    target: target.into(),
+                    validator: tag.clone(),
+                    gzip,
+                });
+                read.get_or_try_init(encode).await?.clone()
+            } else {
+                encode().await?
+            };
             tx.commit().await?;
             let mut response = Response::new(Body::from(bytes));
             let headers = response.headers_mut();
