@@ -38,7 +38,7 @@ The device confirms a save after the IndexedDB transaction commits. Each attenda
 
 ### Workspace change stream
 
-Successful notebook uploads release the delivery queue while the post-write snapshot refreshes. A slow read can delay readback, while the next locally saved edit can still reach the server. An authorization denial still triggers a checked refresh before the delivery queue proceeds.
+Successful notebook uploads release the delivery queue while the post-write snapshot refreshes. A slow read can delay readback, while the next locally saved edit can still reach the server. The first queued attendance, note, or profile delivery also starts while a snapshot read is still open. An authorization denial on that same session still triggers a checked refresh before the delivery queue proceeds. A notebook read records the stored snapshot revision before the request. Its replace writes only from the IndexedDB get callback, and only when that row still has the recorded revision, so a save that incremented the revision stays in the offline notebook, in this tab or another. The saved attendance, note, or profile value stays on screen when another queued row remains, including on a focused view.
 
 Course edits accepted by the interface send in submission order. Readback and retry notices also follow submission order. A previous edit's snapshot refresh can finish while a later edit is already sending.
 

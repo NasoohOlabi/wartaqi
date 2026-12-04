@@ -13,6 +13,8 @@ npm run verify:release
 
 GitHub Actions runs the core checks and three Playwright shards in parallel on standard Linux runners. `Verify` requires all four jobs to pass on PRs and on `main`. Each shard uploads its own HTML report and keeps failure traces. Run `npm run verify:ui -- --shard=1/3` to reproduce an individual shard locally, or omit `--shard` for the full browser suite.
 
+Core checks build the Telegram image and run its Rust tests when the worker, shared crate, Docker build inputs, or the validation workflow change. Changes to the MCP tool catalog, the Node storage compatibility fixture, or its tooling also run the Rust tests. A manual Validation run, a missing or all-zero base, and a full or path diff that fails keep both steps enabled. Update the path lists in `.github/workflows/ci.yml` when adding build or test inputs outside the two crates.
+
 ## Atomic Git work
 
 The release audit is `npm run security:audit`. See [Security](SECURITY.md) for the pinned picomatch backport and its checked, advisory-specific exception.

@@ -19,6 +19,7 @@
     "vite.config.ts",
     "vitest.config.ts",
     "playwright.config.ts",
+    "playwright.offline.config.ts",
     "functions/**/*.ts",
     "server/**/*.ts",
     "telegram/**/*.ts",

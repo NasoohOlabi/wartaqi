@@ -33,6 +33,38 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Check Telegram inputs
+        id: telegram
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          # PRs compare the tested merge commit with the base. Pushes compare the whole push.
+          # Manual runs, a missing or all-zero base, a failed full diff, and any path diff
+          # that is not clean keep the affected Telegram checks enabled.
+          image=true
+          tests=true
+          zero=0000000000000000000000000000000000000000
+          if [[ -n "$BASE_SHA" && "$BASE_SHA" != "$zero" ]]; then
+            set +e
+            git diff --quiet --no-renames "$BASE_SHA" HEAD
+            full_status=$?
+            git diff --quiet --no-renames "$BASE_SHA" HEAD -- \
+              rust-telegram rust-common telegram/Dockerfile telegram/Dockerfile.dockerignore \
+              .dockerignore .github/workflows/ci.yml
+            image_status=$?
+            git diff --quiet --no-renames "$BASE_SHA" HEAD -- \
+              rust-sync/src/mcp_tool_catalog.json telegram/storage.ts package.json bun.lock patches \
+              'tsconfig*.json' bunfig.toml .npmrc .cargo Cargo.toml Cargo.lock 'rust-toolchain*'
+            test_status=$?
+            set -e
+            if [[ "$full_status" -le 1 && "$image_status" -eq 0 ]]; then
+              image=false
+              if [[ "$test_status" -eq 0 ]]; then
+                tests=false
+              fi
+            fi
+          fi
+          printf 'image=%s\ntests=%s\n' "$image" "$tests" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 24
@@ -40,6 +72,8 @@ jobs:
         with:
           bun-version: 1.3.0
       - run: bun install --frozen-lockfile
+      - name: Check offline browser coverage
+        run: npm run verify:offline:coverage
       - run: npm run setup:security
       - run: npm run security:history
       - run: npm run security:audit
@@ -65,8 +99,10 @@ jobs:
           "$RUNNER_TEMP/workbook-tests/bin/python" -m unittest discover -s tests -p 'test_*.py'
       - run: npm run security:files
       - name: Verify native Telegram polling, encrypted state and assistant
+        if: steps.telegram.outputs.tests == 'true'
         run: cargo test --locked --manifest-path rust-telegram/Cargo.toml
       - name: Build standalone Telegram worker
+        if: steps.telegram.outputs.image == 'true'
         run: docker build -f telegram/Dockerfile .
 
       - name: Install Chromium for the real-server test

@@ -8,7 +8,7 @@ import { courseContacts, downloadContacts } from './courseContacts'
 import { downloadRosterCsv, downloadRosterExcel, rosterRows } from './rosterExport'
 import { TableHeader, TableToolbar } from './DataTable'
 import { useDataTable } from './useDataTable'
-import { matchesRosterStudent, matchesText } from './studentSearch'
+import { createRosterFilter, createTextFilter } from './studentSearch'
 import {
   ArrowLeft,
   Cake,
@@ -370,26 +370,56 @@ function Notebook({
     })
     return projectEvents(events)
   }, [baseProjection, historyPage, selectedEnrollments, query.course])
-  const activeStudents = new Set(activeEnrollments.map((entry) => entry.studentId))
-  const enrolledStudents = new Set(selectedEnrollments.map((entry) => entry.studentId))
-  const courseStudents = ledger.roster.filter((student) =>
-    query.course
-      ? tab === 'dashboard' || tab === 'attendance' || tab === 'roster'
-        ? student.active && activeStudents.has(student.studentId)
-        : enrolledStudents.has(student.studentId)
-      : includeInactive || student.active,
-  )
+  const courseStudents = useMemo(() => {
+    const activeStudents = new Set(
+      selectedEnrollments.filter((entry) => entry.active).map((entry) => entry.studentId),
+    )
+    const enrolledStudents = new Set(selectedEnrollments.map((entry) => entry.studentId))
+    return ledger.roster.filter((student) =>
+      query.course
+        ? tab === 'dashboard' || tab === 'attendance' || tab === 'roster'
+          ? student.active && activeStudents.has(student.studentId)
+          : enrolledStudents.has(student.studentId)
+        : includeInactive || student.active,
+    )
+  }, [includeInactive, ledger.roster, query.course, selectedEnrollments, tab])
   const projected = { ...scopedProjection, students: courseStudents }
   const groups = [
     ...new Set(projected.students.map((student) => student.group).filter(Boolean)),
   ].sort()
-  const students = projected.students.filter(
-    (student) =>
-      (includeInactive || query.all || student.active) &&
-      (tab === 'attendance' || !query.student || student.studentId === query.student) &&
-      (tab === 'attendance' || !query.group || student.group === query.group) &&
-      (tab === 'attendance' ||
-        (rosterPage ? matchesRosterStudent(student, rosterQ) : matchesText(student.name, query.q))),
+  // Search stays outside this list so the Fuse index is not rebuilt on each query.
+  const listedStudents = useMemo(
+    () =>
+      courseStudents.filter(
+        (student) =>
+          (includeInactive || query.all || student.active) &&
+          (tab === 'attendance' || !query.student || student.studentId === query.student) &&
+          (tab === 'attendance' || !query.group || student.group === query.group),
+      ),
+    [courseStudents, includeInactive, query.all, query.group, query.student, tab],
+  )
+  const matchListedName = useMemo(
+    () => createTextFilter(listedStudents, (student) => student.name),
+    [listedStudents],
+  )
+  const matchRoster = useMemo(() => createRosterFilter(listedStudents), [listedStudents])
+  const students =
+    tab === 'attendance'
+      ? listedStudents
+      : rosterPage
+        ? matchRoster(rosterQ)
+        : matchListedName(query.q)
+  const attendanceStudents = useMemo(
+    () =>
+      listedStudents.filter(
+        (student) =>
+          student.active &&
+          (!query.course ||
+            ledger.courses.some((course) => course.id === query.course && course.open)) &&
+          (query.course ||
+            !ledger.enrollments.some((entry) => entry.studentId === student.studentId)),
+      ),
+    [ledger.courses, ledger.enrollments, listedStudents, query.course],
   )
   const sessionStudentIds = new Set(courseStudents.map((student) => student.studentId))
   const sessionCounts = { present: 0, absent: 0, excused: 0 } satisfies Record<Status, number>
@@ -878,14 +908,7 @@ function Notebook({
                 enrollments={activeEnrollments}
                 courseSelected={!!query.course}
                 courseName={selectedCourse?.name}
-                students={students.filter(
-                  (student) =>
-                    student.active &&
-                    (!query.course ||
-                      ledger.courses.some((course) => course.id === query.course && course.open)) &&
-                    (query.course ||
-                      !ledger.enrollments.some((entry) => entry.studentId === student.studentId)),
-                )}
+                students={attendanceStudents}
                 projected={projected}
                 disabled={disabled}
                 saveError={
@@ -1508,7 +1531,14 @@ function AttendanceView({
       .filter(({ value }) => value.date === date)
       .map(({ value }) => [value.studentId, value.status]),
   )
-  const candidates = [...students].sort((a, b) => a.name.localeCompare(b.name, language))
+  const candidates = useMemo(
+    () => [...students].sort((a, b) => a.name.localeCompare(b.name, language)),
+    [language, students],
+  )
+  const matchAttendanceName = useMemo(
+    () => createTextFilter(candidates, (student) => student.name),
+    [candidates],
+  )
   const level = (student: Student) => studentLevel(student, courseSelected, enrollments)
   const attendanceTable = useDataTable('attendance', candidates, [
     { id: 'student', label: t('Student'), value: (student) => student.name },
@@ -1580,7 +1610,7 @@ function AttendanceView({
     }
   }, [query.unmarked])
   const exitingRows = new Set(Object.keys(retainedRows).filter((id) => retainedRows[id]?.exiting))
-  const searchedRows = attendanceTable.rows.filter((student) => matchesText(student.name, query.q))
+  const searchedRows = matchAttendanceName(query.q, attendanceTable.rows)
   const visible = searchedRows.filter((student) => {
     const pending = pendingMarks[student.studentId]
     const recorded = pending ? pending.status !== null : current.has(student.studentId)

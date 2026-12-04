@@ -147,7 +147,28 @@ export async function recordAttendanceOutcome(
         const queue = z.array(pendingSchema).parse(request.result ?? [])
         const item = queue.find((entry) => entry.event.id === outcome.id)
         if (!item) return
+        const writeQueue = () => {
+          pending.put(
+            queue.flatMap((entry) =>
+              entry.event.id !== outcome.id
+                ? [
+                    outcome.kind === 'unchanged' &&
+                    attendanceKey(entry) === attendanceKey(item) &&
+                    entry.expectedEventId === outcome.id
+                      ? { ...entry, expectedEventId: outcome.current?.eventId ?? null }
+                      : entry,
+                  ]
+                : outcome.kind === 'saved' || outcome.kind === 'unchanged'
+                  ? []
+                  : [{ ...entry, outcome }],
+            ),
+            queueKey(userId),
+          )
+        }
         if (outcome.kind === 'saved' || outcome.kind === 'unchanged') {
+          if (outcome.kind === 'saved' || outcome.current?.eventId === item.event.id)
+            holdCommittedAttendance(userId, item)
+          else advanceSnapshotGeneration()
           const snapshotRequest = tx.objectStore('snapshots').get(cacheKey)
           snapshotRequest.onsuccess = () => {
             if (snapshotRequest.result === undefined) return
@@ -176,7 +197,8 @@ export async function recordAttendanceOutcome(
             ) {
               snapshot.notebook.events.push(item.event)
             }
-            tx.objectStore('snapshots').put(snapshot, cacheKey)
+            putBumpedSnapshot(tx.objectStore('snapshots'), snapshot, cacheKey)
+            writeQueue()
           }
           const cursorRequest = tx.objectStore('rosters').openCursor()
           cursorRequest.onsuccess = () => {
@@ -207,25 +229,12 @@ export async function recordAttendanceOutcome(
             }
             cursor.continue()
           }
-        }
-        pending.put(
-          queue.flatMap((entry) =>
-            entry.event.id !== outcome.id
-              ? [
-                  outcome.kind === 'unchanged' &&
-                  attendanceKey(entry) === attendanceKey(item) &&
-                  entry.expectedEventId === outcome.id
-                    ? { ...entry, expectedEventId: outcome.current?.eventId ?? null }
-                    : entry,
-                ]
-              : outcome.kind === 'saved' || outcome.kind === 'unchanged'
-                ? []
-                : [{ ...entry, outcome }],
-          ),
-          queueKey(userId),
-        )
+        } else writeQueue()
       }
-      tx.oncomplete = () => resolve()
+      tx.oncomplete = () => {
+        if (import.meta.env.MODE === 'verification') releaseParkedSnapshotReplace()
+        resolve()
+      }
       tx.onerror = () => reject(tx.error)
       tx.onabort = () => reject(tx.error ?? new Error('Offline storage transaction aborted.'))
     })
@@ -304,7 +313,7 @@ export async function resolveAttendanceConflict(
                 eventId: current.eventId,
                 status: current.status,
               })
-            tx.objectStore('snapshots').put(snapshot, cacheKey)
+            putBumpedSnapshot(tx.objectStore('snapshots'), snapshot, cacheKey)
           }
           const cursorRequest = tx.objectStore('rosters').openCursor()
           cursorRequest.onsuccess = () => {
@@ -338,7 +347,10 @@ export async function resolveAttendanceConflict(
             cursor.continue()
           }
         }
-        tx.oncomplete = () => resolve()
+        tx.oncomplete = () => {
+          if (import.meta.env.MODE === 'verification') releaseParkedSnapshotReplace()
+          resolve()
+        }
         tx.onerror = () => reject(tx.error)
         tx.onabort = () =>
           reject(tx.error ?? new Error('The pending attendance changed. Reload and try again.'))
@@ -351,6 +363,7 @@ export async function resolveAttendanceConflict(
 }
 
 const offlineSnapshotSchema = z.object({
+  revision: z.number().int().nonnegative().optional(),
   notebook: neonSnapshotSchema.optional(),
   students: z.array(
     z.object({
@@ -407,9 +420,242 @@ export async function getOfflineSnapshot(
   })
 }
 
+const snapshotRevisionSchema = z.object({
+  revision: z.number().int().nonnegative().optional(),
+})
+
+function revisionOf(value: unknown) {
+  const parsed = snapshotRevisionSchema.safeParse(value)
+  return parsed.success ? (parsed.data.revision ?? 0) : 0
+}
+
+function putBumpedSnapshot(store: IDBObjectStore, snapshot: OfflineSnapshot, key: string) {
+  snapshot.revision = (snapshot.revision ?? 0) + 1
+  store.put(snapshot, key)
+}
+
+type SnapshotObservation = { key: string; revision: number }
+
+function deleteUserRosters(tx: IDBTransaction, userId: string) {
+  const cursorRequest = tx.objectStore('rosters').openCursor()
+  cursorRequest.onsuccess = () => {
+    const cursor = cursorRequest.result
+    if (!cursor) return
+    if (typeof cursor.key === 'string') {
+      const rosterKey: unknown = JSON.parse(cursor.key)
+      if (Array.isArray(rosterKey) && rosterKey[0] === userId) cursor.delete()
+    }
+    cursor.continue()
+  }
+}
+
+function snapshotForReplace(snapshot: OfflineSnapshot, userId: string, sinceGeneration: number) {
+  const next: OfflineSnapshot = {
+    ...snapshot,
+    attendance: snapshot.attendance.map((entry) => ({ ...entry })),
+    notes: snapshot.notes.map((note) => ({ ...note, tags: [...note.tags] })),
+    students: snapshot.students.map((student) => ({ ...student })),
+    courses: snapshot.courses.map((course) => ({
+      ...course,
+      enrollments: course.enrollments.map((entry) => ({ ...entry })),
+    })),
+    notebook: snapshot.notebook
+      ? {
+          ...snapshot.notebook,
+          events: [...snapshot.notebook.events],
+          students: [...snapshot.notebook.students],
+        }
+      : undefined,
+  }
+  applyCommittedOverlay(next, userId, sinceGeneration)
+  return next
+}
+
+function applyCommittedOverlay(snapshot: OfflineSnapshot, userId: string, sinceGeneration: number) {
+  const committed = committedOverlay(userId, sinceGeneration)
+  for (const item of committed.attendance) {
+    const payload = item.event.payload
+    const status = payload.status
+    if (status && !snapshot.attendance.some((entry) => entry.eventId === item.event.id))
+      snapshot.attendance.push({
+        studentId: payload.studentId,
+        enrollmentId: payload.enrollmentId,
+        date: payload.date,
+        eventId: item.event.id,
+        status,
+      })
+    if (snapshot.notebook && !snapshot.notebook.events.some((event) => event.id === item.event.id))
+      snapshot.notebook.events.push(item.event)
+  }
+  for (const item of committed.students) {
+    const operation = item.operation
+    switch (operation.kind) {
+      case 'note': {
+        const payload = operation.event.payload
+        if (
+          !snapshot.notes.some((note) => note.id === operation.event.id) &&
+          snapshot.students.some((student) => student.id === payload.studentId)
+        ) {
+          snapshot.notes.push({ ...payload, id: operation.event.id })
+          if (
+            snapshot.notebook &&
+            !snapshot.notebook.events.some((event) => event.id === operation.event.id)
+          )
+            snapshot.notebook.events.push(operation.event)
+        }
+        break
+      }
+      case 'contact':
+        updateSavedStudent(snapshot, operation.studentId, { whatsapp: operation.whatsapp })
+        break
+      case 'profile-v1':
+        updateSavedStudent(snapshot, operation.studentId, operation.changes)
+        break
+      default: {
+        const _exhaustive: never = operation
+        return _exhaustive
+      }
+    }
+  }
+}
+
+export function readOfflineSnapshotRevision(
+  userId: string,
+  key = snapshotKey(userId),
+): Promise<number> {
+  return transaction<number>('snapshots', 'readonly', (store, done) => {
+    const request = store.get(key)
+    request.onsuccess = () => {
+      done(revisionOf(request.result))
+    }
+  })
+}
+
+function replaceSnapshotIfCurrent(
+  db: IDBDatabase,
+  userId: string,
+  snapshot: OfflineSnapshot,
+  key: string,
+  observed: SnapshotObservation,
+  sinceGeneration: number,
+) {
+  return new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(['snapshots', 'rosters'], 'readwrite')
+    const request = tx.objectStore('snapshots').get(key)
+    let replaced = false
+    request.onsuccess = () => {
+      const stored = revisionOf(request.result)
+      const matches = observed.key === key ? stored === observed.revision : stored === 0
+      if (!matches) return
+      const snapshots = tx.objectStore('snapshots')
+      const next = snapshotForReplace(snapshot, userId, sinceGeneration)
+      snapshots.put({ ...next, revision: observed.key === key ? observed.revision : 0 }, key)
+      if (key !== userId) snapshots.delete(userId)
+      deleteUserRosters(tx, userId)
+      replaced = true
+    }
+    tx.oncomplete = () => {
+      if (replaced) {
+        heldCommits = heldCommits.filter(
+          (commit) => commit.userId !== userId || commit.generation > sinceGeneration,
+        )
+      }
+      resolve()
+    }
+    tx.onerror = () => reject(tx.error)
+    tx.onabort = () => reject(tx.error ?? new Error('Offline storage transaction aborted.'))
+  })
+}
+
+type ParkedSnapshotReplace = {
+  db: IDBDatabase
+  userId: string
+  snapshot: OfflineSnapshot
+  key: string
+  observed: SnapshotObservation
+  sinceGeneration: number
+  claimed: boolean
+  finish: (error?: unknown) => void
+}
+let parkedSnapshotReplace: ParkedSnapshotReplace | undefined
+
+function claimParkedSnapshotReplace() {
+  const job = parkedSnapshotReplace
+  if (!job || job.claimed) return undefined
+  job.claimed = true
+  parkedSnapshotReplace = undefined
+  return job
+}
+
+function runParkedSnapshotReplace(job: ParkedSnapshotReplace) {
+  void replaceSnapshotIfCurrent(
+    job.db,
+    job.userId,
+    job.snapshot,
+    job.key,
+    job.observed,
+    job.sinceGeneration,
+  ).then(
+    () => job.finish(),
+    (error: unknown) => job.finish(error),
+  )
+}
+
+function releaseParkedSnapshotReplace() {
+  const job = claimParkedSnapshotReplace()
+  if (job) runParkedSnapshotReplace(job)
+}
+
+function snapshotReplaceHold() {
+  if (!('__wartaqHoldSnapshotReplace' in globalThis)) return undefined
+  const value: unknown = Reflect.get(globalThis, '__wartaqHoldSnapshotReplace')
+  if (!(value instanceof Promise)) return undefined
+  return value.then(() => undefined)
+}
+
+function finishHeldSnapshotReplace(
+  hold: Promise<void>,
+  db: IDBDatabase,
+  userId: string,
+  snapshot: OfflineSnapshot,
+  key: string,
+  observed: SnapshotObservation,
+  sinceGeneration: number,
+) {
+  Reflect.set(globalThis, '__wartaqSnapshotReplaceWaiting', true)
+  return new Promise<void>((finish, reject) => {
+    parkedSnapshotReplace = {
+      db,
+      userId,
+      snapshot,
+      key,
+      observed,
+      sinceGeneration,
+      claimed: false,
+      finish: (error) => {
+        if (error)
+          reject(error instanceof Error ? error : new Error('Offline snapshot replace failed.'))
+        else finish()
+      },
+    }
+    void hold.then(
+      () => {
+        const job = claimParkedSnapshotReplace()
+        if (job) runParkedSnapshotReplace(job)
+      },
+      (error: unknown) => {
+        const job = claimParkedSnapshotReplace()
+        if (job) job.finish(error)
+      },
+    )
+  })
+}
+
 export async function cacheOfflineRoster(
   userId: string,
   input: NeonSnapshot,
+  observed: SnapshotObservation,
+  sinceGeneration: number,
   key = snapshotKey(userId),
 ) {
   const students = input.students.filter((student) => student.active)
@@ -449,26 +695,15 @@ export async function cacheOfflineRoster(
   })
   const db = await openDatabase()
   try {
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(['snapshots', 'rosters'], 'readwrite')
-      const snapshots = tx.objectStore('snapshots')
-      snapshots.put(snapshot, key)
-      if (key !== userId) snapshots.delete(userId)
-      const cursorRequest = tx.objectStore('rosters').openCursor()
-      cursorRequest.onsuccess = () => {
-        const cursor = cursorRequest.result
-        if (!cursor) return
-        if (typeof cursor.key === 'string') {
-          const key: unknown = JSON.parse(cursor.key)
-          if (Array.isArray(key) && key[0] === userId) cursor.delete()
-        }
-        cursor.continue()
-      }
-      tx.oncomplete = () => resolve()
-      tx.onerror = () => reject(tx.error)
-      tx.onabort = () => reject(tx.error ?? new Error('Offline storage transaction aborted.'))
-    })
+    const held = import.meta.env.MODE === 'verification' ? snapshotReplaceHold() : undefined
+    if (held)
+      await finishHeldSnapshotReplace(held, db, userId, snapshot, key, observed, sinceGeneration)
+    else await replaceSnapshotIfCurrent(db, userId, snapshot, key, observed, sinceGeneration)
   } finally {
+    if (import.meta.env.MODE === 'verification') {
+      Reflect.set(globalThis, '__wartaqSnapshotReplaceWaiting', false)
+      Reflect.set(globalThis, '__wartaqSnapshotReplaceSettled', true)
+    }
     db.close()
   }
 }
@@ -483,6 +718,50 @@ export type StudentOutcome = z.infer<typeof offlineStudentOutcomeSchema>
 export function studentOperationId(operation: StudentOperation) {
   return operation.kind === 'note' ? operation.event.id : operation.id
 }
+
+// Screen overlay only. IndexedDB replaces compare the stored snapshot revision.
+let snapshotGeneration = 0
+type HeldCommit =
+  | { userId: string; generation: number; attendance: PendingAttendance }
+  | { userId: string; generation: number; student: PendingStudent }
+let heldCommits: HeldCommit[] = []
+
+export function snapshotGenerationNow() {
+  return snapshotGeneration
+}
+
+function advanceSnapshotGeneration() {
+  snapshotGeneration += 1
+  return snapshotGeneration
+}
+
+function holdCommittedAttendance(userId: string, item: PendingAttendance) {
+  heldCommits.push({
+    userId,
+    generation: advanceSnapshotGeneration(),
+    attendance: { ...item, outcome: null },
+  })
+}
+
+function holdCommittedStudent(userId: string, item: PendingStudent) {
+  heldCommits.push({
+    userId,
+    generation: advanceSnapshotGeneration(),
+    student: { ...item, outcome: null },
+  })
+}
+
+export function committedOverlay(userId: string, generation: number) {
+  const attendance: PendingAttendance[] = []
+  const students: PendingStudent[] = []
+  for (const commit of heldCommits) {
+    if (commit.userId !== userId || commit.generation <= generation) continue
+    if ('attendance' in commit) attendance.push(commit.attendance)
+    else students.push(commit.student)
+  }
+  return { attendance, students }
+}
+
 function updateSavedStudent(
   snapshot: OfflineSnapshot,
   studentId: string,
@@ -549,17 +828,23 @@ export async function recordStudentOutcome(
         const queue = z.array(pendingStudentSchema).parse(request.result ?? [])
         const item = queue.find((entry) => studentOperationId(entry.operation) === outcome.id)
         if (!item) return
-        pending.put(
-          queue.flatMap((entry) =>
-            studentOperationId(entry.operation) !== outcome.id
-              ? [entry]
-              : outcome.kind === 'saved'
-                ? []
-                : [{ ...entry, outcome }],
-          ),
-          userId,
-        )
-        if (outcome.kind !== 'saved') return
+        const writeQueue = () => {
+          pending.put(
+            queue.flatMap((entry) =>
+              studentOperationId(entry.operation) !== outcome.id
+                ? [entry]
+                : outcome.kind === 'saved'
+                  ? []
+                  : [{ ...entry, outcome }],
+            ),
+            userId,
+          )
+        }
+        if (outcome.kind !== 'saved') {
+          writeQueue()
+          return
+        }
+        holdCommittedStudent(userId, item)
         const snapshotRequest = tx.objectStore('snapshots').get(cacheKey)
         snapshotRequest.onsuccess = () => {
           if (snapshotRequest.result === undefined) return
@@ -580,10 +865,14 @@ export async function recordStudentOutcome(
             )
               snapshot.notebook.events.push(operation.event)
           }
-          tx.objectStore('snapshots').put(snapshot, cacheKey)
+          putBumpedSnapshot(tx.objectStore('snapshots'), snapshot, cacheKey)
+          writeQueue()
         }
       }
-      tx.oncomplete = () => resolve()
+      tx.oncomplete = () => {
+        if (import.meta.env.MODE === 'verification') releaseParkedSnapshotReplace()
+        resolve()
+      }
       tx.onerror = () => reject(tx.error)
       tx.onabort = () => reject(tx.error ?? new Error('Offline storage transaction aborted.'))
     })
@@ -627,7 +916,7 @@ export async function resolveStudentConflict(
               if (request.result === undefined) return
               const snapshot = offlineSnapshotSchema.parse(request.result)
               updateSavedStudent(snapshot, studentId, patch)
-              snapshots.put(snapshot, cacheKey)
+              putBumpedSnapshot(snapshots, snapshot, cacheKey)
             }
           }
           if (item.operation.kind === 'profile-v1') {
@@ -704,7 +993,10 @@ export async function resolveStudentConflict(
           )
           saveCurrent({ whatsapp: current })
         }
-        tx.oncomplete = () => resolve()
+        tx.oncomplete = () => {
+          if (import.meta.env.MODE === 'verification') releaseParkedSnapshotReplace()
+          resolve()
+        }
         tx.onerror = () => reject(tx.error)
         tx.onabort = () =>
           reject(tx.error ?? new Error('The pending contact changed. Reload and try again.'))
