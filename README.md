@@ -60,13 +60,27 @@ Open the notebook online once to save the authorized roster on your device. Atte
 
 ## Run it locally
 
-Use Bun 1.3.0 for dependencies and Node.js 24 with npm 11 for scripts. The dev server opens the public site shell. For authenticated use, configure a disposable PostgreSQL database and serve the built app with Docker. [Local auth and database setup](docs/railway-setup.md)
+Start Docker Desktop, then run this in PowerShell. Use Bun 1.3.0 to install dependencies and Node.js 24 with npm 11 for scripts.
 
 ```powershell
-bun install --frozen-lockfile
-npm run dev
+.\scripts\start-dev.ps1
 ```
 
-Run `npm run verify` for repository checks and `npm run verify:ui` for synthetic browser coverage. [Contributing guide](CONTRIBUTING.md) · [Browser verification](.agents/skills/verify-halaqa/SKILL.md)
+The default site is [http://127.0.0.1:5173](http://127.0.0.1:5173). If that port is taken, choose another loopback port from 1024 through 65535:
+
+```powershell
+.\scripts\start-dev.ps1 -Port 5184
+```
+
+The script prints the URL it bound and records that port in `.local/wartaq-dev.env`. A later Compose command using that file keeps the same loopback port. Running the script without `-Port` uses 5173 again. Compose starts Vite with hot reload, the Rust server, and a separate PostgreSQL database. The script applies the ordered Railway and application migrations and creates a local administrator when one does not exist. Running it again keeps that database and administrator. Sign-in credentials are in `.local/wartaq-dev-admin.json`. The site is bound to loopback on the chosen port. Postgres is not published on the host.
+
+Restart the web container after Rust changes. Stop the stack when finished to keep the local database and build caches between sessions.
+
+```powershell
+docker compose --env-file .local/wartaq-dev.env restart web
+docker compose --env-file .local/wartaq-dev.env down
+```
+
+`npm run dev` still opens the public shell without this database. Run `npm run verify` for repository checks and `npm run verify:ui` for synthetic browser coverage. [Contributing guide](CONTRIBUTING.md) · [Browser verification](.agents/skills/verify-halaqa/SKILL.md) · [Local auth and database setup](docs/railway-setup.md)
 
 **Status** · v0.1.0 in development. Verified changes deploy from `main` to Railway. [Releases](docs/releases.md) · [Security](SECURITY.md)
