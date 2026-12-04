@@ -769,6 +769,64 @@ test('a late sync 401 on an unchanged grant keeps the queued mark', async ({ pag
   }
 })
 
+test('a saved mark leaves the queue before the first full offline snapshot', async ({ page }) => {
+  await page.route('**/socket.io/**', (route) => route.abort())
+  await mockSyntheticNotebook(page, { names: ['First student'] })
+  await page.goto('/?page=app&tab=attendance')
+  const mark = page
+    .getByRole('group', { name: 'Attendance for First student' })
+    .getByRole('button', { name: 'absent', exact: true })
+  await expect(mark).toBeEnabled()
+  await expect
+    .poll(() => storedSnapshotFacts(page).then(({ names }) => names))
+    .toContain('First student')
+
+  const hold = Promise.withResolvers<void>()
+  await page.route('**/api/notebook**', async (route) => {
+    await hold.promise
+    await route.fallback()
+  })
+  try {
+    await page.evaluate(async () => {
+      await new Promise<void>((resolve, reject) => {
+        const request = indexedDB.open('halaqa-offline-attendance', 2)
+        request.onerror = () => reject(request.error)
+        request.onsuccess = () => {
+          const db = request.result
+          const tx = db.transaction('snapshots', 'readwrite')
+          tx.objectStore('snapshots').clear()
+          tx.oncomplete = () => {
+            db.close()
+            resolve()
+          }
+          tx.onabort = () => {
+            db.close()
+            reject(tx.error)
+          }
+        }
+      })
+    })
+    const saved = page.waitForResponse(
+      (response) => response.url().endsWith('/api/attendance/sync') && response.ok(),
+    )
+    await mark.click()
+    const receipt = await (await saved).json()
+    expect(receipt.outcomes).toEqual([expect.objectContaining({ kind: 'saved' })])
+    await expect.poll(() => pendingEventIds(page)).toEqual([])
+    await expect
+      .poll(() => storedSnapshotFacts(page))
+      .toEqual({ revision: 1, names: [], eventIds: [] })
+    await expect(mark).toHaveAttribute('aria-pressed', 'true')
+    hold.resolve()
+    await expect
+      .poll(() => storedSnapshotFacts(page).then(({ eventIds }) => eventIds))
+      .toContain(receipt.outcomes[0].id)
+    await expect(mark).toHaveAttribute('aria-pressed', 'true')
+  } finally {
+    hold.resolve()
+  }
+})
+
 test('a notebook read started at the current revision stores the fresh roster', async ({
   page,
 }) => {

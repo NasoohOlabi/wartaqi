@@ -147,32 +147,27 @@ export async function recordAttendanceOutcome(
         const queue = z.array(pendingSchema).parse(request.result ?? [])
         const item = queue.find((entry) => entry.event.id === outcome.id)
         if (!item) return
-        const writeQueue = () => {
-          pending.put(
-            queue.flatMap((entry) =>
-              entry.event.id !== outcome.id
-                ? [
-                    outcome.kind === 'unchanged' &&
-                    attendanceKey(entry) === attendanceKey(item) &&
-                    entry.expectedEventId === outcome.id
-                      ? { ...entry, expectedEventId: outcome.current?.eventId ?? null }
-                      : entry,
-                  ]
-                : outcome.kind === 'saved' || outcome.kind === 'unchanged'
-                  ? []
-                  : [{ ...entry, outcome }],
-            ),
-            queueKey(userId),
-          )
-        }
+        pending.put(
+          queue.flatMap((entry) =>
+            entry.event.id !== outcome.id
+              ? [
+                  outcome.kind === 'unchanged' &&
+                  attendanceKey(entry) === attendanceKey(item) &&
+                  entry.expectedEventId === outcome.id
+                    ? { ...entry, expectedEventId: outcome.current?.eventId ?? null }
+                    : entry,
+                ]
+              : outcome.kind === 'saved' || outcome.kind === 'unchanged'
+                ? []
+                : [{ ...entry, outcome }],
+          ),
+          queueKey(userId),
+        )
         if (outcome.kind === 'saved' || outcome.kind === 'unchanged') {
           if (outcome.kind === 'saved' || outcome.current?.eventId === item.event.id)
             holdCommittedAttendance(userId, item)
           else advanceSnapshotGeneration()
-          const snapshotRequest = tx.objectStore('snapshots').get(cacheKey)
-          snapshotRequest.onsuccess = () => {
-            if (snapshotRequest.result === undefined) return
-            const snapshot = offlineSnapshotSchema.parse(snapshotRequest.result)
+          updateOfflineSnapshot(tx.objectStore('snapshots'), cacheKey, (snapshot) => {
             const payload = item.event.payload
             snapshot.attendance = snapshot.attendance.filter(
               (entry) =>
@@ -197,9 +192,7 @@ export async function recordAttendanceOutcome(
             ) {
               snapshot.notebook.events.push(item.event)
             }
-            putBumpedSnapshot(tx.objectStore('snapshots'), snapshot, cacheKey)
-            writeQueue()
-          }
+          })
           const cursorRequest = tx.objectStore('rosters').openCursor()
           cursorRequest.onsuccess = () => {
             const cursor = cursorRequest.result
@@ -229,7 +222,7 @@ export async function recordAttendanceOutcome(
             }
             cursor.continue()
           }
-        } else writeQueue()
+        }
       }
       tx.oncomplete = () => {
         if (import.meta.env.MODE === 'verification') releaseParkedSnapshotReplace()
@@ -432,6 +425,24 @@ function revisionOf(value: unknown) {
 function putBumpedSnapshot(store: IDBObjectStore, snapshot: OfflineSnapshot, key: string) {
   snapshot.revision = (snapshot.revision ?? 0) + 1
   store.put(snapshot, key)
+}
+
+function updateOfflineSnapshot(
+  store: IDBObjectStore,
+  key: string,
+  update: (snapshot: OfflineSnapshot) => void,
+) {
+  const request = store.get(key)
+  request.onsuccess = () => {
+    const snapshot = offlineSnapshotSchema.safeParse(request.result).data
+    if (!snapshot) {
+      // A focused view can save before a full offline copy exists.
+      store.put({ revision: revisionOf(request.result) + 1 }, key)
+      return
+    }
+    update(snapshot)
+    putBumpedSnapshot(store, snapshot, key)
+  }
 }
 
 type SnapshotObservation = { key: string; revision: number }
@@ -828,27 +839,19 @@ export async function recordStudentOutcome(
         const queue = z.array(pendingStudentSchema).parse(request.result ?? [])
         const item = queue.find((entry) => studentOperationId(entry.operation) === outcome.id)
         if (!item) return
-        const writeQueue = () => {
-          pending.put(
-            queue.flatMap((entry) =>
-              studentOperationId(entry.operation) !== outcome.id
-                ? [entry]
-                : outcome.kind === 'saved'
-                  ? []
-                  : [{ ...entry, outcome }],
-            ),
-            userId,
-          )
-        }
-        if (outcome.kind !== 'saved') {
-          writeQueue()
-          return
-        }
+        pending.put(
+          queue.flatMap((entry) =>
+            studentOperationId(entry.operation) !== outcome.id
+              ? [entry]
+              : outcome.kind === 'saved'
+                ? []
+                : [{ ...entry, outcome }],
+          ),
+          userId,
+        )
+        if (outcome.kind !== 'saved') return
         holdCommittedStudent(userId, item)
-        const snapshotRequest = tx.objectStore('snapshots').get(cacheKey)
-        snapshotRequest.onsuccess = () => {
-          if (snapshotRequest.result === undefined) return
-          const snapshot = offlineSnapshotSchema.parse(snapshotRequest.result)
+        updateOfflineSnapshot(tx.objectStore('snapshots'), cacheKey, (snapshot) => {
           const operation = item.operation
           if (operation.kind === 'contact') {
             updateSavedStudent(snapshot, operation.studentId, { whatsapp: outcome.currentWhatsapp })
@@ -865,9 +868,7 @@ export async function recordStudentOutcome(
             )
               snapshot.notebook.events.push(operation.event)
           }
-          putBumpedSnapshot(tx.objectStore('snapshots'), snapshot, cacheKey)
-          writeQueue()
-        }
+        })
       }
       tx.oncomplete = () => {
         if (import.meta.env.MODE === 'verification') releaseParkedSnapshotReplace()

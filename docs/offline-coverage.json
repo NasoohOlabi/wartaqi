@@ -101,7 +101,8 @@
         "neon.spec.ts :: successive marks queue individually while the first delivery is held",
         "role-replica.spec.ts :: administrator opens a prewarmed board during a stalled refresh and preserves a draft",
         "staff-settings-sync.spec.ts :: attendance sync sends another edit while a post-save read is slow",
-        "staff-settings-sync.spec.ts :: a held notebook read does not block attendance delivery or clear the mark"
+        "staff-settings-sync.spec.ts :: a held notebook read does not block attendance delivery or clear the mark",
+        "staff-settings-sync.spec.ts :: a saved mark leaves the queue before the first full offline snapshot"
       ]
     },
     {
