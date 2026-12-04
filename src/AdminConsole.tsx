@@ -14,15 +14,15 @@ import {
   neonAdminDisableSchema,
   neonAdminGrantSchema,
   neonAdminGeneratedPasswordResetResponseSchema,
-  neonAdminStudentSchema,
   neonAdminStudentEnrollmentsSchema,
+  neonAdminStudentWriteSchema,
 } from '../shared/neon'
 import { useLanguage } from './useLanguage'
 import type { Profile } from './ProfileMenu'
 import { WorkspaceNavigation } from './WorkspaceNavigation'
 import { WorkspacePageHeader } from './WorkspacePageHeader'
 import { SettingsNavigation } from './SettingsNavigation'
-import { request } from './neon'
+import { NeonRequestError, request } from './neon'
 import type { CachedAccess } from './offlineAccess'
 import { useAdminBoardReplica } from './useRoleReplica'
 import { StaffPendingNotice } from './StaffReplica'
@@ -34,6 +34,8 @@ type Account = Board['accounts'][number]
 type Student = Board['students'][number]
 type NewEnrollments = z.infer<typeof neonAdminStudentEnrollmentsSchema>['enrollments']
 const maximumBirthYear = new Date().getFullYear()
+const studentConflict =
+  'This student changed while you were editing. Reopen this form and try again.'
 export function AdminConsole({
   userId,
   signOut,
@@ -125,6 +127,7 @@ export function AdminConsole({
             onClick: () => {
               setCreating(false)
               setEditing(null)
+              setError('')
             },
           }
         : inviting
@@ -165,7 +168,7 @@ export function AdminConsole({
       value: (s) => (s.active ? (ar ? 'نشط' : 'Active') : ar ? 'غير نشط' : 'Inactive'),
     },
   ])
-  async function save(path: string, body: unknown) {
+  async function save(path: string, body: unknown, editingLevel = false) {
     if (offline) return false
     setBusy(true)
     setError('')
@@ -176,7 +179,12 @@ export function AdminConsole({
       setMessage(ar ? 'تم الحفظ.' : 'Saved.')
       return true
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'The request failed. Please try again.')
+      if (editingLevel && cause instanceof NeonRequestError && cause.status === 409) {
+        await refresh()
+        setError(studentConflict)
+      } else {
+        setError(cause instanceof Error ? cause.message : 'The request failed. Please try again.')
+      }
       return false
     } finally {
       setBusy(false)
@@ -240,7 +248,13 @@ export function AdminConsole({
         {cached?.offline && <p role="status">{connectionRequired}</p>}
         {hasChanges && <StaffPendingNotice needsReview={ledger.offlineNeedsReview} />}
         {(error || boardError || courseError) && (
-          <p role="alert">{errorMessage(error || boardError || courseError)}</p>
+          <p role="alert">
+            {error === studentConflict
+              ? ar
+                ? 'تغيّرت بيانات الطالب أثناء التعديل. أعد فتح النموذج وحاول مرة أخرى.'
+                : studentConflict
+              : errorMessage(error || boardError || courseError)}
+          </p>
         )}
         {message && <p role="status">{message}</p>}
         {!board && !boardError && !cached?.offline && (
@@ -378,8 +392,13 @@ export function AdminConsole({
                       const path = enrollments.length
                         ? '/api/admin/students/enroll'
                         : '/api/admin/students'
-                      const body = enrollments.length ? { student: value, enrollments } : value
-                      if ((await save(path, body)) && window.location.search === source) {
+                      const { expectedGroup, ...student } = value
+                      const editingLevel = expectedGroup !== undefined
+                      const body = enrollments.length ? { student, enrollments } : value
+                      if (
+                        (await save(path, body, editingLevel)) &&
+                        window.location.search === source
+                      ) {
                         if (initialCreateStudent) {
                           returnFromNewStudent()
                           return
@@ -403,6 +422,7 @@ export function AdminConsole({
                       }
                       setEditing(null)
                       setCreating(false)
+                      setError('')
                     }}
                   />
                 )}
@@ -839,7 +859,7 @@ function StudentForm({
   teachers: Board['teachers']
   busy: boolean
   ar: boolean
-  save: (value: z.infer<typeof neonAdminStudentSchema>, enrollments: NewEnrollments) => void
+  save: (value: z.infer<typeof neonAdminStudentWriteSchema>, enrollments: NewEnrollments) => void
   cancel: () => void
   courseId: string
   courses: ReturnType<typeof useStaffReplica>['courses']
@@ -848,7 +868,8 @@ function StudentForm({
   const [firstName, setFirstName] = useState(student?.firstName ?? '')
   const [lastName, setLastName] = useState(student?.lastName ?? '')
   const [nameError, setNameError] = useState<'required' | 'length' | ''>('')
-  const [group, setGroup] = useState(student?.group ?? '')
+  const [initialGroup] = useState(student?.group)
+  const [group, setGroup] = useState(initialGroup ?? '')
   const [whatsapp, setWhatsapp] = useState(student?.whatsapp ?? '')
   const [location, setLocation] = useState(student?.location ?? '')
   const [birthYear, setBirthYear] = useState(student?.birthYear?.toString() ?? '')
@@ -882,11 +903,15 @@ function StudentForm({
           return
         }
         setNameError('')
-        const value = neonAdminStudentSchema.safeParse({
+        const value = neonAdminStudentWriteSchema.safeParse({
           studentId,
           firstName,
           lastName,
           group,
+          expectedGroup:
+            initialGroup !== undefined && group.trim() !== initialGroup.trim()
+              ? initialGroup
+              : undefined,
           whatsapp: whatsapp || null,
           location: location || null,
           birthYear: birthYear ? Number(birthYear) : null,
@@ -931,7 +956,6 @@ function StudentForm({
           <LevelInput
             maxLength={100}
             dir="auto"
-            readOnly={!!student}
             value={group}
             onChange={(e) => setGroup(e.target.value)}
           />

@@ -3041,6 +3041,14 @@ Online H+ delivery took 971 and 1,488 ms in the full pair. The exact focused rep
 
 `npm run verify:release` passed, including 288 browser tests. Native parity checked overlapping teacher and administrator reads, gzip and identity responses, conditional requests and authorization. The packed attendance unit test checked byte-for-byte canonical output for current, legacy and cleared marks. The delivery PR records CI and exact-commit Railway verification.
 
+## 2026-12-04 13:49 Asia/Damascus - Restore roster level editing
+
+The owner reported that Level could not be set on the Arabic mobile Edit student screen opened from Attendance. Administrators can set or clear the roster level. The form sends its original level only for an explicit edit. The server compares that value under a row lock before applying the edit, and profile saves without a level edit preserve automatic promotions. Existing course enrollment levels stay as recorded.
+
+The browser regression reproduced the read-only input locally and on the deployed frontend. After the fix, `npm run verify:ui` passed 288 tests with six skips. The role tests cover an Arabic mobile Attendance edit from a blank level, reload readback, and a competing level change. The tests used synthetic records. The delivery PR records CI and Railway verification.
+
+A 390px Arabic browser signed in against the Rust server and saved a blank roster level through the real administrator route. PostgreSQL readback and reload confirmed roster level 3 and enrollment level 1. The original Rust binary returned HTTP 400 for the same submitted edit. Rust and Node integration tests confirmed stale edits and unauthorized writes are rejected. The checks used disposable PostgreSQL and synthetic records with tracing disabled.
+
 ## 2026-12-04 18:50 Asia/Damascus - Adapt Ashbal reliability and performance work
 
 The owner asked to review every Ashbal pull request and bring over technical improvements while preserving Wartaqi's interface, roles, course and enrollment rules, and existing workflows. Grok 4.7 xhigh reviewed 124 pull requests and prepared the initial patches. After its usage limit, the owner authorized Codex to finish locally.
