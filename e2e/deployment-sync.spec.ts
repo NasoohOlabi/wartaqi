@@ -16,8 +16,15 @@ const test = base.extend<{ deployment: Awaited<ReturnType<typeof startDeployment
 })
 
 const version = (page: Page) => page.locator('meta[name="wartaq-asset-version"]')
-const controlled = (page: Page) =>
-  expect.poll(() => page.evaluate(() => Boolean(navigator.serviceWorker.controller))).toBe(true)
+async function controlled(page: Page) {
+  expect(
+    await page.evaluate(() => navigator.onLine),
+    'Deployment fixtures start online. Give Chromium a network interface and use the browser context to disconnect.',
+  ).toBe(true)
+  await expect
+    .poll(() => page.evaluate(() => Boolean(navigator.serviceWorker.controller)))
+    .toBe(true)
+}
 
 test('a signed-in home reloads onto new assets after the socket reconnects', async ({
   page,
@@ -89,16 +96,23 @@ test('a notebook keeps its URL and saved state when the first precache fails', a
   })
 
   deployment.deploy({ breakPrecache: true })
+  await expect.poll(() => deployment.counts.failedPrecache).toBeGreaterThan(0)
   await expect(page.locator('html')).toHaveAttribute('data-failed-precache', 'true', {
     timeout: 15000,
   })
-  expect(deployment.counts.failedPrecache).toBeGreaterThan(0)
   await expect(version(page)).toHaveAttribute('content', deployment.initialVersion)
   await expect(page.getByText('تم تحديث التطبيق', { exact: true })).toHaveCount(0)
   expect(deployment.counts.navigations).toBe(1)
 
+  await context.setOffline(true)
+  await page.reload()
+  await expect(version(page)).toHaveAttribute('content', deployment.initialVersion)
+  await expect(page).toHaveURL(url)
+  expect(deployment.counts.navigations).toBe(1)
+
   const { connections, workerRequests } = deployment.counts
   deployment.deploy()
+  await context.setOffline(false)
   await expect.poll(() => deployment.counts.connections).toBeGreaterThan(connections)
   await expect.poll(() => deployment.counts.workerRequests).toBeGreaterThan(workerRequests)
   await expect(version(page)).toHaveAttribute('content', deployment.nextVersion, { timeout: 15000 })
@@ -108,6 +122,10 @@ test('a notebook keeps its URL and saved state when the first precache fails', a
   expect(await page.evaluate(() => localStorage.getItem('deployment-fixture-pending'))).toBe(
     'saved',
   )
+  await context.setOffline(true)
+  await page.reload()
+  await expect(version(page)).toHaveAttribute('content', deployment.nextVersion)
+  await expect(page.getByText('تم تحديث التطبيق', { exact: true })).toHaveCount(0)
 })
 
 test('the public home opens without a socket and picks up updates when it comes online', async ({

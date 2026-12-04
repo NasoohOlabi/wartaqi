@@ -20,7 +20,7 @@
     "verify:ui": "vite build --mode verification && playwright test",
     "verify:offline:coverage": "node scripts/check-offline-coverage.mjs",
     "verify:offline": "npm run verify:offline:coverage && vite build --mode verification && playwright test --config playwright.offline.config.ts",
-    "verify:release": "npm run verify && npm run security:files && npm run verify:ui && npm run verify:offline:coverage && npm run security:history && npm run security:audit",
+    "verify:release": "npm run verify:offline:coverage && npm run verify && npm run security:files && npm run verify:ui && npm run security:history && npm run security:audit",
     "check:artifact": "tsx scripts/check-artifact.ts",
     "setup:security": "tsx scripts/setup-security.ts",
     "security:staged": "tsx scripts/security.ts staged",

@@ -3076,3 +3076,9 @@ The real-Rust weak-link test held the notebook response for eight seconds. Recon
 `npm run verify`, the 157-case offline coverage inventory, the focused desktop and phone suite, native Rust checks, API parity and the live local teacher-to-student sync test passed. The full candidate Linux browser run passed 308 tests and skipped five. One failed-precache recovery case timed out. Isolated Linux repeats reproduced that exact case three times on each revision. The benchmark card flagged both browser-stage failures and a 16 KiB change in reported Docker VM memory after restart. The full report preserves the raw data, all 124 Ashbal PR decisions and the remaining limits.
 
 Benchmark and development containers owned by this task were removed. Named volumes, other running services and local reports were preserved. All checks used local synthetic records and emulated phones. Nothing was pushed, merged or deployed.
+
+## 2026-12-04 21:46 Asia/Damascus - Refresh verification and prepare the merge
+
+The owner asked to update the repo skills and validation suites, merge the Ashbal port, and allow the guarded Railway deployment. The branch integrates the administrator roster-level fix from `main`. The local verification and benchmark skills now describe the real service worker checks and how to reproduce them in Docker.
+
+The isolated Linux rerun used a container without a network interface. Chromium reported offline while loopback still worked, so the app never requested the replacement worker. With a bridge network, all 18 deployment test repetitions passed across desktop and emulated phones. The updated test proves the fixture rejected a precache request, the old shell and URL opened offline, and the repaired shell reopened offline after reconnecting and showing the Arabic update toast once. Release verification now checks the offline inventory first. It classified 157 scenarios and selected 15 for the standalone suite.

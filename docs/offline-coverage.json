@@ -55,6 +55,10 @@
     {
       "id": "deployment-sync.spec.ts :: a signed-in home reloads onto new assets after the socket reconnects",
       "evidence": "A socket build hint reloads the signed-in home onto the new version. An offline reload keeps that version and the fixture icon."
+    },
+    {
+      "id": "deployment-sync.spec.ts :: a notebook keeps its URL and saved state when the first precache fails",
+      "evidence": "After an HTTP error rejects the first precache, the old shell still opens offline. Reconnection activates the repaired version with the same URL and saved state. Another offline reload opens the repaired shell without repeating the Arabic update toast."
     }
   ],
   "mapped": [
@@ -243,9 +247,8 @@
     },
     {
       "kind": "unasserted",
-      "reason": "These install, theme, language, design-draft, and failed-precache cases stay connected. The selected shell cases do not assert these outcomes.",
+      "reason": "These install, theme, language, and design-draft cases stay connected. The selected shell cases do not assert these outcomes.",
       "tests": [
-        "deployment-sync.spec.ts :: a notebook keeps its URL and saved state when the first precache fails",
         "pwa.spec.ts :: install button calls the deferred native prompt once and localizes dismissal feedback",
         "pwa.spec.ts :: install button uses the Web Install API without a deferred prompt and handles cancellation",
         "pwa.spec.ts :: install help remains available after an empty installed-app lookup",
