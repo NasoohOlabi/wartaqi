@@ -280,7 +280,11 @@ async fn execute(
             .await?
         }
         ("POST", "/api/admin/students" | "/api/admin/students/enroll") if admin => {
-            roster_admin::apply(&tx, path, input()?.clone()).await?
+            let body = input()?;
+            if body.get("expectedGroup").is_some() {
+                return Err(Error::Invalid);
+            }
+            roster_admin::apply(&tx, path, body.clone()).await?
         }
         ("POST", "/api/admin/enrollments/decision" | "/api/admin/courses/status") if admin => {
             catalog_legacy::apply(&tx, path, subject, input()?.clone()).await?

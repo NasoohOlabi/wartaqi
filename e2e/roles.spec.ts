@@ -292,7 +292,7 @@ test('administrator assigns roles and creates an assigned student', async ({ pag
         name: 'Synthetic Student',
         firstName: 'Synthetic Student',
         lastName: '',
-        group: 'Group A',
+        group: 'Group A ',
         active: true,
         teacherId,
       },
@@ -340,7 +340,7 @@ test('administrator assigns roles and creates an assigned student', async ({ pag
               kind: 'student',
               studentId,
               name: 'Synthetic Student',
-              group: 'Group A',
+              group: board.students[0].group,
               active: true,
             },
           ],
@@ -386,11 +386,16 @@ test('administrator assigns roles and creates an assigned student', async ({ pag
     if (req.method() === 'POST') {
       const body = req.postDataJSON()
       posts.push({ path, body })
-      if (path === '/api/admin/students' && body.studentId === board.students[1].studentId) {
-        board.students[1] = {
-          ...board.students[1],
-          ...body,
-          name: [body.firstName, body.lastName].filter(Boolean).join(' '),
+      if (path === '/api/admin/students') {
+        const student = board.students.find(({ studentId }) => studentId === body.studentId)
+        if (student) {
+          const { expectedGroup, group, ...profile } = body
+          if (expectedGroup !== undefined && expectedGroup !== student.group)
+            return route.fulfill({ status: 409, headers, json: { error: 'Conflict' } })
+          Object.assign(student, profile, {
+            group: expectedGroup === undefined ? student.group : group,
+            name: [body.firstName, body.lastName].filter(Boolean).join(' '),
+          })
         }
       }
     }
@@ -993,9 +998,10 @@ test('administrator assigns roles and creates an assigned student', async ({ pag
   await expect(page.locator('form.role-editor').getByLabel('First name')).toHaveValue(
     'Synthetic Student',
   )
-  await expect(
-    page.locator('form.role-editor').getByLabel('Level', { exact: true }),
-  ).toHaveAttribute('readonly', '')
+  const level = page.locator('form.role-editor').getByLabel('Level', { exact: true })
+  await expect(level).toBeEditable()
+  await expect(level).toHaveValue('Group A ')
+  board.students[0].group = 'Promoted level '
   await page.locator('form.role-editor').getByLabel('Teacher').selectOption('')
   const savedStudent = page.waitForResponse(
     (response) =>
@@ -1003,20 +1009,76 @@ test('administrator assigns roles and creates an assigned student', async ({ pag
   )
   await page.getByRole('button', { name: 'Save student' }).click()
   await savedStudent
-  expect(posts.pop()).toMatchObject({
+  const unchangedLevel = posts.pop()
+  expect(unchangedLevel).toMatchObject({
     path: '/api/admin/students',
-    body: { studentId, teacherId: null },
+    body: { studentId, teacherId: null, group: 'Group A' },
   })
+  expect(unchangedLevel?.body).not.toHaveProperty('expectedGroup')
   await expect(page.getByRole('heading', { name: 'Student information' })).toBeVisible()
   await page.getByRole('button', { name: 'Edit student', exact: true }).click()
+  await expect(level).toHaveValue('Promoted level ')
+  await level.fill('Edited level')
+  board.students[0].group = 'Newer level'
+  const refreshedBoard = page.waitForResponse(
+    (response) => new URL(response.url()).pathname === '/api/admin' && response.ok(),
+  )
+  await page.getByRole('button', { name: 'Refresh', exact: true }).click()
+  await refreshedBoard
+  await expect(level).toHaveValue('Edited level')
+  await page.getByRole('button', { name: 'Save student' }).click()
+  await expect(page.getByRole('alert')).toHaveText(
+    'This student changed while you were editing. Reopen this form and try again.',
+  )
+  expect(posts.pop()?.body).toMatchObject({
+    studentId,
+    group: 'Edited level',
+    expectedGroup: 'Promoted level ',
+  })
+  await expect(level).toHaveValue('Edited level')
   await page.getByRole('button', { name: 'Back to student' }).click()
   await expect(page.getByRole('heading', { name: 'Student information' })).toBeVisible()
+  await page.getByRole('button', { name: 'Edit student', exact: true }).click()
+  await expect(level).toHaveValue('Newer level')
+  await level.clear()
+  await page.getByRole('button', { name: 'Save student' }).click()
+  await expect(page.getByRole('heading', { name: 'Student information' })).toBeVisible()
+  expect(posts.pop()?.body).toMatchObject({
+    studentId,
+    group: '',
+    expectedGroup: 'Newer level',
+  })
+  await page.getByRole('button', { name: 'Edit student', exact: true }).click()
+  await page.reload()
+  await expect(level).toHaveValue('')
   await page.goto(`${origin}/?page=app&view=settings&student=missing`)
   await expect(page.getByText('Student unavailable')).toBeVisible()
   await expect(page.locator('form.role-editor')).toHaveCount(0)
   await page.goto(`${origin}/?page=app&view=student&student=${studentId}&course=${courseId}`)
   await page.getByRole('button', { name: 'Take attendance' }).click()
   await expect(page.getByLabel('Attendance for Synthetic Student')).toBeVisible()
+  if (testInfo.project.name === 'mobile') {
+    await page.setViewportSize({ width: 390, height: 844 })
+    await clickAccountAction(page, 'العربية')
+    await page.getByRole('button', { name: 'Synthetic Student', exact: true }).click()
+    await page.getByRole('button', { name: 'تعديل الطالب', exact: true }).click()
+    const arabicLevel = page.locator('form.role-editor').getByLabel('المستوى', { exact: true })
+    await expect(arabicLevel).toHaveValue('')
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(
+      true,
+    )
+    await arabicLevel.fill('المستوى الثالث')
+    await page.getByRole('button', { name: 'حفظ الطالب', exact: true }).click()
+    await expect(page.getByRole('heading', { name: 'معلومات الطالب' })).toBeVisible()
+    expect(posts.pop()?.body).toMatchObject({
+      studentId,
+      group: 'المستوى الثالث',
+      expectedGroup: '',
+    })
+    await page.getByRole('button', { name: 'تعديل الطالب', exact: true }).click()
+    await expect(arabicLevel).toHaveValue('المستوى الثالث')
+    await clickAccountAction(page, 'English')
+  }
   await clickAccountAction(page, 'Settings')
   await expect(page.getByRole('heading', { name: 'Settings' })).toBeVisible()
   board.accounts.splice(1)

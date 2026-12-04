@@ -213,17 +213,24 @@ const studentFields = {
   location: z.string().trim().max(200).nullable().optional(),
   birthYear: z.number().int().min(1900).max(new Date().getFullYear()).nullable().optional(),
 }
-export const neonAdminStudentSchema = z.union([
-  z.strictObject({ ...studentFields, name: z.string().trim().min(1).max(200) }),
-  z
-    .strictObject({
-      ...studentFields,
-      firstName: z.string().trim().min(1).max(200),
-      lastName: z.string().trim().max(200),
-    })
-    .refine(
-      ({ firstName, lastName }) => [firstName, lastName].filter(Boolean).join(' ').length <= 200,
-    ),
+const legacyAdminStudentSchema = z.strictObject({
+  ...studentFields,
+  name: z.string().trim().min(1).max(200),
+})
+const namedAdminStudentSchema = z
+  .strictObject({
+    ...studentFields,
+    firstName: z.string().trim().min(1).max(200),
+    lastName: z.string().trim().max(200),
+  })
+  .refine(
+    ({ firstName, lastName }) => [firstName, lastName].filter(Boolean).join(' ').length <= 200,
+  )
+export const neonAdminStudentSchema = z.union([legacyAdminStudentSchema, namedAdminStudentSchema])
+const expectedGroupField = { expectedGroup: z.string().optional() }
+export const neonAdminStudentWriteSchema = z.union([
+  legacyAdminStudentSchema.extend(expectedGroupField),
+  namedAdminStudentSchema.safeExtend(expectedGroupField),
 ])
 export const neonAdminStudentEnrollSchema = z.strictObject({
   student: neonAdminStudentSchema,

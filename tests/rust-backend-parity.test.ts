@@ -571,6 +571,139 @@ parity(
           })),
         )
       }
+      const levelEnrollment = uuid()
+      await pool.query(
+        'INSERT INTO course_enrollments (id, course_id, student_id, level) VALUES ($1, $2, $3, $4)',
+        [levelEnrollment, courseIds[0], historicalId, 'Course level'],
+      )
+      const levelProfile = {
+        studentId: historicalId,
+        firstName: 'Historical',
+        lastName: 'learner',
+        teacherId: null,
+        active: false,
+        location: 'Kept place',
+      }
+      const levelRow = async () =>
+        (
+          await pool.query(
+            'SELECT name, first_name, last_name, group_name, active, location FROM students WHERE id = $1',
+            [historicalId],
+          )
+        ).rows[0]
+      await same(
+        '/api/admin/students',
+        200,
+        post(admin, { ...levelProfile, group: 'Ignored level' }),
+      )
+      expect(await levelRow()).toEqual({
+        name: 'Historical learner',
+        first_name: 'Historical',
+        last_name: 'learner',
+        group_name: '',
+        active: false,
+        location: 'Kept place',
+      })
+      const corrected = {
+        ...levelProfile,
+        group: '  Edited level  ',
+        expectedGroup: 'Promoted level ',
+      }
+      for (const endpoint of endpoints) {
+        await pool.query('UPDATE students SET group_name = $2 WHERE id = $1', [
+          historicalId,
+          'Promoted level ',
+        ])
+        const response = await fetch(`${endpoint}/api/admin/students`, post(admin, corrected))
+        expect(response.status).toBe(200)
+        await response.json()
+        expect((await levelRow()).group_name).toBe('Edited level')
+      }
+      await same(
+        '/api/admin/students',
+        409,
+        post(admin, {
+          ...levelProfile,
+          firstName: 'Stale',
+          group: 'Edited level',
+          expectedGroup: 'Promoted level ',
+        }),
+      )
+      await same(
+        '/api/admin/students',
+        409,
+        post(admin, {
+          ...levelProfile,
+          group: 'Other level',
+          expectedGroup: 'Promoted level ',
+        }),
+      )
+      await same(
+        '/api/admin/students',
+        400,
+        post(admin, { ...levelProfile, group: 'Edited level', expectedGroup: null }),
+      )
+      expect(await levelRow()).toEqual({
+        name: 'Historical learner',
+        first_name: 'Historical',
+        last_name: 'learner',
+        group_name: 'Edited level',
+        active: false,
+        location: 'Kept place',
+      })
+      expect(
+        (await pool.query('SELECT level FROM course_enrollments WHERE id = $1', [levelEnrollment]))
+          .rows[0].level,
+      ).toBe('Course level')
+      const missingId = uuid()
+      await same(
+        '/api/admin/students',
+        400,
+        post(admin, {
+          studentId: missingId,
+          firstName: 'Missing',
+          lastName: 'student',
+          teacherId: null,
+          group: '1',
+          active: true,
+          expectedGroup: '',
+        }),
+      )
+      expect((await pool.query('SELECT id FROM students WHERE id = $1', [missingId])).rows).toEqual(
+        [],
+      )
+      const combinedId = uuid()
+      await same(
+        '/api/admin/students/enroll',
+        400,
+        post(admin, {
+          student: {
+            studentId: combinedId,
+            firstName: 'Combined',
+            lastName: 'student',
+            teacherId: null,
+            group: '1',
+            active: true,
+            expectedGroup: '1',
+          },
+          enrollment: { id: uuid(), courseId: courseIds[0], teacherId: null },
+        }),
+      )
+      expect(
+        (await pool.query('SELECT id FROM students WHERE id = $1', [combinedId])).rows,
+      ).toEqual([])
+      await same(
+        '/api/admin/students',
+        403,
+        post(teacher, { ...levelProfile, group: 'Teacher level', expectedGroup: 'Edited level' }),
+      )
+      await same(
+        '/api/admin/students',
+        403,
+        post(student, { ...levelProfile, group: 'Student level', expectedGroup: 'Edited level' }),
+      )
+      expect((await levelRow()).group_name).toBe('Edited level')
+      await pool.query('DELETE FROM course_enrollments WHERE id = $1', [levelEnrollment])
       await same(
         '/api/admin/enrollments/assignment',
         200,
@@ -749,7 +882,7 @@ parity(
       await pool.query('DELETE FROM app_accounts WHERE auth_user_id = ANY($1::text[])', [users])
       await pool.query(
         'DELETE FROM course_enrollments WHERE id = ANY($1::uuid[]) OR student_id = ANY($2::uuid[])',
-        [enrollmentIds, createdStudentIds],
+        [enrollmentIds, [...createdStudentIds, historicalId]],
       )
       await pool.query('DELETE FROM courses WHERE id = ANY($1::uuid[])', [courseIds])
       await pool.query('DELETE FROM students WHERE id = ANY($1::uuid[])', [
