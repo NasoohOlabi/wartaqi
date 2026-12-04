@@ -39,7 +39,7 @@ import {
   neonAdminGrantSchema,
   neonAdminPasswordResetSchema,
   neonAdminGeneratedPasswordResetSchema,
-  neonAdminStudentSchema,
+  neonAdminStudentWriteSchema,
   neonAdminStudentEnrollSchema,
   neonAdminStudentEnrollmentsSchema,
   neonBatchSchema,
@@ -698,7 +698,10 @@ async function manage(db: PoolClient, path: string, body: unknown, subject: stri
     enrollments.sort((a, b) => a.courseId.localeCompare(b.courseId))
     for (const enrollment of enrollments)
       await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [enrollment.courseId])
-    const student = combined ? combined.student : neonAdminStudentSchema.parse(body)
+    const submitted = combined ? undefined : neonAdminStudentWriteSchema.parse(body)
+    const student = combined ? combined.student : submitted
+    if (!student) throw new HttpError(400)
+    const expectedGroup = submitted?.expectedGroup
     const firstName = 'firstName' in student ? student.firstName : null
     const lastName = 'lastName' in student ? student.lastName : null
     const name =
@@ -706,10 +709,16 @@ async function manage(db: PoolClient, path: string, body: unknown, subject: stri
         ? student.name
         : [student.firstName, student.lastName].filter(Boolean).join(' ')
     await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [student.studentId])
-    const current = await db.query('SELECT teacher_id FROM students WHERE id = $1 FOR UPDATE', [
-      student.studentId,
-    ])
-    if (student.teacherId && current.rows[0]?.teacher_id !== student.teacherId) {
+    const current = await db.query(
+      'SELECT teacher_id, group_name FROM students WHERE id = $1 FOR UPDATE',
+      [student.studentId],
+    )
+    const stored = current.rows[0]
+    if (expectedGroup !== undefined) {
+      if (!stored) throw new HttpError(400)
+      if (stored.group_name !== expectedGroup) throw new HttpError(409)
+    }
+    if (student.teacherId && stored?.teacher_id !== student.teacherId) {
       const teacher = await db.query(
         `SELECT t.id FROM teachers t JOIN app_accounts a ON a.teacher_id = t.id
         WHERE t.id = $1 AND a.role = 'teacher' AND a.active AND (a.expires_at IS NULL OR a.expires_at > now())
@@ -720,7 +729,8 @@ async function manage(db: PoolClient, path: string, body: unknown, subject: stri
     }
     await db.query(
       `INSERT INTO students (id, teacher_id, name, group_name, active, first_name, last_name, whatsapp, location, birth_year) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-      ON CONFLICT (id) DO UPDATE SET teacher_id = EXCLUDED.teacher_id, name = EXCLUDED.name, active = EXCLUDED.active,
+      ON CONFLICT (id) DO UPDATE SET teacher_id = EXCLUDED.teacher_id, name = EXCLUDED.name,
+        group_name = CASE WHEN $14 THEN EXCLUDED.group_name ELSE students.group_name END, active = EXCLUDED.active,
         first_name = CASE WHEN EXCLUDED.first_name IS NULL AND students.name = EXCLUDED.name THEN students.first_name ELSE EXCLUDED.first_name END,
         last_name = CASE WHEN EXCLUDED.first_name IS NULL AND students.name = EXCLUDED.name THEN students.last_name ELSE EXCLUDED.last_name END,
         whatsapp = CASE WHEN $11 THEN EXCLUDED.whatsapp ELSE students.whatsapp END,
@@ -740,6 +750,7 @@ async function manage(db: PoolClient, path: string, body: unknown, subject: stri
         student.whatsapp !== undefined,
         student.location !== undefined,
         student.birthYear !== undefined,
+        expectedGroup !== undefined,
       ],
     )
     for (const enrollment of enrollments) {

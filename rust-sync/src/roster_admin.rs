@@ -59,7 +59,15 @@ pub(crate) async fn apply(tx: &Transaction<'_>, path: &str, body: Value) -> Resu
     } else {
         keys.push("name");
     }
+    if !combined {
+        keys.push("expectedGroup");
+    }
     strict(student, &keys)?;
+    let expected_group = match student.get("expectedGroup") {
+        None => None,
+        Some(Value::String(value)) => Some(value.as_str()),
+        Some(_) => return Err(Error::Invalid),
+    };
     let id = uuid(student, "studentId")?;
     let teacher = match student.get("teacherId") {
         Some(Value::Null) => None,
@@ -140,10 +148,19 @@ pub(crate) async fn apply(tx: &Transaction<'_>, path: &str, body: Value) -> Resu
     .await?;
     let current = tx
         .query_opt(
-            "SELECT teacher_id::text FROM students WHERE id = $1::text::uuid FOR UPDATE",
+            "SELECT teacher_id::text, group_name FROM students WHERE id = $1::text::uuid FOR UPDATE",
             &[&id],
         )
         .await?;
+    if let Some(expected) = expected_group {
+        let Some(row) = current.as_ref() else {
+            return Err(Error::Invalid);
+        };
+        let stored_group: String = row.get(1);
+        if stored_group != expected {
+            return Err(Error::Conflict);
+        }
+    }
     if let Some(teacher) = teacher {
         let old = current
             .as_ref()
@@ -153,7 +170,8 @@ pub(crate) async fn apply(tx: &Transaction<'_>, path: &str, body: Value) -> Resu
     let has_whatsapp = student.get("whatsapp").is_some();
     let has_location = student.get("location").is_some();
     let has_year = student.get("birthYear").is_some();
-    tx.execute("INSERT INTO students (id, teacher_id, name, group_name, active, first_name, last_name, whatsapp, location, birth_year) VALUES ($1::text::uuid, $2::text::uuid, $3, $4, $5, $6, $7, $8, $9, $10) ON CONFLICT (id) DO UPDATE SET teacher_id = EXCLUDED.teacher_id, name = EXCLUDED.name, active = EXCLUDED.active, first_name = CASE WHEN EXCLUDED.first_name IS NULL AND students.name = EXCLUDED.name THEN students.first_name ELSE EXCLUDED.first_name END, last_name = CASE WHEN EXCLUDED.first_name IS NULL AND students.name = EXCLUDED.name THEN students.last_name ELSE EXCLUDED.last_name END, whatsapp = CASE WHEN $11 THEN EXCLUDED.whatsapp ELSE students.whatsapp END, location = CASE WHEN $12 THEN EXCLUDED.location ELSE students.location END, birth_year = CASE WHEN $13 THEN EXCLUDED.birth_year ELSE students.birth_year END", &[&id, &teacher, &name, &group, &active, &first, &last, &whatsapp, &location, &year, &has_whatsapp, &has_location, &has_year]).await?;
+    let correct_group = expected_group.is_some();
+    tx.execute("INSERT INTO students (id, teacher_id, name, group_name, active, first_name, last_name, whatsapp, location, birth_year) VALUES ($1::text::uuid, $2::text::uuid, $3, $4, $5, $6, $7, $8, $9, $10) ON CONFLICT (id) DO UPDATE SET teacher_id = EXCLUDED.teacher_id, name = EXCLUDED.name, group_name = CASE WHEN $14 THEN EXCLUDED.group_name ELSE students.group_name END, active = EXCLUDED.active, first_name = CASE WHEN EXCLUDED.first_name IS NULL AND students.name = EXCLUDED.name THEN students.first_name ELSE EXCLUDED.first_name END, last_name = CASE WHEN EXCLUDED.first_name IS NULL AND students.name = EXCLUDED.name THEN students.last_name ELSE EXCLUDED.last_name END, whatsapp = CASE WHEN $11 THEN EXCLUDED.whatsapp ELSE students.whatsapp END, location = CASE WHEN $12 THEN EXCLUDED.location ELSE students.location END, birth_year = CASE WHEN $13 THEN EXCLUDED.birth_year ELSE students.birth_year END", &[&id, &teacher, &name, &group, &active, &first, &last, &whatsapp, &location, &year, &has_whatsapp, &has_location, &has_year, &correct_group]).await?;
     for (_, membership) in &mut enrollments {
         membership["studentId"] = json!(id);
         membership["active"] = json!(true);
