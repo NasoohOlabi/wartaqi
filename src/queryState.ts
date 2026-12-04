@@ -1,5 +1,6 @@
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import { z } from 'zod'
+import { appViewQueryKeys } from './appViewQueryKeys'
 
 export function useRosterSearch(
   query: Pick<ReturnType<typeof useQueryState>, 'q' | 'view' | 'tab'>,
@@ -88,30 +89,8 @@ export function useQueryState() {
         .safeParse(query.get('before')).data ?? '',
   }
 }
-const allowedKeys = new Set([
-  'page',
-  'inviteMessage',
-  'login',
-  'tab',
-  'view',
-  'settingsSection',
-  'date',
-  'from',
-  'to',
-  'q',
-  'group',
-  'student',
-  'account',
-  'course',
-  'courseView',
-  'studentMode',
-  'all',
-  'missing',
-  'unmarked',
-  'registration',
-  'tables',
-  'before',
-])
+// Invitation receipts and sign-in stay in the URL and are absent from the service worker allowlist.
+const allowedKeys = new Set<string>([...appViewQueryKeys, 'inviteMessage', 'login'])
 export function sanitizedSearch(search: string) {
   const query = new URLSearchParams(search)
   for (const key of [...query.keys()]) if (!allowedKeys.has(key)) query.delete(key)

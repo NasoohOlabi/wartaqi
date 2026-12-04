@@ -26,7 +26,7 @@ pub(crate) async fn notebook(
     slice: Option<NotebookSlice>,
 ) -> Result<Vec<u8>, Error> {
     if gzip {
-        let encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        let encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::new(7));
         let mut out = BufWriter::with_capacity(64 * 1024, encoder);
         encode_snapshot(tx, grant, slice, &mut out).await?;
         Ok(out.into_inner()?.finish()?)

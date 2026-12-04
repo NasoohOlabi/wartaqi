@@ -1,0 +1,270 @@
+{
+  "selected": [
+    {
+      "id": "offline-attendance.spec.ts :: the full roster, attendance, notes and profile edits survive a cold offline restart and reconcile",
+      "evidence": "Disconnects after a prepared teacher grant, reopens the roster, and queues Present, Absent, notes, and profile edits. It keeps the same retry id after a lost reply. A student removed by the authorized snapshot stays off the roster while Offline."
+    },
+    {
+      "id": "workspace-sync.spec.ts :: offline teacher edits reach a second signed-in student over live sync",
+      "evidence": "Activates the worker, reloads offline, queues Present, and checks one event. The student cell paints while its read is held, then the mark is cleared and set to Present again. The test skips without TEST_RAILWAY_DATABASE_URL and on the mobile project."
+    },
+    {
+      "id": "role-replica.spec.ts :: warm attendance is scoped to the last grant and disappears on confirmed withdrawal",
+      "evidence": "Reloads the student replica while disconnected and still shows that student date. A confirmed 403 removes the date, and a switched student id does not show the previous date."
+    },
+    {
+      "id": "staff-settings-sync.spec.ts :: administrator reconnects and syncs attendance from Settings",
+      "evidence": "Disconnects, records Absent, and keeps that mark after reconnecting from Settings. Settings does not read the notebook until Attendance is opened."
+    },
+    {
+      "id": "staff-settings-sync.spec.ts :: a saved mark stays on a focused view while another row is queued under a stale read",
+      "evidence": "A saved Absent stays on the focused session while a stale read is held and another row queues Excused. An offline reload keeps both marks."
+    },
+    {
+      "id": "staff-settings-sync.spec.ts :: a roster replace queued during outcome setup keeps the saved mark",
+      "evidence": "A saved Absent stays while a roster replace is held and a second row receives a conflict. An offline reload keeps both marks."
+    },
+    {
+      "id": "staff-settings-sync.spec.ts :: a notebook read started in another tab does not drop a saved mark",
+      "evidence": "Another tab saves Absent while this tab holds its notebook read. The mark remains after that read settles, and an offline reload still shows Absent."
+    },
+    {
+      "id": "courses.spec.ts :: offline grades survive reload and replay from the dashboard with review",
+      "evidence": "While disconnected, a quota failure keeps the draft and the next save queues 75 and the note across reload. Keep my grade changes wins against the server value 85."
+    },
+    {
+      "id": "pwa.spec.ts :: repository-scoped PWA installs its real manifest and opens the public shell offline",
+      "evidence": "The public precache excludes private, token=, page=, and api/ URLs. An offline reload keeps Arabic, rtl, and dark, and a sign-in click stays on the auth shell."
+    },
+    {
+      "id": "pwa.spec.ts :: cached public shell opens without waiting for a stalled navigation",
+      "evidence": "After the worker controls the page, a delayed navigation still paints /, ?page=app, ?page=home, and index.html from cache. A token URL does not."
+    },
+    {
+      "id": "pwa.spec.ts :: recognized view keys open the cached shell offline and private navigation does not",
+      "evidence": "Disconnects after the worker controls the page. Recognized view keys, including one joint query, open the cached shell. Invitation, sign-in, token, and unknown-key URLs fail, and those values stay out of the cache."
+    },
+    {
+      "id": "pwa.spec.ts :: allowlisted HTTP 5xx returns the canonical shell and private failures stay on the network",
+      "evidence": "Allowlisted navigation that returns HTTP 500 or 503 is served from the cached shell. HTTP 404 shows the network failure. Private query keys, a direct API call, and POST stay on the network with HTTP 503."
+    },
+    {
+      "id": "pwa.spec.ts :: worker upgrades refresh open tabs and show a one-time localized toast",
+      "evidence": "A replacement worker shows one English toast and one Arabic toast, preserves localStorage, and an offline reload stays on the new version."
+    },
+    {
+      "id": "deployment-sync.spec.ts :: a signed-in home reloads onto new assets after the socket reconnects",
+      "evidence": "A socket build hint reloads the signed-in home onto the new version. An offline reload keeps that version and the fixture icon."
+    },
+    {
+      "id": "deployment-sync.spec.ts :: a notebook keeps its URL and saved state when the first precache fails",
+      "evidence": "After an HTTP error rejects the first precache, the old shell still opens offline. Reconnection activates the repaired version with the same URL and saved state. Another offline reload opens the repaired shell without repeating the Arabic update toast."
+    }
+  ],
+  "mapped": [
+    {
+      "id": "deployment-sync.spec.ts :: the public home opens without a socket and picks up updates when it comes online",
+      "offline": "pwa.spec.ts :: repository-scoped PWA installs its real manifest and opens the public shell offline",
+      "evidence": "The selected public-shell case reloads the cached homepage while disconnected and keeps Arabic, rtl, and dark. This case stays connected, opens the anonymous home with no socket, and checks that an online event picks up a new version."
+    },
+    {
+      "id": "roles.spec.ts :: student sees only their attendance and loses it after access is denied",
+      "offline": "role-replica.spec.ts :: warm attendance is scoped to the last grant and disappears on confirmed withdrawal",
+      "evidence": "The selected role-replica case reloads that student attendance while disconnected and removes the date after a confirmed 403. This case stays connected."
+    },
+    {
+      "id": "neon.spec.ts :: pending retry rejects a student removed from the current assignment",
+      "offline": "offline-attendance.spec.ts :: the full roster, attendance, notes and profile edits survive a cold offline restart and reconcile",
+      "evidence": "The selected attendance case removes the first student from the authorized snapshot, expects that row to disappear, then expects the row to stay gone after disconnect. This case stays connected and rejects a legacy pending batch without posting it."
+    }
+  ],
+  "excluded": [
+    {
+      "kind": "online-fault",
+      "reason": "The browser stays online. The test blocks storage, a lock, or a restored batch. Disconnecting would not reproduce that failure.",
+      "tests": [
+        "courses.spec.ts :: a browser without Web Locks reports grade delivery unavailable and keeps the draft",
+        "neon.spec.ts :: a foreign batch appearing after load blocks a new save",
+        "neon.spec.ts :: a legacy account lock prevents a new client from sending",
+        "neon.spec.ts :: a stale retry cannot recreate a batch cleared in another tab",
+        "neon.spec.ts :: corrupted pending storage blocks authenticated writes",
+        "neon.spec.ts :: foreign pending storage also blocks retry of a restored batch",
+        "neon.spec.ts :: malformed notebook snapshots block saving",
+        "neon.spec.ts :: old pending batches block authenticated writes",
+        "neon.spec.ts :: storage write failure prevents authenticated writes"
+      ]
+    },
+    {
+      "kind": "online-hold",
+      "reason": "The browser stays online while a read or delivery is held. No selected case queues this scenario after a real disconnect.",
+      "tests": [
+        "courses.spec.ts :: course assignment sends a second edit while readback is slow",
+        "courses.spec.ts :: threshold saves refresh after an older grade read",
+        "neon.spec.ts :: a second tab can queue locally while the first tab holds network delivery",
+        "neon.spec.ts :: a warm notebook opens during a held read and coalesces a foreground burst",
+        "neon.spec.ts :: successive marks queue individually while the first delivery is held",
+        "role-replica.spec.ts :: administrator opens a prewarmed board during a stalled refresh and preserves a draft",
+        "staff-settings-sync.spec.ts :: attendance sync sends another edit while a post-save read is slow",
+        "staff-settings-sync.spec.ts :: a held notebook read does not block attendance delivery or clear the mark",
+        "staff-settings-sync.spec.ts :: a saved mark leaves the queue before the first full offline snapshot"
+      ]
+    },
+    {
+      "kind": "online-hold",
+      "reason": "The browser stays online while an attendance sync is held and then returns 401. The queued mark stays after a changed local grant and after an unchanged grant. No selected case disconnects before that denial.",
+      "tests": [
+        "staff-settings-sync.spec.ts :: a late sync 401 keeps the queued mark after the local grant changes",
+        "staff-settings-sync.spec.ts :: a late sync 401 on an unchanged grant keeps the queued mark"
+      ]
+    },
+    {
+      "kind": "unasserted",
+      "reason": "These sign-in, invitation, profile, consent, and Telegram cases stay connected. No selected case asserts their screen.",
+      "tests": [
+        "account-switching.spec.ts :: account chooser preserves the current session on failed login and cancel",
+        "diagnostics.spec.ts :: retired diagnostics bookmark opens Settings without telemetry (ar, 1280)",
+        "diagnostics.spec.ts :: retired diagnostics bookmark opens Settings without telemetry (ar, 320)",
+        "diagnostics.spec.ts :: retired diagnostics bookmark opens Settings without telemetry (en, 1280)",
+        "diagnostics.spec.ts :: retired diagnostics bookmark opens Settings without telemetry (en, 320)",
+        "home-routing.spec.ts :: obsolete capability links are scrubbed and never authenticate",
+        "home.spec.ts :: opens in Arabic and remembers an explicit English choice",
+        "home.spec.ts :: phone sign-in fits both languages and themes",
+        "home.spec.ts :: public Midad homepage is bilingual, phone friendly and separate from the app",
+        "invitations.spec.ts :: MCP invitation opens and reveals privately in ar",
+        "invitations.spec.ts :: MCP invitation opens and reveals privately in en",
+        "invitations.spec.ts :: administrator creates one invitation and can safely retry it",
+        "invite-profile.spec.ts :: a generated reset opens an existing workspace and offers an optional password change",
+        "invite-profile.spec.ts :: an invited student opens their attendance before changing their temporary password",
+        "invite-profile.spec.ts :: an invited teacher opens attendance before changing their temporary password",
+        "invite-profile.spec.ts :: phone sign-in is available in Arabic",
+        "mcp-consent.spec.ts :: MCP setup handoff at /mcp/consent 1440px ar",
+        "mcp-consent.spec.ts :: MCP setup handoff at /mcp/consent 1440px en",
+        "mcp-consent.spec.ts :: MCP setup handoff at /mcp/consent 320px ar",
+        "mcp-consent.spec.ts :: MCP setup handoff at /mcp/consent 320px en",
+        "mcp-consent.spec.ts :: MCP setup handoff at /mcp/login 1440px ar",
+        "mcp-consent.spec.ts :: MCP setup handoff at /mcp/login 1440px en",
+        "mcp-consent.spec.ts :: MCP setup handoff at /mcp/login 320px ar",
+        "mcp-consent.spec.ts :: MCP setup handoff at /mcp/login 320px en",
+        "neon.spec.ts :: Arabic authentication keeps mobile input semantics and localized feedback",
+        "neon.spec.ts :: Arabic session placeholder fits a narrow screen",
+        "neon.spec.ts :: account retry ignores stale denial and notebook waits for its snapshot",
+        "neon.spec.ts :: failed session check offers retry",
+        "neon.spec.ts :: session restoration shows a neutral placeholder until signed out",
+        "neon.spec.ts :: sign in, reload and switch teacher without mixing notebook data",
+        "neon.spec.ts :: stalled session check times out and can recover",
+        "neon.spec.ts :: unconfirmed sign-out hides private records and offers a retry",
+        "profile.spec.ts :: administrator can update their own profile and preferences",
+        "profile.spec.ts :: profile menu preserves the attendance mark and dismisses",
+        "profile.spec.ts :: student can update their own profile and preferences",
+        "profile.spec.ts :: teacher can update their own profile and preferences",
+        "roles.spec.ts :: administrator assigns roles and creates an assigned student",
+        "telegram-conversations.spec.ts :: Telegram conversations ar 1280",
+        "telegram-conversations.spec.ts :: Telegram conversations ar 320",
+        "telegram-conversations.spec.ts :: Telegram conversations en 1280",
+        "telegram-conversations.spec.ts :: Telegram conversations en 320",
+        "telegram-conversations.spec.ts :: teacher cannot open Telegram diagnostics",
+        "telegram-link.spec.ts :: link page fits the viewport and copies the code under the worker CSP"
+      ]
+    },
+    {
+      "kind": "unasserted",
+      "reason": "These course, enrollment, grade, and export cases stay connected. No selected case asserts these controls offline.",
+      "tests": [
+        "course-contacts.spec.ts :: exports the active course roster as CSV, Excel and contacts",
+        "course-export.spec.ts :: downloads saved course workbook at 1280px Arabic",
+        "course-export.spec.ts :: downloads saved course workbook at 1280px English",
+        "course-export.spec.ts :: downloads saved course workbook at 320px Arabic",
+        "course-export.spec.ts :: downloads saved course workbook at 320px English",
+        "course-export.spec.ts :: downloads saved course workbook at 390px Arabic",
+        "course-export.spec.ts :: downloads saved course workbook at 390px English",
+        "course-preference.spec.ts :: remembers a validated course per account and keeps the header compact",
+        "course-readiness.spec.ts :: administrator sees saved gaps and opens the selected course grades",
+        "course-readiness.spec.ts :: teacher does not receive the administrator readiness panel",
+        "courses.spec.ts :: Add student saves courses with independent teachers and reuses IDs on retry",
+        "courses.spec.ts :: administrator no-course Students includes the complete inactive register",
+        "courses.spec.ts :: course creation keeps retry and navigation identities separate",
+        "courses.spec.ts :: course drag scrolls to a populated teacher below the phone viewport",
+        "courses.spec.ts :: course enrollment and same-day attendance stay separate",
+        "courses.spec.ts :: course group badges show only the selected enrollment level",
+        "courses.spec.ts :: course group move modal cancels and retries one enrollment assignment",
+        "courses.spec.ts :: course groups accept a student drag onto a collapsed group",
+        "courses.spec.ts :: course management updates an existing enrollment for an inactive roster student",
+        "courses.spec.ts :: course roster modes focus the table and save a group across searches",
+        "courses.spec.ts :: course sections and Settings keep their place in the workspace",
+        "courses.spec.ts :: earlier grade edits require the same authorized administrator and an explicit retry",
+        "courses.spec.ts :: grades, attendance, and withdrawal preserve course history",
+        "courses.spec.ts :: membership switch shows pending changes and retries safely",
+        "courses.spec.ts :: missing scores uses the left side of the Grades controls",
+        "courses.spec.ts :: mobile course subpages put All courses in the app bar",
+        "courses.spec.ts :: student profiles explain missing enrollment and open general information",
+        "grades-scroll.spec.ts :: long grades remain navigable in both languages",
+        "phone-number.spec.ts :: staff phone links remain usable in both languages"
+      ]
+    },
+    {
+      "kind": "unasserted",
+      "reason": "These notebook, search, summary, dashboard, and table cases stay connected. A cached-read checkpoint has not been run for them.",
+      "tests": [
+        "attendance-search.spec.ts :: attendance controls stay inline and the phone date has room for its value",
+        "attendance-search.spec.ts :: session search composes with attendance controls",
+        "attendance-search.spec.ts :: session summary follows marks and date across roster filters",
+        "dashboard.spec.ts :: dashboard charts and alphabetic attendance reflect immediate marks",
+        "dashboard.spec.ts :: dashboard fits the session controls and add-student icon in both directions",
+        "dashboard.spec.ts :: follow-up uses recorded absences through the selected date",
+        "mobile.spec.ts :: language switching works when preference storage is unavailable",
+        "mobile.spec.ts :: narrow attendance scrolls with the bottom menu clear of the scrollbar",
+        "mobile.spec.ts :: phone layouts keep every notebook view usable in English and Arabic",
+        "notebook.spec.ts :: a signed-in view copies its own address without stray parameters",
+        "notebook.spec.ts :: authenticated notebook supports attendance, notes and corrections",
+        "notebook.spec.ts :: individual marks persist across student navigation and can be corrected",
+        "notebook.spec.ts :: roster search matches private phone digits and location",
+        "notebook.spec.ts :: several student search matches fit above the mobile keyboard",
+        "notebook.spec.ts :: student search finds a normalized Arabic family name",
+        "summary.spec.ts :: read-only teacher previews, downloads and shares the selected attendance chart",
+        "summary.spec.ts :: summary counts all dates for the selected course and ignores saved filters",
+        "table-controls.spec.ts :: table filtering preserves marks on hidden students",
+        "table-pages.spec.ts :: compact attendance shows teachers on badges and inline when space allows",
+        "table-pages.spec.ts :: compact roster opens by student name and sorts from its toolbar",
+        "table-pages.spec.ts :: course list controls share the heading row at the opposite edge",
+        "table-pages.spec.ts :: every staff table column sorts and filters without writes",
+        "table-pages.spec.ts :: grade sorting is numeric, keeps drafts, and ignores stale filters",
+        "table-pages.spec.ts :: grade title and sort fit long course names and navigation returns to courses",
+        "table-pages.spec.ts :: multi-sort priority, URL state, and reset",
+        "table-pages.spec.ts :: result sorting ranks status then average without writes",
+        "table-pages.spec.ts :: roster birth years sort numerically and filter literally",
+        "table-pages.spec.ts :: student portal dates sort chronologically and combine course/status filters",
+        "table-pages.spec.ts :: whole decimal levels display consistently and retain raw edit values",
+        "table-pages.spec.ts :: wide student details align profile fields, attendance and notes",
+        "unmarked-attendance.spec.ts :: Show unmarked confirms the mark and removes rows without a scroll jump"
+      ]
+    },
+    {
+      "kind": "unasserted",
+      "reason": "This notebook read stays connected and stores the roster returned for the current revision. No selected case reloads that snapshot after a disconnect.",
+      "tests": [
+        "staff-settings-sync.spec.ts :: a notebook read started at the current revision stores the fresh roster"
+      ]
+    },
+    {
+      "kind": "unasserted",
+      "reason": "These install, theme, language, and design-draft cases stay connected. The selected shell cases do not assert these outcomes.",
+      "tests": [
+        "pwa.spec.ts :: install button calls the deferred native prompt once and localizes dismissal feedback",
+        "pwa.spec.ts :: install button uses the Web Install API without a deferred prompt and handles cancellation",
+        "pwa.spec.ts :: install help remains available after an empty installed-app lookup",
+        "pwa.spec.ts :: install help remains available after an rejected installed-app lookup",
+        "pwa.spec.ts :: install help remains available after an unrelated installed-app lookup",
+        "pwa.spec.ts :: installed web app with matching id hides install on a fresh deep link",
+        "pwa.spec.ts :: installed web app with matching url hides install on a fresh deep link",
+        "pwa.spec.ts :: phone install help preserves language and is hidden when already standalone",
+        "theme.spec.ts :: dark attendance uses charcoal surfaces, a blue primary action and red absence tiles",
+        "theme.spec.ts :: saved dark colors apply before the application module runs",
+        "theme.spec.ts :: theme controls stay synchronized across tabs and tolerate unavailable storage",
+        "theme.spec.ts :: theme follows the device, persists a choice, and works in the notebook on a phone",
+        "wartaq.spec.ts :: Wartaq a draft supports local bilingual attendance and notes",
+        "wartaq.spec.ts :: Wartaq b draft supports local bilingual attendance and notes",
+        "wartaq.spec.ts :: Wartaq review switch keeps language and isolates the real notebook"
+      ]
+    }
+  ]
+}

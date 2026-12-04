@@ -1,4 +1,5 @@
-import { mockSyntheticNotebook } from './syntheticNotebook'
+import { appViewQueryKeys } from '../src/appViewQueryKeys'
+import { courseId, mockSyntheticNotebook } from './syntheticNotebook'
 import { expect, test, type Page } from '@playwright/test'
 import { createServer, type Server } from 'node:http'
 import { readFile, readdir, mkdir } from 'node:fs/promises'
@@ -12,6 +13,8 @@ const workerActivationTimeout = 40_000
 const assets = new Map<string, Buffer>()
 let workerRevision = 0
 let delayNavigation = false
+let navigationFailure = 0
+let privateApiStatus = 200
 let legacyWorker = false
 let htmlVersion = 'one'
 const legacyWorkerSource = `
@@ -40,8 +43,20 @@ test.beforeAll(async () => {
       return
     }
     if (url.pathname === prefix + 'api/private') {
+      if (privateApiStatus !== 200) {
+        response.writeHead(privateApiStatus, {
+          'content-type': 'text/plain',
+          'cache-control': 'no-store',
+        })
+        response.end('Unavailable')
+        return
+      }
       response.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' })
       response.end(JSON.stringify({ value: 'synthetic-private-data', method: request.method }))
+      return
+    }
+    if (navigationFailure && (url.pathname === prefix || url.pathname === prefix + 'index.html')) {
+      response.writeHead(navigationFailure, { 'cache-control': 'no-store' }).end('Unavailable')
       return
     }
     const file = url.pathname.slice(prefix.length) || 'index.html'
@@ -100,6 +115,73 @@ async function checkForWorkerUpdate(page: Page) {
   await page.evaluate(() => {
     void navigator.serviceWorker.ready.then((registration) => registration.update())
   })
+}
+
+function viewQueryValue(key: (typeof appViewQueryKeys)[number]) {
+  switch (key) {
+    case 'page':
+      return 'app'
+    case 'tab':
+      return 'attendance'
+    case 'view':
+      return 'notebook'
+    case 'settingsSection':
+      return 'students'
+    case 'date':
+    case 'from':
+    case 'to':
+      return '2026-11-18'
+    case 'q':
+    case 'group':
+    case 'student':
+    case 'account':
+    case 'tables':
+      return 'synthetic'
+    case 'course':
+      return courseId
+    case 'courseView':
+      return 'students'
+    case 'studentMode':
+      return 'groups'
+    case 'all':
+    case 'missing':
+    case 'unmarked':
+    case 'before':
+      return '1'
+    case 'registration':
+      return 'recorded'
+    default: {
+      const _exhaustive: never = key
+      return _exhaustive
+    }
+  }
+}
+
+async function cachedRequestUrls(page: Page) {
+  return page.evaluate(async () =>
+    (
+      await Promise.all(
+        (await caches.keys()).map(async (name) =>
+          (await (await caches.open(name)).keys()).map((request) => request.url),
+        ),
+      )
+    ).flat(),
+  )
+}
+
+async function cachedShellVersion(page: Page) {
+  return page.evaluate(async () => {
+    const response = await caches.match(new URL('index.html', location.href).href)
+    const html = (await response?.text()) ?? ''
+    return /name="test-version" content="([^"]*)"/.exec(html)?.[1] ?? ''
+  })
+}
+
+async function controlCachedShell(page: Page) {
+  await page.goto(origin + prefix)
+  await page.evaluate(() => navigator.serviceWorker.ready)
+  await page.reload()
+  await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true)
 }
 
 test('repository-scoped PWA installs its real manifest and opens the public shell offline', async ({
@@ -277,6 +359,171 @@ test('cached public shell opens without waiting for a stalled navigation', async
     ).rejects.toThrow()
   } finally {
     delayNavigation = false
+  }
+})
+
+test('recognized view keys open the cached shell offline and private navigation does not', async ({
+  page,
+  context,
+}) => {
+  test.setTimeout(60_000)
+  expect(appViewQueryKeys).toEqual([
+    'page',
+    'tab',
+    'view',
+    'settingsSection',
+    'date',
+    'from',
+    'to',
+    'q',
+    'group',
+    'student',
+    'account',
+    'course',
+    'courseView',
+    'studentMode',
+    'all',
+    'missing',
+    'unmarked',
+    'registration',
+    'tables',
+    'before',
+  ])
+  await controlCachedShell(page)
+  const workerSource = await (await page.request.get(origin + prefix + 'sw.js')).text()
+  expect(workerSource).toContain('self.skipWaiting()')
+  expect(workerSource).toContain('self.clients.claim()')
+  expect(workerSource).toMatch(/const cacheName = prefix \+ "[0-9a-f]{16}-\d+"/)
+  expect(workerSource).not.toContain('inviteMessage')
+  expect(workerSource).not.toContain('"login"')
+  for (const key of appViewQueryKeys) expect(workerSource).toContain(JSON.stringify(key))
+  const joint = `?${appViewQueryKeys.map((key) => `${key}=${viewQueryValue(key)}`).join('&')}`
+  const views = [
+    '?page=home',
+    '?page=app&registration=recorded',
+    `?page=app&view=courses&course=${courseId}&courseView=students&studentMode=groups`,
+    joint,
+    '?page=app#access=synthetic-private-token',
+  ]
+  await context.setOffline(true)
+  try {
+    for (const search of views) {
+      const link = origin + prefix + search
+      const response = await page.goto(link, { timeout: 5000 })
+      expect(response?.status()).toBe(200)
+      expect(response?.fromServiceWorker()).toBe(true)
+      const visible = search.startsWith('?page=app')
+        ? page.locator('.workspace-loading, .workspace-auth, .workspace')
+        : page.locator('main h1')
+      await expect(visible).toBeVisible()
+      await expect(page).toHaveURL(
+        search.startsWith('?page=app#') ? origin + prefix + '?page=app' : link,
+      )
+    }
+    const cachedUrls = await cachedRequestUrls(page)
+    expect(
+      cachedUrls.some((url) =>
+        /api\/|token=|inviteMessage=|login=|access=|page=|registration=|studentMode=/.test(url),
+      ),
+    ).toBe(false)
+    for (const search of [
+      '?page=app&view=invitation-message&inviteMessage=synthetic',
+      '?page=app&login=phone',
+      '?page=app&token=synthetic-private-token',
+      '?page=app&registration=recorded&token=synthetic-private-token',
+      '?page=home&tab=attendance',
+      '?page=app&page=home',
+    ]) {
+      await expect(page.goto(origin + prefix + search, { timeout: 5000 })).rejects.toThrow()
+    }
+  } finally {
+    await context.setOffline(false)
+  }
+})
+
+test('allowlisted HTTP 5xx returns the canonical shell and private failures stay on the network', async ({
+  page,
+}) => {
+  test.setTimeout(60_000)
+  htmlVersion = 'cached-shell'
+  try {
+    await controlCachedShell(page)
+    await expect(page.locator('meta[name=test-version]')).toHaveAttribute('content', 'cached-shell')
+    htmlVersion = 'network-shell'
+    const app =
+      origin + prefix + '?page=app&tab=attendance&registration=recorded&studentMode=groups'
+    const personalized = await page.goto(app)
+    expect(personalized?.status()).toBe(200)
+    await expect(page.locator('meta[name=test-version]')).toHaveAttribute(
+      'content',
+      'network-shell',
+    )
+    expect(await cachedShellVersion(page)).toBe('cached-shell')
+    navigationFailure = 503
+    const failed = await page.goto(app)
+    if (!failed) throw new Error('Missing allowlisted navigation response')
+    expect(failed.status()).toBe(200)
+    expect(failed.fromServiceWorker()).toBe(true)
+    const failedBody = await failed.text()
+    expect(failedBody).toContain('name="test-version" content="cached-shell"')
+    expect(failedBody).not.toContain('Unavailable')
+    await expect(page).toHaveURL(app)
+    await expect(page.locator('meta[name=test-version]')).toHaveAttribute('content', 'cached-shell')
+    await expect(page.locator('.workspace-loading, .workspace-auth, .workspace')).toBeVisible()
+    await expect(page.getByText('Unavailable', { exact: true })).toHaveCount(0)
+    navigationFailure = 500
+    const home = await page.goto(origin + prefix)
+    expect(home?.status()).toBe(200)
+    expect(home?.fromServiceWorker()).toBe(true)
+    await expect(page.locator('meta[name=test-version]')).toHaveAttribute('content', 'cached-shell')
+    const homeQuery = await page.goto(origin + prefix + '?page=home')
+    expect(homeQuery?.status()).toBe(200)
+    expect(homeQuery?.fromServiceWorker()).toBe(true)
+    navigationFailure = 503
+    const index = await page.goto(origin + prefix + 'index.html')
+    expect(index?.status()).toBe(200)
+    expect(index?.fromServiceWorker()).toBe(true)
+    await expect(page.locator('meta[name=test-version]')).toHaveAttribute('content', 'cached-shell')
+    navigationFailure = 404
+    expect((await page.goto(app))?.status()).toBe(404)
+    await expect(page.getByText('Unavailable', { exact: true })).toBeVisible()
+    navigationFailure = 503
+    for (const search of [
+      '?page=app&view=invitation-message&inviteMessage=synthetic',
+      '?page=app&login=phone',
+      '?page=app&token=synthetic-private-token',
+      '?page=app&registration=recorded&token=synthetic-private-token',
+      '?page=home&tab=attendance',
+      '?page=app&page=home',
+    ]) {
+      const response = await page.goto(origin + prefix + search)
+      expect(response?.status()).toBe(503)
+      expect(await response?.text()).toBe('Unavailable')
+    }
+    privateApiStatus = 503
+    const api = await page.evaluate(async () => {
+      const response = await fetch('./api/private')
+      return { status: response.status, body: await response.text() }
+    })
+    expect(api).toEqual({ status: 503, body: 'Unavailable' })
+    const post = await page.evaluate(async () => {
+      const response = await fetch('./?page=app&tab=attendance&registration=recorded', {
+        method: 'POST',
+      })
+      return { status: response.status, body: await response.text() }
+    })
+    expect(post).toEqual({ status: 503, body: 'Unavailable' })
+    expect(await cachedShellVersion(page)).toBe('cached-shell')
+    const cachedUrls = await cachedRequestUrls(page)
+    expect(
+      cachedUrls.some((url) =>
+        /api\/|token=|inviteMessage=|login=|page=|registration=|studentMode=/.test(url),
+      ),
+    ).toBe(false)
+  } finally {
+    navigationFailure = 0
+    privateApiStatus = 200
+    htmlVersion = 'one'
   }
 })
 

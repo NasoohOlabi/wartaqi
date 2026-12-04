@@ -1,0 +1,23 @@
+// Public navigation keys the service worker may satisfy from the cached shell.
+export const appViewQueryKeys = [
+  'page',
+  'tab',
+  'view',
+  'settingsSection',
+  'date',
+  'from',
+  'to',
+  'q',
+  'group',
+  'student',
+  'account',
+  'course',
+  'courseView',
+  'studentMode',
+  'all',
+  'missing',
+  'unmarked',
+  'registration',
+  'tables',
+  'before',
+] as const

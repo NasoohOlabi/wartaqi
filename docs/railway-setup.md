@@ -42,7 +42,7 @@ The separate-name student editor requires `neon/004-student-names.sql` before de
 
 The searchable course-membership workflow additionally requires `neon/005-active-enrollments.sql` before deployment. It adds `course_enrollments.active` with an existing-row default of true; the health check requires this column. Membership switches preserve the enrollment ID, attendance and scores. Version 4 backups preserve active/inactive membership; versions 1–3 still import into a compatible empty target. Legacy comparisons refuse to hide inactive target enrollments, and partial membership schemas fail closed.
 
-For local authenticated use, run the Docker lab against a disposable database, or set the private server variables and `ASSET_DIR=dist`, then run `npm run build` and `cargo run --release --manifest-path rust-sync/Cargo.toml`. Open port 3000 directly so Auth and notebook share the configured origin. Plain Vite preview supports the public shell.
+For authenticated development with hot reload and a disposable database, use the [local Compose stack](../README.md#run-it-locally). Postgres stays on the Compose network and is not published on the host. To exercise the production image locally, build the root Dockerfile and supply a disposable database, a local Auth signing secret and the same origin through which you open the image. Plain `npm run dev` supports the public shell.
 
 ## Transfer and recovery
 

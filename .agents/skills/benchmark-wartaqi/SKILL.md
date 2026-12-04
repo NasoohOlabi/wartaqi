@@ -12,3 +12,5 @@ Run only on the owner's request. Use the current checkout and PowerShell. Read t
 3. Read the card and raw manifest under `.artifacts/performance/`. Link the generated `<label>-report-v*.html` chart report and give the owner a short summary of coverage, CPU and memory, database and WAL size, cold/warm mobile transfer, UI paint and ready times, online and reconnect sync, and load latency. Include units and sample counts. Identify unavailable measurements and failed workloads. Describe mobile transfer as an emulated scenario estimate. Keep CI and production out of the run.
 
 The first run establishes a reference. Report directional changes on a comparable candidate, and rerun noisy or surprising measurements before treating them as regressions.
+
+When reproducing the Linux browser stage in Docker, use a bridge network for the service worker upgrade tests. Chromium reports offline under `--network none` even when its loopback fixtures respond. Use the Playwright browser context to toggle offline during a test. Keep browser-stage failures in the original benchmark manifest when running a focused diagnostic.

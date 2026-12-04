@@ -5,7 +5,7 @@ import { RowActions } from './RowActions'
 import { formatLevel } from './levelFormat'
 import { TableControls, TableHeader, TableToolbar } from './DataTable'
 import { useDataTable } from './useDataTable'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { pointerIntersection } from '@dnd-kit/collision'
 import { Accessibility } from '@dnd-kit/dom'
 import {
@@ -48,7 +48,7 @@ import { newEditVersion } from './accountRequest'
 import { request } from './neon'
 import { useLanguage } from './useLanguage'
 import { courseListBack, openChildView, setQuery, useQueryState } from './queryState'
-import { rankStudents } from './studentSearch'
+import { createStudentSearch } from './studentSearch'
 
 type Board = ReturnType<typeof neonAdminBoardSchema.parse>
 
@@ -317,7 +317,14 @@ function CourseForm({
     >
       <label>
         {ar ? 'اسم الدورة' : 'Course name'}
-        <input name="name" required maxLength={200} defaultValue={course?.name ?? ''} />
+        <input
+          name="name"
+          autoComplete="off"
+          data-protonpass-ignore="true"
+          required
+          maxLength={200}
+          defaultValue={course?.name ?? ''}
+        />
       </label>
       <button className="primary" disabled={busy}>
         {ar ? 'حفظ الدورة' : 'Save course'}
@@ -559,7 +566,15 @@ export function Courses({
     setQuery({ courseView, course: courseId, q: '', group: '', student: '' }, true)
   const back = courseListBack(ar, { clearStudentFilters: true })
   const courseEntries = enrollments.filter((item) => item.courseId === query.course)
-  const matching = board ? rankStudents(board.students, query.q) : []
+  const boardStudents = board?.students
+  const courseStudentSearch = useMemo(
+    () => (boardStudents ? createStudentSearch(boardStudents) : undefined),
+    [boardStudents],
+  )
+  const matching = useMemo(
+    () => (courseStudentSearch ? courseStudentSearch(query.q) : []),
+    [courseStudentSearch, query.q],
+  )
   const courseTable = useDataTable('courses', courses, [
     { id: 'name', label: ar ? 'الدورة' : 'Course', value: (item) => item.name },
     {
