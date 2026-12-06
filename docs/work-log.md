@@ -3083,6 +3083,12 @@ The owner asked to update the repo skills and validation suites, merge the Ashba
 
 The isolated Linux rerun used a container without a network interface. Chromium reported offline while loopback still worked, so the app never requested the replacement worker. With a bridge network, all 18 deployment test repetitions passed across desktop and emulated phones. The updated test proves the fixture rejected a precache request, the old shell and URL opened offline, and the repaired shell reopened offline after reconnecting and showing the Arabic update toast once. Release verification now checks the offline inventory first. It classified 157 scenarios and selected 15 for the standalone suite.
 
+## 2026-12-06 10:25 Asia/Damascus - Map product scenarios and gaps
+
+The owner asked for a full feature inventory in user scenarios to expose missing workflows and poor UX. The product catalog traces the public site, accounts, roster, courses, attendance, grades, offline use, Telegram, MCP and operations at `5b6c092`. It records expected outcomes and prioritizes gaps with concrete acceptance checks. Updated the older sign-in description to match the current runtime.
+
+Evidence comes from the current browser and Rust source, feature maps and tests. Real-user usability, physical devices and live provider behavior are outside that source evidence. The delivery PR records release checks and Railway verification.
+
 ## 2026-12-06 10:29 Asia/Damascus - Strengthen reliability without changing the UI
 
 The owner asked for ten non-UI repository improvements. Three Terra workers covered the shipped Rust web server, ledger and Telegram worker in the same checkout. The changes branch from `main` and preserve the separate Telegram attendance feature branch.
@@ -3094,3 +3100,9 @@ Telegram advances the durable offset for rejected updates with a decoded ID, sto
 On synthetic fixtures, 51 Rust web tests, 17 Telegram tests and the shared Rust search test passed. The PostgreSQL 17 rehearsal preserved canonical payloads, sequence order and post-cutover writes. The production-mode Rust server served gzip for GET and HEAD, returned 406 with Vary when no encoding was accepted and passed health and anonymous session checks. The first optional database-enabled Node run timed out during Socket.IO startup. The focused rerun and subsequent full database-enabled run passed, with 175 tests and three skips in the full rerun. A rolling deployment can briefly contain old instances with case-sensitive grade receipt locks. Live verification requires the guarded Railway deployment.
 
 The release run passed 308 desktop and mobile browser tests with six skips. The isolated workspace sync test also passed with two signed-in browsers and the built Rust server. The release audit flagged the existing `cross-spawn` 7.1.0 override. Updating the override and lockfile to 7.1.1 cleared the audit without adding an exception.
+
+## 2026-12-06 10:35 Asia/Damascus - Clear the dependency audit gate
+
+The documentation branch passed the repository checks and 308 local browser cases, with six skipped. Its release audit then flagged `cross-spawn` 7.1.0 under [GHSA-w3gc-668g-rf8f](https://github.com/advisories/GHSA-w3gc-668g-rf8f). Updated the existing override and its single lockfile resolution to 7.1.1. The dependency audit passed with an empty report after the update. The advisory exception rules are unchanged. The delivery PR records verification on the patched dependency set.
+
+The patched local release passed 308 browser tests with six skips and an empty dependency audit. While it ran, PR #275 added the same dependency pin to main. The scenario branch incorporated that commit and kept its security record. The final PR diff is documentation only.

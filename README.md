@@ -6,6 +6,8 @@ Wartaq is a bilingual website for Qur’an recitation courses. The public homepa
 
 The site works on phones and desktops, with English and right-to-left Arabic layouts. You can install the web app on supported devices. [Installation guide](docs/pwa.md)
 
+[Product scenarios and gap review](docs/product-scenarios.md)
+
 ## Who uses the notebook
 
 An administrator sends an invitation. The recipient signs in with their verified phone number and a starter password, then sets their own password. [Account and role guide](docs/roles.md)
