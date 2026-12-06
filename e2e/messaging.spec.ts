@@ -248,8 +248,9 @@ test('chat catches up after reconnect without queuing a send', async ({ page, co
   fixture.setDisconnected(true)
   await context.setOffline(true)
   try {
-    await expect(page.getByText('Could not refresh messages. Reconnecting…')).toBeVisible()
-    await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeDisabled()
+    await expect(page.getByText('Connect to Wartaq to open messages.')).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Send', exact: true })).toHaveCount(0)
+    await expect(page.getByText('Recent message')).toHaveCount(0)
     fixture.incoming()
     await expect(page.getByText('New live message')).toHaveCount(0)
     const cachedPaths = await page.evaluate(async () =>

@@ -2,7 +2,7 @@
   "selected": [
     {
       "id": "messaging.spec.ts :: chat catches up after reconnect without queuing a send",
-      "evidence": "Disconnects after the authorized chat opens, disables Send and receives no live messages. After reconnect it displays the missed message without sending the draft. The Cache API contains no messaging requests."
+      "evidence": "Disconnects after the authorized chat opens and hides message history and Send. After reconnect it displays the missed message without sending the draft. The Cache API contains no messaging requests."
     },
     {
       "id": "offline-attendance.spec.ts :: the full roster, attendance, notes and profile edits survive a cold offline restart and reconcile",
