@@ -15,6 +15,8 @@ GitHub Actions runs the core checks, production web image smoke tests, native da
 
 Core checks build the Telegram image and run its Rust tests when the worker, shared crate, Docker build inputs, or the validation workflow change. Changes to the MCP tool catalog, the Node storage compatibility fixture, or its tooling also run the Rust tests. A manual Validation run, a missing or all-zero base, and a full or path diff that fails keep both steps enabled. Update the path lists in `.github/workflows/ci.yml` when adding build or test inputs outside the two crates.
 
+The production web build reuses downloaded Bun and Cargo packages and third-party Rust compilation artifacts when the builder has a warm BuildKit cache. It rebuilds the two workspace crates from the current checkout. The asset build compresses independent files in parallel with the same Brotli and gzip settings.
+
 ## Atomic Git work
 
 The release audit is `npm run security:audit`. See [Security](SECURITY.md) for the pinned picomatch backport and its checked, advisory-specific exception.
