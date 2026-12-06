@@ -13,6 +13,10 @@
       "evidence": "Reloads the student replica while disconnected and still shows that student date. A confirmed 403 removes the date, and a switched student id does not show the previous date."
     },
     {
+      "id": "role-replica.spec.ts :: an unchanged refresh retries an interrupted offline copy and skips a committed copy",
+      "evidence": "Aborts the first IndexedDB write. A 304 retries the copy, the next 304 leaves it unchanged, and an updated date survives a disconnected reload."
+    },
+    {
       "id": "staff-settings-sync.spec.ts :: administrator reconnects and syncs attendance from Settings",
       "evidence": "Disconnects, records Absent, and keeps that mark after reconnecting from Settings. Settings does not read the notebook until Attendance is opened."
     },

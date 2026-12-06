@@ -1,7 +1,10 @@
-use std::path::{Path, PathBuf};
+use std::{
+    convert::Infallible,
+    path::{Path, PathBuf},
+};
 
 use axum::{
-    body::Body,
+    body::{Body, Bytes},
     extract::Request,
     http::{HeaderMap, Method, StatusCode, header},
     middleware::Next,
@@ -148,6 +151,8 @@ pub(crate) fn serve(root: &Path, method: &Method, path: &str, headers: &HeaderMa
                     .iter()
                     .all(|b| b.is_ascii_alphanumeric() || *b == b'_' || *b == b'-')
         });
+    let metadata_only = eligible && method == Method::HEAD;
+    let read = |relative: &str| read_file(root, relative, metadata_only);
     let mut selected = None;
     if eligible {
         let mut encodings = [
@@ -162,31 +167,33 @@ pub(crate) fn serve(root: &Path, method: &Method, path: &str, headers: &HeaderMa
                     continue;
                 }
                 let suffix = if encoding == "br" { ".br" } else { ".gz" };
-                if let Some((_, bytes)) = read_file(root, &format!("{relative}{suffix}")) {
-                    selected = Some((original, bytes, Some(encoding)));
+                if let Some((_, content)) = read(&format!("{relative}{suffix}")) {
+                    selected = Some((original, content, Some(encoding)));
                     break;
                 }
             }
         }
     }
-    let Some((file, bytes, encoding)) =
-        selected.or_else(|| read_file(root, relative).map(|(file, bytes)| (file, bytes, None)))
+    let Some((file, content, encoding)) =
+        selected.or_else(|| read(relative).map(|(file, content)| (file, content, None)))
     else {
         return (StatusCode::NOT_FOUND, "Not found").into_response();
     };
-    let length = bytes.len();
     // Only recognized content-hashed build output can be cached indefinitely.
-    let (cache, tag) = if eligible {
-        ("public, max-age=31536000, immutable", None)
+    let cache = if eligible {
+        "public, max-age=31536000, immutable"
     } else {
-        // The same content can be served with different content encodings.
-        let fingerprint = URL_SAFE_NO_PAD.encode(digest(&SHA256, &bytes).as_ref());
-        ("no-cache", Some(format!("W/\"{fingerprint}\"")))
+        "no-cache"
     };
     let response = Response::builder()
         .header(header::CACHE_CONTROL, cache)
         .header("x-content-type-options", "nosniff");
-    let response = if let Some(tag) = tag {
+    let response = if let AssetContent::Bytes(bytes) = &content
+        && !eligible
+    {
+        // The same content can be served with different content encodings.
+        let fingerprint = URL_SAFE_NO_PAD.encode(digest(&SHA256, bytes).as_ref());
+        let tag = format!("W/\"{fingerprint}\"");
         let unchanged = headers
             .get_all(header::IF_NONE_MATCH)
             .iter()
@@ -212,11 +219,19 @@ pub(crate) fn serve(root: &Path, method: &Method, path: &str, headers: &HeaderMa
     } else {
         response
     };
+    let (length, body) = match content {
+        AssetContent::Bytes(bytes) => (bytes.len() as u64, Body::from(bytes)),
+        // An unknown body length lets Tower use Content-Length for gzip negotiation.
+        AssetContent::Length(length) => (
+            length,
+            Body::from_stream(futures_util::stream::empty::<Result<Bytes, Infallible>>()),
+        ),
+    };
     response
         .status(StatusCode::OK)
         .header(header::CONTENT_TYPE, content_type(&file))
         .header(header::CONTENT_LENGTH, length)
-        .body(Body::from(bytes))
+        .body(body)
         .expect("static response headers are valid")
 }
 
@@ -229,10 +244,20 @@ fn safe_file(root: &Path, relative: &str) -> Option<PathBuf> {
     Some(file)
 }
 
-fn read_file(root: &Path, relative: &str) -> Option<(PathBuf, Vec<u8>)> {
+enum AssetContent {
+    Bytes(Vec<u8>),
+    Length(u64),
+}
+
+fn read_file(root: &Path, relative: &str, metadata_only: bool) -> Option<(PathBuf, AssetContent)> {
     let file = safe_file(root, relative)?;
-    let bytes = std::fs::read(&file).ok()?;
-    Some((file, bytes))
+    let content = if metadata_only {
+        let length = std::fs::File::open(&file).ok()?.metadata().ok()?.len();
+        AssetContent::Length(length)
+    } else {
+        AssetContent::Bytes(std::fs::read(&file).ok()?)
+    };
+    Some((file, content))
 }
 
 pub(crate) fn build_version(root: &Path) -> Option<String> {
@@ -265,8 +290,8 @@ mod tests {
             assert!(decoded_path(path).is_none(), "{path}");
         }
     }
-    #[test]
-    fn negotiates_precompressed_assets() {
+    #[tokio::test]
+    async fn negotiates_precompressed_assets() {
         let root = std::env::temp_dir().join(format!("wartaq-compressed-{}", std::process::id()));
         std::fs::create_dir_all(root.join("assets")).unwrap();
         std::fs::write(root.join("assets/app-abcdef12.js"), "original").unwrap();
@@ -303,6 +328,14 @@ mod tests {
                     _ => "8",
                 }
             );
+            let head = serve(&root, &Method::HEAD, "/assets/app-abcdef12.js", &headers);
+            assert_eq!(head.headers(), response.headers());
+            assert!(
+                axum::body::to_bytes(head.into_body(), 0)
+                    .await
+                    .unwrap()
+                    .is_empty()
+            );
         }
         headers.insert(header::ACCEPT_ENCODING, "*;q=0".parse().unwrap());
         assert_eq!(
@@ -311,6 +344,51 @@ mod tests {
         );
         std::fs::remove_dir_all(root).unwrap();
     }
+
+    #[tokio::test]
+    async fn hashed_head_can_negotiate_dynamic_gzip() {
+        use axum::{Router, body::to_bytes, middleware};
+        use tower::ServiceExt;
+        use tower_http::compression::CompressionLayer;
+
+        let root = std::env::temp_dir().join(format!("wartaq-head-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("assets")).unwrap();
+        std::fs::write(
+            root.join("assets/app-abcdef12.js"),
+            "export {}\n".repeat(16),
+        )
+        .unwrap();
+        let asset_root = root.clone();
+        let app = Router::new()
+            .fallback(move |request: Request| {
+                let response = serve(
+                    &asset_root,
+                    request.method(),
+                    request.uri().path(),
+                    request.headers(),
+                );
+                async move { response }
+            })
+            .layer(CompressionLayer::new())
+            .layer(middleware::from_fn(require_acceptable_encoding));
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .method(Method::HEAD)
+                    .uri("/assets/app-abcdef12.js")
+                    .header(header::ACCEPT_ENCODING, "gzip, identity;q=0")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers()[header::CONTENT_ENCODING], "gzip");
+        assert_eq!(response.headers()[header::VARY], "accept-encoding");
+        assert!(to_bytes(response.into_body(), 0).await.unwrap().is_empty());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn responses_have_expected_status_and_headers() {
         let root = std::env::temp_dir().join(format!("wartaq-assets-{}", std::process::id()));

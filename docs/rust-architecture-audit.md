@@ -31,7 +31,9 @@ The native column refers to the committed local `local/wartaq-performance` branc
 
   **Verify that** a fake Telegram provider drives the two real executables and disposable Postgres/SQLite through teacher linking, marking, student readback and revocation. Restart before the write and after commit but before reply. Specify how the user recognizes and recovers an uncertain action, demonstrate one ledger effect, and show the poller progresses past an unsupported update.
 
-- [ ] **6. Verify large-notebook projections against the full ledger (native).** `api.rs::notebook_slice` can switch an administrator's focused reads to separate folds above 8,000 events. History also has a 100-row page boundary. The performance lab exercises large fixtures. The HTTP parity suite does not compare focused pages with the full projection at the transition.
+- [ ] **6. Verify large-notebook projections against the full ledger (native).** `api.rs::notebook_slice` can switch an administrator's focused reads to separate folds above 8,000 events. History also has a 100-row page boundary. The performance lab exercises large fixtures.
+
+  The independent Rust database fixture now checks summary, session and two history pages against the full ledger at 8,000 and 8,001 events. It covers a clear, legacy attendance counted as Present, note totals and a reversal whose target appears on an older page. Offline reload with a partial read at this scale still needs a dedicated check.
 
   **Verify that** the same user sees identical effective marks, summary totals, notes and reversal state at 8,000 and 8,001 events for equivalent records. Put a correction and its target on different history pages. Reload offline after a focused read and verify previously prepared full data remains intact.
 

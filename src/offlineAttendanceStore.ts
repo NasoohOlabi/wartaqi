@@ -666,7 +666,18 @@ export async function cacheOfflineRoster(
 ) {
   const students = input.students.filter((student) => student.active)
   const studentIds = new Set(students.map((student) => student.studentId))
-  const enrollments = input.enrollments.filter((item) => studentIds.has(item.studentId))
+  const levels = new Map<string, string>()
+  const courseEnrollments = new Map<string, OfflineSnapshot['courses'][number]['enrollments']>()
+  for (const { id, courseId, studentId, level, active } of input.enrollments) {
+    if (!studentIds.has(studentId)) continue
+    if (active && !levels.has(studentId)) levels.set(studentId, level)
+    let enrollments = courseEnrollments.get(courseId)
+    if (!enrollments) {
+      enrollments = []
+      courseEnrollments.set(courseId, enrollments)
+    }
+    enrollments.push({ id, studentId, level, active })
+  }
   const projected = projectEvents(input.events)
   const snapshot = offlineSnapshotSchema.parse({
     notebook: { ...input, teacher: { ...input.teacher, invitationProfile: undefined } },
@@ -674,23 +685,14 @@ export async function cacheOfflineRoster(
       id: student.studentId,
       name: student.name,
       group: student.group,
-      level:
-        enrollments.find((item) => item.active && item.studentId === student.studentId)?.level ??
-        '',
+      level: levels.get(student.studentId) ?? '',
       phone: student.whatsapp || null,
     })),
     courses: input.courses.map((course) => ({
       id: course.id,
       name: course.name,
       open: course.open,
-      enrollments: enrollments
-        .filter((item) => item.courseId === course.id)
-        .map((item) => ({
-          id: item.id,
-          studentId: item.studentId,
-          level: item.level,
-          active: item.active,
-        })),
+      enrollments: courseEnrollments.get(course.id) ?? [],
     })),
     attendance: projected.attendance
       .filter(({ value }) => studentIds.has(value.studentId))

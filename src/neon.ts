@@ -93,7 +93,13 @@ export function savesNetworkData() {
 }
 let privateReadScope = ''
 let privateReadSequence = 0
-const privateReads = new Map<string, { path: string; validator: string; value: unknown }>()
+type PrivateRead = { path: string; validator: string }
+type ProjectionCache<T> = {
+  read: (entry: PrivateRead) => { value: T } | undefined
+  remember: (entry: PrivateRead, parsed: T) => void
+}
+
+const privateReads = new Map<string, PrivateRead>()
 const privateReadVersions = new Map<string, number>()
 function clearPrivateReads() {
   privateReads.clear()
@@ -116,13 +122,19 @@ export function request(
   return requestJson({ path, userId, body, reportDenial, edit }, (value) => value)
 }
 
-export function readProjection<T>(
-  path: string,
-  userId: string,
-  parse: (value: unknown) => T,
-  signal?: AbortSignal,
-) {
-  return requestJson({ path, userId, reportDenial: true, signal, projection: true }, parse)
+export function createProjectionReader<Context, T>(parse: (value: unknown, context: Context) => T) {
+  // The reader owns its parsed type. Removing a validator also releases its parsed value.
+  const parsedReads = new WeakMap<PrivateRead, { context: Context; value: T }>()
+  return (path: string, userId: string, context: Context, signal?: AbortSignal) =>
+    requestJson({ path, userId, reportDenial: true, signal }, (value) => parse(value, context), {
+      read: (entry) => {
+        const saved = parsedReads.get(entry)
+        if (saved && Object.is(saved.context, context)) return saved
+      },
+      remember: (entry, value) => {
+        parsedReads.set(entry, { context, value })
+      },
+    })
 }
 
 async function requestJson<T>(
@@ -133,7 +145,6 @@ async function requestJson<T>(
     reportDenial,
     edit,
     signal,
-    projection,
   }: {
     path: string
     userId: string
@@ -141,9 +152,9 @@ async function requestJson<T>(
     reportDenial: boolean
     edit?: ReturnType<typeof newEditVersion>
     signal?: AbortSignal
-    projection?: true
   },
   parse: (value: unknown) => T,
+  projection?: ProjectionCache<T>,
 ): Promise<T> {
   const generation = localGrant(userId)?.generation
   const scope = generation ? JSON.stringify([userId, generation]) : ''
@@ -154,7 +165,7 @@ async function requestJson<T>(
   const endpoint = path.split('?', 1)[0]
   const cacheable = projection && !!scope && privateReadPaths.has(endpoint)
   const entry = cacheable ? privateReads.get(endpoint) : undefined
-  const cached = entry?.path === path ? entry : undefined
+  const reuse = entry?.path === path ? projection?.read(entry) : undefined
   const epoch = privateReadSequence
   const version = cacheable ? (privateReadVersions.get(endpoint) ?? 0) + 1 : 0
   if (cacheable) privateReadVersions.set(endpoint, version)
@@ -165,15 +176,15 @@ async function requestJson<T>(
     if (reportDenial && localGrant(userId)?.generation === generation)
       window.dispatchEvent(new AccessDeniedEvent(userId, status))
   }
-  let response = await accountFetch(path, userId, body, edit, cached?.validator, signal)
+  let response = await accountFetch(path, userId, body, edit, reuse && entry?.validator, signal)
   if (response.status === 304) {
     if (
-      cached &&
+      reuse &&
       privateReadScope === scope &&
       localGrant(userId)?.generation === generation &&
-      privateReads.get(endpoint) === cached
+      privateReads.get(endpoint) === entry
     )
-      return parse(cached.value)
+      return reuse.value
     if (privateReadScope !== scope || localGrant(userId)?.generation !== generation)
       throw new NeonRequestError(409)
     response = await accountFetch(path, userId, body, edit, undefined, signal)
@@ -182,19 +193,28 @@ async function requestJson<T>(
     if (response.status === 401 || response.status === 403) deny(response.status)
     throw new NeonRequestError(response.status)
   }
-  const value: unknown = await response.json()
-  const parsed = parse(value)
-  const validator = response.headers.get('ETag')
-  if (
+  const stillLatest = () =>
     cacheable &&
-    validator &&
     privateReadScope === scope &&
     localGrant(userId)?.generation === generation &&
     epoch === privateReadSequence &&
     version === privateReadVersions.get(endpoint)
-  )
-    privateReads.set(endpoint, { path, validator, value })
-  return parsed
+  try {
+    const value: unknown = await response.json()
+    const parsed = parse(value)
+    if (projection && stillLatest()) {
+      const validator = response.headers.get('ETag')
+      if (validator) {
+        const confirmed = { path, validator }
+        projection.remember(confirmed, parsed)
+        privateReads.set(endpoint, confirmed)
+      } else privateReads.delete(endpoint)
+    }
+    return parsed
+  } catch (cause) {
+    if (stillLatest()) privateReads.delete(endpoint)
+    throw cause
+  }
 }
 export type InvitationProfile = z.infer<
   typeof import('../shared/invitations').invitationProfileSchema
@@ -211,6 +231,14 @@ export class InvalidNotebookSnapshotError extends Error {
     super('The request failed. Please try again.')
   }
 }
+
+const readNotebookProjection = createProjectionReader(
+  (value, focus: NotebookFocus['kind'] | undefined) => {
+    const snapshot = notebookViewSchema.parse(value)
+    if (snapshot.focus && snapshot.focus.kind !== focus) throw new InvalidNotebookSnapshotError()
+    return snapshot
+  },
+)
 
 export async function getNotebook(userId: string) {
   const snapshot = await getNotebookView(userId)
@@ -234,17 +262,7 @@ export async function getNotebookView(userId: string, focus?: NotebookFocus, sig
   }
   try {
     const path = focus ? `/api/notebook?${query}` : '/api/notebook'
-    return await readProjection(
-      path,
-      userId,
-      (value) => {
-        const snapshot = notebookViewSchema.parse(value)
-        if (snapshot.focus && snapshot.focus.kind !== focus?.kind)
-          throw new InvalidNotebookSnapshotError()
-        return snapshot
-      },
-      signal,
-    )
+    return await readNotebookProjection(path, userId, focus?.kind, signal)
   } catch (cause) {
     if (cause instanceof NeonRequestError) throw cause
     if (cause instanceof z.ZodError || cause instanceof SyntaxError)

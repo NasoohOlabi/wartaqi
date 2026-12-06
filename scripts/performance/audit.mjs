@@ -118,6 +118,7 @@ try {
       () => page.getByRole('button', { name: 'Save student' }).click(),
       '/api/admin/students',
     )
+    await check(form()).toBeHidden()
   }
   async function editStudent() {
     await page.goto('/?page=app&tab=roster', { waitUntil: 'domcontentloaded' })

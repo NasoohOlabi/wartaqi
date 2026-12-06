@@ -3122,3 +3122,19 @@ The final focused browser run passed 72 desktop and emulated mobile cases. All 5
 `npm run verify`, the file and history scans and the dependency audit passed. The full browser run passed 311 cases with six skips and one Chromium renderer crash. The crashed mobile case then passed three consecutive reruns on the same build. The release gate's remaining security stages passed separately.
 
 The release PR records the guarded Railway deployment status and checks. The release uses the existing database schema. Wartaqi's Telegram service was configured for 25 seconds of draining without triggering a deployment. Hard kills and detached assistant work remain outside the worker's grace guarantee.
+
+## 2026-12-06 15:29 Asia/Damascus - Reduce notebook and build overhead
+
+The owner asked for ten improvements without changing the UI and up to 20 benchmark rounds toward an 80 percent improvement across a majority of measures. A read-only swarm covered database reads, delivery and browser sync. GPT-6.2 Sol handled the implementation proposals because Grok 4.7 was unavailable.
+
+The browser reuses parsed conditional responses within the current grant and drops stale validators when a replacement is invalid. Role replicas skip duplicate publishes and durable writes, and retry interrupted copies. Offline preparation groups enrollment levels and memberships in a single pass. Hashed asset HEAD requests use file metadata. Production builds reuse Bun downloads and third-party Cargo artifacts and generate the same compressed assets in parallel. The independent database test compares focused Rust projections with the full ledger across 8,000 and 8,001 events.
+
+On synthetic data, offline roster preparation produced identical results in a median of 47.58 ms versus 395.83 ms over five comparisons with 32,000 enrollments. Parallel compression produced byte-identical assets and took 1.08 s versus 2.44 s in one pair. Two sets of 4,000 HEAD requests per image averaged 1.63 s versus 1.95 s of web CPU. The combined build passed the 23-step audit and measured a 108 ms load p95 in one focused run of 56 reads. The full baseline measured 185 ms with the same workload. Earlier controls varied from 134 to 192 ms.
+
+The experiments dropped database decode, gzip, asset preload, durable-validator and release-size alternatives without a repeatable overall gain. The full baseline passed 25 of 26 stages. Its roster audit timed out waiting for the search field during a profile edit and the focused retry reproduced the same symptom. The final report preserves those failures. These measurements use synthetic records and an emulated H+ connection. The delivery PR records the final comparison and Railway verification.
+
+Round 20 passed 24 of 26 stages. Its audit and large offline preparation timed out. The benchmark card withheld its official comparison because stage outcomes differed. Across the six common successful runtime workloads, zero of 23 comparable measures reached an 80 percent improvement. Full-run load p95 went from 185 to 119 ms across 56 reads per build. The H+ online delivery observation went from 1,634 to 1,127 ms. The focused 108 ms load result is a separate observation.
+
+The audit trace showed a delayed return from the saved editor navigating back to the dashboard after the audit had opened the course. The audit now waits for the editor to close after each successful save. All 23 checks passed with the corrected audit against both images. The original measurements retain their original workload and failed stages.
+
+Large LAN notebook preparation and its offline summary passed on both images in isolated follow-up runs. The Linux browser suite passed all 315 executed cases. The full Windows release command timed out in two cross-tab cases on both devices. All four passed in isolated runs on the candidate and baseline. The repository checks, file scan, history scan and dependency audit passed.
