@@ -506,6 +506,41 @@ parity(
         (await pool.query('SELECT level FROM course_enrollments WHERE id = $1', [enrollmentIds[0]]))
           .rows,
       ).toEqual([{ level: '' }])
+      const readLevelEditState = async () =>
+        (
+          await pool.query(
+            `SELECT e.level, e.teacher_id, e.active, e.practical, e.theory, e.handbook_received,
+                    e.notes, s.group_name, sibling.level AS sibling_level
+             FROM course_enrollments e JOIN students s ON s.id = e.student_id
+             JOIN course_enrollments sibling ON sibling.id = $2 WHERE e.id = $1`,
+            enrollmentIds.slice(0, 2),
+          )
+        ).rows[0]
+      const levelEditState = await readLevelEditState()
+      for (const [index, endpoint] of endpoints.entries()) {
+        const path = `${endpoint}/api/admin/enrollments/assignment`
+        const edit = {
+          kind: 'level',
+          courseId: courseIds[0],
+          id: enrollmentIds[0],
+          originalLevel: '',
+          level: `Level ${index + 1}`,
+        }
+        expect((await fetch(path, post(teacher, edit))).status).toBe(403)
+        expect((await fetch(path, post(admin, { ...edit, courseId: courseIds[1] }))).status).toBe(
+          409,
+        )
+        const headers = { ...admin, 'X-Edit-Time': new Date().toISOString(), 'X-Edit-Id': uuid() }
+        expect((await fetch(path, post(headers, edit))).status).toBe(200)
+        expect((await fetch(path, post(headers, edit))).status).toBe(200)
+        expect((await fetch(path, post(admin, { ...edit, level: 'Stale' }))).status).toBe(409)
+        expect(await readLevelEditState()).toEqual({ ...levelEditState, level: edit.level })
+        expect(
+          (await fetch(path, post(admin, { ...edit, originalLevel: edit.level, level: '' })))
+            .status,
+        ).toBe(200)
+        expect(await readLevelEditState()).toEqual(levelEditState)
+      }
       const [firstCourse, secondCourse] = courseIds.slice(0, 2).sort()
       for (const [index, endpoint] of endpoints.entries()) {
         const combined = {

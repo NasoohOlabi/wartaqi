@@ -185,6 +185,49 @@ pub(crate) async fn apply(
                 .get("kind")
                 .and_then(Value::as_str)
                 .ok_or(Error::Invalid)?;
+            let course = body
+                .get("courseId")
+                .and_then(Value::as_str)
+                .filter(|v| valid_uuid(v))
+                .ok_or(Error::Invalid)?;
+            if kind == "level" {
+                strict(&body, &["kind", "courseId", "id", "level", "originalLevel"])?;
+                let parse_level = |key| {
+                    body.get(key)
+                        .and_then(Value::as_str)
+                        .map(js_trim)
+                        .filter(|value| value.encode_utf16().count() <= 200)
+                        .ok_or(Error::Invalid)
+                };
+                let level = parse_level("level")?;
+                let original = parse_level("originalLevel")?;
+                tx.query_one(
+                    "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
+                    &[&course],
+                )
+                .await?;
+                let row = tx
+                    .query_opt(
+                        "SELECT level FROM course_enrollments WHERE course_id = $1::text::uuid AND id = $2::text::uuid FOR UPDATE",
+                        &[&course, &id],
+                    )
+                    .await?
+                    .ok_or(Error::Conflict)?;
+                let saved: &str = row.get(0);
+                let saved = js_trim(saved);
+                if saved == level {
+                    return Ok(json!({"saved": true}));
+                }
+                if saved != original {
+                    return Err(Error::Conflict);
+                }
+                tx.execute(
+                    "UPDATE course_enrollments SET level = $2 WHERE id = $1::text::uuid",
+                    &[&id, &level],
+                )
+                .await?;
+                return Ok(json!({"saved": true}));
+            }
             let bulk = match kind {
                 "edit" => {
                     strict(
@@ -199,11 +242,6 @@ pub(crate) async fn apply(
                 }
                 _ => return Err(Error::Invalid),
             };
-            let course = body
-                .get("courseId")
-                .and_then(Value::as_str)
-                .filter(|v| valid_uuid(v))
-                .ok_or(Error::Invalid)?;
             let ids: Vec<&str> = if bulk {
                 let values = body
                     .get("ids")
