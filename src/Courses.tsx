@@ -34,9 +34,11 @@ import {
 } from 'lucide-react'
 import {
   accountProfileLabel,
+  enrollmentAssignmentSchema,
   neonAdminBoardSchema,
   type Course,
   type Enrollment,
+  type EnrollmentAssignment,
 } from '../shared/neon'
 import type { Attendance } from '../shared/ledger'
 import { courseAttendance, missingCourseScores, savedGradeResult } from '../shared/courseGrading'
@@ -330,6 +332,89 @@ function CourseForm({
         {ar ? 'حفظ الدورة' : 'Save course'}
       </button>
     </form>
+  )
+}
+
+function CourseLevelEditor({
+  entry,
+  name,
+  ar,
+  disabled,
+  save,
+}: {
+  entry: Enrollment
+  name: string
+  ar: boolean
+  disabled: boolean
+  save: (value: Extract<EnrollmentAssignment, { kind: 'level' }>) => void
+}) {
+  const [original, setOriginal] = useState<{ level: string }>()
+  const dialog = useRef<HTMLDialogElement>(null)
+  const editLabel = ar ? 'تعديل مستوى الدورة' : 'Edit course level'
+  useEffect(() => {
+    if (original) dialog.current?.showModal()
+  }, [original])
+  return (
+    <>
+      <button
+        type="button"
+        className="secondary inline-flex min-h-11 min-w-11 max-w-full items-center gap-1 px-2 text-start"
+        title={editLabel}
+        aria-label={`${editLabel}: ${name}`}
+        aria-haspopup="dialog"
+        disabled={disabled}
+        onClick={() => setOriginal({ level: entry.level })}
+      >
+        <bdi>{formatLevel(entry.level) || '—'}</bdi>
+        <Pencil size={14} className="shrink-0" aria-hidden="true" />
+      </button>
+      {original && (
+        <dialog
+          ref={dialog}
+          className="grade-dialog"
+          aria-label={`${editLabel}: ${name}`}
+          onClose={() => setOriginal(undefined)}
+        >
+          <h2 className="text-lg font-semibold [overflow-wrap:anywhere]">
+            {editLabel} · <bdi>{name}</bdi>
+          </h2>
+          <form
+            onSubmit={(event) => {
+              event.preventDefault()
+              const parsed = enrollmentAssignmentSchema.safeParse({
+                kind: 'level',
+                id: entry.id,
+                courseId: entry.courseId,
+                originalLevel: original.level,
+                level: new FormData(event.currentTarget).get('level'),
+              })
+              if (!parsed.success || parsed.data.kind !== 'level') return
+              dialog.current?.close()
+              if (parsed.data.level !== original.level) save(parsed.data)
+            }}
+          >
+            <label>
+              {ar ? 'مستوى الدورة' : 'Course level'}
+              <input
+                autoFocus
+                name="level"
+                maxLength={200}
+                dir="auto"
+                defaultValue={original.level}
+              />
+            </label>
+            <div className="flex flex-wrap justify-end gap-2">
+              <button type="button" className="secondary" onClick={() => dialog.current?.close()}>
+                {ar ? 'إلغاء' : 'Cancel'}
+              </button>
+              <button className="primary" disabled={disabled}>
+                {ar ? 'حفظ' : 'Save'}
+              </button>
+            </div>
+          </form>
+        </dialog>
+      )}
+    </>
   )
 }
 
@@ -1124,7 +1209,25 @@ export function Courses({
                           </td>
                           {query.studentMode !== 'books' && (
                             <td data-label={ar ? 'مستوى الدورة' : 'Course level'}>
-                              <bdi>{formatLevel(entry ? entry.level : student.group) || '—'}</bdi>
+                              {entry ? (
+                                <CourseLevelEditor
+                                  key={entry.id}
+                                  entry={entry}
+                                  name={student.name}
+                                  ar={ar}
+                                  disabled={offline || busy}
+                                  save={(value) =>
+                                    void submit(
+                                      '/api/admin/enrollments/assignment',
+                                      value,
+                                      undefined,
+                                      `level:${draftKey}`,
+                                    )
+                                  }
+                                />
+                              ) : (
+                                <bdi>{formatLevel(student.group) || '—'}</bdi>
+                              )}
                             </td>
                           )}
                           {query.studentMode !== 'books' && (

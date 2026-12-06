@@ -3144,3 +3144,9 @@ Large LAN notebook preparation and its offline summary passed on both images in 
 After PR #279 merged, the mobile service worker recovery check timed out in GitHub CI. The failed check passed on retry for the same `main` commit. The first Railway deployment stayed skipped. A redeploy of the verified commit failed before building because Railway requires a service-specific prefix on Docker cache mount IDs.
 
 The web build now uses standard Docker layer caching. Cargo compiles third-party dependencies in a layer keyed by the manifests and lockfile, removes the two temporary workspace builds, and compiles the real sources in the next layer. Bun installation still has its existing dependency layer. Reusing the Bun download cache across lockfile changes remains a local experiment. The 20 recorded benchmark rounds retain their original image and scores.
+
+## 2026-12-06 18:52 Asia/Damascus - Restore course level editing
+
+The owner reported a blank course level while Edit student showed a roster level. Administrators can now open the pencil beside the level in the course roster to set or clear the enrollment level. The student profile for that course reads the corrected value. The save updates only the selected enrollment level and compares the last observed value before writing. Retrying an already saved level succeeds without a second write.
+
+The browser regression reproduced the missing editor in English desktop and Arabic at 320px. The focused run saved and cleared the level and verified the profile and reload using synthetic records. The Rust production build and PostgreSQL parity tests verified both HTTP implementations, including administrator access, cross-course rejection, stale edits, and identical retries. The delivery PR records browser, CI and Railway results. No migration is required.

@@ -537,9 +537,22 @@ async function manage(db: PoolClient, path: string, body: unknown, subject: stri
     return { saved: true }
   } else if (path === '/api/admin/enrollments/assignment') {
     const assignment = enrollmentAssignmentSchema.parse(body)
+    await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [assignment.courseId])
+    if (assignment.kind === 'level') {
+      const { courseId, id, level, originalLevel } = assignment
+      const existing = await db.query(
+        'SELECT level FROM course_enrollments WHERE course_id = $1 AND id = $2 FOR UPDATE',
+        [courseId, id],
+      )
+      if (!existing.rowCount) throw new HttpError(409)
+      const saved = enrollmentSchema.shape.level.parse(existing.rows[0].level)
+      if (saved === level) return { saved: true }
+      if (saved !== originalLevel) throw new HttpError(409)
+      await db.query('UPDATE course_enrollments SET level = $2 WHERE id = $1', [id, level])
+      return { saved: true }
+    }
     const bulk = assignment.kind === 'group'
     const ids = bulk ? assignment.ids : [assignment.id]
-    await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [assignment.courseId])
     if (assignment.teacherId) {
       const teacher = await db.query('SELECT id FROM teachers WHERE id = $1 FOR SHARE', [
         assignment.teacherId,

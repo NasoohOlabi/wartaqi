@@ -192,6 +192,7 @@
         "course-preference.spec.ts :: remembers a validated course per account and keeps the header compact",
         "course-readiness.spec.ts :: administrator sees saved gaps and opens the selected course grades",
         "course-readiness.spec.ts :: teacher does not receive the administrator readiness panel",
+        "courses.spec.ts :: a blank course level can be corrected and cleared from the course roster",
         "courses.spec.ts :: Add student saves courses with independent teachers and reuses IDs on retry",
         "courses.spec.ts :: administrator no-course Students includes the complete inactive register",
         "courses.spec.ts :: course creation keeps retry and navigation identities separate",

@@ -165,7 +165,7 @@ async function setupCourses(page: Page) {
   }
   const events: LedgerEvent[] = []
   const attemptedCourseIds: string[] = []
-  const assignments: EnrollmentAssignment[] = []
+  const assignments: Exclude<EnrollmentAssignment, { kind: 'level' }>[] = []
   let assignmentGate: Promise<void> | undefined
   let holdNotebook: (() => Promise<void>) | undefined
   let failAssignment = false
@@ -234,14 +234,25 @@ async function setupCourses(page: Page) {
     if (path === '/api/admin') return route.fulfill({ json: board })
     if (path === '/api/admin/enrollments/assignment') {
       const body = enrollmentAssignmentSchema.parse(route.request().postDataJSON())
-      expect(body).not.toHaveProperty('level')
-      assignments.push(body)
+      if (body.kind !== 'level') {
+        expect(body).not.toHaveProperty('level')
+        assignments.push(body)
+      }
       const gate = assignmentGate
       assignmentGate = undefined
       if (gate) await gate
       if (failAssignment) {
         failAssignment = false
         return route.fulfill({ status: 503, json: { error: 'Unavailable' } })
+      }
+      if (body.kind === 'level') {
+        const entry = enrollments.find(
+          (entry) => entry.courseId === body.courseId && entry.id === body.id,
+        )
+        if (!entry || (entry.level !== body.originalLevel && entry.level !== body.level))
+          return route.fulfill({ status: 409, json: { error: 'Conflict' } })
+        entry.level = body.level
+        return route.fulfill({ json: { saved: true } })
       }
       const ids = body.kind === 'group' ? body.ids : [body.id]
       const entries = enrollments.filter(
@@ -1853,6 +1864,62 @@ test('course drag scrolls to a populated teacher below the phone viewport', asyn
   await touch.detach()
 })
 
+test('a blank course level can be corrected and cleared from the course roster', async ({
+  page,
+}, testInfo) => {
+  const { board, enrollments, failNextAssignment } = await setupCourses(page)
+  const ar = testInfo.project.name === 'mobile'
+  if (ar) await page.addInitScript(() => localStorage.setItem('halaqa-language-preference', 'ar'))
+  await page.setViewportSize({ width: ar ? 320 : 1280, height: 850 })
+  Object.assign(enrollments[0], { practical: 0, theory: 92, handbookReceived: true })
+  const original = { ...enrollments[0] }
+  const membershipUrl = `/?page=app&view=courses&courseView=students&course=${courseA}`
+  await page.goto(membershipUrl)
+  const edit = page.getByRole('button', {
+    name: `${ar ? 'تعديل مستوى الدورة' : 'Edit course level'}: Synthetic Student`,
+  })
+  await expect(edit).toHaveText('—', { timeout: 3500 })
+  expect((await edit.boundingBox())?.height).toBeGreaterThanOrEqual(44)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(ar ? 320 : 1280)
+  const dialog = page.getByRole('dialog')
+  const field = dialog.getByRole('textbox', { name: ar ? 'مستوى الدورة' : 'Course level' })
+  const save = dialog.getByRole('button', { name: ar ? 'حفظ' : 'Save', exact: true })
+
+  await edit.click()
+  await expect(field).toBeFocused()
+  await expect(field).toHaveValue('')
+  await field.fill('2')
+  await page.keyboard.press('Escape')
+  await expect(edit).toBeFocused()
+  expect(enrollments[0]).toEqual(original)
+
+  await edit.click()
+  await field.fill('2')
+  await save.click()
+  await expect(edit).toHaveText('2')
+  await page.reload()
+  await expect(edit).toHaveText('2')
+  expect(enrollments[0]).toEqual({ ...original, level: '2' })
+  expect(enrollments[1].level).toBe('Advanced')
+  expect(board.students[0].group).toBe('Roster level')
+
+  await page.goto(`/?page=app&view=student&student=${studentId}&course=${courseA}`)
+  await expect(page.locator('.student-detail-level bdi')).toHaveText('2')
+  await page.goto(membershipUrl)
+  await edit.click()
+  await field.clear()
+  failNextAssignment()
+  await save.click()
+  const retry = page.getByRole('button', { name: ar ? 'إعادة المحاولة' : 'Retry', exact: true })
+  await expect(retry).toBeVisible()
+  await expect(edit).toHaveText('2')
+  await retry.click()
+  await expect(edit).toHaveText('—')
+  await page.reload()
+  await expect(edit).toHaveText('—')
+  expect(enrollments[0]).toEqual(original)
+})
+
 test('course roster modes focus the table and save a group across searches', async ({
   page,
 }, testInfo) => {
@@ -1878,7 +1945,9 @@ test('course roster modes focus the table and save a group across searches', asy
   await expect(level).toHaveText('\u2014')
   await expect(page.locator('th').filter({ hasText: /^Course level$/ })).toHaveCount(1)
   await expect(page.locator('th').filter({ hasText: /^Roster level$/ })).toHaveCount(0)
-  await expect(page.getByLabel('Course level: Synthetic Student')).toHaveCount(0)
+  await expect(
+    page.getByRole('button', { name: 'Edit course level: Synthetic Student' }),
+  ).toBeVisible()
   await expect(page.getByRole('columnheader', { name: 'Actions' })).toHaveCount(0)
   await view.selectOption('books')
   await expect(page.locator('th').filter({ hasText: /^Course level$/ })).toHaveCount(0)

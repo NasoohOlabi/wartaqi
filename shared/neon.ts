@@ -109,9 +109,14 @@ export const enrollmentAssignmentSchema = z
     enrollmentMembershipSchema
       .pick({ courseId: true, teacherId: true, level: true })
       .extend({ kind: z.literal('group'), ids: z.array(z.uuid()).min(1) }),
+    enrollmentSchema
+      .pick({ courseId: true, id: true, level: true })
+      .extend({ kind: z.literal('level'), originalLevel: enrollmentSchema.shape.level })
+      .strict(),
   ])
   .refine(
     (value) =>
+      value.kind === 'level' ||
       value.level !== undefined ||
       value.teacherId !== undefined ||
       (value.kind === 'edit' && value.active !== undefined),
