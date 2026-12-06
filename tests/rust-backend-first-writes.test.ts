@@ -2,7 +2,10 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import { readdir, readFile } from 'node:fs/promises'
 import { Pool } from 'pg'
 import { expect, test } from 'vitest-runner'
+import { z } from 'zod'
+import { attendanceScopeKey, projectEvents, type Payload } from '../shared/ledger'
 import { neonSnapshotSchema } from '../shared/neon'
+import { notebookSummarySchema } from '../src/notebookSummary'
 import { createIdentity } from './integration-identity'
 import { startNodeIntegrationServer } from './integration-server'
 import { startRustBackend } from './rust-backend-server'
@@ -12,7 +15,7 @@ const binary = process.env.TEST_RUST_SYNC_BINARY
 const parity = databaseUrl && binary ? test : test.skip
 
 parity(
-  'Node and Rust commit equivalent first writes on independent migrated databases',
+  'Node and Rust commit equivalent first writes and focused Rust reads match the full notebook',
   async () => {
     if (!databaseUrl || !binary) throw new Error('Disposable Postgres and Rust binary required')
     const maintenance = new Pool({ connectionString: databaseUrl })
@@ -78,6 +81,131 @@ parity(
         [enrollmentId, courseId, studentId],
       )
       return { pool, accountId, url: target.toString() }
+    }
+
+    async function verifyNotebookFocus(pool: Pool, endpoint: string, headers: HeadersInit) {
+      const snapshotPayload = {
+        kind: 'student',
+        studentId,
+        name: 'Synthetic learner',
+        group: '',
+        active: true,
+      } satisfies Payload
+      async function padHistory(count: number) {
+        await pool.query(
+          `INSERT INTO events (id, teacher_id, student_id, actor, client_time, payload)
+           SELECT gen_random_uuid(), $1, $2, 'Synthetic administrator', now(), $3
+           FROM generate_series(1, $4::int)`,
+          [adminId, studentId, snapshotPayload, count],
+        )
+      }
+      async function append(payload: Payload, clientTime: string) {
+        const id = randomUUID()
+        await pool.query(
+          `INSERT INTO events (id, teacher_id, student_id, actor, client_time, payload, enrollment_id)
+           VALUES ($1, $2, $3, 'Synthetic administrator', $4, $5, $6)`,
+          [
+            id,
+            adminId,
+            studentId,
+            clientTime,
+            payload,
+            payload.kind === 'attendance' ? (payload.enrollmentId ?? null) : null,
+          ],
+        )
+        return id
+      }
+      const viewSchema = neonSnapshotSchema.extend({ focus: z.unknown().optional() })
+      async function readView(path: string, previousTag?: string) {
+        const requestHeaders = new Headers(headers)
+        if (previousTag) requestHeaders.set('if-none-match', previousTag)
+        const response = await fetch(`${endpoint}/api/notebook${path}`, {
+          headers: requestHeaders,
+          signal: AbortSignal.timeout(10_000),
+        })
+        expect(response.status, path).toBe(200)
+        return { view: viewSchema.parse(await response.json()), tag: response.headers.get('etag') }
+      }
+
+      const cutoff = 8_000
+      const pageSize = 100
+      // Reuse the four first-write records, including the selected day's clear.
+      // Leave space for four more records and a page between the correction and its target.
+      await padHistory(cutoff - 4 - 4 - pageSize)
+      const legacyDate = '2026-11-20'
+      const legacyId = await append(
+        { kind: 'attendance', studentId, enrollmentId, date: legacyDate, status: 'early' },
+        `${legacyDate}T14:00:00Z`,
+      )
+      const overriddenId = await append(
+        { kind: 'attendance', studentId, enrollmentId, date: legacyDate, status: 'absent' },
+        `${legacyDate}T09:00:00Z`,
+      )
+      const survivingNoteId = await append(
+        { kind: 'note', studentId, date, text: 'Surviving note', tags: ['synthetic'] },
+        `${date}T15:00:00Z`,
+      )
+      await padHistory(pageSize)
+      const correctionId = await append(
+        { kind: 'reversal', targetId: overriddenId, reason: 'Correct the older mark' },
+        `${legacyDate}T07:00:00Z`,
+      )
+
+      const summaryPath = `?focusView=summary&focusCourse=${courseId}`
+      const atCutoff = await readView(summaryPath)
+      expect(atCutoff.view.events).toHaveLength(cutoff)
+      expect(atCutoff.view.focus).toBeUndefined()
+      if (!atCutoff.tag) throw new Error('Missing notebook validator at 8,000 events')
+
+      await padHistory(1)
+      const full = (await readView('')).view
+      expect(full.events).toHaveLength(cutoff + 1)
+      expect(full.focus).toBeUndefined()
+      expect(full.events.slice(0, -1)).toEqual(atCutoff.view.events)
+      const canonical = projectEvents(full.events)
+      expect(canonical.attendance.map(({ event, value }) => [event.id, value.status])).toEqual([
+        [legacyId, 'present'],
+      ])
+      expect(
+        canonical.attendanceVersions.get(attendanceScopeKey({ studentId, enrollmentId, date })),
+      ).toMatchObject({ event: { id: clear.id }, value: null })
+      expect(canonical.notes.map(({ event }) => event.id)).toEqual([survivingNoteId])
+      expect(canonical.reversed.has(overriddenId)).toBe(true)
+
+      const summary = await readView(summaryPath, atCutoff.tag)
+      expect(summary.tag).toMatch(/^W\/"[a-f0-9]+"$/)
+      expect(summary.tag).not.toBe(atCutoff.tag)
+      expect(summary.view.events).toEqual([])
+      const decoded = z
+        .object({ kind: z.literal('summary'), summary: notebookSummarySchema })
+        .parse(summary.view.focus)
+      expect(decoded.summary.attendance).toEqual(
+        canonical.attendance.map(({ value }) => ({ value })),
+      )
+      expect(decoded.summary.noteCounts).toEqual(new Map([[studentId, canonical.notes.length]]))
+
+      const session = (
+        await readView(`?focusView=session&focusDate=${date}&focusCourse=${courseId}`)
+      ).view
+      expect(session.focus).toEqual({ kind: 'session', recordedEnrollmentIds: [enrollmentId] })
+      expect(projectEvents(session.events).attendanceVersions).toEqual(canonical.attendanceVersions)
+
+      const historyFocusSchema = z.object({
+        kind: z.literal('history'),
+        nextBefore: z.string().regex(/^[1-9]\d*$/),
+        reversedIds: z.array(z.uuid()),
+      })
+      const historyPath = `?focusView=history&focusCourse=${courseId}&focusStudent=${studentId}`
+      const newer = (await readView(historyPath)).view
+      const newerFocus = historyFocusSchema.parse(newer.focus)
+      expect(newer.events).toEqual(full.events.slice(-pageSize))
+      expect(newer.events.some(({ id }) => id === correctionId)).toBe(true)
+      expect(newerFocus.reversedIds).toEqual([])
+
+      const older = (await readView(`${historyPath}&focusBefore=${newerFocus.nextBefore}`)).view
+      expect(older.events).toEqual(full.events.slice(-2 * pageSize, -pageSize))
+      expect(older.events.some(({ id }) => id === overriddenId)).toBe(true)
+      expect(historyFocusSchema.parse(older.focus).reversedIds).toEqual([overriddenId])
     }
 
     try {
@@ -192,6 +320,12 @@ parity(
         ])
         const receipt = await pool.query('SELECT request_id FROM grade_sync_receipts')
         expect(receipt.rows).toEqual([{ request_id: requestId }])
+        if (runtime === 'Rust')
+          await verifyNotebookFocus(pool, endpoint, {
+            cookie,
+            origin: node.origin,
+            'x-user-id': accountId,
+          })
       }
     } finally {
       try {
