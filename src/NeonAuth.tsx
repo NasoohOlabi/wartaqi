@@ -447,6 +447,14 @@ export function NeonAuth({
         phone: temporaryPasswordLogin.phone,
         changePassword: (newPassword) => updateInvitation({ newPassword }),
       },
+      setPassword: account.value.canSetPassword
+        ? async (newPassword) => {
+            z.object({ status: z.literal(true) }).parse(
+              await request('/api/auth/set-password', userId, { newPassword }, false),
+            )
+            setAccountAttempt((value) => value + 1)
+          }
+        : undefined,
       accounts: { currentUserId: userId, add: addAccount },
       updateInvitation: invitation ? updateInvitation : undefined,
       name: session.data?.user.name ?? '',

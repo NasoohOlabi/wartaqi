@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest-runner'
 import { readFile } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
 import { Pool } from 'pg'
 import { createHandler } from '../functions/notebook-service'
 import { makeEvent, projectEvents } from '../shared/ledger'
@@ -9,7 +10,7 @@ import {
   offlineStudentOutcomeSchema,
   type offlineStudentOperationSchema,
 } from '../shared/offlineStudent'
-import type { z } from 'zod'
+import { z } from 'zod'
 
 const databaseUrl = process.env.TEST_RAILWAY_DATABASE_URL
 const integration = databaseUrl ? test : test.skip
@@ -24,6 +25,7 @@ integration(
     const otherTeacherId = crypto.randomUUID()
     const studentId = crypto.randomUUID()
     const otherStudentId = crypto.randomUUID()
+    const newStudent = crypto.randomUUID()
     const courseIds = [crypto.randomUUID(), crypto.randomUUID()]
     const enrollmentIds = [crypto.randomUUID(), crypto.randomUUID()]
     const otherEnrollmentId = crypto.randomUUID()
@@ -644,7 +646,6 @@ integration(
           })
         ).status,
       ).toBe(400)
-      const newStudent = crypto.randomUUID()
       const newEnrollment = crypto.randomUUID()
       const combined = {
         student: {
@@ -665,6 +666,16 @@ integration(
       ).toBe(0)
       combined.enrollment.courseId = courseIds[0]
       expect((await call('/api/admin/students/enroll', subjects.admin, combined)).status).toBe(200)
+      const { auth_user_id: createdAccount } = z
+        .object({ auth_user_id: z.uuid() })
+        .parse(
+          (
+            await pool.query(
+              'SELECT auth_user_id FROM app_accounts WHERE student_id = $1 AND verified_phone = $2',
+              [newStudent, '+963123456'],
+            )
+          ).rows[0],
+        )
       expect(
         (
           await call('/api/admin/students/enroll', subjects.admin, {
@@ -731,6 +742,14 @@ integration(
       ).toEqual({ whatsapp: null, location: null, birth_year: null })
       expect(
         (
+          await pool.query(
+            'SELECT auth_user_id, verified_phone FROM app_accounts WHERE student_id = $1',
+            [newStudent],
+          )
+        ).rows,
+      ).toEqual([{ auth_user_id: createdAccount, verified_phone: null }])
+      expect(
+        (
           await pool.query('SELECT handbook_received FROM course_enrollments WHERE id = $1', [
             enrollmentIds[0],
           ])
@@ -742,8 +761,6 @@ integration(
       expect(privateResponse).not.toContain('birthYear')
       expect(privateResponse).not.toContain('whatsapp')
       expect(privateResponse).not.toContain('location')
-      await pool.query('DELETE FROM course_enrollments WHERE student_id = $1', [newStudent])
-      await pool.query('DELETE FROM students WHERE id = $1', [newStudent])
       const count = await pool.query(
         'SELECT enrollment_id FROM events WHERE student_id = $1 ORDER BY sequence',
         [studentId],
@@ -1075,18 +1092,31 @@ integration(
         expectedWhatsapp: initialPhone,
         whatsapp: '+15550101012',
       }
-      expect(await syncStudent(contact)).toMatchObject({
-        kind: 'saved',
-        currentWhatsapp: contact.whatsapp,
-      })
       const newerPhone = '+15550101013'
+      await pool.query(
+        'INSERT INTO events (id, teacher_id, student_id, actor, client_time, payload) VALUES ($1, $2, $3, $4, $5, $6)',
+        [
+          contact.id,
+          teacherId,
+          studentId,
+          'Synthetic former contact sync',
+          contact.clientTime,
+          {
+            kind: 'contact_receipt',
+            fingerprint: createHash('sha256')
+              .update(JSON.stringify({ subject: subjects.teacher, operation: contact }))
+              .digest('hex'),
+          },
+        ],
+      )
+      await pool.query('UPDATE students SET whatsapp = $2 WHERE id = $1', [studentId, newerPhone])
       const next = await syncStudent({
         ...contact,
         id: crypto.randomUUID(),
-        expectedWhatsapp: contact.whatsapp,
-        whatsapp: newerPhone,
+        expectedWhatsapp: newerPhone,
+        whatsapp: contact.whatsapp,
       })
-      expect(next).toMatchObject({ kind: 'saved', currentWhatsapp: newerPhone })
+      expect(next).toMatchObject({ kind: 'conflict', currentWhatsapp: newerPhone })
       expect(await syncStudent(contact)).toMatchObject({
         kind: 'saved',
         currentWhatsapp: newerPhone,
@@ -1133,6 +1163,14 @@ integration(
         kind: 'saved',
         profile: { location: 'Newer synthetic profile location', whatsapp: newerPhone },
       })
+      expect(
+        await syncStudent({
+          ...profileEdit,
+          id: crypto.randomUUID(),
+          expected: { whatsapp: newerPhone },
+          changes: { whatsapp: contact.whatsapp },
+        }),
+      ).toMatchObject({ kind: 'conflict', profileConflicts: ['whatsapp'] })
       expect(
         await syncStudent({
           ...profileEdit,
@@ -1343,7 +1381,7 @@ integration(
         [studentId, otherStudentId, ...promotionStudents],
       ])
       await pool.query('DELETE FROM course_enrollments WHERE student_id = ANY($1::uuid[])', [
-        [studentId, otherStudentId, ...promotionStudents],
+        [studentId, otherStudentId, newStudent, ...promotionStudents],
       ])
       await pool.query('DELETE FROM courses WHERE id = ANY($1::uuid[])', [
         [...courseIds, promotionCourse],
@@ -1351,8 +1389,13 @@ integration(
       await pool.query('DELETE FROM app_accounts WHERE auth_user_id = ANY($1::text[])', [
         Object.values(subjects),
       ])
+      await pool.query(
+        `WITH account AS (DELETE FROM app_accounts WHERE student_id = $1 RETURNING auth_user_id)
+        DELETE FROM neon_auth."user" WHERE id::text IN (SELECT auth_user_id FROM account)`,
+        [newStudent],
+      )
       await pool.query('DELETE FROM students WHERE id = ANY($1::uuid[])', [
-        [studentId, otherStudentId, ...promotionStudents],
+        [studentId, otherStudentId, newStudent, ...promotionStudents],
       ])
       await pool.query('DELETE FROM teachers WHERE id = ANY($1::uuid[])', [
         [adminId, teacherId, otherTeacherId],

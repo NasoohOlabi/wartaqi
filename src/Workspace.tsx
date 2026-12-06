@@ -2185,7 +2185,6 @@ function TeacherStudentForm({
   const [firstName, setFirstName] = useState(student.firstName ?? student.name)
   const [lastName, setLastName] = useState(student.lastName ?? '')
   const group = student.group
-  const [whatsapp, setWhatsapp] = useState(student.whatsapp ?? '')
   const [location, setLocation] = useState(student.location ?? '')
   const [birthYear, setBirthYear] = useState(student.birthYear?.toString() ?? '')
   const [busy, setBusy] = useState(false)
@@ -2201,7 +2200,7 @@ function TeacherStudentForm({
           firstName,
           lastName,
           group,
-          whatsapp: whatsapp.trim() || null,
+          whatsapp: expected.whatsapp,
           location: location.trim() || null,
           birthYear: birthYear ? Number(birthYear) : null,
           expected,
@@ -2261,13 +2260,7 @@ function TeacherStudentForm({
         </label>
         <label>
           {ar ? '\u0631\u0642\u0645 \u0648\u0627\u062a\u0633\u0627\u0628' : 'WhatsApp number'}
-          <input
-            type="tel"
-            maxLength={40}
-            dir="ltr"
-            value={whatsapp}
-            onChange={(e) => setWhatsapp(e.target.value)}
-          />
+          <input type="tel" dir="ltr" readOnly value={student.whatsapp ?? ''} />
         </label>
         <label>
           {ar ? '\u0627\u0644\u0645\u0646\u0637\u0642\u0629' : 'Location'}

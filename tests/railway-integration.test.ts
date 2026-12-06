@@ -158,7 +158,7 @@ integration(
       firstName: 'Updated',
       lastName: 'Student',
       group: '2',
-      whatsapp: '123',
+      whatsapp: null,
       location: 'Here',
       birthYear: 2000,
       expected: {
@@ -170,6 +170,7 @@ integration(
         birthYear: null,
       },
     }
+    expect((await updateStudent({ ...details, whatsapp: '123' })).status).toBe(403)
     expect((await updateStudent(details)).status).toBe(200)
     expect((await updateStudent(details)).status).toBe(409)
     expect((await updateStudent({ ...details, studentId: crypto.randomUUID() })).status).toBe(403)
@@ -181,7 +182,7 @@ integration(
     expect(updated.rows[0]).toMatchObject({
       name: 'Updated Student',
       group_name: '',
-      whatsapp: '123',
+      whatsapp: null,
       location: 'Here',
       birth_year: 2000,
     })

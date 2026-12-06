@@ -159,6 +159,7 @@ export const neonStudentAccountSchema = z.object({
 })
 const passwordState = {
   temporaryPasswordLogin: z.object({ phone: z.string().nullable() }).optional(),
+  canSetPassword: z.boolean().optional(),
 }
 export const neonAccountSchema = z.union([
   neonTeacherSchema.extend(passwordState),
@@ -268,6 +269,9 @@ export const neonAdminBoardSchema = z.object({
     }),
   ),
   teachers: z.array(z.object({ teacherId: z.uuid(), name: z.string(), active: z.boolean() })),
+  pendingTeachers: z
+    .array(z.object({ id: z.uuid(), name: z.string(), phone: z.string().nullable() }))
+    .default([]),
   students: z.array(
     z.object({
       studentId: z.uuid(),

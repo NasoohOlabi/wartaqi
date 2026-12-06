@@ -233,7 +233,8 @@ export function registerMcpTools(
     server.registerTool(
       'update_student',
       {
-        description: 'Update an active assigned student’s name and contact details.',
+        description:
+          "Update an active assigned student's name, location or birth year. Keep their saved phone number unchanged.",
         inputSchema: teacherStudentUpdateSchema.extend({ edit: editVersionSchema.optional() }),
       },
       ({ edit, ...student }) => result('/api/student/update', 'POST', student, edit),

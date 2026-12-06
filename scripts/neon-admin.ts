@@ -5,6 +5,7 @@ import { z } from 'zod'
 import { phoneSchema } from '../shared/invitations'
 import { neonAdminGrantSchema } from '../shared/neon'
 import { revokeTelegramGrants } from '../shared/telegram-grants'
+import { revokeInvitationLinks } from '../server/invitation-links'
 
 const teacherFields = {
   id: z.uuid().default(() => crypto.randomUUID()),
@@ -130,28 +131,75 @@ async function grant(client: PoolClient, raw: unknown, requestedId: string = cry
 async function setSignInPhone(client: PoolClient, authUserId: string, phone: string) {
   await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [authUserId])
   const account = await client.query(
-    `SELECT a.verified_phone FROM app_accounts a WHERE a.auth_user_id = $1 AND EXISTS (
+    `SELECT a.verified_phone, a.role, a.student_id, a.teacher_id FROM app_accounts a WHERE a.auth_user_id = $1 AND EXISTS (
       SELECT 1 FROM neon_auth.account c WHERE c."userId"::text = $1
-        AND c."providerId" = 'credential' AND c.password IS NOT NULL
+        AND c."providerId" = 'credential'
     ) FOR UPDATE`,
     [authUserId],
   )
-  const previous = z.object({ verified_phone: z.string().nullable() }).parse(account.rows[0])
+  const previous = z
+    .discriminatedUnion('role', [
+      z.object({ role: z.literal('student'), student_id: z.uuid() }),
+      z.object({ role: z.literal('teacher'), teacher_id: z.uuid() }),
+      z.object({ role: z.literal('administrator'), verified_phone: z.string().nullable() }),
+    ])
+    .parse(account.rows[0])
+  if (previous.role === 'administrator') {
+    await client.query('UPDATE app_accounts SET verified_phone = $2 WHERE auth_user_id = $1', [
+      authUserId,
+      phone,
+    ])
+    if (previous.verified_phone !== phone) {
+      await client.query('DELETE FROM neon_auth.session WHERE "userId"::text = $1', [authUserId])
+      await revokeTelegramGrants(client, authUserId)
+      await revokeInvitationLinks(client, authUserId)
+    }
+  } else {
+    const rosterId = previous.role === 'student' ? previous.student_id : previous.teacher_id
+    const current =
+      previous.role === 'student'
+        ? await client.query('SELECT whatsapp AS phone FROM students WHERE id = $1 FOR UPDATE', [
+            rosterId,
+          ])
+        : await client.query(
+            'SELECT COALESCE(roster_phone, $2) AS phone FROM teachers WHERE id = $1 FOR UPDATE',
+            [rosterId, account.rows[0]?.verified_phone],
+          )
+    const { phone: oldRosterPhone } = z
+      .object({ phone: z.string().nullable() })
+      .parse(current.rows[0])
+    if (previous.role === 'student')
+      await client.query('UPDATE students SET whatsapp = $2 WHERE id = $1', [rosterId, phone])
+    else
+      await client.query(
+        'UPDATE teachers SET roster_phone = $2, roster_managed = true WHERE id = $1',
+        [rosterId, phone],
+      )
+    await client.query(
+      'SELECT wartaq_reconcile_roster_accounts($1, ARRAY[$2::uuid], ARRAY[wartaq_roster_phone($3)], ARRAY[$2::uuid])',
+      [previous.role, rosterId, oldRosterPhone],
+    )
+    if (
+      !(
+        await client.query(
+          'SELECT 1 FROM app_accounts WHERE auth_user_id = $1 AND verified_phone = $2',
+          [authUserId, phone],
+        )
+      ).rowCount
+    )
+      throw new Error('Phone already in use or the roster record is inactive')
+  }
   await client.query(
-    `UPDATE app_accounts SET verified_phone = $2, invitation_username = NULL,
+    `UPDATE app_accounts SET invitation_username = NULL,
        invitation_request_id = CASE WHEN invitation_username IS NOT NULL
          THEN COALESCE(invitation_request_id, gen_random_uuid()) ELSE invitation_request_id END
      WHERE auth_user_id = $1`,
-    [authUserId, phone],
+    [authUserId],
   )
   await client.query(
     'UPDATE neon_auth."user" SET email = $2, "updatedAt" = now() WHERE id::text = $1 AND email IS DISTINCT FROM $2',
     [authUserId, `${authUserId}@invitation.invalid`],
   )
-  if (previous.verified_phone !== phone) {
-    await client.query('DELETE FROM neon_auth.session WHERE "userId"::text = $1', [authUserId])
-    await revokeTelegramGrants(client, authUserId)
-  }
 }
 
 async function migrate(pool: Pool) {
@@ -249,6 +297,26 @@ async function main() {
     } else if (command === 'students' && args[0] === 'upsert' && args.length === 2) {
       const students = studentInput.parse(JSON.parse(await readFile(args[1], 'utf8')))
       await transaction(pool, async (client) => {
+        await client.query("SELECT pg_advisory_xact_lock(hashtextextended('auth-mutations', 0))")
+        const ids = students.map(({ id }) => id.toLowerCase())
+        const previous = z
+          .array(z.object({ id: z.uuid(), whatsapp: z.string().nullable() }))
+          .parse(
+            (
+              await client.query(
+                'SELECT id, whatsapp FROM students WHERE id = ANY($1::uuid[]) FOR UPDATE',
+                [ids],
+              )
+            ).rows,
+          )
+        const oldPhones = new Map(previous.map(({ id, whatsapp }) => [id, whatsapp]))
+        const phoneEdits = students
+          .filter(
+            ({ id, whatsapp }) =>
+              whatsapp !== undefined &&
+              (whatsapp || null) !== (oldPhones.get(id.toLowerCase()) ?? null),
+          )
+          .map(({ id }) => id)
         for (const student of students)
           await client.query(
             `INSERT INTO students (id, teacher_id, name, group_name, active, whatsapp, location, birth_year) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
@@ -272,6 +340,11 @@ async function main() {
               student.birthYear !== undefined,
             ],
           )
+        await client.query(
+          `SELECT wartaq_reconcile_roster_accounts('student', $1::uuid[],
+            ARRAY(SELECT wartaq_roster_phone(phone) FROM unnest($2::text[]) AS phone), $3::uuid[])`,
+          [ids, previous.map(({ whatsapp }) => whatsapp), phoneEdits],
+        )
       })
       console.log('Students saved')
     } else throw new Error('Invalid command')

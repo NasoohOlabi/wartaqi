@@ -1,13 +1,18 @@
-import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import type { Server as HttpServer } from 'node:http'
 import { extname } from 'node:path'
 import { verifyOAuthQueryParams } from '@better-auth/oauth-provider'
 import { betterAuth } from 'better-auth'
+import { hashPassword } from 'better-auth/crypto'
 import { Pool } from 'pg'
 import { z } from 'zod'
 import { createHandler } from '../functions/notebook-service'
-import { phoneSchema } from '../shared/invitations'
+import {
+  invitationCodeSchema,
+  invitationSetupInputSchema,
+  phoneSchema,
+} from '../shared/invitations'
 import {
   rosterGrantBinding,
   rosterStudentForPhone,
@@ -20,6 +25,12 @@ import { diagnostics } from './diagnostics'
 import { ingestTelegramConversation } from './telegramConversations'
 import { telegramConversationIngestPath } from '../shared/telegram-conversations'
 import { createMcpHandler } from './mcp'
+import {
+  invitationBinding,
+  invitationEligibility,
+  invitationIdentifier,
+  signInEligibility,
+} from './invitation-links'
 import { invitationReceipts } from './mcp-invitation'
 import { mcpConsentPage } from './mcp-consent'
 import { createMcpOAuthPlugins } from './mcp-oauth'
@@ -194,6 +205,125 @@ function saveAccount(headers: Headers, account: RememberedSession) {
     `${account.marker ?? ''}~${account.value}`,
     account.marker ? undefined : account.expiresAt,
   )
+}
+
+const invitationSignIn = '/api/auth/sign-in/invitation'
+const firstPassword = '/api/auth/set-password'
+const invitationLoginSchema = z.strictObject({ code: invitationCodeSchema })
+const invitationSessionSchema = z.object({
+  receipt: z.uuid(),
+  id: z.uuid(),
+  name: z.string(),
+  email: z.string(),
+  emailVerified: z.boolean(),
+  image: z.string().nullable(),
+  createdAt: z.date(),
+  updatedAt: z.date(),
+})
+
+async function signInWithInvitation(request: Request, held: RememberedSession[]) {
+  const headers = new Headers({ 'Cache-Control': 'no-store' })
+  const reply = (error: string, status: number) => Response.json({ error }, { status, headers })
+  let code: string
+  try {
+    code = invitationLoginSchema.parse(
+      JSON.parse((await readBoundedBody(request, 4096)) ?? ''),
+    ).code
+  } catch {
+    return reply('Invalid invitation', 400)
+  }
+  const db = await pool.connect()
+  try {
+    await db.query('BEGIN')
+    await db.query("SELECT pg_advisory_xact_lock(hashtextextended('auth-mutations', 0))")
+    const result = await db.query(
+      `SELECT v.id AS receipt, u.id, u.name, u.email, u."emailVerified", u.image, u."createdAt", u."updatedAt"
+       FROM neon_auth.verification v
+       JOIN app_accounts a ON split_part(v.value, ':', 1) = a.auth_user_id
+       JOIN neon_auth."user" u ON u.id::text = a.auth_user_id
+       WHERE v.identifier = $1 AND v."expiresAt" > statement_timestamp() AND ${invitationEligibility}
+         AND v.value = ${invitationBinding}
+       FOR UPDATE OF v, a`,
+      [invitationIdentifier(code)],
+    )
+    if (!result.rows.length) return reply('Invalid or expired invitation', 401)
+    const { receipt, ...user } = invitationSessionSchema.parse(result.rows[0])
+    if (held.filter((account) => account.userId !== user.id).length >= slotCount)
+      return reply('Device account limit reached', 409)
+    const token = randomBytes(24).toString('base64url')
+    const session = await db.query(
+      `INSERT INTO neon_auth.session ("userId", token, "expiresAt", "userAgent")
+       VALUES ($1, $2, statement_timestamp() + interval '7 days', $3) RETURNING "expiresAt"`,
+      [user.id, token, request.headers.get('user-agent')],
+    )
+    const expiresAt = z.date().parse(session.rows[0]?.expiresAt)
+    await db.query('DELETE FROM neon_auth.verification WHERE id = $1', [receipt])
+    await db.query('COMMIT')
+    const signature = createHmac('sha256', config.BETTER_AUTH_SECRET).update(token).digest('base64')
+    setCookie(headers, sessionCookie, encodeURIComponent(`${token}.${signature}`), expiresAt)
+    setCookie(headers, markerCookie, '', undefined, true)
+    return Response.json({ redirect: false, user }, { headers })
+  } finally {
+    await db.query('ROLLBACK').finally(() => db.release())
+  }
+}
+
+async function setFirstPassword(request: Request) {
+  const headers = new Headers({ 'Cache-Control': 'no-store' })
+  const reply = (error: string, status: number) => Response.json({ error }, { status, headers })
+  let newPassword: string
+  try {
+    newPassword = invitationSetupInputSchema.parse(
+      JSON.parse((await readBoundedBody(request, 8192)) ?? ''),
+    ).newPassword
+  } catch {
+    return reply('Invalid request', 400)
+  }
+  const db = await pool.connect()
+  try {
+    await db.query('BEGIN')
+    await db.query("SELECT pg_advisory_xact_lock(hashtextextended('auth-mutations', 0))")
+    const session = await auth.api.getSession({
+      headers: request.headers,
+      query: { disableRefresh: true },
+    })
+    const userId = session?.user.id
+    if (!userId || request.headers.get('x-user-id') !== userId) return reply('Unauthorized', 401)
+    const grant = await db.query(
+      `SELECT 1 FROM app_accounts a WHERE a.auth_user_id = $1 AND ${invitationEligibility}
+       AND NOT a.invitation_requires_setup FOR UPDATE OF a`,
+      [userId],
+    )
+    if (!grant.rowCount) return reply('Forbidden', 403)
+    const existing = await db.query(
+      `SELECT id, password FROM neon_auth.account
+       WHERE "userId" = $1::text::uuid AND "accountId" = $1 AND "providerId" = 'credential'
+       FOR UPDATE`,
+      [userId],
+    )
+    const account = z
+      .object({ id: z.uuid(), password: z.string().nullable() })
+      .optional()
+      .parse(existing.rows[0])
+    if (account && account.password !== null) return reply('Password already set', 409)
+    const hash = await hashPassword(newPassword)
+    if (account) {
+      await db.query(
+        'UPDATE neon_auth.account SET password = $2, "updatedAt" = statement_timestamp() WHERE id = $1',
+        [account.id, hash],
+      )
+    } else {
+      await db.query(
+        `INSERT INTO neon_auth.account ("accountId", "providerId", "userId", password)
+         VALUES ($1, 'credential', $1::text::uuid, $2)`,
+        [userId, hash],
+      )
+    }
+    await db.query('COMMIT')
+    return Response.json({ status: true }, { headers })
+  } finally {
+    await db.query('ROLLBACK').finally(() => db.release())
+  }
 }
 
 const receipts = invitationReceipts(config.BETTER_AUTH_SECRET)
@@ -524,7 +654,13 @@ export async function handle(request: Request): Promise<Response> {
     if (!oauthBrowserPaths.has(url.pathname)) return new Response('Not found', { status: 404 })
   }
   if (
-    ['/api/auth/update-user', '/api/auth/sign-in/phone', '/api/auth/sign-out'].includes(authPath) &&
+    [
+      '/api/auth/update-user',
+      '/api/auth/sign-in/phone',
+      invitationSignIn,
+      firstPassword,
+      '/api/auth/sign-out',
+    ].includes(authPath) &&
     url.pathname !== authPath
   )
     return new Response('Not found', { status: 404 })
@@ -663,7 +799,12 @@ export async function handle(request: Request): Promise<Response> {
       if (body === null) return Response.json({ error: 'Invalid account data' }, { status: 400 })
       request = new Request(request.url, { method: request.method, headers: request.headers, body })
     }
-    if (['/api/auth/change-password', '/api/auth/set-password'].includes(authPath)) {
+    if (url.pathname === firstPassword) {
+      if (request.method !== 'POST')
+        return new Response('Method not allowed', { status: 405, headers: { Allow: 'POST' } })
+      return setFirstPassword(request)
+    }
+    if (authPath === '/api/auth/change-password') {
       const session = await auth.api.getSession({ headers: request.headers })
       if (session?.user.id) {
         const invited = await pool.query(
@@ -683,12 +824,18 @@ export async function handle(request: Request): Promise<Response> {
         return Response.json({ error: 'Invalid credentials' }, { status: 400 })
       }
     }
-    const isLogin = request.method === 'POST' && url.pathname === '/api/auth/sign-in/phone'
+    const isInvitation = url.pathname === invitationSignIn
+    if (isInvitation && request.method !== 'POST')
+      return new Response('Method not allowed', { status: 405, headers: { Allow: 'POST' } })
+    const isLogin =
+      request.method === 'POST' && (url.pathname === '/api/auth/sign-in/phone' || isInvitation)
     const isSignout = request.method === 'POST' && url.pathname === '/api/auth/sign-out'
     const activeBefore = isLogin || isSignout ? await activeAccount(request) : undefined
     const before = isLogin ? await rememberedAccounts(request, activeBefore) : []
     let response: Response
-    if (
+    if (isInvitation) {
+      response = await signInWithInvitation(request, before)
+    } else if (
       url.pathname.startsWith('/api/auth/') &&
       request.method !== 'GET' &&
       request.method !== 'HEAD'
@@ -701,13 +848,7 @@ export async function handle(request: Request): Promise<Response> {
         if (phoneLogin) {
           const found = await db.query(
             `SELECT u.email FROM app_accounts a JOIN neon_auth."user" u ON u.id::text = a.auth_user_id
-             WHERE a.verified_phone = $1
-               AND a.active AND (a.expires_at IS NULL OR a.expires_at > now())
-               AND ((a.role = 'student' AND EXISTS (SELECT 1 FROM students s WHERE s.id = a.student_id AND s.active))
-                 OR (a.role IN ('teacher', 'administrator') AND EXISTS (
-                   SELECT 1 FROM teachers t WHERE t.id = a.teacher_id AND t.active
-                     AND (t.expires_at IS NULL OR t.expires_at > now())
-                 )))`,
+             WHERE a.verified_phone = $1 AND ${signInEligibility}`,
             [phoneLogin.phone],
           )
           const email = z.string().safeParse(found.rows[0]?.email)

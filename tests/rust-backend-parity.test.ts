@@ -783,18 +783,20 @@ parity(
       })
       const studentSync = (operation: unknown) => post(teacher, { accountId: users[0], operation })
       await same('/api/student/sync', 200, studentSync({ kind: 'note', event: note }))
-      await same(
-        '/api/student/sync',
-        200,
-        studentSync({
-          kind: 'contact',
-          id: uuid(),
-          studentId,
-          clientTime: note.clientTime,
-          expectedWhatsapp: null,
-          whatsapp: ' +12025550199 ',
-        }),
-      )
+      expect(
+        await same(
+          '/api/student/sync',
+          200,
+          studentSync({
+            kind: 'contact',
+            id: uuid(),
+            studentId,
+            clientTime: note.clientTime,
+            expectedWhatsapp: null,
+            whatsapp: ' +12025550199 ',
+          }),
+        ),
+      ).toMatchObject({ kind: 'conflict', currentWhatsapp: null })
       await same(
         '/api/student/sync',
         200,
@@ -809,7 +811,7 @@ parity(
       )
       expect(
         (await pool.query('SELECT whatsapp, location FROM students WHERE id=$1', [studentId])).rows,
-      ).toEqual([{ whatsapp: '+12025550199', location: 'Local classroom' }])
+      ).toEqual([{ whatsapp: null, location: 'Local classroom' }])
       await same('/api/student/attendance', 200, { headers: student })
       expect(await same('/api/diagnostics', 400, post(teacher, {}))).toEqual({
         error: 'Website diagnostics retired',

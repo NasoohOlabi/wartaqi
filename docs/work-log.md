@@ -3162,3 +3162,11 @@ The production Docker binary measured cross-instance delivery p95 of 58, 58, 139
 The bilingual phone regression reached a short landscape viewport where the new Messages row pushed Settings below the sticky sidebar. The navigation now scrolls inside the sidebar when needed. The native reconnect test locates the listener when its startup statement subscribes to both channels, then terminates it and verifies delivery after it reconnects.
 
 Applied migrations 027 and 028 together over private Railway SSH and verified database objects and health. Configured VAPID on the web service without redeploying, and confirmed the production trigger uses Wait for CI on main. The delivery PR records final validation, the paired benchmark, rollout and any provider or device limits.
+
+## 2026-12-06 20:40 Asia/Damascus - Provision roster accounts and one-time sign-in links
+
+The owner asked for student and teacher accounts to follow roster membership, with an administrator-editable phone as the sign-in username. Saving an eligible roster record provisions its account. Missing or shared numbers leave the record available in the roster. A phone change preserves identity, credentials and history while revoking sessions and outstanding recipient links. Existing verified sign-in numbers that differ from roster contact values stay in place until an administrator edits the phone.
+
+Administrators can copy a one-time link from Account details. Opening it signs that browser in directly. Recipients can set a password in Profile settings to sign in on another device. Migration 029 reconciles existing roster records, and backup version 17 preserves pending teacher phones. The legacy administrator invitation and password reset paths remain available.
+
+The migrated disposable PostgreSQL fixture passed 61 native tests, including competing redemptions, role checks and cross-role duplicate recovery. Node HTTP checks exercised provisioning, link redemption and password setup. The browser cases exercise English and Arabic, desktop and phone, and a lost roster-save reply. The delivery PR records the final release checks and Railway verification.

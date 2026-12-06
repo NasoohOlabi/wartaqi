@@ -97,6 +97,13 @@
   "excluded": [
     {
       "kind": "online-fault",
+      "reason": "The first roster save loses its response while connected. The test retries the same student ID, then exercises connected sign-in and password setup.",
+      "tests": [
+        "invitations.spec.ts :: administrator copies a one-time sign-in link and the recipient can set a password later"
+      ]
+    },
+    {
+      "kind": "online-fault",
       "reason": "The browser stays online while a send acknowledgment fails, then receives the message after retry. The account loses its group while online.",
       "tests": [
         "messaging.spec.ts :: student can read announcements, chat, retry a send and lose withdrawn access"
@@ -165,6 +172,7 @@
         "invitations.spec.ts :: MCP invitation opens and reveals privately in ar",
         "invitations.spec.ts :: MCP invitation opens and reveals privately in en",
         "invitations.spec.ts :: administrator creates one invitation and can safely retry it",
+        "invitations.spec.ts :: administrator registers a teacher without a phone and adds the phone later",
         "invite-profile.spec.ts :: a generated reset opens an existing workspace and offers an optional password change",
         "invite-profile.spec.ts :: an invited student opens their attendance before changing their temporary password",
         "invite-profile.spec.ts :: an invited teacher opens attendance before changing their temporary password",

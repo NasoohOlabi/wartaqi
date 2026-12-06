@@ -181,7 +181,10 @@ async fn execute(
     let tx = db.transaction().await?;
     let subject = identity.subject();
     let path = operation.path;
-    if path == "/api/me/invitation-profile" {
+    if matches!(
+        path,
+        "/api/me/invitation-profile" | "/api/admin/students" | "/api/admin/students/enroll"
+    ) {
         tx.execute(
             "SELECT pg_advisory_xact_lock(hashtextextended('auth-mutations', 0))",
             &[],

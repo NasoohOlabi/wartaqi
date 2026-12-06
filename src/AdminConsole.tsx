@@ -7,7 +7,12 @@ import { useDataTable } from './useDataTable'
 import { ChevronDown, Copy, Pencil, Plus, RefreshCw, UserRoundPlus } from 'lucide-react'
 import { useEffect, useId, useRef, useState } from 'react'
 import { z } from 'zod'
-import { phoneSignInPath } from '../shared/invitations'
+import {
+  phoneSignInPath,
+  signInLinkMessage,
+  signInLinkResponseSchema,
+  teacherPhoneInputSchema,
+} from '../shared/invitations'
 import {
   accountProfileLabel,
   neonAdminBoardSchema,
@@ -288,6 +293,12 @@ export function AdminConsole({
                       userId={userId}
                       ar={ar}
                       done={returnToAccounts}
+                      openAccount={(authUserId) => {
+                        void Promise.resolve(refresh()).then(() => {
+                          setInviting(false)
+                          setQuery({ account: authUserId }, true)
+                        })
+                      }}
                       backLabel={accountsBackLabel}
                       onSendingChange={setInviteSending}
                     />
@@ -342,6 +353,22 @@ export function AdminConsole({
                           ar={ar}
                         />
                       ))}
+                    {board.pendingTeachers.length > 0 && (
+                      <section className="space-y-2">
+                        <h3 className="font-semibold">
+                          {ar ? 'معلمون بدون حسابات' : 'Teachers without accounts'}
+                        </h3>
+                        {board.pendingTeachers.map((teacher) => (
+                          <PendingTeacherForm
+                            key={teacher.id}
+                            teacher={teacher}
+                            ar={ar}
+                            disabled={busy || offline}
+                            save={save}
+                          />
+                        ))}
+                      </section>
+                    )}
                   </>
                 )}
               </section>
@@ -505,6 +532,71 @@ export function AdminConsole({
     </div>
   )
 }
+
+function PendingTeacherForm({
+  teacher,
+  ar,
+  disabled,
+  save,
+}: {
+  teacher: Board['pendingTeachers'][number]
+  ar: boolean
+  disabled: boolean
+  save: (path: string, input: unknown) => Promise<boolean>
+}) {
+  const [phone, setPhone] = useState(teacher.phone ?? '')
+  const [invalid, setInvalid] = useState(false)
+  return (
+    <details className="role-account">
+      <summary>
+        <strong dir="auto">{teacher.name}</strong>
+        <span className="role-manage">
+          {ar ? 'إدارة' : 'Manage'}
+          <ChevronDown size={16} aria-hidden="true" />
+        </span>
+      </summary>
+      <form
+        className="account-editor role-fields"
+        onSubmit={(event) => {
+          event.preventDefault()
+          if (disabled) return
+          const parsed = teacherPhoneInputSchema.safeParse({
+            teacherId: teacher.id,
+            phone,
+            phoneConfirmed: true,
+          })
+          setInvalid(!parsed.success)
+          if (parsed.success) void save('/api/admin/teachers/phone', parsed.data)
+        }}
+      >
+        <label>
+          {ar ? 'رقم هاتف الدخول' : 'Sign-in phone number'}
+          <input
+            type="tel"
+            dir="ltr"
+            required
+            maxLength={40}
+            value={phone}
+            onChange={(event) => {
+              setPhone(event.target.value)
+              setInvalid(false)
+            }}
+          />
+        </label>
+        {invalid && (
+          <p role="alert">
+            {ar
+              ? 'أدخل رقم هاتف صحيحاً مع رمز البلد.'
+              : 'Enter a valid phone number with country code.'}
+          </p>
+        )}
+        <button type="submit" className="secondary" disabled={disabled || !phone.trim()}>
+          {ar ? 'تأكيد الرقم' : 'Confirm phone'}
+        </button>
+      </form>
+    </details>
+  )
+}
 function AccountForm({
   account,
   userId,
@@ -540,6 +632,14 @@ function AccountForm({
     | { kind: 'done'; credentials: z.infer<typeof neonAdminGeneratedPasswordResetResponseSchema> }
   >({ kind: 'idle' })
   const resetButton = useRef<HTMLButtonElement>(null)
+  const [signInLink, setSignInLink] = useState<
+    { kind: 'idle' | 'pending' | 'failed' } | { kind: 'done'; code: string }
+  >({ kind: 'idle' })
+  const signInLinkButton = useRef<HTMLButtonElement>(null)
+  const canCreateSignInLink =
+    account.active &&
+    account.verifiedPhone &&
+    (account.role === 'student' || account.role === 'teacher')
   const phoneId = useId()
   const expires =
     grantDraft.expires ??
@@ -548,7 +648,21 @@ function AccountForm({
       const date = new Date(account.expiresAt)
       return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16)
     })()
-  const saving = busy || reset.kind === 'pending'
+  const saving = busy || reset.kind === 'pending' || signInLink.kind === 'pending'
+  async function createSignInLink() {
+    if (offline || !canCreateSignInLink) return
+    setSignInLink({ kind: 'pending' })
+    try {
+      const { code } = signInLinkResponseSchema.parse(
+        await request('/api/admin/accounts/create-sign-in-link', userId, {
+          authUserId: account.authUserId,
+        }),
+      )
+      setSignInLink({ kind: 'done', code })
+    } catch {
+      setSignInLink({ kind: 'failed' })
+    }
+  }
   async function resetPassword() {
     if (offline) return
     setReset({ kind: 'pending' })
@@ -716,6 +830,17 @@ function AccountForm({
             </div>
           </div>
           <div className="account-access-actions">
+            {(account.role === 'student' || account.role === 'teacher') && (
+              <button
+                ref={signInLinkButton}
+                type="button"
+                className="secondary"
+                disabled={offline || saving || !canCreateSignInLink}
+                onClick={() => void createSignInLink()}
+              >
+                {ar ? 'إنشاء رابط تسجيل الدخول' : 'Create sign-in link'}
+              </button>
+            )}
             <button
               ref={resetButton}
               type="button"
@@ -740,6 +865,13 @@ function AccountForm({
             </button>
           </div>
         </div>
+        {signInLink.kind === 'failed' && (
+          <p role="alert">
+            {ar
+              ? 'تعذّر إنشاء رابط تسجيل الدخول. حاول مجدداً.'
+              : 'Could not create the sign-in link. Try again.'}
+          </p>
+        )}
         {reset.kind === 'failed' && (
           <p role="alert">
             {ar
@@ -753,6 +885,18 @@ function AccountForm({
   return (
     <>
       {editor}
+      {!offline && signInLink.kind === 'done' && (
+        <AccountMessage
+          ar={ar}
+          title={ar ? 'رابط تسجيل الدخول' : 'Sign-in link'}
+          label={ar ? 'رسالة تسجيل الدخول' : 'Sign-in message'}
+          text={signInLinkMessage(account.name, signInLink.code, ar, window.location.origin)}
+          dismiss={() => {
+            setSignInLink({ kind: 'idle' })
+            signInLinkButton.current?.focus()
+          }}
+        />
+      )}
       {!offline && reset.kind === 'done' && (
         <PasswordResetMessage
           ar={ar}
@@ -779,11 +923,6 @@ function PasswordResetMessage({
   credentials: z.infer<typeof neonAdminGeneratedPasswordResetResponseSchema>
   dismiss: () => void
 }) {
-  const titleId = useId()
-  const dialog = useRef<HTMLDialogElement>(null)
-  const message = useRef<HTMLTextAreaElement>(null)
-  const [copyStatus, setCopyStatus] = useState<'idle' | 'copied' | 'manual'>('idle')
-  useEffect(() => dialog.current?.showModal(), [])
   const url = window.location.origin + phoneSignInPath
   const phone =
     credentials.loginMethod === 'phone'
@@ -794,6 +933,41 @@ function PasswordResetMessage({
   const text = ar
     ? `مرحباً ${name}،\nتمت إعادة تعيين كلمة المرور. افتح الرابط وأدخل رقم هاتفك وكلمة المرور للدخول إلى وارتق.\n${url}\nرقم الهاتف: ${phone}\nكلمة المرور المؤقتة: ${credentials.temporaryPassword}`
     : `Hello ${name},\nYour Wartaq password has been reset. Open this link and enter your phone number and password to use Wartaq.\n${url}\nPhone: ${phone}\nTemporary password: ${credentials.temporaryPassword}`
+  return (
+    <AccountMessage
+      ar={ar}
+      title={ar ? 'تمت إعادة تعيين كلمة المرور' : 'Password reset'}
+      label={ar ? 'رسالة إعادة التعيين' : 'Reset message'}
+      text={text}
+      dismiss={dismiss}
+    />
+  )
+}
+
+function AccountMessage({
+  ar,
+  title,
+  label,
+  text,
+  dismiss,
+}: {
+  ar: boolean
+  title: string
+  label: string
+  text: string
+  dismiss: () => void
+}) {
+  const titleId = useId()
+  const dialog = useRef<HTMLDialogElement>(null)
+  const message = useRef<HTMLTextAreaElement>(null)
+  const [copyStatus, setCopyStatus] = useState<'idle' | 'copied' | 'manual'>('idle')
+  useEffect(() => {
+    const element = dialog.current
+    element?.showModal()
+    const close = () => element?.close()
+    window.addEventListener('pagehide', close)
+    return () => window.removeEventListener('pagehide', close)
+  }, [])
   async function copy() {
     try {
       await navigator.clipboard.writeText(text)
@@ -808,7 +982,7 @@ function PasswordResetMessage({
     <dialog ref={dialog} className="grade-dialog" aria-labelledby={titleId} onClose={dismiss}>
       <div className="grid gap-2">
         <h3 id={titleId} className="text-lg font-semibold">
-          {ar ? 'تمت إعادة تعيين كلمة المرور' : 'Password reset'}
+          {title}
         </h3>
         <p className="muted">
           {ar
@@ -816,7 +990,7 @@ function PasswordResetMessage({
             : 'Send this message privately to the account holder.'}
         </p>
         <label>
-          {ar ? 'رسالة إعادة التعيين' : 'Reset message'}
+          {label}
           <textarea
             ref={message}
             className="invite-message"

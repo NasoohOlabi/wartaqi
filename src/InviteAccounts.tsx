@@ -6,27 +6,39 @@ import {
   invitationMessage,
   invitationRequestSchema,
   invitationResponseSchema,
+  phoneSchema,
+  teacherCreateInputSchema,
 } from '../shared/invitations'
+import { neonAdminBoardSchema, neonAdminStudentWriteSchema } from '../shared/neon'
 
 const personSchema = invitationRequestSchema.shape.people.element
 type Person = z.infer<typeof personSchema>
+type Teacher = z.infer<typeof teacherCreateInputSchema>
+type Student = z.infer<typeof neonAdminStudentWriteSchema>
 type Invitation = z.infer<typeof invitationResponseSchema>['invitations'][number]
 type InviteState =
   | { kind: 'editing' }
   | { kind: 'sending' }
-  | { kind: 'uncertain'; person: Person }
+  | { kind: 'uncertain'; input: CreateInput }
   | { kind: 'done'; invitation: Invitation }
+  | { kind: 'roster-added'; role: 'student' | 'teacher'; authUserId?: string }
+type CreateInput =
+  | { kind: 'invite'; person: Person }
+  | { kind: 'teacher'; teacher: Teacher }
+  | { kind: 'student'; student: Student }
 
 export function InviteAccounts({
   userId,
   ar,
   done,
+  openAccount,
   onSendingChange,
   backLabel,
 }: {
   userId: string
   ar: boolean
   done: () => void
+  openAccount: (userId: string) => void
   onSendingChange: (sending: boolean) => void
   backLabel: string
 }) {
@@ -36,18 +48,33 @@ export function InviteAccounts({
   const [confirmed, setConfirmed] = useState(false)
   const [phoneError, setPhoneError] = useState(false)
   const [role, setRole] = useState<Person['role']>('teacher')
+  const optionalPhone = role !== 'administrator'
   const [state, setState] = useState<InviteState>({ kind: 'editing' })
   const sending = useRef(false)
   const requestId = useRef(crypto.randomUUID())
-  async function submit(person: Person) {
+  async function submit(input: CreateInput) {
     if (sending.current) return
     sending.current = true
     onSendingChange(true)
     setState({ kind: 'sending' })
     try {
+      if (input.kind !== 'invite') {
+        const { path, body } =
+          input.kind === 'teacher'
+            ? { path: '/api/admin/teachers/create', body: input.teacher }
+            : { path: '/api/admin/students', body: input.student }
+        const board = neonAdminBoardSchema.parse(await request(path, userId, body))
+        const account = board.accounts.find((account) =>
+          input.kind === 'teacher'
+            ? account.teacherId === input.teacher.teacherId
+            : account.studentId === input.student.studentId,
+        )
+        setState({ kind: 'roster-added', role: input.kind, authUserId: account?.authUserId })
+        return
+      }
       const payload = invitationRequestSchema.parse({
         requestId: requestId.current,
-        people: [person],
+        people: [input.person],
       })
       const result = invitationResponseSchema.parse(
         await request('/api/admin/accounts/invite', userId, payload),
@@ -56,7 +83,7 @@ export function InviteAccounts({
       if (!invitation || result.invitations.length !== 1) throw new Error('Unexpected response')
       setState({ kind: 'done', invitation })
     } catch {
-      setState({ kind: 'uncertain', person })
+      setState({ kind: 'uncertain', input })
     } finally {
       sending.current = false
       onSendingChange(false)
@@ -76,6 +103,36 @@ export function InviteAccounts({
             {backLabel}
           </button>
         </CopyableInvitation>
+      </div>
+    )
+  }
+  if (state.kind === 'roster-added') {
+    const authUserId = state.authUserId
+    return (
+      <div className="invite-result">
+        <p role="status">
+          {state.role === 'teacher'
+            ? ar
+              ? 'تمت إضافة المعلم.'
+              : 'Teacher added.'
+            : ar
+              ? 'تمت إضافة الطالب.'
+              : 'Student added.'}
+        </p>
+        {authUserId ? (
+          <button type="button" className="primary" onClick={() => openAccount(authUserId)}>
+            {ar ? 'فتح الحساب' : 'Open account'}
+          </button>
+        ) : (
+          <p>
+            {ar
+              ? 'أضف رقم هاتف فريداً لإنشاء حساب.'
+              : 'Add a unique phone number to create an account.'}
+          </p>
+        )}
+        <button type="button" className="secondary workspace-page-back" onClick={done}>
+          {backLabel}
+        </button>
       </div>
     )
   }
@@ -113,7 +170,13 @@ export function InviteAccounts({
             </select>
           </label>
           <label>
-            {ar ? 'رقم الهاتف' : 'Phone number'}
+            {optionalPhone
+              ? ar
+                ? 'رقم الهاتف (اختياري)'
+                : 'Phone number (optional)'
+              : ar
+                ? 'رقم الهاتف'
+                : 'Phone number'}
             <input
               type="tel"
               dir="ltr"
@@ -143,8 +206,40 @@ export function InviteAccounts({
           <button
             type="button"
             className="primary"
-            disabled={!firstName.trim() || !lastName.trim() || !confirmed}
+            disabled={
+              !firstName.trim() ||
+              (role !== 'student' && !lastName.trim()) ||
+              (!confirmed && (!optionalPhone || !!phone.trim()))
+            }
             onClick={() => {
+              if (role === 'teacher') {
+                const teacher = teacherCreateInputSchema.safeParse({
+                  teacherId: requestId.current,
+                  name: `${firstName.trim()} ${lastName.trim()}`,
+                  ...(phone.trim() ? { phone, phoneConfirmed: confirmed } : {}),
+                })
+                if (teacher.success) void submit({ kind: 'teacher', teacher: teacher.data })
+                else setPhoneError(true)
+                return
+              }
+              if (role === 'student') {
+                const normalized = phoneSchema.nullable().safeParse(phone.trim() || null)
+                if (!normalized.success) {
+                  setPhoneError(true)
+                  return
+                }
+                const student = neonAdminStudentWriteSchema.parse({
+                  studentId: requestId.current,
+                  firstName,
+                  lastName,
+                  whatsapp: normalized.data,
+                  group: '',
+                  active: true,
+                  teacherId: null,
+                })
+                void submit({ kind: 'student', student })
+                return
+              }
               const person = personSchema.safeParse({
                 firstName,
                 lastName,
@@ -152,11 +247,21 @@ export function InviteAccounts({
                 phone,
                 phoneConfirmed: confirmed,
               })
-              if (person.success) void submit(person.data)
+              if (person.success) void submit({ kind: 'invite', person: person.data })
               else setPhoneError(true)
             }}
           >
-            {ar ? 'إنشاء حساب' : 'Create account'}
+            {role === 'teacher'
+              ? ar
+                ? 'إضافة معلم'
+                : 'Add teacher'
+              : role === 'student'
+                ? ar
+                  ? 'إضافة طالب'
+                  : 'Add student'
+                : ar
+                  ? 'إنشاء حساب'
+                  : 'Create account'}
           </button>
           {phoneError && (
             <p role="alert">
@@ -167,17 +272,19 @@ export function InviteAccounts({
           )}
         </div>
       )}
-      {state.kind === 'sending' && (
-        <p role="status">{ar ? 'جارٍ إنشاء الحساب…' : 'Creating account…'}</p>
-      )}
+      {state.kind === 'sending' && <p role="status">{ar ? 'جارٍ الحفظ…' : 'Saving…'}</p>}
       {state.kind === 'uncertain' && (
         <>
           <p role="alert">
-            {ar
-              ? 'تعذر تأكيد النتيجة. ربما أُنشئ الحساب. عد إلى الحسابات وتحقق منه قبل المحاولة مجدداً، وأعد تعيين كلمة المرور عند الحاجة.'
-              : 'The result could not be confirmed. The account may have been created. Return to Accounts and check before trying again. Reset the password if needed.'}
+            {state.input.kind === 'invite'
+              ? ar
+                ? 'تعذر تأكيد النتيجة. ربما أُنشئ الحساب. عد إلى الحسابات وتحقق منه قبل المحاولة مجدداً، وأعد تعيين كلمة المرور عند الحاجة.'
+                : 'The result could not be confirmed. The account may have been created. Return to Accounts and check before trying again. Reset the password if needed.'
+              : ar
+                ? 'تعذر تأكيد الحفظ. أعد المحاولة بأمان.'
+                : 'The save could not be confirmed. Retry safely.'}
           </p>
-          <button type="button" className="secondary" onClick={() => void submit(state.person)}>
+          <button type="button" className="secondary" onClick={() => void submit(state.input)}>
             {ar ? 'إعادة المحاولة بأمان' : 'Retry safely'}
           </button>
         </>
