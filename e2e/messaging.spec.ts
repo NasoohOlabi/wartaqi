@@ -410,9 +410,11 @@ test('chat can attach and play a video', async ({ page }) => {
   expect([...fixture.uploaded.values()].map(({ bytes }) => bytes)).toEqual([clip])
 })
 
-test('chat records, previews and sends a voice note', async ({ page }) => {
+test('chat records, previews and sends a voice note', async ({ page, isMobile }) => {
+  if (isMobile) await page.setViewportSize({ width: 320, height: 640 })
   const fixture = await mockMessaging(page)
-  await page.addInitScript(() => {
+  await page.addInitScript((arabic) => {
+    if (arabic) localStorage.setItem('halaqa-language-preference', 'ar')
     Object.defineProperty(navigator.mediaDevices, 'getUserMedia', {
       value: async () => {
         const context = new AudioContext()
@@ -431,23 +433,62 @@ test('chat records, previews and sends a voice note', async ({ page }) => {
         return destination.stream
       },
     })
-  })
+  }, isMobile)
   await page.goto(room)
-  await page.getByRole('button', { name: 'Record voice message' }).click()
-  const stop = page.getByRole('button', { name: 'Stop recording' })
-  await expect(stop).toBeVisible()
-  await page.getByRole('button', { name: 'Cancel recording' }).click()
-  await page.getByRole('button', { name: 'Record voice message' }).click()
-  await expect(stop).toBeVisible()
-  await delay(350)
+  const record = page.getByRole('button', {
+    name: isMobile ? 'تسجيل رسالة صوتية' : 'Record voice message',
+  })
+  const stop = page.getByRole('button', { name: isMobile ? 'إيقاف التسجيل' : 'Stop recording' })
+  const timer = page.getByRole('timer')
+  await expect(timer).toHaveCount(0)
+  await record.click()
+  await expect(timer).toHaveText('00:00')
+  await expect(timer).toHaveAttribute('dir', 'ltr')
+  await expect(timer).toHaveText('00:01')
+  await page.getByRole('button', { name: isMobile ? 'إلغاء التسجيل' : 'Cancel recording' }).click()
+  await expect(timer).toHaveCount(0)
+  await record.click()
+  await expect(timer).toHaveText('00:00')
+  await expect(timer).toHaveText('00:02')
   await stop.click()
+  await expect(timer).toHaveCount(0)
   const preview = page.locator('audio[src^="blob:"]')
-  await preview.evaluate(async (node) => {
+  await preview.evaluate((node) => {
     if (!(node instanceof HTMLAudioElement)) throw new Error('Expected audio element')
     node.muted = true
-    await node.play()
   })
-  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  await expect(preview).not.toHaveAttribute('controls', '')
+  const seek = page.getByRole('slider', {
+    name: isMobile ? 'موضع معاينة التسجيل' : 'Voice preview position',
+  })
+  await expect(seek).toBeEnabled()
+  expect(Number(await seek.getAttribute('max'))).toBeGreaterThan(1.8)
+  const remove = page.getByRole('button', {
+    name: isMobile ? 'إزالة المرفق' : 'Remove attachment',
+  })
+  const [seekBox, removeBox] = await Promise.all([seek.boundingBox(), remove.boundingBox()])
+  if (!seekBox || !removeBox) throw new Error('Expected both preview controls to be visible')
+  expect(
+    Math.abs(seekBox.y + seekBox.height / 2 - (removeBox.y + removeBox.height / 2)),
+  ).toBeLessThan(2)
+  await page
+    .getByRole('button', { name: isMobile ? 'تشغيل معاينة التسجيل' : 'Play voice preview' })
+    .click()
+  const pause = page.getByRole('button', {
+    name: isMobile ? 'إيقاف معاينة التسجيل مؤقتًا' : 'Pause voice preview',
+  })
+  await pause.click()
+  await seek.press('Home')
+  await seek.press('ArrowRight')
+  await expect
+    .poll(() =>
+      preview.evaluate((node) => (node instanceof HTMLAudioElement ? node.currentTime : 0)),
+    )
+    .toBeGreaterThan(0)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(
+    true,
+  )
+  await page.getByRole('button', { name: isMobile ? 'إرسال' : 'Send', exact: true }).click()
   const voice = page.getByRole('log').locator('[data-attachment-kind="voice"] audio')
   await expect(voice).toBeVisible()
   expect([...fixture.uploaded.values()].map(({ mimeType }) => mimeType)).toEqual([

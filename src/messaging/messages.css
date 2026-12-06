@@ -427,6 +427,48 @@
   white-space: nowrap;
 }
 
+.chat-voice-preview {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) max-content;
+  align-items: center;
+  gap: 0 0.4rem;
+  padding-inline-end: 0.65rem;
+  border: 1px solid var(--chat-border);
+  border-radius: 0.75rem;
+  background: var(--dark-raised, #e7f5f6);
+}
+
+.chat-voice-seek {
+  inline-size: 100%;
+  min-inline-size: 0;
+  min-block-size: 44px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  accent-color: var(--chat-accent);
+}
+
+.chat-voice-position,
+.chat-recording-timer {
+  color: var(--chat-accent);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.chat-voice-position,
+.chat-voice-preview > p {
+  font-size: 0.8rem;
+}
+
+.chat-voice-preview > p {
+  grid-column: 1 / -1;
+  padding: 0 0.6rem 0.5rem;
+}
+
+.chat-recording-timer {
+  font-weight: 700;
+}
+
 .chat-recording-label {
   display: flex;
   flex: 1;

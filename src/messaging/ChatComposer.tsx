@@ -12,12 +12,38 @@ import {
 import { useEffect, useId, useRef, useState, type Dispatch, type SetStateAction } from 'react'
 import type { Language } from '../useLanguage'
 import { AttachmentPreview } from './ChatAttachment'
-import { chatMedia, prepareAttachment, useVoiceRecording } from './chatMedia'
+import { chatMedia, formatVoiceTime, prepareAttachment, useVoiceRecording } from './chatMedia'
 import { maximumMessageLength, type AttachmentKind } from './contracts'
 import { draftValidation, type Draft } from './draft'
 
 function option() {
   return { id: crypto.randomUUID(), label: '' }
+}
+
+function RecordingTimer({ startedAt, language }: { startedAt: number; language: Language }) {
+  const [seconds, setSeconds] = useState(0)
+  useEffect(() => {
+    let update: number
+    function tick() {
+      const elapsed = performance.now() - startedAt
+      setSeconds(Math.floor(elapsed / 1000))
+      update = window.setTimeout(tick, 1000 - (elapsed % 1000))
+    }
+    tick()
+    return () => window.clearTimeout(update)
+  }, [startedAt])
+
+  return (
+    <span
+      role="timer"
+      aria-live="off"
+      aria-label={language === 'ar' ? 'مدة التسجيل' : 'Recording duration'}
+      className="chat-recording-timer"
+      dir="ltr"
+    >
+      {formatVoiceTime(seconds)}
+    </span>
+  )
 }
 
 function attachmentName(kind: AttachmentKind, language: Language) {
@@ -86,7 +112,7 @@ export function ChatComposer({
                 : 'Could not record a voice message.',
       ),
   )
-  const capturing = voice.capture !== 'idle'
+  const capturing = voice.capture.kind !== 'idle'
   const editingPoll = details?.kind === 'poll'
 
   useEffect(() => {
@@ -233,14 +259,8 @@ export function ChatComposer({
         <>
           {details?.kind === 'attachment' && (
             <div className="chat-attachment-preview">
-              <AttachmentPreview kind={details.media} file={details.file} language={language} />
-              <bdi>
-                {details.media === 'voice'
-                  ? ar
-                    ? 'رسالة صوتية'
-                    : 'Voice message'
-                  : details.file.name}
-              </bdi>
+              <AttachmentPreview attachment={details} language={language} />
+              {details.media !== 'voice' && <bdi>{details.file.name}</bdi>}
               <button
                 type="button"
                 className="chat-icon"
@@ -256,12 +276,12 @@ export function ChatComposer({
           {capturing ? (
             <div className="chat-recording">
               <span className="chat-recording-label" role="status">
-                <span aria-hidden="true" />
-                {voice.capture === 'requesting'
+                {voice.capture.kind === 'recording' && <span aria-hidden="true" />}
+                {voice.capture.kind === 'requesting'
                   ? ar
                     ? 'بانتظار إذن الميكروفون…'
                     : 'Waiting for microphone access…'
-                  : voice.capture === 'recording'
+                  : voice.capture.kind === 'recording'
                     ? ar
                       ? 'جارٍ التسجيل…'
                       : 'Recording…'
@@ -269,16 +289,19 @@ export function ChatComposer({
                       ? 'جارٍ تجهيز التسجيل…'
                       : 'Preparing recording…'}
               </span>
-              {voice.capture === 'recording' && (
-                <button
-                  type="button"
-                  className="chat-icon chat-icon-accent"
-                  aria-label={stopLabel}
-                  title={stopLabel}
-                  onClick={voice.stop}
-                >
-                  <Square size={18} aria-hidden="true" />
-                </button>
+              {voice.capture.kind === 'recording' && (
+                <>
+                  <RecordingTimer startedAt={voice.capture.startedAt} language={language} />
+                  <button
+                    type="button"
+                    className="chat-icon chat-icon-accent"
+                    aria-label={stopLabel}
+                    title={stopLabel}
+                    onClick={voice.stop}
+                  >
+                    <Square size={18} aria-hidden="true" />
+                  </button>
+                </>
               )}
               <button
                 type="button"
