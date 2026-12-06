@@ -79,7 +79,11 @@ pub(crate) fn iso_datetime(value: &str) -> bool {
         return false;
     };
     let (clock, fraction) = time.split_once('.').unwrap_or((time, "0"));
-    if !date(day) || fraction.is_empty() || !fraction.bytes().all(|b| b.is_ascii_digit()) {
+    if !date(day)
+        || day.starts_with("0000-")
+        || fraction.is_empty()
+        || !fraction.bytes().all(|b| b.is_ascii_digit())
+    {
         return false;
     }
     let mut sections = clock.split(':');
@@ -386,6 +390,36 @@ pub(crate) async fn student_attendance(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn timestamps_reject_year_zero_but_attendance_dates_remain_compatible() {
+        assert!(date("0000-02-29"));
+        assert!(!iso_datetime("0000-02-29T12:00:00Z"));
+        assert!(iso_datetime("0001-01-01T00:00:00Z"));
+        assert!(iso_datetime("2024-02-29T23:59:59.123Z"));
+    }
+
+    #[test]
+    fn projection_ignores_forward_and_duplicate_corrections() {
+        let e = |id: &str, payload: Value| json!({"id": id, "payload": payload});
+        let mark = |status: &str| json!({"kind":"attendance", "studentId":"s", "date":"2026-01-01", "status":status});
+        let events = vec![
+            e("forward", json!({"kind":"reversal", "targetId":"first"})),
+            e("first", mark("early")),
+            e("second", mark("absent")),
+            e("undo", json!({"kind":"reversal", "targetId":"second"})),
+            e("undo", mark("excused")),
+            e("again", json!({"kind":"reversal", "targetId":"second"})),
+            e(
+                "reverse-reversal",
+                json!({"kind":"reversal", "targetId":"undo"}),
+            ),
+        ];
+        assert_eq!(
+            project(&events, &HashMap::new()),
+            vec![json!({"date":"2026-01-01", "status":"present"})]
+        );
+    }
 
     #[test]
     fn packed_attendance_wire_matches_the_canonical_event() {

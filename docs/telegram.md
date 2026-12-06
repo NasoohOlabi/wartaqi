@@ -118,7 +118,9 @@ Register new destinations in the native screen dispatcher. Check the caller's av
 
 ## Railway worker
 
-`telegram/Dockerfile` builds the Rust worker, which opens the existing encrypted SQLite state. Use the repository root as the build context, `main` as the source branch, Wait for CI, one replica and an always-on service. Attach a writable volume at `/data`. The public domain accepts the OAuth redirect at `/callback`. The worker receives Telegram updates through long polling. `/health` returns 200 after successful polling and 503 on a polling failure.
+`telegram/Dockerfile` builds the Rust worker, which opens the existing encrypted SQLite state. Use the repository root as the build context, `main` as the source branch, Wait for CI, one replica and an always-on service. Attach a writable volume at `/data`. The public domain accepts the OAuth redirect at `/callback`. The worker receives Telegram updates through long polling. `/health` returns 200 after successful polling and 503 after a provider or local polling-state failure.
+
+The worker saves the next offset before handling an update, including updates it can identify but cannot handle. If saving the offset fails, the worker stops that batch and retries from the durable offset. A crash after saving the offset can still interrupt the current action. Check the result before resubmitting an uncertain action.
 
 | Worker variable          | Value                                                  |
 | ------------------------ | ------------------------------------------------------ |

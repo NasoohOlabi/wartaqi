@@ -2,7 +2,9 @@ use std::path::{Path, PathBuf};
 
 use axum::{
     body::Body,
+    extract::Request,
     http::{HeaderMap, Method, StatusCode, header},
+    middleware::Next,
     response::{IntoResponse, Response},
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -96,6 +98,28 @@ fn encoding_quality(headers: &HeaderMap, coding: &str) -> f32 {
     }
 }
 
+pub(crate) async fn require_acceptable_encoding(request: Request, next: Next) -> Response {
+    let identity_forbidden = encoding_quality(request.headers(), "identity") == 0.0;
+    let head = request.method() == Method::HEAD;
+    let mut response = next.run(request).await;
+    // Both precompressed assets and the dynamic gzip layer can supply an encoding.
+    if identity_forbidden
+        && response.status() == StatusCode::OK
+        && !response.headers().contains_key(header::CONTENT_ENCODING)
+    {
+        response = (
+            StatusCode::NOT_ACCEPTABLE,
+            [(header::VARY, "accept-encoding")],
+            "No acceptable encoding",
+        )
+            .into_response();
+    }
+    if head {
+        *response.body_mut() = Body::empty();
+    }
+    response
+}
+
 /// Serve a non-API request from the configured asset root.
 pub(crate) fn serve(root: &Path, method: &Method, path: &str, headers: &HeaderMap) -> Response {
     if method != Method::GET && method != Method::HEAD {
@@ -145,21 +169,14 @@ pub(crate) fn serve(root: &Path, method: &Method, path: &str, headers: &HeaderMa
             }
         }
     }
-    if eligible
-        && selected.is_none()
-        && encoding_quality(headers, "identity") == 0.0
-        && safe_file(root, relative).is_some()
-    {
-        return (StatusCode::NOT_ACCEPTABLE, "No acceptable encoding").into_response();
-    }
     let Some((file, bytes, encoding)) =
         selected.or_else(|| read_file(root, relative).map(|(file, bytes)| (file, bytes, None)))
     else {
         return (StatusCode::NOT_FOUND, "Not found").into_response();
     };
     let length = bytes.len();
-    // Vite puts content-hashed build output in assets/.
-    let (cache, tag) = if relative.starts_with("assets/") {
+    // Only recognized content-hashed build output can be cached indefinitely.
+    let (cache, tag) = if eligible {
         ("public, max-age=31536000, immutable", None)
     } else {
         // The same content can be served with different content encodings.
@@ -189,11 +206,6 @@ pub(crate) fn serve(root: &Path, method: &Method, path: &str, headers: &HeaderMa
     } else {
         response
     };
-    let body = if method == Method::HEAD {
-        Body::empty()
-    } else {
-        Body::from(bytes)
-    };
     let response = response.header(header::VARY, "accept-encoding");
     let response = if let Some(encoding) = encoding {
         response.header(header::CONTENT_ENCODING, encoding)
@@ -204,7 +216,7 @@ pub(crate) fn serve(root: &Path, method: &Method, path: &str, headers: &HeaderMa
         .status(StatusCode::OK)
         .header(header::CONTENT_TYPE, content_type(&file))
         .header(header::CONTENT_LENGTH, length)
-        .body(body)
+        .body(Body::from(bytes))
         .expect("static response headers are valid")
 }
 
@@ -294,10 +306,6 @@ mod tests {
         }
         headers.insert(header::ACCEPT_ENCODING, "*;q=0".parse().unwrap());
         assert_eq!(
-            serve(&root, &Method::GET, "/assets/app-abcdef12.js", &headers).status(),
-            StatusCode::NOT_ACCEPTABLE
-        );
-        assert_eq!(
             serve(&root, &Method::GET, "/assets/app-abcdef12.js.br", &headers).status(),
             StatusCode::NOT_FOUND
         );
@@ -335,6 +343,19 @@ mod tests {
         assert_eq!(
             asset.headers()[header::CACHE_CONTROL],
             "public, max-age=31536000, immutable"
+        );
+        std::fs::write(root.join("assets/current.js"), "first").unwrap();
+        let mutable = serve(&root, &Method::GET, "/assets/current.js", &HeaderMap::new());
+        assert_eq!(mutable.headers()[header::CACHE_CONTROL], "no-cache");
+        let mut conditional = HeaderMap::new();
+        conditional.insert(
+            header::IF_NONE_MATCH,
+            mutable.headers()[header::ETAG].clone(),
+        );
+        std::fs::write(root.join("assets/current.js"), "second").unwrap();
+        assert_eq!(
+            serve(&root, &Method::GET, "/assets/current.js", &conditional).status(),
+            StatusCode::OK
         );
         assert_eq!(
             serve(&root, &Method::POST, "/", &headers).status(),
