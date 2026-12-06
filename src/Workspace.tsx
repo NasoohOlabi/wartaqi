@@ -54,7 +54,7 @@ import { SummaryInsights } from './SummaryInsights'
 import type { NotebookSummary } from './notebookSummary'
 import { CourseReadiness } from './CourseReadiness'
 import { courseAttendance, effectiveGradeResult } from '../shared/courseGrading'
-import { NotebookDashboard } from './NotebookDashboard'
+import { NotebookDashboard, SessionDateStepper } from './NotebookDashboard'
 import { WorkspaceNavigation } from './WorkspaceNavigation'
 import { CopyViewLink } from './CopyViewLink'
 import { SettingsNavigation } from './SettingsNavigation'
@@ -877,7 +877,7 @@ function Notebook({
             )}
             {tab === 'attendance' && query.course && !closedCourse && (
               <AttendanceView
-                key={`${query.date}:${query.course}`}
+                key={query.course}
                 pendingMarks={sessionMarks[sessionKey] ?? {}}
                 onMark={async (studentId, status) => {
                   const enrollment = activeEnrollments.find(
@@ -1054,6 +1054,13 @@ function StudentDetails({
   const detailRecords = projected.attendance.filter(
     ({ value }) => value.studentId === student?.studentId,
   )
+  const attendanceCourseName = (enrollmentId: string | undefined) => {
+    const membership = enrollments.find((entry) => entry.id === enrollmentId)
+    return (
+      courses.find((course) => course.id === membership?.courseId)?.name ??
+      (ar ? 'بلا دورة' : 'No course')
+    )
+  }
   const detailTable = useDataTable('student-history', detailRecords, [
     {
       id: 'date',
@@ -1064,12 +1071,7 @@ function StudentDetails({
     {
       id: 'course',
       label: ar ? 'الدورة' : 'Course',
-      value: (row) =>
-        courses.find((course) =>
-          enrollments.some(
-            (entry) => entry.id === row.value.enrollmentId && entry.courseId === course.id,
-          ),
-        )?.name ?? (ar ? 'بلا دورة' : 'No course'),
+      value: (row) => attendanceCourseName(row.value.enrollmentId),
     },
     {
       id: 'status',
@@ -1089,7 +1091,14 @@ function StudentDetails({
     )
   const counts = { present: 0, absent: 0, excused: 0 }
   for (const { value } of detailRecords) counts[value.status]++
+  const sessionRecords = detailRecords.filter(({ value }) => value.date === date)
   const notes = projected.notes.filter(({ value }) => value.studentId === student.studentId)
+  const suggestedTags = addingNote
+    ? enteredNoteTags(projected.notes.flatMap(({ value }) => value.tags).join(', ')).sort((a, b) =>
+        a.localeCompare(b, language),
+      )
+    : []
+  const selectedTags = enteredNoteTags(tags)
   const memberships = enrollments.filter((entry) => entry.studentId === student.studentId)
   const courseMembership = memberships.find((entry) => entry.courseId === courseId)
   const selectedCourse = courses.find((course) => course.id === courseId)
@@ -1276,6 +1285,24 @@ function StudentDetails({
               </button>
             )}
           </header>
+          <p className="muted mt-2">
+            {t('Session date')} (<time dateTime={date}>{date}</time>):{' '}
+            {sessionRecords.length ? (
+              sessionRecords.map(({ event, value }, index) => (
+                <span key={event.id}>
+                  {index > 0 && ' · '}
+                  {sessionRecords.length > 1 && (
+                    <>
+                      <bdi>{attendanceCourseName(value.enrollmentId)}</bdi> ·{' '}
+                    </>
+                  )}
+                  <strong className="capitalize">{t(value.status)}</strong>
+                </span>
+              ))
+            ) : (
+              <strong>{t('Not marked')}</strong>
+            )}
+          </p>
           {administrator && memberships.length > 0 && (
             <div className="student-course-results">
               <h3>{ar ? 'نتائج الدورات' : 'Course results'}</h3>
@@ -1409,6 +1436,32 @@ function StudentDetails({
                 {t('Tags, separated by commas')}
                 <input value={tags} onChange={(event) => setTags(event.target.value)} />
               </label>
+              {!!suggestedTags.length && (
+                <div className="mt-2 mb-3 flex flex-wrap gap-2">
+                  {suggestedTags.map((tag) => {
+                    const selected = selectedTags.includes(tag)
+                    return (
+                      <button
+                        key={tag}
+                        type="button"
+                        className={`${selected ? 'primary' : 'secondary'} min-w-11 max-w-full rounded-full px-3 text-sm`}
+                        aria-label={ar ? `تبديل الوسم ${tag}` : `Toggle tag ${tag}`}
+                        aria-pressed={selected}
+                        onClick={() =>
+                          setTags(
+                            (selected
+                              ? selectedTags.filter((value) => value !== tag)
+                              : [...selectedTags, tag]
+                            ).join(', '),
+                          )
+                        }
+                      >
+                        <bdi>{tag}</bdi>
+                      </button>
+                    )
+                  })}
+                </div>
+              )}
               <button className="primary" disabled={!canWrite || saving || !note.trim()}>
                 {t('Save note')}
               </button>
@@ -1499,6 +1552,11 @@ function studentLevel(
 
 type AttendanceMarks = Partial<Record<string, { status: Status | null }>>
 
+function enteredNoteTags(value: string) {
+  const hasTags = value.split(/[,،]/).some((tag) => !['', '#'].includes(tag.trim()))
+  return hasTags ? normalizedNoteTags(value) : []
+}
+
 function AttendanceView({
   pendingMarks,
   onMark,
@@ -1529,19 +1587,24 @@ function AttendanceView({
   save: Save
 }) {
   const { t, language } = useLanguage()
+  const ar = language === 'ar'
   const query = useQueryState()
-  const [showUnmarked, setShowUnmarked] = useState(query.unmarked)
+  const [rowScope, setRowScope] = useState({ date, unmarked: query.unmarked })
   const [retainedRows, setRetainedRows] = useState<
     Partial<Record<string, { status: Status; exiting: boolean }>>
   >({})
   const rowHolds = useRef(new Map<string, { timer: number | undefined }>())
-  if (showUnmarked !== query.unmarked) {
-    setShowUnmarked(query.unmarked)
-    setRetainedRows({})
-  }
   const [correction, setCorrection] = useState<{ id: string; name: string } | null>(null)
   const [reason, setReason] = useState('')
   const correctionDialog = useRef<HTMLDialogElement>(null)
+  if (rowScope.date !== date || rowScope.unmarked !== query.unmarked) {
+    setRowScope({ date, unmarked: query.unmarked })
+    setRetainedRows({})
+    if (rowScope.date !== date) {
+      setCorrection(null)
+      setReason('')
+    }
+  }
   const current = new Map(
     projected.attendance
       .filter(({ value }) => value.date === date)
@@ -1624,7 +1687,7 @@ function AttendanceView({
       for (const { timer } of holds.values()) window.clearTimeout(timer)
       holds.clear()
     }
-  }, [query.unmarked])
+  }, [date, query.unmarked])
   const exitingRows = new Set(Object.keys(retainedRows).filter((id) => retainedRows[id]?.exiting))
   const searchedRows = matchAttendanceName(query.q, attendanceTable.rows)
   const visible = searchedRows.filter((student) => {
@@ -1635,6 +1698,9 @@ function AttendanceView({
       (query.unmarked ? !recorded || !!retainedRows[student.studentId] : recorded)
     )
   })
+  const searching = !!query.q.trim()
+  const completed =
+    !searching && query.unmarked && attendanceTable.table.getState().columnFilters.length === 0
   const teacherIds = [
     ...new Set(enrollments.flatMap((entry) => (entry.teacherId ? [entry.teacherId] : []))),
   ].sort((a, b) => a.localeCompare(b))
@@ -1656,6 +1722,7 @@ function AttendanceView({
   return (
     <section className="panel attendance-session">
       <dialog
+        key={date}
         ref={correctionDialog}
         className="grade-dialog rounded-xl wrap-anywhere"
         aria-labelledby="correct-attendance-title"
@@ -1727,7 +1794,7 @@ function AttendanceView({
           )}
         </h1>
       </TableToolbar>
-      <div className="mt-2 mb-2 grid grid-cols-[minmax(0,2fr)_minmax(0,1fr)] gap-2 md:mb-6">
+      <div className="mt-2 mb-2 grid grid-cols-[minmax(0,2fr)_minmax(0,1fr)] gap-2">
         <input
           className="w-full scroll-mt-2"
           aria-label={t('Find a student')}
@@ -1750,6 +1817,7 @@ function AttendanceView({
           }}
         />
       </div>
+      <SessionDateStepper date={date} className="attendance-date-stepper" />
       {!candidates.length ? (
         <Empty
           text={
@@ -1762,6 +1830,7 @@ function AttendanceView({
         <>
           <DirectionProvider direction={language === 'ar' ? 'rtl' : 'ltr'}>
             <AttendanceRows
+              key={date}
               rows={attendanceRows}
               teacherIds={teacherIds}
               exitingRows={exitingRows}
@@ -1785,15 +1854,29 @@ function AttendanceView({
               }}
             />
           </DirectionProvider>
-          {query.q.trim() && !visible.length && (
-            <Empty
-              text={
-                language === 'ar'
-                  ? 'لا يوجد طلاب مطابقون. غيّر البحث أو عوامل التصفية.'
-                  : 'No matching students. Change the search or filters.'
-              }
-            />
-          )}
+          {!visible.length &&
+            (completed ? (
+              <Empty
+                text={
+                  ar
+                    ? 'تم تسجيل حضور جميع الطلاب لهذا التاريخ.'
+                    : 'All students marked for this date.'
+                }
+                action={{
+                  label: ar ? 'عرض الكل' : 'Show all',
+                  onClick: () => setQuery({ registration: '', unmarked: '' }, true),
+                }}
+              />
+            ) : (
+              <FilteredStudentsEmpty
+                ar={ar}
+                searching={searching}
+                onClear={() => {
+                  attendanceTable.table.resetColumnFilters()
+                  setQuery({ q: '', registration: '', unmarked: '' }, true)
+                }}
+              />
+            ))}
         </>
       )}
     </section>
@@ -2157,7 +2240,11 @@ function RosterView({
           </tbody>
         </table>
       </div>
-      {!students.length && <Empty text={t('No assigned students match this view.')} />}
+      {!students.length ? (
+        <Empty text={t('No assigned students match this view.')} />
+      ) : !rosterTable.rows.length ? (
+        <FilteredStudentsEmpty ar={ar} onClear={() => rosterTable.table.resetColumnFilters()} />
+      ) : null}
     </section>
   )
 }
@@ -2304,7 +2391,7 @@ function Summary({
   summary?: NotebookSummary
   scope: string
 }) {
-  const { t } = useLanguage()
+  const { t, language } = useLanguage()
   const totals = new Map(
     students.map((student) => [student.studentId, { present: 0, absent: 0, excused: 0, notes: 0 }]),
   )
@@ -2384,6 +2471,12 @@ function Summary({
               ))}
             </tbody>
           </table>
+          {!!students.length && !summaryTable.rows.length && (
+            <FilteredStudentsEmpty
+              ar={language === 'ar'}
+              onClear={() => summaryTable.table.resetColumnFilters()}
+            />
+          )}
         </div>
       </div>
     </section>
@@ -2405,6 +2498,7 @@ function History({
 }) {
   const { t, language } = useLanguage()
   const [target, setTarget] = useState('')
+  const targetEvent = target ? projected.events.find((event) => event.id === target) : undefined
   const [expandedRecords, setExpandedRecords] = useState<string[]>([])
   const [reason, setReason] = useState('')
   const query = useQueryState()
@@ -2465,6 +2559,7 @@ function History({
       {target && (
         <form
           className="mb-6 space-y-3 rounded-lg border border-amber-300 bg-amber-50 p-4"
+          aria-label={t('Undo record')}
           onSubmit={async (event) => {
             event.preventDefault()
             if (await save([{ kind: 'reversal', targetId: target, reason }])) {
@@ -2473,6 +2568,13 @@ function History({
             }
           }}
         >
+          {targetEvent && (
+            <p className="font-medium" dir="auto">
+              {targetEvent.payload.kind === 'student'
+                ? `${targetEvent.payload.name} · ${(targetEvent.receivedAt || targetEvent.clientTime).slice(0, 10)} · ${language === 'ar' ? 'تحديث بيانات الطالب' : 'Student update'}`
+                : describeEvent(targetEvent, projected.students, t, true)}
+            </p>
+          )}
           <p>
             {t('Undo record')} <code className="break-all">{target}</code>
           </p>
@@ -2584,6 +2686,7 @@ function describeEvent(
   event: LedgerEvent,
   students: Student[],
   t: (text: TranslationKey) => string,
+  excerpt = false,
 ) {
   const value = event.payload
   if (value.kind === 'reversal') return `${t('Correction')}: ${value.reason}`
@@ -2594,8 +2697,53 @@ function describeEvent(
     return `${t('Student')}: ${value.name} · ${t(value.active ? 'active' : 'inactive')}`
   if (value.kind === 'attendance')
     return `${name} · ${value.date} · ${t(value.status === null ? 'Not marked' : normalizeStatus(value.status))}`
+  if (excerpt) {
+    const text = value.text.replace(/\s+/gu, ' ')
+    return `${name} · ${value.date} · ${text.length > 120 ? `${text.slice(0, 120).trimEnd()}…` : text}`
+  }
   return `${name} · ${value.date} · #${value.tags.join(' #')} · ${value.text}`
 }
-function Empty({ text }: { text: string }) {
-  return <p className="rounded-lg bg-slate-50 p-5 text-slate-600">{text}</p>
+function FilteredStudentsEmpty({
+  ar,
+  searching,
+  onClear,
+}: {
+  ar: boolean
+  searching?: boolean
+  onClear: () => void
+}) {
+  const text = searching
+    ? ar
+      ? 'لا يوجد طلاب مطابقون. غيّر البحث أو عوامل التصفية.'
+      : 'No matching students. Change the search or filters.'
+    : ar
+      ? 'لا يوجد طلاب مطابقون. غيّر عوامل التصفية أو امسحها.'
+      : 'No matching students. Change or clear filters.'
+  const label = searching
+    ? ar
+      ? 'مسح البحث والتصفية'
+      : 'Clear search and filters'
+    : ar
+      ? 'مسح التصفية'
+      : 'Clear filters'
+  return <Empty text={text} action={{ label, onClick: onClear }} />
+}
+
+function Empty({
+  text,
+  action,
+}: {
+  text: string
+  action?: { label: string; onClick: () => void }
+}) {
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-50 p-5 text-slate-600">
+      <p role={action ? 'status' : undefined}>{text}</p>
+      {action && (
+        <button type="button" className="secondary" onClick={action.onClick}>
+          {action.label}
+        </button>
+      )}
+    </div>
+  )
 }

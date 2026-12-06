@@ -88,7 +88,9 @@ test('public Midad homepage is bilingual, phone friendly and separate from the a
       heroPhoto.evaluate((image) => image instanceof HTMLImageElement && image.naturalWidth > 0),
     )
     .toBe(true)
-  const languageSwitch = page.getByRole('group', { name: 'Language / اللغة' })
+  const languageSwitch = page
+    .locator('.home-header')
+    .getByRole('group', { name: 'Language / اللغة' })
   await expect(languageSwitch.getByRole('button')).toHaveCount(1)
   await expect(languageSwitch.getByRole('button').locator('svg[aria-hidden="true"]')).toHaveCount(1)
   await expect(languageSwitch.locator('.theme-select-icon svg')).toBeVisible()
@@ -115,8 +117,10 @@ test('public Midad homepage is bilingual, phone friendly and separate from the a
     }
     for (const viewport of [
       { width: 320, height: 568 },
+      { width: 360, height: 800 },
       { width: 390, height: 844 },
       { width: 844, height: 390 },
+      { width: 1280, height: 900 },
       { width: 1440, height: 1040 },
     ]) {
       await page.setViewportSize(viewport)
@@ -151,6 +155,7 @@ test('public Midad homepage is bilingual, phone friendly and separate from the a
   await page.getByRole('button', { name: 'Sign in', exact: true }).click()
   await expect(page.locator('.workspace')).toHaveCount(0)
   await expect(page.getByRole('heading', { name: 'Sign in', exact: true })).toBeVisible()
+  await expect(page).toHaveTitle('Dashboard · Wartaq')
   await expect(page.getByRole('button', { name: 'Copy link', exact: true })).toHaveCount(0)
   await expect(heroPhoto).toHaveCount(0)
   await expect(page.locator('main')).not.toContainText(/notebook/i)
@@ -172,7 +177,7 @@ test('public Midad homepage is bilingual, phone friendly and separate from the a
     fullPage: true,
   })
   await page.getByRole('button', { name: 'تسجيل الدخول', exact: true }).click()
-  await expect(page).toHaveTitle('وارتق')
+  await expect(page).toHaveTitle('الرئيسية · وارتق')
   await expect(page.getByRole('heading', { name: 'تسجيل الدخول', exact: true })).toBeVisible()
   await expect(page.locator('main')).not.toContainText('دفتر')
   await expect(page.getByText('v0.1.0 · قيد التطوير')).toHaveCount(0)

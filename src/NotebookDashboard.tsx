@@ -1,10 +1,60 @@
-import { UserRoundPlus } from 'lucide-react'
+import { ChevronLeft, ChevronRight, UserRoundPlus } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { useState } from 'react'
 import type { Attendance, Student } from '../shared/ledger'
 import { useLanguage } from './useLanguage'
-import { setQuery } from './queryState'
+import { setQuery, today } from './queryState'
+import { shiftIsoDate } from './dateStep'
 import './dashboard.css'
+
+export function SessionDateStepper({ date, className }: { date: string; className?: string }) {
+  const { language } = useLanguage()
+  const ar = language === 'ar'
+  const previous = ar ? 'اليوم السابق' : 'Previous day'
+  const next = ar ? 'اليوم التالي' : 'Next day'
+  const todayLabel = ar ? 'العودة لليوم' : 'Today'
+  const currentDay = today()
+  const previousDay = shiftIsoDate(date, -1)
+  const nextDay = shiftIsoDate(date, 1)
+  return (
+    <div
+      className={`session-date-stepper ${className ?? ''}`}
+      role="group"
+      aria-label={ar ? 'التنقل بين الأيام' : 'Date navigation'}
+    >
+      <button
+        type="button"
+        className="secondary size-11 shrink-0 p-0"
+        aria-label={previous}
+        title={previous}
+        disabled={previousDay === date}
+        onClick={() => setQuery({ date: previousDay })}
+      >
+        <ChevronLeft className="icon-directional mx-auto" size={18} aria-hidden="true" />
+      </button>
+      <button
+        type="button"
+        className="secondary min-w-11 px-2 text-sm"
+        aria-label={todayLabel}
+        title={todayLabel}
+        disabled={date === currentDay}
+        onClick={() => setQuery({ date: currentDay })}
+      >
+        {todayLabel}
+      </button>
+      <button
+        type="button"
+        className="secondary size-11 shrink-0 p-0"
+        aria-label={next}
+        title={next}
+        disabled={nextDay === date}
+        onClick={() => setQuery({ date: nextDay })}
+      >
+        <ChevronRight className="icon-directional mx-auto" size={18} aria-hidden="true" />
+      </button>
+    </div>
+  )
+}
 
 export function NotebookDashboard({
   projected,
@@ -114,6 +164,7 @@ export function NotebookDashboard({
               </>
             )}
           </div>
+          <SessionDateStepper date={date} className="dashboard-date-stepper" />
         </div>
         <div className="dashboard-buttons max-sm:basis-full">
           <button

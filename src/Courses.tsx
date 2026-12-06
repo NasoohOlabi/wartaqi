@@ -42,7 +42,7 @@ import {
 } from '../shared/neon'
 import type { Attendance } from '../shared/ledger'
 import { courseAttendance, missingCourseScores, savedGradeResult } from '../shared/courseGrading'
-import { applyGradeChanges, type GradeValues } from '../shared/gradeSync'
+import { applyGradeChanges, gradeValuesSchema, type GradeValues } from '../shared/gradeSync'
 import { gradeAcceptedEvent, gradeScope, queueGradeEdit, useGradeQueue } from './gradeSync'
 import type { CachedAccess } from './offlineAccess'
 import { CourseExportDialog } from './CourseExportDialog'
@@ -1330,9 +1330,11 @@ export function Courses({
   )
 }
 
+type ScoreDraft = { original: number | null; value: string; badInput: boolean }
+
 type GradeDraft = {
-  practical?: { original: number | null; value: string }
-  theory?: { original: number | null; value: string }
+  practical?: ScoreDraft
+  theory?: ScoreDraft
   notes?: { original: string; value: string }
 }
 
@@ -1365,7 +1367,8 @@ function GradePage({
 }) {
   const [drafts, setDrafts] = useState<Record<string, GradeDraft>>({})
   const [persisting, setPersisting] = useState<Record<string, boolean>>({})
-  const [saveError, setSaveError] = useState(false)
+  const [savingAll, setSavingAll] = useState(false)
+  const [saveError, setSaveError] = useState<'score' | 'storage' | null>(null)
   const pendingGrades = useGradeQueue(userId)
   useEffect(() => {
     function accepted(event: Event) {
@@ -1375,14 +1378,13 @@ function GradePage({
     window.addEventListener(gradeAcceptedEvent, accepted)
     return () => window.removeEventListener(gradeAcceptedEvent, accepted)
   }, [refreshAfterWrite, userId])
-  async function saveGrades(entry: Enrollment, label: string) {
-    const scope = gradeScope(userId)
+  async function saveGrades(entry: Enrollment, scope: ReturnType<typeof gradeScope>) {
     if (!scope) {
-      setSaveError(true)
-      return
+      setSaveError('storage')
+      return false
     }
     const raw = drafts[entry.id]
-    if (!raw) return
+    if (!raw) return true
     const previous: GradeValues = {
       practical: raw.practical ? raw.practical.original : entry.practical,
       theory: raw.theory ? raw.theory.original : entry.theory,
@@ -1401,8 +1403,20 @@ function GradePage({
         : entry.theory,
       notes: raw.notes?.value ?? entry.notes,
     }
+    if (
+      raw.practical?.badInput ||
+      raw.theory?.badInput ||
+      !gradeValuesSchema.safeParse(next).success
+    ) {
+      setSaveError('score')
+      return false
+    }
+    const student = students.find((item) => item.studentId === entry.studentId)
+    const label = student
+      ? `${course.name} · ${student.firstName} ${student.lastName}`
+      : course.name
     setPersisting((current) => ({ ...current, [entry.id]: true }))
-    setSaveError(false)
+    setSaveError(null)
     try {
       await queueGradeEdit({ scope, id: entry.id, label, previous, next })
       setDrafts((current) => {
@@ -1410,8 +1424,10 @@ function GradePage({
         delete updated[entry.id]
         return updated
       })
+      return true
     } catch {
-      setSaveError(true)
+      setSaveError('storage')
+      return false
     } finally {
       setPersisting((current) => ({ ...current, [entry.id]: false }))
     }
@@ -1439,19 +1455,44 @@ function GradePage({
     Number(settings.theoryMinimum) !== course.theoryMinimum ||
     Object.values(settings).some((value) => value === '')
   const gradePending = (id: string) => pendingGrades.find((item) => item.operation.id === id)
-  const dirtyGrade = (entry: Enrollment) => {
+  function hasUnsavedDraft(entry: Enrollment) {
     const draft = drafts[entry.id]
-    return (
-      gradePending(entry.id) ||
-      (draft?.practical &&
-        draft.practical.value !== (draft.practical.original?.toString() ?? '')) ||
-      (draft?.theory && draft.theory.value !== (draft.theory.original?.toString() ?? '')) ||
-      (draft?.notes && draft.notes.value !== draft.notes.original)
+    return Boolean(
+      [draft?.practical, draft?.theory].some(
+        (score) => score && (score.badInput || score.value !== (score.original?.toString() ?? '')),
+      ) ||
+      (draft?.notes && draft.notes.value !== draft.notes.original),
     )
   }
-  const gradeDirty = entries.some(dirtyGrade)
+  const editedEntries = entries.filter(hasUnsavedDraft)
+  const unsavedEntries = editedEntries.filter(
+    (entry) => !busy && !persisting[entry.id] && !gradePending(entry.id),
+  )
+  const gradeDirty = editedEntries.length > 0 || entries.some((entry) => gradePending(entry.id))
+  const savingGrades = savingAll || Object.values(persisting).includes(true)
+  const hasUnsavedChanges = editedEntries.length > 0 || settingsDirty
+  useEffect(() => {
+    if (!hasUnsavedChanges) return
+    function warnBeforeUnload(event: BeforeUnloadEvent) {
+      event.preventDefault()
+      event.returnValue = true
+    }
+    window.addEventListener('beforeunload', warnBeforeUnload)
+    return () => window.removeEventListener('beforeunload', warnBeforeUnload)
+  }, [hasUnsavedChanges])
+  async function saveAllGrades() {
+    const scope = gradeScope(userId)
+    setSavingAll(true)
+    try {
+      for (const entry of unsavedEntries) {
+        if (!(await saveGrades(entry, scope))) break
+      }
+    } finally {
+      setSavingAll(false)
+    }
+  }
   const gradeResult = (entry: Enrollment, ratio: number | null) => {
-    if (settingsDirty || dirtyGrade(entry)) return 'pending'
+    if (settingsDirty || hasUnsavedDraft(entry) || gradePending(entry.id)) return 'pending'
     return savedGradeResult(course, entry, ratio)
   }
   const attendanceRatio = (entry: Enrollment) => courseAttendance(attendance, entry).ratio
@@ -1626,10 +1667,46 @@ function GradePage({
       </p>
       {saveError && (
         <p className="form-error" role="alert">
-          {ar
-            ? 'تعذر حفظ تغييرات الدرجات على هذا الجهاز.'
-            : 'Unable to save grade changes on this device.'}
+          {saveError === 'score'
+            ? ar
+              ? 'أدخل درجات بين ٠ و١٠٠ قبل الحفظ.'
+              : 'Enter grades between 0 and 100 before saving.'
+            : ar
+              ? 'تعذر حفظ تغييرات الدرجات على هذا الجهاز.'
+              : 'Unable to save grade changes on this device.'}
         </p>
+      )}
+      {editedEntries.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2">
+          <span role="status">
+            {ar
+              ? `تعديلات درجات غير محفوظة (${editedEntries.length})`
+              : `${editedEntries.length} unsaved grade ${editedEntries.length === 1 ? 'edit' : 'edits'}`}
+          </span>
+          {unsavedEntries.length > 0 && (
+            <button
+              type="button"
+              className="secondary"
+              disabled={savingGrades}
+              onClick={() => void saveAllGrades()}
+            >
+              {ar
+                ? `حفظ جميع التعديلات (${unsavedEntries.length})`
+                : `Save all changes (${unsavedEntries.length})`}
+            </button>
+          )}
+          <button
+            type="button"
+            className="secondary"
+            disabled={savingGrades}
+            onClick={() => {
+              setDrafts({})
+              setSaveError(null)
+            }}
+          >
+            {ar ? 'تجاهل التعديلات' : 'Discard edits'}
+          </button>
+        </div>
       )}
       <div
         className="role-table-scroll grade-table-scroll"
@@ -1651,7 +1728,8 @@ function GradePage({
                 theory: raw?.theory?.value ?? displayed.theory?.toString() ?? '',
                 notes: raw?.notes?.value ?? displayed.notes,
               }
-              const gradeLocked = busy || !!persisting[entry.id] || !!pending
+              const unsaved = hasUnsavedDraft(entry)
+              const gradeLocked = busy || savingAll || !!persisting[entry.id] || !!pending
               const ratio = attendanceRatio(entry)
               const result = gradeResult(entry, ratio)
               const lastDecision = entry.gradeDecisions.at(-1)
@@ -1664,7 +1742,11 @@ function GradePage({
               }
               const formId = `grades-${entry.id}`
               return (
-                <tr key={entry.id} className={`grade-row-${effective}`}>
+                <tr
+                  key={entry.id}
+                  className={`grade-row-${effective}`}
+                  data-dirty={unsaved || undefined}
+                >
                   <td dir="auto" data-label={ar ? 'الاسم الأول' : 'First name'}>
                     <a
                       className="course-name-link"
@@ -1724,6 +1806,7 @@ function GradePage({
                         value={draft[key]}
                         onChange={(event) => {
                           const value = event.target.value
+                          const badInput = event.target.validity.badInput
                           setDrafts((current) => {
                             const existing = current[entry.id]
                             return {
@@ -1732,6 +1815,7 @@ function GradePage({
                                 ...existing,
                                 [key]: {
                                   value,
+                                  badInput,
                                   original: existing?.[key] ? existing[key].original : entry[key],
                                 },
                               },
@@ -1787,16 +1871,12 @@ function GradePage({
                       id={formId}
                       onSubmit={(event) => {
                         event.preventDefault()
-                        if (!gradeLocked)
-                          void saveGrades(
-                            entry,
-                            `${course.name} · ${student.firstName} ${student.lastName}`,
-                          )
+                        if (!gradeLocked && unsaved) void saveGrades(entry, gradeScope(userId))
                       }}
                     >
                       <button
                         className="icon-button gap-2"
-                        disabled={gradeLocked}
+                        disabled={gradeLocked || !unsaved}
                         aria-label={ar ? 'حفظ الدرجات' : 'Save grades'}
                         title={ar ? 'حفظ الدرجات' : 'Save grades'}
                       >

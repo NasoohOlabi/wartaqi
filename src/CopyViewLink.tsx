@@ -68,6 +68,7 @@ export function CopyViewLink() {
               type="button"
               className="icon-button"
               aria-label={t('Close')}
+              title={t('Close')}
               onClick={() => setState({ kind: 'idle' })}
             >
               <X size={18} strokeWidth={1.8} aria-hidden="true" />
@@ -80,6 +81,7 @@ export function CopyViewLink() {
         type="button"
         className={copied ? 'is-copied' : undefined}
         aria-label={copied ? t('Link copied') : t('Copy link')}
+        title={copied ? t('Link copied') : t('Copy link')}
         onClick={() => void copy()}
       >
         {copied ? (

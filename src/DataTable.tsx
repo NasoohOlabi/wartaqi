@@ -2,7 +2,7 @@ import { ChevronDown, ChevronUp, ChevronsUpDown } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { useLanguage } from './useLanguage'
 import { SortPills } from './SortPills'
-import { TableFilters, type RegistrationFilter } from './TableFilters'
+import { ActiveFilterChips, TableFilters, type RegistrationFilter } from './TableFilters'
 import type { useDataTable } from './useDataTable'
 
 export function TableControls<T>({
@@ -45,16 +45,22 @@ export function TableToolbar<T>({
   className?: string
   registration?: RegistrationFilter
 }) {
+  const { language } = useLanguage()
   return (
-    <header className={`table-toolbar ${className}`}>
-      {children}
-      {(model || actions) && (
-        <div className="table-toolbar-actions">
-          {actions}
-          {model && <TableControls model={model} registration={registration} />}
-        </div>
+    <>
+      <header className={`table-toolbar ${className}`}>
+        {children}
+        {(model || actions) && (
+          <div className="table-toolbar-actions">
+            {actions}
+            {model && <TableControls model={model} registration={registration} />}
+          </div>
+        )}
+      </header>
+      {model?.filtersEnabled && (
+        <ActiveFilterChips model={model} ar={language === 'ar'} registration={registration} />
       )}
-    </header>
+    </>
   )
 }
 

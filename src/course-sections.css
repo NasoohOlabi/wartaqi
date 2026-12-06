@@ -33,6 +33,11 @@
   font-weight: 600;
 }
 
+.grade-table-scroll tr[data-dirty='true'] {
+  outline: 2px solid color-mix(in srgb, var(--dark-accent, #007d8d) 65%, transparent);
+  outline-offset: -2px;
+}
+
 .course-student-tools :is(input, select) {
   width: 100%;
   min-width: 0;

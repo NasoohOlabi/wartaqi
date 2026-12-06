@@ -1,7 +1,106 @@
-import { mockSyntheticNotebook } from './syntheticNotebook'
+import { courseId, mockSyntheticNotebook } from './syntheticNotebook'
 import { clickAccountAction } from './profileActions'
 import { expect, test } from '@playwright/test'
 import { mkdir } from 'node:fs/promises'
+
+for (const language of ['en', 'ar']) {
+  test(`attendance shows and removes active filter chips in ${language}`, async ({ page }) => {
+    const ar = language === 'ar'
+    await page.addInitScript(
+      (preference) => localStorage.setItem('halaqa-language-preference', preference),
+      language,
+    )
+    await mockSyntheticNotebook(page, { role: 'teacher' })
+    await page.setViewportSize({ width: 320, height: 800 })
+    await page.goto(`/?page=app&tab=attendance&course=${courseId}`)
+
+    const filterLabel = ar ? 'خيارات التصفية' : 'Filter options'
+    const trigger = page.getByRole('button', { name: filterLabel })
+    const count = trigger.locator('.table-control-count')
+    const menu = page.getByRole('dialog', { name: filterLabel })
+    const close = menu.getByRole('button', { name: ar ? 'إغلاق' : 'Close', exact: true })
+    const add = menu.getByLabel(ar ? 'إضافة تصفية' : 'Add filter')
+    const student = ar ? 'الطالب' : 'Student'
+    const attendance = ar ? 'الحضور' : 'Attendance'
+    const registration = ar ? 'حالة التسجيل' : 'Registration status'
+    const present = ar ? 'حاضر' : 'present'
+    const recorded = ar ? 'تم التسجيل' : 'Recorded'
+    const unrecorded = ar ? 'لم يُسجّل' : 'Unrecorded'
+    const studentFilter = menu.getByLabel(`${ar ? 'تصفية' : 'Filter'} ${student}`, { exact: true })
+    const marks = (name: string) =>
+      page.getByLabel(`${ar ? 'الحضور للطالب' : 'Attendance for'} ${name}`)
+    const chips = page.getByRole('region', { name: ar ? 'عوامل التصفية النشطة' : 'Active filters' })
+    const remove = (label: string) =>
+      chips.getByRole('button', { name: `${ar ? 'إزالة التصفية' : 'Remove filter'} ${label}` })
+
+    await expect(marks('Omar')).toBeVisible()
+    await expect(page.locator('.active-filter-chips')).toHaveCount(0)
+    await expect(count).toHaveCount(0)
+
+    await trigger.click()
+    await add.selectOption({ label: student })
+    await studentFilter.fill('  Omar  ')
+    await add.selectOption({ label: attendance })
+    await menu
+      .getByLabel(`${ar ? 'تصفية' : 'Filter'} ${attendance}`, { exact: true })
+      .selectOption({ label: present })
+    await menu.getByRole('button', { name: recorded, exact: true }).click()
+    await close.click()
+
+    await expect(menu).toBeHidden()
+    await expect(chips).toBeVisible()
+    await expect(page.locator('.table-toolbar + .active-filter-chips')).toBeVisible()
+    await expect(chips.locator('.active-filter-chip > span')).toHaveText([
+      `${student}: Omar`,
+      `${attendance}: ${present}`,
+      `${registration}: ${recorded}`,
+    ])
+    await expect(chips.locator('bdi').first()).toHaveText('Omar')
+    await expect(count).toHaveText('3')
+    await expect(marks('Omar')).toHaveCount(0)
+    await expect(marks('أحمد')).toHaveCount(0)
+
+    for (const width of [320, 360, 390, 1280]) {
+      await page.setViewportSize({ width, height: 800 })
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+        width,
+      )
+      expect(await chips.evaluate((element) => element.scrollWidth)).toBeLessThanOrEqual(
+        await chips.evaluate((element) => element.clientWidth),
+      )
+      for (const button of await chips.getByRole('button').all()) {
+        const bounds = await button.boundingBox()
+        if (!bounds) throw new Error('Expected a visible filter chip button')
+        expect(bounds.width).toBeGreaterThanOrEqual(44)
+        expect(bounds.height).toBeGreaterThanOrEqual(44)
+      }
+    }
+
+    await remove(student).click()
+    await expect(remove(student)).toHaveCount(0)
+    await expect(count).toHaveText('2')
+    await expect(marks('أحمد')).toBeVisible()
+    await expect(marks('Omar')).toHaveCount(0)
+    await trigger.click()
+    await expect(studentFilter).toHaveCount(0)
+    await close.click()
+
+    await chips.getByRole('button', { name: ar ? 'مسح التصفية' : 'Clear filters' }).click()
+    await expect(page.locator('.active-filter-chips')).toHaveCount(0)
+    await expect(count).toHaveCount(0)
+    await expect(marks('Omar')).toBeVisible()
+    await expect(marks('أحمد')).toBeVisible()
+
+    await trigger.click()
+    await menu.getByRole('button', { name: unrecorded, exact: true }).click()
+    await close.click()
+    await expect(chips.locator('.active-filter-chip')).toHaveText(`${registration}: ${unrecorded}`)
+    await expect(marks('أحمد')).toHaveCount(0)
+    await remove(registration).click()
+    await expect(page.locator('.active-filter-chips')).toHaveCount(0)
+    await expect(marks('أحمد')).toBeVisible()
+  })
+}
 
 test('table filtering preserves marks on hidden students', async ({ page }, testInfo) => {
   await mockSyntheticNotebook(page, { role: 'teacher' })

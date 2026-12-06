@@ -53,22 +53,57 @@ function InvitationLoading() {
   return <WorkspaceLoading message={language === 'ar' ? 'جارٍ تسجيل الدخول…' : 'Signing you in…'} />
 }
 
+function workspaceTitle(query: ReturnType<typeof useQueryState>, ar: boolean) {
+  const sections = {
+    notebook: {
+      dashboard: ar ? 'الرئيسية' : 'Dashboard',
+      attendance: ar ? 'الحضور' : 'Attendance',
+      roster: ar ? 'الطلاب' : 'Students',
+      summary: ar ? 'ملخص الدورة' : 'Course summary',
+    }[query.tab],
+    courses: {
+      '': ar ? 'الدورات' : 'Courses',
+      create: ar ? 'إنشاء دورة' : 'Create course',
+      edit: ar ? 'تعديل الدورة' : 'Edit course',
+      students: ar ? 'طلاب الدورة' : 'Course students',
+      groups: ar ? 'المجموعات' : 'Groups',
+      grades: ar ? 'الدرجات' : 'Grades',
+      history: ar ? 'سجل الدورة' : 'Course history',
+    }[query.courseView],
+    settings: {
+      accounts: ar ? 'الإعدادات' : 'Settings',
+      students: ar ? 'إعدادات الطلاب' : 'Student settings',
+    }[query.settingsSection],
+    administration: ar ? 'الإدارة' : 'Administration',
+    student: ar ? 'معلومات الطالب' : 'Student information',
+    'add-student': ar ? 'إضافة طالب' : 'Add student',
+    'edit-student': ar ? 'تعديل الطالب' : 'Edit student',
+    profile: ar ? 'إعدادات الملف الشخصي' : 'Profile settings',
+    history: ar ? 'السجل' : 'History',
+    telegram: ar ? 'تيليغرام' : 'Telegram',
+    'invitation-message': ar ? 'رسالة الدعوة الخاصة' : 'Private invitation message',
+    changes: ar ? 'تغييراتي' : 'My changes',
+    messages: ar ? 'الرسائل' : 'Messages',
+  }
+  return `${sections[query.view]} · ${ar ? 'وارتق' : 'Wartaq'}`
+}
+
 function AppContent() {
   const { language, t } = useLanguage()
   const query = useQueryState()
   useEffect(() => {
     if (query.page === 'home' && canReceiveDeploymentHints()) return watchHomepageSession()
   }, [query.page])
+  const ar = language === 'ar'
+  const title =
+    query.page === 'home'
+      ? ar
+        ? 'وارتق · دورة تلاوة القرآن'
+        : 'Wartaq · Quran recitation course'
+      : workspaceTitle(query, ar)
   useEffect(() => {
-    document.title =
-      query.page === 'home'
-        ? language === 'ar'
-          ? 'وارتق · دورة تلاوة القرآن'
-          : 'Wartaq · Quran recitation course'
-        : language === 'ar'
-          ? 'وارتق'
-          : 'Wartaq'
-  }, [language, query.page])
+    document.title = title
+  }, [title])
   if (query.page === 'home') return <HomePage onOpenApp={() => navigatePage('app')} />
   return (
     <Suspense fallback={<WorkspaceLoading message={t('Loading your session…')} />}>

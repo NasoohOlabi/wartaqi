@@ -8,20 +8,101 @@ export type RegistrationFilter = {
   onChange: (value: Registration) => void
 }
 
-export function TableFilters<T>({
-  model,
-  ar,
-  registration,
-}: {
+function registrationChoices(ar: boolean) {
+  return {
+    all: { value: 'all', label: ar ? 'الكل' : 'All', Icon: List },
+    recorded: { value: 'recorded', label: ar ? 'تم التسجيل' : 'Recorded', Icon: ListChecks },
+    unmarked: { value: 'unmarked', label: ar ? 'لم يُسجّل' : 'Unrecorded', Icon: ListTodo },
+  } as const
+}
+
+function registrationLabel(ar: boolean) {
+  return ar ? 'حالة التسجيل' : 'Registration status'
+}
+
+function removeFilterLabel(ar: boolean, label: string) {
+  return `${ar ? 'إزالة التصفية' : 'Remove filter'} ${label}`
+}
+
+function clearFiltersLabel(ar: boolean) {
+  return ar ? 'مسح التصفية' : 'Clear filters'
+}
+
+function activeColumnFilters<T>({ table, columns }: ReturnType<typeof useDataTable<T>>) {
+  return columns.flatMap(({ id, label, choices }) => {
+    const column = table.getColumn(id)
+    const value = column?.getFilterValue()
+    if (!column || typeof value !== 'string' || !value.trim()) return []
+    const display = choices ? choices[Number(value) - 1] : value.trim()
+    return [{ id, label, display, remove: () => column.setFilterValue(undefined) }]
+  })
+}
+
+type TableFilterProps<T> = {
   model: ReturnType<typeof useDataTable<T>>
   ar: boolean
   registration?: RegistrationFilter
-}) {
+}
+
+function clearFilters<T>({
+  model,
+  registration,
+}: Pick<TableFilterProps<T>, 'model' | 'registration'>) {
+  registration?.onChange('all')
+  model.table.resetColumnFilters()
+}
+
+export function ActiveFilterChips<T>({ model, ar, registration }: TableFilterProps<T>) {
+  const filters = activeColumnFilters(model)
+  if (registration && registration.value !== 'all') {
+    filters.push({
+      id: 'registration',
+      label: registrationLabel(ar),
+      display: registrationChoices(ar)[registration.value].label,
+      remove: () => registration.onChange('all'),
+    })
+  }
+  if (!filters.length) return null
+
+  return (
+    <div
+      className="active-filter-chips"
+      role="region"
+      aria-label={ar ? 'عوامل التصفية النشطة' : 'Active filters'}
+    >
+      {filters.map(({ id, label, display, remove }) => (
+        <div className="active-filter-chip" key={id}>
+          <span>
+            {label}: <bdi>{display}</bdi>
+          </span>
+          <button
+            type="button"
+            aria-label={removeFilterLabel(ar, label)}
+            title={removeFilterLabel(ar, label)}
+            onClick={remove}
+          >
+            <X size={16} aria-hidden="true" />
+          </button>
+        </div>
+      ))}
+      {filters.length > 1 && (
+        <button type="button" onClick={() => clearFilters({ model, registration })}>
+          {clearFiltersLabel(ar)}
+        </button>
+      )}
+    </div>
+  )
+}
+
+export function TableFilters<T>(props: TableFilterProps<T>) {
+  const { model, ar, registration } = props
   const popupId = useId()
   const [added, setAdded] = useState<string[]>([])
-  const active = model.table.getState().columnFilters.map((filter) => filter.id)
-  const count = active.length + (registration && registration.value !== 'all' ? 1 : 0)
-  const selected = new Set([...active, ...added])
+  const active = new Set(activeColumnFilters(model).map(({ id }) => id))
+  const drafts = added.filter((id) => !active.has(id))
+  if (drafts.length !== added.length) setAdded(drafts)
+  const count = active.size + (registration && registration.value !== 'all' ? 1 : 0)
+  const selected = new Set([...active, ...drafts])
   const available = model.columns.filter((column) => !selected.has(column.id))
   return (
     <div className="sort-toolbar">
@@ -57,14 +138,8 @@ export function TableFilters<T>({
         <div className="filter-popup-content">
           {registration && (
             <fieldset className="registration-filter">
-              <legend>{ar ? 'حالة التسجيل' : 'Registration status'}</legend>
-              {(
-                [
-                  ['all', ar ? 'الكل' : 'All', List],
-                  ['recorded', ar ? 'تم التسجيل' : 'Recorded', ListChecks],
-                  ['unmarked', ar ? 'لم يُسجّل' : 'Unrecorded', ListTodo],
-                ] as const
-              ).map(([value, label, Icon]) => (
+              <legend>{registrationLabel(ar)}</legend>
+              {Object.values(registrationChoices(ar)).map(({ value, label, Icon }) => (
                 <button
                   type="button"
                   key={value}
@@ -82,6 +157,11 @@ export function TableFilters<T>({
             .map(({ id, label, choices }) => {
               const column = model.table.getColumn(id)
               if (!column) return null
+              const changeFilter = (value: string) => {
+                if (!value.trim())
+                  setAdded((items) => (items.includes(id) ? items : [...items, id]))
+                column.setFilterValue(value)
+              }
               return (
                 <div className="filter-criterion" key={id}>
                   <label>
@@ -91,7 +171,7 @@ export function TableFilters<T>({
                         className="table-filter"
                         aria-label={`${ar ? 'تصفية' : 'Filter'} ${label}`}
                         value={String(column.getFilterValue() ?? '')}
-                        onChange={(event) => column.setFilterValue(event.target.value)}
+                        onChange={(event) => changeFilter(event.target.value)}
                       >
                         <option value="">{ar ? 'الكل' : 'All'}</option>
                         {choices.map((choice, index) => (
@@ -108,13 +188,13 @@ export function TableFilters<T>({
                         dir="auto"
                         aria-label={`${ar ? 'تصفية' : 'Filter'} ${label}`}
                         value={String(column.getFilterValue() ?? '')}
-                        onChange={(event) => column.setFilterValue(event.target.value)}
+                        onChange={(event) => changeFilter(event.target.value)}
                       />
                     )}
                   </label>
                   <button
                     type="button"
-                    aria-label={`${ar ? 'إزالة التصفية' : 'Remove filter'} ${label}`}
+                    aria-label={removeFilterLabel(ar, label)}
                     onClick={() => {
                       column.setFilterValue(undefined)
                       setAdded((items) => items.filter((item) => item !== id))
@@ -152,13 +232,12 @@ export function TableFilters<T>({
               type="button"
               className="filter-reset"
               onClick={() => {
-                registration?.onChange('all')
-                model.table.resetColumnFilters()
+                clearFilters(props)
                 setAdded([])
               }}
             >
               <RotateCcw size={16} aria-hidden="true" />
-              {ar ? 'مسح التصفية' : 'Clear filters'}
+              {clearFiltersLabel(ar)}
             </button>
           </div>
         </div>
