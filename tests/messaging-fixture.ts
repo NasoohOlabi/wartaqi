@@ -21,7 +21,7 @@ export async function messagingFixture(databaseUrl: string) {
     try {
       await Promise.all(servers.map((server) => server.close()))
       await pool.end()
-      if (created) await maintenance.query(`DROP DATABASE "${name}" WITH (FORCE)`)
+      if (created) await maintenance.query(`DROP DATABASE "${name}"`)
     } finally {
       await maintenance.end()
     }
