@@ -77,6 +77,8 @@ function columnsFor(
       ...(version >= 13 ? ['verified_phone'] : []),
       ...(version >= 16 ? ['password_is_temporary'] : []),
     ]
+  if (table.name === 'public.teachers' && version >= 17)
+    return [...table.columns, 'roster_phone', 'roster_managed']
   if (table.name === 'public.students' && version >= 2)
     return [
       ...table.columns,
@@ -125,6 +127,7 @@ const backupSchema = z.strictObject({
     z.literal(14),
     z.literal(15),
     z.literal(16),
+    z.literal(17),
   ]),
   createdAt: z.iso.datetime(),
   tables: z.array(z.strictObject({ name: z.string(), rows: z.array(rowSchema) })),
@@ -249,6 +252,8 @@ async function schemaVersion(db: PoolClient): Promise<Version> {
     (SELECT count(*)::int FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'app_accounts' AND column_name = 'verified_phone' AND data_type = 'text' AND is_nullable = 'YES') AS verified_phone,
     (SELECT count(*)::int FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'app_accounts' AND column_name = 'password_is_temporary') AS temporary_password_column,
     (SELECT count(*)::int FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'app_accounts' AND column_name = 'password_is_temporary' AND data_type = 'boolean' AND is_nullable = 'NO' AND column_default = 'false') AS temporary_password,
+    (SELECT count(*)::int FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'teachers' AND column_name IN ('roster_phone', 'roster_managed')) AS teacher_roster_columns,
+    (SELECT count(*)::int FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'teachers' AND ((column_name = 'roster_phone' AND data_type = 'text' AND is_nullable = 'YES') OR (column_name = 'roster_managed' AND data_type = 'boolean' AND is_nullable = 'NO' AND column_default = 'false'))) AS teacher_roster_fields,
     (SELECT count(*)::int FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'app_accounts' AND column_name = ANY($1::text[])) AS invitation_columns,
     (SELECT count(*)::int FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'app_accounts' AND (
       (is_nullable = 'YES' AND ((column_name = 'invitation_request_id' AND data_type = 'uuid')
@@ -286,6 +291,8 @@ async function schemaVersion(db: PoolClient): Promise<Version> {
     verified_phone,
     temporary_password_column,
     temporary_password,
+    teacher_roster_columns,
+    teacher_roster_fields,
     invitation_columns,
     invitation_fields,
     teacher_column,
@@ -317,6 +324,8 @@ async function schemaVersion(db: PoolClient): Promise<Version> {
       verified_phone: z.number(),
       temporary_password_column: z.number(),
       temporary_password: z.number(),
+      teacher_roster_columns: z.number(),
+      teacher_roster_fields: z.number(),
       invitation_columns: z.number(),
       invitation_fields: z.number(),
       teacher_column: z.number(),
@@ -384,9 +393,15 @@ async function schemaVersion(db: PoolClient): Promise<Version> {
     (temporary_password && (!grade_receipts || !editColumnCount))
   )
     throw new Error('Incomplete temporary password migration')
+  if (
+    teacher_roster_columns !== teacher_roster_fields ||
+    (teacher_roster_fields !== 0 && (teacher_roster_fields !== 2 || !temporary_password))
+  )
+    throw new Error('Incomplete teacher roster migration')
   if (invitation_columns > 0) {
     if (!enrollment_teacher || invitation_fields !== invitationColumns.length)
       throw new Error('Incomplete account invitation migration')
+    if (teacher_roster_fields) return 17
     if (temporary_password) return 16
     return grade_receipts ? (editColumnCount ? 15 : 14) : verified_phone ? 13 : 12
   }
@@ -568,6 +583,12 @@ async function main() {
         )
         if (temporary.rowCount)
           throw new Error('Legacy backup cannot represent temporary passwords')
+      }
+      if (backup.version < 17 && targetVersion >= 17) {
+        const roster = await db.query(
+          'SELECT 1 FROM teachers WHERE roster_managed OR roster_phone IS NOT NULL LIMIT 1',
+        )
+        if (roster.rowCount) throw new Error('Legacy backup cannot represent teacher roster phones')
       }
       const actual = await snapshot(db, backup.version)
       for (const [index, table] of backup.tables.entries()) {

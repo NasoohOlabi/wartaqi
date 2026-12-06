@@ -1,5 +1,6 @@
 ﻿import { describe, expect, test } from 'vitest-runner'
 import type { Pool } from 'pg'
+import { createHash } from 'node:crypto'
 import { createHandler } from '../functions/notebook-service'
 import { eventSchema, type LedgerEvent } from '../shared/ledger'
 
@@ -22,6 +23,7 @@ function setup(
     mode?: string
     assigned?: boolean
     role?: 'student' | 'teacher' | 'administrator'
+    whatsapp?: string
   } = {},
 ) {
   const rows: Array<{
@@ -31,13 +33,9 @@ function setup(
     received_at: Date
     payload: unknown
   }> = []
-  let whatsapp: string | null = null
+  const whatsapp = options.whatsapp ?? null
   const client = {
     async query(sql: string, values: unknown[] = []) {
-      if (sql.startsWith('UPDATE students SET whatsapp')) {
-        whatsapp = typeof values[1] === 'string' ? values[1] : null
-        return { rows: [], rowCount: 1 }
-      }
       if (sql.startsWith('SELECT whatsapp FROM students'))
         return { rows: options.assigned === false ? [] : [{ whatsapp }] }
       if (sql.startsWith('SELECT role, teacher_id'))
@@ -205,8 +203,8 @@ describe('Neon API boundary', () => {
       ).status,
     ).toBe(403)
   })
-  test('student sync preserves notes and detects contact conflicts and retries', async () => {
-    const { call, rows } = setup()
+  test('student sync preserves notes and replays old contact receipts without allowing phone edits', async () => {
+    const { call, rows } = setup({ whatsapp: '456' })
     const send = async (operation: unknown) =>
       await (await call('/api/student/sync', 'valid', { accountId: 'subject', operation })).json()
     const note = {
@@ -234,16 +232,26 @@ describe('Neon API boundary', () => {
       expectedWhatsapp: null,
       whatsapp: '123',
     }
-    expect((await send(contact)).kind).toBe('saved')
-    const next = { ...contact, id: crypto.randomUUID(), expectedWhatsapp: '123', whatsapp: '456' }
-    expect((await send(next)).kind).toBe('saved')
+    rows.push({
+      id: contact.id,
+      actor: event.actor,
+      client_time: new Date(contact.clientTime),
+      received_at: new Date(),
+      payload: {
+        kind: 'contact_receipt',
+        fingerprint: createHash('sha256')
+          .update(JSON.stringify({ subject: 'subject', operation: contact }))
+          .digest('hex'),
+      },
+    })
     expect(await send(contact)).toMatchObject({ kind: 'saved', currentWhatsapp: '456' })
-    expect(await send({ ...contact, id: crypto.randomUUID(), whatsapp: '789' })).toMatchObject({
+    expect(
+      await send({ ...contact, id: crypto.randomUUID(), expectedWhatsapp: '456', whatsapp: '789' }),
+    ).toMatchObject({
       kind: 'conflict',
       currentWhatsapp: '456',
     })
     expect(rows.slice(1).map(({ payload }) => payload)).toEqual([
-      { kind: 'contact_receipt', fingerprint: expect.stringMatching(/^[0-9a-f]{64}$/) },
       { kind: 'contact_receipt', fingerprint: expect.stringMatching(/^[0-9a-f]{64}$/) },
     ])
     expect(

@@ -148,7 +148,7 @@ pub(crate) async fn apply(tx: &Transaction<'_>, path: &str, body: Value) -> Resu
     .await?;
     let current = tx
         .query_opt(
-            "SELECT teacher_id::text, group_name FROM students WHERE id = $1::text::uuid FOR UPDATE",
+            "SELECT teacher_id::text, group_name, whatsapp FROM students WHERE id = $1::text::uuid FOR UPDATE",
             &[&id],
         )
         .await?;
@@ -171,7 +171,17 @@ pub(crate) async fn apply(tx: &Transaction<'_>, path: &str, body: Value) -> Resu
     let has_location = student.get("location").is_some();
     let has_year = student.get("birthYear").is_some();
     let correct_group = expected_group.is_some();
+    let previous_phone = current
+        .as_ref()
+        .and_then(|row| row.get::<_, Option<&str>>(2));
     tx.execute("INSERT INTO students (id, teacher_id, name, group_name, active, first_name, last_name, whatsapp, location, birth_year) VALUES ($1::text::uuid, $2::text::uuid, $3, $4, $5, $6, $7, $8, $9, $10) ON CONFLICT (id) DO UPDATE SET teacher_id = EXCLUDED.teacher_id, name = EXCLUDED.name, group_name = CASE WHEN $14 THEN EXCLUDED.group_name ELSE students.group_name END, active = EXCLUDED.active, first_name = CASE WHEN EXCLUDED.first_name IS NULL AND students.name = EXCLUDED.name THEN students.first_name ELSE EXCLUDED.first_name END, last_name = CASE WHEN EXCLUDED.first_name IS NULL AND students.name = EXCLUDED.name THEN students.last_name ELSE EXCLUDED.last_name END, whatsapp = CASE WHEN $11 THEN EXCLUDED.whatsapp ELSE students.whatsapp END, location = CASE WHEN $12 THEN EXCLUDED.location ELSE students.location END, birth_year = CASE WHEN $13 THEN EXCLUDED.birth_year ELSE students.birth_year END", &[&id, &teacher, &name, &group, &active, &first, &last, &whatsapp, &location, &year, &has_whatsapp, &has_location, &has_year, &correct_group]).await?;
+    crate::roster_accounts::reconcile_student(
+        tx,
+        id,
+        previous_phone,
+        has_whatsapp && whatsapp != previous_phone,
+    )
+    .await?;
     for (_, membership) in &mut enrollments {
         membership["studentId"] = json!(id);
         membership["active"] = json!(true);

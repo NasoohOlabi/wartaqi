@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { profileUpdateSchema, validProfileUpdate } from '../server/profile'
 import { saveGradeEdit } from '../server/gradeSync'
+import { issueInvitationLink, revokeInvitationLinks } from '../server/invitation-links'
 import {
   revokeTelegramGrants,
   rosterGrantBinding,
@@ -16,6 +17,7 @@ import {
   invitationProfileInputSchema,
   invitationProfileSchema,
   invitationSetupInputSchema,
+  phoneSchema,
   verifiedPhoneInputSchema,
 } from '../shared/invitations'
 import type { Pool, PoolClient } from 'pg'
@@ -252,13 +254,12 @@ const live = (active: boolean, expires: Date | null) =>
   active && (!expires || expires.getTime() > Date.now())
 
 async function adminBoard(db: PoolClient) {
-  // ponytail: bounded to 1000 accounts; add pagination when that ceiling matters.
   const accounts = (
     await db.query(`SELECT u.id AS "authUserId", u.name AS "profileName", COALESCE(t.name, s.name, u.name, '') AS name,
     a.verified_phone AS "verifiedPhone", a.role, COALESCE(a.active, false) AS active, a.expires_at AS "expiresAt", a.teacher_id AS "teacherId", a.student_id AS "studentId"
     FROM neon_auth."user" u LEFT JOIN app_accounts a ON a.auth_user_id = u.id::text
     LEFT JOIN teachers t ON t.id = a.teacher_id LEFT JOIN students s ON s.id = a.student_id
-    ORDER BY u.id LIMIT 1000`)
+    ORDER BY u.id`)
   ).rows.map((row) => ({
     ...row,
     expiresAt: row.expiresAt instanceof Date ? row.expiresAt.toISOString() : null,
@@ -275,15 +276,95 @@ async function adminBoard(db: PoolClient) {
       'SELECT id AS "studentId", name, COALESCE(first_name, name) AS "firstName", COALESCE(last_name, \'\') AS "lastName", group_name AS "group", active, teacher_id AS "teacherId", whatsapp, location, birth_year AS "birthYear" FROM students ORDER BY name, id',
     )
   ).rows
-  return neonAdminBoardSchema.parse({ accounts, teachers, students })
+  const pendingTeachers = (
+    await db.query(`SELECT t.id, t.name, t.roster_phone AS phone FROM teachers t
+      LEFT JOIN app_accounts a ON a.teacher_id = t.id
+      WHERE t.roster_managed AND t.active AND (t.expires_at IS NULL OR t.expires_at > now())
+        AND (a.auth_user_id IS NULL OR (a.role = 'teacher' AND a.active
+          AND (a.expires_at IS NULL OR a.expires_at > now()) AND a.verified_phone IS NULL))
+      ORDER BY t.name, t.id`)
+  ).rows
+  return neonAdminBoardSchema.parse({ accounts, teachers, students, pendingTeachers })
 }
 
 function generateTemporaryPassword() {
   return Buffer.from(crypto.getRandomValues(new Uint8Array(12))).toString('base64url')
 }
 
+const teacherRosterPath = '/api/admin/teachers/create'
+const teacherPhonePath = '/api/admin/teachers/phone'
+const signInLinkPath = '/api/admin/accounts/create-sign-in-link'
+const rosterAuthPaths = [teacherRosterPath, teacherPhonePath, signInLinkPath]
+
+async function reconcileRosterAccount(
+  db: PoolClient,
+  role: 'student' | 'teacher',
+  rosterId: string,
+  previousPhone: string | null,
+  phoneChanged: boolean,
+) {
+  await db.query(
+    `SELECT wartaq_reconcile_roster_accounts($1, ARRAY[$2::uuid], ARRAY[wartaq_roster_phone($3)],
+      CASE WHEN $4 THEN ARRAY[$2::uuid] ELSE ARRAY[]::uuid[] END)`,
+    [role, rosterId, previousPhone, phoneChanged],
+  )
+}
+
+async function updateTeacherPhone(db: PoolClient, teacherId: string, phone: string) {
+  const { rows } = await db.query(
+    `SELECT COALESCE(t.roster_phone, a.verified_phone) AS phone FROM teachers t
+      LEFT JOIN app_accounts a ON a.teacher_id = t.id
+      WHERE t.id = $1 AND t.active AND (t.expires_at IS NULL OR t.expires_at > now())
+        AND (a.role = 'teacher' OR (a.role IS NULL AND t.roster_managed)) FOR UPDATE OF t`,
+    [teacherId],
+  )
+  if (!rows.length) throw new HttpError(400)
+  const previous = z.object({ phone: z.string().nullable() }).parse(rows[0])
+  await db.query('UPDATE teachers SET roster_phone = $2, roster_managed = true WHERE id = $1', [
+    teacherId,
+    phone,
+  ])
+  await reconcileRosterAccount(db, 'teacher', teacherId, previous.phone, true)
+}
+
 async function manage(db: PoolClient, path: string, body: unknown, subject: string) {
-  if (path === '/api/admin/accounts/invite') {
+  if (path === signInLinkPath) {
+    const { authUserId } = z.strictObject({ authUserId: z.uuid() }).parse(body)
+    if (authUserId === subject) throw new HttpError(403)
+    const code = await issueInvitationLink(db, authUserId)
+    if (!code) throw new HttpError(400)
+    return { code }
+  } else if (path === teacherRosterPath) {
+    const { teacherId, name, phone, phoneConfirmed } = z
+      .strictObject({
+        teacherId: z.uuid(),
+        name: z.string().trim().min(1).max(100),
+        phone: phoneSchema.optional(),
+        phoneConfirmed: z.literal(true).optional(),
+      })
+      .parse(body)
+    if (phone && !phoneConfirmed) throw new HttpError(400)
+    const savedPhone = phone ?? null
+    const inserted = await db.query(
+      `INSERT INTO teachers (id, auth_user_id, name, access_mode, roster_phone, roster_managed)
+       VALUES ($1, gen_random_uuid()::text, $2, 'read_write', $3, true) ON CONFLICT (id) DO NOTHING`,
+      [teacherId, name, savedPhone],
+    )
+    if (!inserted.rowCount) {
+      const current = await db.query(
+        `SELECT id FROM teachers WHERE id = $1 AND roster_managed AND name = $2
+          AND roster_phone IS NOT DISTINCT FROM $3`,
+        [teacherId, name, savedPhone],
+      )
+      if (!current.rowCount) throw new HttpError(409)
+    }
+    await reconcileRosterAccount(db, 'teacher', teacherId, null, false)
+  } else if (path === teacherPhonePath) {
+    const { teacherId, phone } = z
+      .strictObject({ teacherId: z.uuid(), phone: phoneSchema, phoneConfirmed: z.literal(true) })
+      .parse(body)
+    await updateTeacherPhone(db, teacherId, phone)
+  } else if (path === '/api/admin/accounts/invite') {
     const { requestId, people } = invitationRequestSchema.parse(body)
     await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [requestId])
     if (
@@ -341,18 +422,48 @@ async function manage(db: PoolClient, path: string, body: unknown, subject: stri
     const input = verifiedPhoneInputSchema.parse(body)
     if (input.authUserId === subject) throw new HttpError(403)
     const previous = await db.query(
-      'SELECT verified_phone FROM app_accounts WHERE auth_user_id = $1 FOR UPDATE',
+      `SELECT role, student_id, teacher_id, verified_phone FROM app_accounts a
+       WHERE auth_user_id = $1 AND active AND (expires_at IS NULL OR expires_at > now())
+         AND ((role = 'student' AND EXISTS (SELECT 1 FROM students s WHERE s.id = a.student_id AND s.active))
+           OR (role IN ('teacher', 'administrator') AND EXISTS (SELECT 1 FROM teachers t
+             WHERE t.id = a.teacher_id AND t.active AND (t.expires_at IS NULL OR t.expires_at > now()))))
+       FOR UPDATE`,
       [input.authUserId],
     )
-    const updated = await db.query(
-      `UPDATE app_accounts a SET verified_phone = $2 WHERE auth_user_id = $1 AND active AND (expires_at IS NULL OR expires_at > now()) AND ((role = 'student' AND EXISTS (SELECT 1 FROM students s WHERE s.id = a.student_id AND s.active)) OR (role IN ('teacher', 'administrator') AND EXISTS (SELECT 1 FROM teachers t WHERE t.id = a.teacher_id AND t.active AND (t.expires_at IS NULL OR t.expires_at > now())))) RETURNING auth_user_id`,
-      [input.authUserId, input.phone],
-    )
-    if (!updated.rowCount) throw new HttpError(400)
-    if (previous.rows[0]?.verified_phone !== input.phone) {
+    if (!previous.rows.length) throw new HttpError(400)
+    const target = z
+      .discriminatedUnion('role', [
+        z.object({ role: z.literal('student'), student_id: z.uuid() }),
+        z.object({ role: z.literal('teacher'), teacher_id: z.uuid() }),
+        z.object({ role: z.literal('administrator'), verified_phone: z.string().nullable() }),
+      ])
+      .parse(previous.rows[0])
+    if (target.role === 'student') {
+      const current = await db.query('SELECT whatsapp FROM students WHERE id = $1 FOR UPDATE', [
+        target.student_id,
+      ])
+      const { whatsapp } = z.object({ whatsapp: z.string().nullable() }).parse(current.rows[0])
+      await db.query('UPDATE students SET whatsapp = $2 WHERE id = $1', [
+        target.student_id,
+        input.phone,
+      ])
+      await reconcileRosterAccount(db, 'student', target.student_id, whatsapp, true)
+    } else if (target.role === 'teacher') {
+      await updateTeacherPhone(db, target.teacher_id, input.phone)
+    } else if (target.verified_phone !== input.phone) {
+      await db.query('UPDATE app_accounts SET verified_phone = $2 WHERE auth_user_id = $1', [
+        input.authUserId,
+        input.phone,
+      ])
       await db.query('DELETE FROM neon_auth.session WHERE "userId"::text = $1', [input.authUserId])
       await revokeTelegramGrants(db, input.authUserId)
+      await revokeInvitationLinks(db, input.authUserId)
     }
+    const saved = await db.query(
+      'SELECT 1 FROM app_accounts WHERE auth_user_id = $1 AND verified_phone = $2',
+      [input.authUserId, input.phone],
+    )
+    if (!saved.rowCount) throw new HttpError(409)
     return adminBoard(db)
   } else if (path === '/api/admin/accounts/grant') {
     const legacyGrant = z
@@ -399,6 +510,7 @@ async function manage(db: PoolClient, path: string, body: unknown, subject: stri
       )
     }
     await revokeTelegramGrants(db, grant.authUserId)
+    await revokeInvitationLinks(db, grant.authUserId)
   } else if (path === '/api/admin/courses') {
     const course = courseInputSchema.parse(body)
     await db.query(
@@ -687,6 +799,7 @@ async function manage(db: PoolClient, path: string, body: unknown, subject: stri
     ])
     await db.query('DELETE FROM neon_auth.session WHERE "userId"::text = $1', [authUserId])
     await revokeTelegramGrants(db, authUserId)
+    await revokeInvitationLinks(db, authUserId)
     if (generated) {
       return { loginIdentifier: verifiedPhone, loginMethod: 'phone', temporaryPassword: password }
     }
@@ -696,6 +809,7 @@ async function manage(db: PoolClient, path: string, body: unknown, subject: stri
     await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [authUserId])
     await db.query('UPDATE app_accounts SET active = false WHERE auth_user_id = $1', [authUserId])
     await revokeTelegramGrants(db, authUserId)
+    await revokeInvitationLinks(db, authUserId)
   } else {
     const combined =
       path === '/api/admin/students/enroll'
@@ -723,10 +837,11 @@ async function manage(db: PoolClient, path: string, body: unknown, subject: stri
         : [student.firstName, student.lastName].filter(Boolean).join(' ')
     await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [student.studentId])
     const current = await db.query(
-      'SELECT teacher_id, group_name FROM students WHERE id = $1 FOR UPDATE',
+      'SELECT teacher_id, group_name, whatsapp FROM students WHERE id = $1 FOR UPDATE',
       [student.studentId],
     )
     const stored = current.rows[0]
+    const previousPhone = z.string().nullish().parse(stored?.whatsapp) ?? null
     if (expectedGroup !== undefined) {
       if (!stored) throw new HttpError(400)
       if (stored.group_name !== expectedGroup) throw new HttpError(409)
@@ -765,6 +880,13 @@ async function manage(db: PoolClient, path: string, body: unknown, subject: stri
         student.birthYear !== undefined,
         expectedGroup !== undefined,
       ],
+    )
+    await reconcileRosterAccount(
+      db,
+      'student',
+      student.studentId,
+      previousPhone,
+      student.whatsapp !== undefined && (student.whatsapp || null) !== previousPhone,
     )
     for (const enrollment of enrollments) {
       await manage(
@@ -894,6 +1016,7 @@ export function createHandler(
         '/api/admin/accounts/disable',
         '/api/admin/accounts/reset-password',
         '/api/admin/accounts/reset-password-generated',
+        ...rosterAuthPaths,
         '/api/admin/students',
         '/api/admin/courses',
         '/api/admin/courses/status',
@@ -923,6 +1046,7 @@ export function createHandler(
         '/api/admin/accounts/disable',
         '/api/admin/accounts/reset-password',
         '/api/admin/accounts/reset-password-generated',
+        ...rosterAuthPaths,
         '/api/admin/students',
         '/api/admin/courses',
         '/api/admin/courses/status',
@@ -951,6 +1075,7 @@ export function createHandler(
         '/api/admin/accounts/disable',
         '/api/admin/accounts/reset-password',
         '/api/admin/accounts/reset-password-generated',
+        ...rosterAuthPaths,
         '/api/admin/students',
         '/api/admin/courses',
         '/api/admin/courses/status',
@@ -1024,13 +1149,22 @@ export function createHandler(
             '/api/admin/accounts/verify-phone',
             '/api/admin/accounts/reset-password',
             '/api/admin/accounts/reset-password-generated',
+            '/api/admin/students',
+            '/api/admin/students/enroll',
+            '/api/admin/accounts/grant',
+            '/api/admin/accounts/disable',
+            ...rosterAuthPaths,
           ].includes(path)
         )
           await db.query("SELECT pg_advisory_xact_lock(hashtextextended('auth-mutations', 0))")
         const result = await db.query(
           `SELECT role, teacher_id, student_id, active, expires_at,
             invitation_request_id, invitation_username IS NOT NULL AS "hasLegacyInvitation", verified_phone AS "verifiedPhone", invitation_phone AS phone,
-            invitation_requires_setup AS "requiresSetup", password_is_temporary AS "passwordIsTemporary"
+            invitation_requires_setup AS "requiresSetup", password_is_temporary AS "passwordIsTemporary",
+            (role IN ('student', 'teacher') AND verified_phone IS NOT NULL AND NOT EXISTS (
+              SELECT 1 FROM neon_auth.account c WHERE c."userId"::text = $1 AND c."accountId" = $1
+                AND c."providerId" = 'credential' AND c.password IS NOT NULL
+            )) AS "canSetPassword"
            FROM app_accounts WHERE auth_user_id = $1 FOR UPDATE`,
           [subject],
         )
@@ -1070,6 +1204,10 @@ export function createHandler(
           temporary && !telegramCredential
             ? { phone: z.string().nullable().parse(result.rows[0].verifiedPhone) }
             : undefined
+        const passwordSetup =
+          !telegramCredential && result.rows[0].canSetPassword === true
+            ? { canSetPassword: true }
+            : {}
         if (path === '/api/me/invitation-profile') {
           const eligible =
             account.role === 'student'
@@ -1149,6 +1287,7 @@ export function createHandler(
             expiresAt: account.expires_at?.toISOString() ?? null,
             ...(invitationProfile ? { invitationProfile } : {}),
             ...(temporaryPasswordLogin ? { temporaryPasswordLogin } : {}),
+            ...passwordSetup,
           }
           if (path === '/api/me') {
             await db.query('COMMIT')
@@ -1203,6 +1342,7 @@ export function createHandler(
             account: {
               ...teacher,
               ...(temporaryPasswordLogin ? { temporaryPasswordLogin } : {}),
+              ...passwordSetup,
               // The phone grant does not expose website credential setup to the bot.
               ...(invitationProfile && telegramCredential?.role !== 'teacher'
                 ? { invitationProfile }
@@ -1220,6 +1360,7 @@ export function createHandler(
           )
           if (!current.rows.length) throw new HttpError(403)
           const currentStudent = studentProfileVersionSchema.parse(current.rows[0])
+          if (currentStudent.whatsapp !== student.whatsapp) throw new HttpError(403)
           if (
             editTime === null &&
             studentProfileVersionSchema
@@ -1405,6 +1546,8 @@ export function createHandler(
                 : []
               : profileConflicts(currentProfile, operation)
             const nextProfile = { ...currentProfile, ...operation.changes }
+            if (nextProfile.whatsapp !== currentProfile.whatsapp && !fields.includes('whatsapp'))
+              fields.push('whatsapp')
             savedProfile = nextProfile
             const name = [nextProfile.firstName, nextProfile.lastName].filter(Boolean).join(' ')
             if (name.length > 200)
@@ -1449,15 +1592,14 @@ export function createHandler(
               ])
             }
           }
-          if (operation.kind === 'contact' && currentWhatsapp !== operation.expectedWhatsapp) {
+          if (
+            operation.kind === 'contact' &&
+            (currentWhatsapp !== operation.expectedWhatsapp ||
+              currentWhatsapp !== operation.whatsapp)
+          ) {
             await db.query('COMMIT')
             return reply({ id, kind: 'conflict', currentWhatsapp })
           }
-          if (operation.kind === 'contact')
-            await db.query('UPDATE students SET whatsapp = $2 WHERE id = $1', [
-              studentId,
-              operation.whatsapp,
-            ])
           await db.query(
             'INSERT INTO events (id, teacher_id, student_id, actor, client_time, payload, enrollment_id) VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7)',
             [id, teacher.id, studentId, teacher.name, clientTime, JSON.stringify(payload), null],

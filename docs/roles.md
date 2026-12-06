@@ -1,6 +1,16 @@
 # Application roles
 
-Sign in with your verified phone number and password. Syrian mobile numbers can start with `09` or `+9639`. Administrators create accounts by invitation. Better Auth establishes identity, and `app_accounts` grants a server-owned role. Each request checks the account's active state and expiry.
+Open your one-time sign-in link on the device you want to use. It opens your workspace immediately. To sign in on another device or after signing out, create a password in **Profile settings**, then use your phone number and password. Syrian mobile numbers can start with `09` or `+9639`. Better Auth establishes identity, and `app_accounts` grants a server-owned role. Each request checks the account's active state and expiry.
+
+### Roster accounts
+
+Saving an active Student or Teacher with a usable, unshared phone number provisions an account linked to that roster record. A missing, unusable or shared number leaves the record in the roster without a working sign-in. Existing eligible students are provisioned during migration. The existing sign-in number stays in place if it differs from the roster contact until an administrator edits the phone.
+
+Start under **Settings → Accounts → Create accounts** or use the standard student registration and edit pages. A teacher without a usable number appears under **Teachers without accounts** so an administrator can save the number later.
+
+Under **Accounts → Manage**, choose **Create sign-in link** and copy it to send privately. It signs in once and expires after seven days if unused. Generating a new link replaces the previous link. A password is optional on the signed-in device.
+
+Only administrators can change a roster phone. The new eligible number takes effect immediately on the same account. Changing or withdrawing the sign-in number ends existing sessions and invalidates outstanding links. Attendance and assignments keep the same roster record.
 
 ### Switch between signed-in accounts
 
@@ -8,11 +18,11 @@ Open **Profile → Sign in to another account** and enter that account's phone n
 
 Open **Profile** again and select a saved name to switch back. Each name includes the sign-in phone number. **Current account** marks the identity in use. This browser can keep up to five signed-in accounts. Switching opens the selected account's default workspace and updates other open app tabs. **Sign out** removes the current account. Other valid accounts remain available on the sign-in screen.
 
-### Invite a user
+### Send a legacy invitation
 
-Open **Settings → Accounts** and select the **Create accounts** plus icon beside the heading. Enter the recipient's name and phone number and choose their role. Teacher is preselected. Ask the recipient directly whether the number is theirs, then select **Confirm phone number after asking directly** and **Create account**. Each invitation uses one verified sign-in number. The form accepts Syrian mobile numbers beginning with `09` and international numbers with `+` or `00`.
+For an Administrator invitation, open **Settings → Accounts → Create accounts** and choose Administrator. Enter the recipient's name and phone number. Ask the recipient directly whether the number is theirs, then confirm it before creating the account. The form accepts Syrian mobile numbers beginning with `09` and international numbers with `+` or `00`.
 
-Use **Copy message** and send the message privately to the recipient. The message contains the phone sign-in link, their number and their temporary password. If the browser blocks clipboard access, copy the selected message manually. Leaving the screen clears the message. If the creation response is lost, **Retry safely** uses the same request. Look up the phone number under Accounts and reset its password if the account was created.
+Use **Copy message** and send the message privately to the recipient. The legacy invitation message contains the phone sign-in page, their number and their temporary password. If the browser blocks clipboard access, copy the selected message manually. Leaving the screen clears the message. If the creation response is lost, **Retry safely** uses the same request. Look up the phone number under Accounts if the account was created.
 
 The recipient enters the phone number and temporary password once and lands in their workspace. A small warning links to **Change password** in **Profile settings**. They can keep working and change the password later. Saving a new password clears the warning and keeps their current session. A student invitation creates a fresh, unassigned roster record. To link the account to an existing student, select the correct roster record under **Accounts → Manage**.
 
@@ -28,7 +38,7 @@ Open **Settings → Accounts → Manage** to update an account. **Save teacher**
 
 To reset another account, verify its sign-in phone and select **Reset password** under **Manage**. The server generates a replacement and signs the recipient out of existing sessions. **Copy message** includes the sign-in link, verified phone number and replacement password. Send the message privately. Closing the box clears the displayed password. The replacement opens the workspace immediately and shows the same optional password-change warning.
 
-Access changes trigger revalidation on connected clients. Disconnected devices enforce the last known expiry and reconcile access when they reconnect. The administrator directory is limited to 1,000 accounts. See [Railway setup](railway-setup.md) for provisioning and [architecture](architecture.md) for event semantics.
+Access changes trigger revalidation on connected clients. Disconnected devices enforce the last known expiry and reconcile access when they reconnect. See [Railway setup](railway-setup.md) for provisioning and [architecture](architecture.md) for event semantics.
 
 The Settings action opens account roles and roster management at `view=settings`. Older `view=administration` links remain compatible. Its text label appears on desktop, with the accessible gear retained on phones. Settings and Add student retain the notebook navigation, so Dashboard, Attendance and Courses remain directly reachable. One Settings navigation row links **Accounts**, **Students** and **History & corrections** and underlines the current section. Each destination supports browser Back and reload. Accounts lists other identities as compact rows. Open **Manage** to edit a role, access or password. The directory omits the acting Administrator and shows **No other accounts.** when there are no other identities. Server-side self-protection still applies.
 

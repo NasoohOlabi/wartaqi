@@ -18,6 +18,7 @@ export type Profile = {
     phone: string | null
     changePassword: (newPassword: string) => Promise<void>
   }
+  setPassword?: (newPassword: string) => Promise<void>
   openChanges?: () => void
   updateInvitation?: (details: z.input<typeof invitationProfileInputSchema>) => Promise<void>
 }

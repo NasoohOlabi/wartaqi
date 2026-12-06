@@ -20,7 +20,6 @@ const unenrolledId = '20000000-0000-4000-8000-000000000003'
 const unenrolledName = 'Offline Student Without Enrollment'
 const oldPhone = '+15550101010'
 const otherPhone = '+15550101011'
-const updatedPhone = '+15550101012'
 const conflictingId = '30000000-0000-4000-8000-000000000001'
 const date = '2026-11-18'
 const courseUrl = `/?page=app&tab=attendance&course=${courseId}&date=${date}`
@@ -336,13 +335,13 @@ test('the full roster, attendance, notes and profile edits survive a cold offlin
   }
   await offlinePage.getByRole('button', { name: /^Edit (student|phone)$/ }).click()
   await expect(phone).toHaveValue(oldPhone)
+  await expect(phone).not.toBeEditable()
   await offlinePage.getByRole('textbox', { name: 'First name', exact: true }).fill('Updated')
   await offlinePage.getByRole('textbox', { name: 'Last name', exact: true }).fill('Student')
   await offlinePage
     .getByRole('textbox', { name: 'Location', exact: true })
     .fill('Synthetic location')
   await offlinePage.getByRole('spinbutton', { name: 'Birth year' }).fill('2010')
-  await phone.fill(updatedPhone)
   await offlinePage.getByRole('button', { name: 'Save', exact: true }).click()
   await expect(offlinePage.getByText(/5 pending changes/)).toBeVisible()
   expect(
@@ -352,7 +351,7 @@ test('the full roster, attendance, notes and profile edits survive a cold offlin
   await expect(savedNotes.getByText('First offline note', { exact: true })).toHaveCount(1)
   await expect(savedNotes.getByText('Second offline note', { exact: true })).toHaveCount(1)
   await offlinePage.getByRole('button', { name: /^Edit (student|phone)$/ }).click()
-  await expect(phone).toHaveValue(updatedPhone)
+  await expect(phone).toHaveValue(oldPhone)
   await expect(offlinePage.getByRole('textbox', { name: 'Last name', exact: true })).toHaveValue(
     'Student',
   )
@@ -399,10 +398,9 @@ test('the full roster, attendance, notes and profile edits survive a cold offlin
   await offlinePage.getByRole('button', { name: 'English', exact: true }).click()
   await offlinePage.keyboard.press('Escape')
   await expect(changesHeading).toBeVisible()
-  await expect(offlinePage.getByRole('button', { name: 'Use my phone' })).toBeVisible()
   await expect(offlinePage.getByRole('button', { name: 'Keep saved location' })).toBeVisible()
-  await expect(offlinePage.getByText(otherPhone, { exact: true })).toBeVisible()
-  await expect(offlinePage.getByText(updatedPhone, { exact: true })).toBeVisible()
+  await expect(offlinePage.getByText('Other synthetic location', { exact: true })).toBeVisible()
+  await expect(offlinePage.getByText('Synthetic location', { exact: true })).toBeVisible()
   await expect(offlinePage.getByText('3 pending sync')).toBeVisible()
   expect(notes.size).toBe(2)
   expect(new Set(studentAttempts).size).toBe(2)
@@ -423,16 +421,12 @@ test('the full roster, attendance, notes and profile edits survive a cold offlin
   await offlinePage.getByRole('button', { name: 'Use my mark' }).click()
   await expect(offlinePage.getByText('1 pending sync')).toBeVisible()
   await offlinePage.getByRole('button', { name: 'Keep saved location' }).click()
-  await expect(offlinePage.getByRole('button', { name: 'Keep saved location' })).toHaveCount(0)
-  await expect(offlinePage.getByRole('button', { name: 'Use my phone' })).toBeVisible()
-  expect(contactReceipts.size).toBe(0)
-  await offlinePage.getByRole('button', { name: 'Use my phone' }).click()
   await expect(offlinePage.getByText('No changes waiting to sync.')).toBeVisible()
   expect([...accepted.values()].map(({ payload }) => payload.status)).toEqual(['present', 'absent'])
   expect(serverProfile).toEqual({
     firstName: 'Updated',
     lastName: 'Student',
-    whatsapp: updatedPhone,
+    whatsapp: otherPhone,
     location: 'Other synthetic location',
     birthYear: 2010,
   })

@@ -219,11 +219,27 @@ fn snapshot_queries(
 }
 
 pub(crate) async fn admin_board(tx: &Transaction<'_>) -> Result<Value, Error> {
-    let mut accounts = tx.query("SELECT jsonb_build_object('authUserId',u.id::text,'profileName',u.name,'name',COALESCE(t.name,s.name,u.name,''),'verifiedPhone',a.verified_phone,'role',a.role,'active',COALESCE(a.active,false),'expiresAt',CASE WHEN a.expires_at IS NULL THEN NULL ELSE to_char(a.expires_at AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') END,'teacherId',a.teacher_id::text,'studentId',a.student_id::text) FROM neon_auth.\"user\" u LEFT JOIN app_accounts a ON a.auth_user_id=u.id::text LEFT JOIN teachers t ON t.id=a.teacher_id LEFT JOIN students s ON s.id=a.student_id ORDER BY u.id LIMIT 1000", &[]).await?.iter().map(object).collect::<Vec<_>>();
+    let mut accounts = tx.query("SELECT jsonb_build_object('authUserId',u.id::text,'profileName',u.name,'name',COALESCE(t.name,s.name,u.name,''),'verifiedPhone',a.verified_phone,'role',a.role,'active',COALESCE(a.active,false),'expiresAt',CASE WHEN a.expires_at IS NULL THEN NULL ELSE to_char(a.expires_at AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') END,'teacherId',a.teacher_id::text,'studentId',a.student_id::text) FROM neon_auth.\"user\" u LEFT JOIN app_accounts a ON a.auth_user_id=u.id::text LEFT JOIN teachers t ON t.id=a.teacher_id LEFT JOIN students s ON s.id=a.student_id ORDER BY u.id", &[]).await?.iter().map(object).collect::<Vec<_>>();
     let mut teachers = tx.query("SELECT jsonb_build_object('teacherId',t.id::text,'name',t.name,'active',COALESCE((t.active AND a.role='teacher' AND a.active AND (t.expires_at IS NULL OR t.expires_at>now()) AND (a.expires_at IS NULL OR a.expires_at>now())),false)) FROM teachers t LEFT JOIN app_accounts a ON a.teacher_id=t.id WHERE a.role='teacher' OR EXISTS (SELECT 1 FROM students s WHERE s.teacher_id=t.id) ORDER BY t.name,t.id", &[]).await?.iter().map(object).collect::<Vec<_>>();
     let mut students = tx.query("SELECT jsonb_build_object('studentId',id::text,'name',name,'firstName',COALESCE(first_name,name),'lastName',COALESCE(last_name,''),'group',group_name,'active',active,'teacherId',teacher_id::text,'whatsapp',whatsapp,'location',location,'birthYear',birth_year) FROM students ORDER BY name,id", &[]).await?.iter().map(object).collect::<Vec<_>>();
+    let pending_teachers = tx
+        .query(
+            "SELECT jsonb_build_object('id',t.id::text,'name',t.name,'phone',t.roster_phone)
+         FROM teachers t LEFT JOIN app_accounts a ON a.teacher_id = t.id
+         WHERE t.roster_managed AND t.active AND (t.expires_at IS NULL OR t.expires_at > now())
+           AND (a.auth_user_id IS NULL OR (a.role = 'teacher' AND a.active
+             AND (a.expires_at IS NULL OR a.expires_at > now()) AND a.verified_phone IS NULL))
+         ORDER BY t.name,t.id",
+            &[],
+        )
+        .await?
+        .iter()
+        .map(object)
+        .collect::<Vec<_>>();
     admin_shapes(&mut accounts, &mut teachers, &mut students)?;
-    Ok(json!({"accounts":accounts,"teachers":teachers,"students":students}))
+    Ok(
+        json!({"accounts":accounts,"teachers":teachers,"students":students,"pendingTeachers":pending_teachers}),
+    )
 }
 
 fn invalid() -> Error {

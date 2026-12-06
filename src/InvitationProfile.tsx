@@ -4,10 +4,11 @@ import type { Profile } from './ProfileMenu'
 import type { InvitationProfile } from './neon'
 import { phoneNumber } from './phoneFormat'
 
-export function TemporaryPasswordForm({
+export function InitialPasswordForm({
   phone,
   changePassword,
-}: NonNullable<Profile['temporaryPasswordLogin']>) {
+  mode,
+}: NonNullable<Profile['temporaryPasswordLogin']> & { mode: 'create' | 'replace' }) {
   const { language } = useLanguage()
   const ar = language === 'ar'
   const [busy, setBusy] = useState(false)
@@ -36,7 +37,22 @@ export function TemporaryPasswordForm({
         }
       }}
     >
-      <h2 id="temporary-password-title">{ar ? 'اختر كلمة مرور جديدة' : 'Choose a new password'}</h2>
+      <h2 id="temporary-password-title">
+        {mode === 'create'
+          ? ar
+            ? 'إنشاء كلمة مرور'
+            : 'Create a password'
+          : ar
+            ? 'اختر كلمة مرور جديدة'
+            : 'Choose a new password'}
+      </h2>
+      {mode === 'create' && (
+        <p>
+          {ar
+            ? 'أنشئ كلمة مرور لتسجيل الدخول على جهاز آخر.'
+            : 'Create a password to sign in on another device.'}
+        </p>
+      )}
       {phone && (
         <label htmlFor="invitation-sign-in-phone">
           {ar ? 'رقم الهاتف' : 'Phone'}
@@ -67,9 +83,13 @@ export function TemporaryPasswordForm({
       </label>
       {failed && (
         <p role="alert">
-          {ar
-            ? 'تعذر حفظ كلمة المرور. اختر كلمة مرور مختلفة عن كلمة المرور المؤقتة وحاول مجدداً.'
-            : 'Could not save your password. Choose a password different from your temporary password and try again.'}
+          {mode === 'create'
+            ? ar
+              ? 'تعذر حفظ كلمة المرور. حاول مجدداً.'
+              : 'Could not save your password. Try again.'
+            : ar
+              ? 'تعذر حفظ كلمة المرور. اختر كلمة مرور مختلفة عن كلمة المرور المؤقتة وحاول مجدداً.'
+              : 'Could not save your password. Choose a password different from your temporary password and try again.'}
         </p>
       )}
       <button type="submit" className="primary" disabled={busy}>

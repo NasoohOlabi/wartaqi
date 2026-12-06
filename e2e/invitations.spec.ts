@@ -40,7 +40,7 @@ test('administrator creates one invitation and can safely retry it', async ({
   const person = {
     firstName: 'Ava',
     lastName: 'Example',
-    role: 'teacher',
+    role: 'administrator',
     phone: '+12025550101',
   }
   await page.route('**/api/**', async (route) => {
@@ -117,6 +117,8 @@ test('administrator creates one invitation and can safely retry it', async ({
   const firstName = page.getByLabel('First name')
   const lastName = page.getByLabel('Last name')
   const role = page.getByRole('combobox', { name: 'Role', exact: true })
+  await expect(role).toHaveValue('teacher')
+  await role.selectOption(person.role)
   const phone = page.getByLabel('Phone number')
   const verify = page.getByRole('button', { name: 'Confirm phone number after asking directly' })
   const create = page.getByRole('button', { name: 'Create account', exact: true })
@@ -135,13 +137,11 @@ test('administrator creates one invitation and can safely retry it', async ({
   await expect(page.getByRole('button', { name: 'معاينة الصفوف' })).toHaveCount(0)
   await clickAccountAction(page, 'English')
   await expect(create).toBeDisabled()
-  await expect(role).toHaveValue('teacher')
   await firstName.fill(person.firstName)
   await page.keyboard.press('Tab')
   await expect(lastName).toBeFocused()
   await expect(lastName).toHaveCSS('outline-style', 'solid')
   await lastName.fill(person.lastName)
-  await role.selectOption(person.role)
   await phone.fill(person.phone)
   await expect(create).toBeDisabled()
   await verify.click()
@@ -208,6 +208,272 @@ test('administrator creates one invitation and can safely retry it', async ({
   expect(posts).toBe(2)
   await page.getByRole('button', { name: 'العودة إلى الحسابات' }).click()
   await expect(invitation).toHaveCount(0)
+})
+
+test('administrator registers a teacher without a phone and adds the phone later', async ({
+  page,
+}) => {
+  await mockAuth(page, adminId)
+  const teacherName = 'Synthetic Teacher'
+  const userId = '20000000-0000-4000-8000-000000000004'
+  const phone = '+963911223344'
+  let teacherId = ''
+  let hasPhone = false
+  const account = {
+    role: 'administrator',
+    id: adminId,
+    name: 'Synthetic Admin',
+    canRead: true,
+    canWrite: true,
+    expiresAt: null,
+  }
+  const board = () => ({
+    accounts: hasPhone
+      ? [
+          {
+            authUserId: userId,
+            name: teacherName,
+            role: 'teacher',
+            active: true,
+            expiresAt: null,
+            verifiedPhone: phone,
+            teacherId,
+            studentId: null,
+          },
+        ]
+      : [],
+    students: [],
+    teachers: teacherId ? [{ teacherId, name: teacherName, active: true }] : [],
+    pendingTeachers:
+      teacherId && !hasPhone ? [{ id: teacherId, name: teacherName, phone: null }] : [],
+  })
+  await page.route('**/api/me', (route) => route.fulfill({ json: { account } }))
+  await page.route('**/api/notebook**', (route) =>
+    route.fulfill({
+      json: { teacher: account, students: [], events: [], courses: [], enrollments: [] },
+    }),
+  )
+  await page.route('**/api/admin', (route) => route.fulfill({ json: board() }))
+  await page.route('**/api/admin/teachers/create', (route) => {
+    const body = route.request().postDataJSON()
+    expect(body).toEqual({ name: teacherName, teacherId: expect.any(String) })
+    teacherId = body.teacherId
+    return route.fulfill({ json: board() })
+  })
+  await page.route('**/api/admin/teachers/phone', (route) => {
+    expect(route.request().postDataJSON()).toEqual({ teacherId, phone, phoneConfirmed: true })
+    hasPhone = true
+    return route.fulfill({ json: board() })
+  })
+  await page.goto('/?page=app&view=settings')
+  await page.getByRole('button', { name: 'Create accounts' }).click()
+  await page.getByLabel('First name').fill('Synthetic')
+  await page.getByLabel('Last name').fill('Teacher')
+  await page.getByRole('button', { name: 'Add teacher', exact: true }).click()
+  await expect(page.getByText('Teacher added.', { exact: true })).toBeVisible()
+  const back = page.getByRole('button', { name: 'Back to accounts', exact: true })
+  await back.filter({ visible: true }).click()
+  const pending = page.getByRole('heading', { name: 'Teachers without accounts' })
+  await expect(pending).toBeVisible()
+  await page.getByText(teacherName, { exact: true }).click()
+  await page.getByLabel('Sign-in phone number').fill('0911223344')
+  await page.getByRole('button', { name: 'Confirm phone', exact: true }).click()
+  await expect(pending).toHaveCount(0)
+  await page.getByText(teacherName, { exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Create sign-in link' })).toBeEnabled()
+})
+
+test('administrator copies a one-time sign-in link and the recipient can set a password later', async ({
+  page,
+  baseURL,
+  isMobile,
+}) => {
+  if (isMobile) await page.setViewportSize({ width: 320, height: 800 })
+  let studentId = ''
+  const userId = '20000000-0000-4000-8000-000000000004'
+  const code = 'A'.repeat(43)
+  const studentName = 'Synthetic Student'
+  let redemptions = 0
+  let canSetPassword = true
+  const admin = {
+    role: 'administrator',
+    id: adminId,
+    name: 'Synthetic Admin',
+    canRead: true,
+    canWrite: true,
+    expiresAt: null,
+  }
+  await page.route('**/api/auth/**', (route) => {
+    const request = route.request()
+    const { pathname, search, hash } = new URL(request.url())
+    if (pathname === '/api/auth/sign-in/invitation') {
+      expect(request.method()).toBe('POST')
+      expect(search + hash).toBe('')
+      expect(request.postDataJSON()).toEqual({ code })
+      redemptions++
+      return route.fulfill({ status: redemptions === 1 ? 200 : 401, json: {} })
+    }
+    if (pathname === '/api/auth/set-password') {
+      expect(request.headers()['x-user-id']).toBe(userId)
+      expect(request.postDataJSON()).toEqual({ newPassword: 'Synthetic-password-2' })
+      canSetPassword = false
+      return route.fulfill({ json: { status: true } })
+    }
+    const id = redemptions ? userId : adminId
+    const now = new Date().toISOString()
+    return route.fulfill({
+      json: {
+        user: {
+          id,
+          name: redemptions ? studentName : admin.name,
+          email: 'synthetic@example.test',
+          createdAt: now,
+          updatedAt: now,
+        },
+        session: {
+          id,
+          userId: id,
+          token: 'opaque',
+          expiresAt: new Date(Date.now() + 3600000).toISOString(),
+          createdAt: now,
+          updatedAt: now,
+        },
+      },
+    })
+  })
+  await page.route('**/api/me', (route) =>
+    route.fulfill({
+      json: {
+        account: redemptions
+          ? {
+              ...admin,
+              role: 'student',
+              id: studentId,
+              name: studentName,
+              canWrite: false,
+              canSetPassword,
+            }
+          : admin,
+      },
+    }),
+  )
+  await page.route('**/api/notebook**', (route) =>
+    route.fulfill({
+      json: { teacher: admin, students: [], events: [], courses: [], enrollments: [] },
+    }),
+  )
+  const board = () => ({
+    accounts: studentId
+      ? [
+          {
+            authUserId: userId,
+            name: studentName,
+            role: 'student',
+            active: true,
+            expiresAt: null,
+            verifiedPhone: '+12025550123',
+            teacherId: null,
+            studentId,
+          },
+        ]
+      : [],
+    students: studentId
+      ? [
+          {
+            studentId,
+            name: studentName,
+            firstName: 'Synthetic',
+            lastName: 'Student',
+            group: '',
+            active: true,
+            teacherId: null,
+          },
+        ]
+      : [],
+    teachers: [],
+  })
+  await page.route('**/api/admin', (route) => route.fulfill({ json: board() }))
+  await page.route('**/api/admin/students', (route) => {
+    const request = route.request()
+    const body = request.postDataJSON()
+    expect(request.headers()['x-user-id']).toBe(adminId)
+    expect(body).toEqual({
+      studentId: studentId || expect.any(String),
+      firstName: 'Synthetic',
+      lastName: 'Student',
+      whatsapp: '+12025550123',
+      group: '',
+      active: true,
+      teacherId: null,
+    })
+    if (!studentId) {
+      studentId = body.studentId
+      return route.abort()
+    }
+    return route.fulfill({ json: board() })
+  })
+  await page.route('**/api/admin/accounts/create-sign-in-link', (route) => {
+    const request = route.request()
+    expect(request.headers()['x-user-id']).toBe(adminId)
+    expect(request.postDataJSON()).toEqual({ authUserId: userId })
+    return route.fulfill({ json: { code } })
+  })
+  await page.route('**/api/student/attendance**', (route) =>
+    route.fulfill({
+      json: { student: { studentId, name: studentName, group: '' }, attendance: [] },
+    }),
+  )
+
+  await page.goto('/?page=app&view=settings')
+  await page.getByRole('button', { name: 'Create accounts' }).click()
+  await page.getByRole('combobox', { name: 'Role', exact: true }).selectOption('student')
+  await page.getByLabel('First name').fill('Synthetic')
+  await page.getByLabel('Last name').fill('Student')
+  await page.getByLabel('Phone number (optional)').fill('+12025550123')
+  const addStudent = page.getByRole('button', { name: 'Add student', exact: true })
+  await expect(addStudent).toBeDisabled()
+  await page.getByRole('button', { name: 'Confirm phone number after asking directly' }).click()
+  await addStudent.click()
+  await expect(page.getByRole('alert')).toHaveText('The save could not be confirmed. Retry safely.')
+  await page.getByRole('button', { name: 'Retry safely' }).click()
+  await expect(page.getByText('Student added.', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Open account', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Create sign-in link' })).toBeVisible()
+  await clickAccountAction(page, 'العربية')
+  await page.getByRole('button', { name: 'إنشاء رابط تسجيل الدخول' }).click()
+  const dialog = page.getByRole('dialog', { name: 'رابط تسجيل الدخول' })
+  const message = dialog.getByRole('textbox', { name: 'رسالة تسجيل الدخول' })
+  const link = `${baseURL}/?page=app#invite=${code}`
+  await expect(message).toHaveValue(new RegExp(`#invite=${code}$`))
+  await expect(message).toHaveCSS('direction', 'rtl')
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
+  await dialog.getByRole('button', { name: 'نسخ الرسالة' }).click()
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toContain(link)
+  await dialog.getByRole('button', { name: 'إغلاق', exact: true }).click()
+  await expect(message).toHaveCount(0)
+  await clickAccountAction(page, 'English')
+
+  await page.goto(link)
+  await expect(page.getByText('No attendance records yet.')).toBeVisible()
+  await expect(page).toHaveURL(`${baseURL}/?page=app`)
+  expect(redemptions).toBe(1)
+  await page.reload()
+  await expect(page.getByText('No attendance records yet.')).toBeVisible()
+  expect(redemptions).toBe(1)
+
+  await page.goto('/?page=app&view=profile')
+  const form = page.getByRole('form', { name: 'Create a password' })
+  await expect(form).toBeVisible()
+  await form.getByLabel('New password').fill('Synthetic-password-2')
+  await form.getByRole('button', { name: 'Save password' }).click()
+  await expect(page.getByText('Password changed.')).toBeVisible()
+  await expect(form).toHaveCount(0)
+
+  await page.goto(link)
+  await expect(page.getByRole('alert')).toHaveText('This sign-in link is invalid or has expired.')
+  await expect(page).toHaveURL(`${baseURL}/?page=app`)
+  expect(redemptions).toBe(2)
 })
 
 for (const language of ['en', 'ar']) {

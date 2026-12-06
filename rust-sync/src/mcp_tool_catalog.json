@@ -237,7 +237,7 @@
   },
   "update_student": {
     "name": "update_student",
-    "description": "Update an active assigned student’s name and contact details.",
+    "description": "Update an active assigned student's name, location or birth year. Keep their saved phone number unchanged.",
     "inputSchema": {
       "type": "object",
       "properties": {

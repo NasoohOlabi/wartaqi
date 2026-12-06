@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect } from 'react'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import { z } from 'zod'
 import { LanguageProvider } from './i18n'
 import { useLanguage } from './useLanguage'
@@ -13,9 +13,13 @@ import { subscribeSessionChanges } from './sessionChange'
 import { subscribeDeploymentHints } from './syncStream'
 
 const Workspace = lazy(() => import('./Workspace'))
+const InvitationSignIn = lazy(() =>
+  import('./InvitationSignIn').then(({ InvitationSignIn }) => ({ default: InvitationSignIn })),
+)
 const homepageSessionSchema = z.object({ user: z.object({ id: z.string().min(1) }) })
 
-export function App() {
+export function App({ invitation }: { invitation?: { code: string | null } }) {
+  const [pendingInvitation, setPendingInvitation] = useState(invitation)
   return (
     <LanguageProvider>
       <Toaster>
@@ -25,11 +29,28 @@ export function App() {
           </a>
           <InstallApp />
           <AppUpdatedToast />
-          <AppContent />
+          {pendingInvitation ? (
+            <Suspense fallback={<InvitationLoading />}>
+              <InvitationSignIn
+                code={pendingInvitation.code}
+                dismiss={() => {
+                  navigatePage('app')
+                  setPendingInvitation(undefined)
+                }}
+              />
+            </Suspense>
+          ) : (
+            <AppContent />
+          )}
         </div>
       </Toaster>
     </LanguageProvider>
   )
+}
+
+function InvitationLoading() {
+  const { language } = useLanguage()
+  return <WorkspaceLoading message={language === 'ar' ? 'جارٍ تسجيل الدخول…' : 'Signing you in…'} />
 }
 
 function AppContent() {

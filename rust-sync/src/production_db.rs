@@ -25,6 +25,7 @@ pub(crate) async fn health(pool: &Pool) -> Response {
             &[],
         )
             .await?;
+        db.query("SELECT roster_phone, roster_managed, wartaq_roster_phone(roster_phone) FROM teachers LIMIT 0", &[]).await?;
         db.query(
             "SELECT 1 FROM public.course_message_rooms, public.course_messages,
              public.message_push_subscriptions, public.message_push_deliveries LIMIT 0",

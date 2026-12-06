@@ -118,6 +118,9 @@ pub(crate) async fn apply(
         return Err(Error::Conflict);
     }
     let whatsapp = next["whatsapp"].as_str();
+    if whatsapp != current["whatsapp"].as_str() {
+        return Err(Error::Forbidden);
+    }
     let location = next["location"].as_str();
     let birth_year = next["birthYear"].as_i64().map(|n| n as i32);
     tx.execute("UPDATE students SET first_name = $2, last_name = $3, name = $4, whatsapp = $5, location = $6, birth_year = $7 WHERE id = $1::text::uuid AND active AND ($8::boolean OR teacher_id = $9::text::uuid)", &[&id, &first, &last, &name, &whatsapp, &location, &birth_year, &grant.is_admin(), &grant.id()]).await?;
@@ -282,16 +285,11 @@ pub(crate) async fn sync_contact(
         let same: Option<bool> = row.get(0);
         return Ok(Some(json!({"id":id,"kind":if same == Some(true) {"saved"} else {"id_conflict"},"currentWhatsapp":current})));
     }
-    if current != expected {
+    if current != expected || current != next {
         return Ok(Some(
             json!({"id":id,"kind":"conflict","currentWhatsapp":current}),
         ));
     }
-    tx.execute(
-        "UPDATE students SET whatsapp = $2 WHERE id = $1::text::uuid",
-        &[&student_id, &next],
-    )
-    .await?;
     tx.execute("INSERT INTO events (id, teacher_id, student_id, actor, client_time, payload, enrollment_id) VALUES ($1::text::uuid, $2::text::uuid, $3::text::uuid, $4, $5::text::timestamptz, $6::jsonb, NULL)", &[&id, &grant.id(), &student_id, &grant.name(), &time, &payload]).await?;
     Ok(Some(json!({"id":id,"kind":"saved","currentWhatsapp":next})))
 }
@@ -502,7 +500,9 @@ pub(crate) async fn sync_profile(
     let mut conflicts = Vec::new();
     for key in EDITABLE {
         if let Some(value) = changes.get(key) {
-            if if edit_time.is_some() {
+            if if key == "whatsapp" {
+                current[key] != *value
+            } else if edit_time.is_some() {
                 stale
             } else {
                 current[key] != expected[key] && current[key] != *value
@@ -533,20 +533,12 @@ pub(crate) async fn sync_profile(
     }
     let first_changed = next["firstName"] != current["firstName"];
     let last_changed = next["lastName"] != current["lastName"];
-    let phone_changed = next["whatsapp"] != current["whatsapp"];
     let location_changed = next["location"] != current["location"];
     let year_changed = next["birthYear"] != current["birthYear"];
-    let phone = next["whatsapp"].as_str();
     let location = next["location"].as_str();
     let birth = next["birthYear"].as_i64().map(|n| n as i32);
-    if first_changed
-        || last_changed
-        || phone_changed
-        || location_changed
-        || year_changed
-        || edit_time.is_some()
-    {
-        tx.execute("UPDATE students SET first_name = CASE WHEN $2 THEN $3 ELSE first_name END, last_name = CASE WHEN $4 THEN $5 ELSE last_name END, name = CASE WHEN $2 OR $4 THEN $6 ELSE name END, whatsapp = CASE WHEN $7 THEN $8 ELSE whatsapp END, location = CASE WHEN $9 THEN $10 ELSE location END, birth_year = CASE WHEN $11 THEN $12 ELSE birth_year END WHERE id = $1::text::uuid", &[&student_id,&first_changed,&first,&last_changed,&last,&name,&phone_changed,&phone,&location_changed,&location,&year_changed,&birth]).await?;
+    if first_changed || last_changed || location_changed || year_changed || edit_time.is_some() {
+        tx.execute("UPDATE students SET first_name = CASE WHEN $2 THEN $3 ELSE first_name END, last_name = CASE WHEN $4 THEN $5 ELSE last_name END, name = CASE WHEN $2 OR $4 THEN $6 ELSE name END, location = CASE WHEN $7 THEN $8 ELSE location END, birth_year = CASE WHEN $9 THEN $10 ELSE birth_year END WHERE id = $1::text::uuid", &[&student_id,&first_changed,&first,&last_changed,&last,&name,&location_changed,&location,&year_changed,&birth]).await?;
     }
     tx.execute("INSERT INTO events (id, teacher_id, student_id, actor, client_time, payload, enrollment_id) VALUES ($1::text::uuid, $2::text::uuid, $3::text::uuid, $4, $5::text::timestamptz, $6::jsonb, NULL)", &[&id, &grant.id(), &student_id, &grant.name(), &time, &payload]).await?;
     Ok(Some(

@@ -283,6 +283,7 @@ integration(
       expect(tools).toContain('update_student')
       expect(tools).not.toContain('save_grades')
       expect(tools).not.toContain('invite_accounts')
+      await pool.query("UPDATE students SET whatsapp = '123' WHERE id = $1", [studentId])
       const details = {
         studentId,
         firstName: 'MCP',
@@ -295,11 +296,19 @@ integration(
           firstName: 'MCP fixture',
           lastName: '',
           group: '',
-          whatsapp: null,
+          whatsapp: '123',
           location: null,
           birthYear: null,
         },
       }
+      expect(
+        (
+          await client.callTool({
+            name: 'update_student',
+            arguments: { ...details, whatsapp: '456' },
+          })
+        ).isError,
+      ).toBe(true)
       expect(
         (await client.callTool({ name: 'update_student', arguments: details })).isError,
       ).not.toBe(true)

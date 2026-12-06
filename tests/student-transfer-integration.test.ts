@@ -10,12 +10,12 @@ const url = process.env.TEST_STUDENT_TRANSFER_DATABASE_URL
 const integration = url ? test : test.skip
 
 integration(
-  'versioned backups round-trip domain records, grade receipts, edit versions and temporary password status',
+  'versioned backups round-trip domain records, edit versions, credentials and teacher roster phones',
   async () => {
     if (!url) throw new Error('Disposable database required')
     const admin = new Pool({ connectionString: url })
     const names = Array.from(
-      { length: 17 },
+      { length: 18 },
       () => `transfer_${crypto.randomUUID().replaceAll('-', '')}`,
     )
     const pools: Pool[] = []
@@ -250,6 +250,13 @@ integration(
       )
       run('compare', files[14], urls[0], false)
       run('export', files[15], urls[0])
+      await migrate(source, 'neon/029-roster-accounts.sql')
+      await source.query(
+        "UPDATE teachers SET roster_phone = '+12025550144', roster_managed = true WHERE id = $1",
+        [teacher],
+      )
+      run('compare', files[15], urls[0], false)
+      run('export', files[16], urls[0])
       for (let index = 0; index < targets.length; index++) {
         await migrate(targets[index], 'neon/003-courses.sql')
         await migrate(targets[index], 'neon/004-student-names.sql')
@@ -295,6 +302,10 @@ integration(
           run('import', files[index], urls[index + 1], false)
           await migrate(targets[index], 'neon/026-temporary-password.sql')
         }
+        if (index >= 16) {
+          run('import', files[index], urls[index + 1], false)
+          await migrate(targets[index], 'neon/029-roster-accounts.sql')
+        }
         run('import', files[index], urls[index + 1])
         run('compare', files[index], urls[index + 1])
       }
@@ -306,7 +317,10 @@ integration(
                 .version,
           ),
         ),
-      ).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16])
+      ).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17])
+      expect(
+        (await targets[16].query('SELECT roster_phone, roster_managed FROM teachers')).rows,
+      ).toEqual([{ roster_phone: '+12025550144', roster_managed: true }])
       expect(
         (await targets[15].query('SELECT password_is_temporary FROM app_accounts')).rows,
       ).toEqual([{ password_is_temporary: true }])

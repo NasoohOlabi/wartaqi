@@ -1,5 +1,6 @@
 import { lazy, Suspense } from 'react'
 import { z } from 'zod'
+import { invitationCodeSchema } from '../shared/invitations'
 import { App } from './App'
 import { sanitizedSearch } from './queryState'
 
@@ -11,9 +12,11 @@ const entryQuery = new URLSearchParams(window.location.search)
 const design = z.enum(['a', 'b']).safeParse(entryQuery.get('design')).data
 const search = sanitizedSearch(window.location.search)
 if (design) search.set('design', design)
-const hash = new URLSearchParams(window.location.hash.slice(1)).has('access')
-  ? ''
-  : window.location.hash
+const fragment = new URLSearchParams(window.location.hash.slice(1))
+const invitation = fragment.has('invite')
+  ? { code: invitationCodeSchema.safeParse(fragment.get('invite')).data ?? null }
+  : undefined
+const hash = invitation || fragment.has('access') ? '' : window.location.hash
 window.history.replaceState(
   null,
   '',
@@ -25,12 +28,14 @@ try {
   /* Storage is optional. */
 }
 window.addEventListener('hashchange', () => {
-  if (new URLSearchParams(window.location.hash.slice(1)).has('access'))
+  const fragment = new URLSearchParams(window.location.hash.slice(1))
+  if (fragment.has('invite')) window.location.reload()
+  else if (fragment.has('access'))
     window.history.replaceState(null, '', window.location.pathname + window.location.search)
 })
 
 export function ApplicationEntry() {
-  if (!design) return <App />
+  if (invitation || !design) return <App invitation={invitation} />
   return (
     <Suspense
       fallback={

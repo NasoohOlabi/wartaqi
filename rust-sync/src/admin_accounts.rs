@@ -9,7 +9,7 @@ use tokio_postgres::Transaction;
 
 use crate::{
     auth_browser::phone,
-    credentials,
+    auth_invite_link, credentials,
     ledger::{iso_datetime, js_trim, valid_uuid},
     staff_reads::admin_board,
     writes::Error,
@@ -22,6 +22,7 @@ const GRANT: &str = "/api/admin/accounts/grant";
 const DISABLE: &str = "/api/admin/accounts/disable";
 const RESET: &str = "/api/admin/accounts/reset-password";
 const GENERATED_RESET: &str = "/api/admin/accounts/reset-password-generated";
+const CREATE_SIGN_IN_LINK: &str = "/api/admin/accounts/create-sign-in-link";
 
 pub(crate) const PATHS: &[&str] = &[
     INVITE,
@@ -31,6 +32,7 @@ pub(crate) const PATHS: &[&str] = &[
     DISABLE,
     RESET,
     GENERATED_RESET,
+    CREATE_SIGN_IN_LINK,
 ];
 
 #[derive(Clone, Copy)]
@@ -216,7 +218,10 @@ async fn hash(password: &str) -> Result<String, Error> {
 }
 
 pub(crate) async fn lock_auth(tx: &Transaction<'_>, path: &str) -> Result<(), Error> {
-    if matches!(path, INVITE | VERIFY_PHONE | RESET | GENERATED_RESET) {
+    if matches!(
+        path,
+        INVITE | VERIFY_PHONE | RESET | GENERATED_RESET | CREATE_SIGN_IN_LINK | GRANT | DISABLE
+    ) {
         tx.query_one(
             "SELECT pg_advisory_xact_lock(hashtextextended('auth-mutations', 0))",
             &[],
@@ -249,6 +254,7 @@ async fn revoke_access(tx: &Transaction<'_>, subject: &str, sessions: bool) -> R
         &[&format!(":{subject}")],
     )
     .await?;
+    auth_invite_link::revoke(tx, subject).await?;
     Ok(())
 }
 
@@ -445,13 +451,37 @@ async fn verify_phone(
     let target = other_account(&data.auth_user_id, subject, usize::MAX)?;
     let Some(row) = tx
         .query_opt(
-            "SELECT verified_phone FROM app_accounts WHERE auth_user_id = $1 FOR UPDATE",
+            "SELECT verified_phone, student_id::text,
+                    CASE WHEN role = 'teacher' THEN teacher_id::text END
+             FROM app_accounts WHERE auth_user_id = $1 AND active
+               AND (expires_at IS NULL OR expires_at > now()) FOR UPDATE",
             &[&target],
         )
         .await?
     else {
         return Err(Error::Invalid);
     };
+    let updated_roster = match (row.get::<_, Option<&str>>(1), row.get::<_, Option<&str>>(2)) {
+        (Some(student_id), _) => {
+            crate::roster_accounts::set_student_phone(tx, student_id, &phone).await?;
+            true
+        }
+        (_, Some(teacher_id)) => {
+            crate::roster_accounts::set_teacher_phone(tx, teacher_id, &phone).await?;
+            true
+        }
+        (None, None) => false,
+    };
+    if updated_roster {
+        return tx
+            .query_opt(
+                "SELECT 1 FROM app_accounts WHERE auth_user_id = $1 AND verified_phone = $2",
+                &[&target, &phone],
+            )
+            .await?
+            .map(|_| ())
+            .ok_or(Error::Conflict);
+    }
     let changed = tx.execute(
         "UPDATE app_accounts a SET verified_phone = $2
          WHERE auth_user_id = $1 AND active AND (expires_at IS NULL OR expires_at > now())
@@ -630,6 +660,15 @@ pub(crate) async fn apply(
             return reveal(tx, subject, input(body)?, secret).await;
         }
         VERIFY_PHONE => verify_phone(tx, subject, input(body)?).await?,
+        CREATE_SIGN_IN_LINK => {
+            if !matches!(delivery, InvitationDelivery::Browser(_)) {
+                return Err(Error::Forbidden);
+            }
+            let data: AccountInput = input(body)?;
+            let target = other_account(&data.auth_user_id, subject, 256)?;
+            let code = auth_invite_link::issue(tx, target).await?;
+            return Ok(json!({"code": code}));
+        }
         GRANT => grant(tx, subject, body).await?,
         DISABLE => {
             let data: AccountInput = input(body)?;

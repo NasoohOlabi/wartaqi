@@ -1,5 +1,5 @@
 use crate::{
-    auth_get_session,
+    auth_get_session, auth_invite_link,
     auth_sign_in::{self, SignInOutcome},
     device_sessions::{self, Account, SwitchOutcome},
     ledger::js_trim,
@@ -45,6 +45,7 @@ pub(crate) fn router(
     let node_env = std::env::var("NODE_ENV");
     Router::new()
         .route("/api/auth/sign-in/phone", post(sign_in))
+        .route("/api/auth/sign-in/invitation", post(sign_in_invitation))
         .route("/api/device-accounts", get(list))
         .route("/api/device-accounts/switch", post(switch))
         .route("/api/auth/sign-out", post(sign_out))
@@ -90,6 +91,7 @@ fn unavailable() -> Response {
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum AuthRoute {
     SignIn,
+    Invitation,
     SignOut,
 }
 
@@ -104,6 +106,7 @@ impl RateLimit {
         const WINDOW: Duration = Duration::from_secs(10);
         let max = match route {
             AuthRoute::SignIn => 3, // The legacy handler rewrites phone sign-in to /sign-in/email.
+            AuthRoute::Invitation => 3,
             AuthRoute::SignOut => 100,
         };
         self.entries
@@ -437,18 +440,13 @@ async fn sign_in(State(app): State<App>, request: Request) -> Response {
         return unavailable();
     };
     let remember = input.remember_me.unwrap_or(true);
-    let agent = parts
-        .headers
-        .get(header::USER_AGENT)
-        .and_then(|h| h.to_str().ok())
-        .unwrap_or("");
     let Ok(result) = auth_sign_in::sign_in(
         &mut db,
         &phone,
         &input.password,
         remember,
         ip.as_deref().unwrap_or_default(),
-        agent,
+        user_agent(&parts.headers),
         &before,
     )
     .await
@@ -467,6 +465,97 @@ async fn sign_in(State(app): State<App>, request: Request) -> Response {
         SignInOutcome::DeviceLimitReached => {
             return err(StatusCode::CONFLICT, "Device account limit reached");
         }
+    };
+    signed_in(
+        &app,
+        &parts.headers,
+        session,
+        (active, before),
+        SignInMethod::Phone { remember, oauth },
+    )
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct InvitationLogin {
+    code: String,
+}
+
+async fn sign_in_invitation(State(app): State<App>, request: Request) -> Response {
+    if !allowed(request.headers(), &app) {
+        return err(StatusCode::FORBIDDEN, "Forbidden");
+    }
+    let (parts, body) = request.into_parts();
+    let Ok(bytes) = to_bytes(body, 4096).await else {
+        return err(StatusCode::BAD_REQUEST, "Invalid invitation");
+    };
+    let Ok(input) = serde_json::from_slice::<InvitationLogin>(&bytes) else {
+        return err(StatusCode::BAD_REQUEST, "Invalid invitation");
+    };
+    if !auth_invite_link::valid(&input.code) {
+        return err(StatusCode::BAD_REQUEST, "Invalid invitation");
+    }
+    let ip = request_ip(&app, &parts.headers);
+    if let Some(response) = throttled(&app, AuthRoute::Invitation, ip.clone()) {
+        return response;
+    }
+    let Ok(mut db) = app.pool.get().await else {
+        return unavailable();
+    };
+    let Ok(accounts) = accounts(&db, &parts.headers, &app).await else {
+        return unavailable();
+    };
+    match auth_sign_in::redeem_invitation(
+        &mut db,
+        &input.code,
+        ip.as_deref().unwrap_or_default(),
+        user_agent(&parts.headers),
+        &accounts.1,
+    )
+    .await
+    {
+        Ok(SignInOutcome::SignedIn(session)) => signed_in(
+            &app,
+            &parts.headers,
+            session,
+            accounts,
+            SignInMethod::Invitation,
+        ),
+        Ok(SignInOutcome::InvalidCredentials) => {
+            err(StatusCode::UNAUTHORIZED, "Invalid or expired invitation")
+        }
+        Ok(SignInOutcome::DeviceLimitReached) => {
+            err(StatusCode::CONFLICT, "Device account limit reached")
+        }
+        Err(_) => unavailable(),
+    }
+}
+
+fn user_agent(headers: &HeaderMap) -> &str {
+    headers
+        .get(header::USER_AGENT)
+        .and_then(|h| h.to_str().ok())
+        .unwrap_or("")
+}
+
+enum SignInMethod {
+    Phone {
+        remember: bool,
+        oauth: Option<SignedOAuthQuery>,
+    },
+    Invitation,
+}
+
+fn signed_in(
+    app: &App,
+    headers: &HeaderMap,
+    session: auth_sign_in::Session,
+    (active, before): (Option<Account>, Vec<Account>),
+    method: SignInMethod,
+) -> Response {
+    let (remember, oauth, expose_token) = match method {
+        SignInMethod::Phone { remember, oauth } => (remember, oauth, true),
+        SignInMethod::Invitation => (true, None, false),
     };
     let session_cookie = auth_get_session::signed_cookie(
         "session_token",
@@ -494,14 +583,14 @@ async fn sign_in(State(app): State<App>, request: Request) -> Response {
             .map(str::to_owned),
         user_id: session.user_id,
         name: session.name,
-        identifier: phone,
+        identifier: session.phone,
         expires_http: session.expires_http,
     };
-    let slots = device_sessions::slot_cookies(&parts.headers, app.secure);
+    let slots = device_sessions::slot_cookies(headers, app.secure);
     let mut cookies = vec![session_cookie];
     if let Some(marker_cookie) = marker_cookie {
         cookies.push(marker_cookie);
-    } else if auth_get_session::marker(&parts.headers, &app.secret, app.secure) {
+    } else if auth_get_session::marker(headers, &app.secret, app.secure) {
         cookies.push(device_sessions::remove_cookie(
             &auth_get_session::cookie_name(app.secure, "dont_remember"),
             app.secure,
@@ -528,11 +617,11 @@ async fn sign_in(State(app): State<App>, request: Request) -> Response {
             cookies.push(device_sessions::remove_cookie(&name, app.secure));
         }
     }
-    let mut response = response(
-        StatusCode::OK,
-        json!({"redirect":false,"token":session.token,"user":session.user}),
-        &cookies,
-    );
+    let mut body = json!({"redirect":false,"user":session.user});
+    if expose_token {
+        body["token"] = json!(session.token);
+    }
+    let mut response = response(StatusCode::OK, body, &cookies);
     if let Some(continuation) = continuation {
         response.extensions_mut().insert(continuation);
     }

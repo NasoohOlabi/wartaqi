@@ -5,7 +5,7 @@ import { returnToParent } from './queryState'
 import type { Profile } from './ProfileMenu'
 import { WorkspaceNavigation } from './WorkspaceNavigation'
 import { WorkspacePageHeader } from './WorkspacePageHeader'
-import { InvitationProfileForm, TemporaryPasswordForm } from './InvitationProfile'
+import { InitialPasswordForm, InvitationProfileForm } from './InvitationProfile'
 
 async function prepareImage(file: File) {
   if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type) || file.size > 8 * 1024 * 1024)
@@ -39,6 +39,7 @@ export function ProfileSettings({
   const { language, t } = useLanguage()
   const ar = language === 'ar'
   const temporaryPasswordLogin = profile.temporaryPasswordLogin
+  const setInitialPassword = temporaryPasswordLogin?.changePassword ?? profile.setPassword
   const [name, setName] = useState(profile.name)
   const [image, setImage] = useState(profile.image)
   const [error, setError] = useState('')
@@ -56,11 +57,12 @@ export function ProfileSettings({
   )
   const form = (
     <section className="profile-settings panel">
-      {temporaryPasswordLogin && (
-        <TemporaryPasswordForm
-          phone={temporaryPasswordLogin.phone}
+      {setInitialPassword && (
+        <InitialPasswordForm
+          phone={temporaryPasswordLogin?.phone ?? profile.invitation?.verifiedPhone ?? null}
+          mode={temporaryPasswordLogin ? 'replace' : 'create'}
           changePassword={async (password) => {
-            await temporaryPasswordLogin.changePassword(password)
+            await setInitialPassword(password)
             setPasswordChanged(true)
           }}
         />
@@ -164,7 +166,7 @@ export function ProfileSettings({
           {busy || preparing ? t('Please wait…') : t('Save changes')}
         </button>
       </form>
-      {profile.invitation && profile.updateInvitation && (
+      {profile.invitation && profile.updateInvitation && !profile.setPassword && (
         <InvitationProfileForm
           invitation={profile.invitation}
           update={profile.updateInvitation}

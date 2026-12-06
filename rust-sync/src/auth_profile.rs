@@ -1,4 +1,4 @@
-use crate::{auth_get_session, auth_sign_in, credentials, ledger, session_identity};
+use crate::{access, auth_get_session, auth_sign_in, credentials, ledger, session_identity};
 use axum::{
     Json, Router,
     body::to_bytes,
@@ -8,6 +8,7 @@ use axum::{
     routing::post,
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
+use serde::Deserialize;
 use serde_json::{Value, json};
 use std::sync::Arc;
 
@@ -175,17 +176,13 @@ async fn profile(State(app): State<App>, request: Request) -> Response {
         )],
     )
 }
-async fn password_route(app: App, request: Request, set: bool) -> Response {
+async fn change_password(State(app): State<App>, request: Request) -> Response {
     if !origin(request.headers(), &app) {
         return error(StatusCode::FORBIDDEN, "Forbidden");
     }
     let (parts, body) = request.into_parts();
     let token = session_identity::token(&parts.headers, &app.secret, app.secure);
-    let body_bytes = if set {
-        None
-    } else {
-        Some(to_bytes(body, 8192).await)
-    };
+    let body_bytes = to_bytes(body, 8192).await;
     let Ok(mut db) = app.pool.get().await else {
         return unavailable();
     };
@@ -216,16 +213,12 @@ async fn password_route(app: App, request: Request, set: bool) -> Response {
             Ok(Some(_)) => return error(StatusCode::FORBIDDEN, "Forbidden"), Ok(None) => (), Err(_) => return unavailable(),
         }
     }
-    // Better Auth's setPassword endpoint is server-only and has no browser route.
-    if set {
-        return error(StatusCode::NOT_FOUND, "Not found");
-    }
     let Some(row) = row else {
         return auth_error(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "Unauthorized");
     };
     let user_id: String = row.get(0);
     let user: Value = row.get(1);
-    let Some(Ok(bytes)) = body_bytes else {
+    let Ok(bytes) = body_bytes else {
         return error(StatusCode::BAD_REQUEST, "Invalid request");
     };
     let Ok(value) = serde_json::from_slice::<Value>(&bytes) else {
@@ -341,11 +334,119 @@ async fn password_route(app: App, request: Request, set: bool) -> Response {
         &cookies,
     )
 }
-async fn change_password(State(app): State<App>, request: Request) -> Response {
-    password_route(app, request, false).await
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct FirstPassword {
+    new_password: String,
 }
+
 async fn set_password(State(app): State<App>, request: Request) -> Response {
-    password_route(app, request, true).await
+    let mut origins = request.headers().get_all(header::ORIGIN).iter();
+    if origins.next() != Some(&app.origin) || origins.next().is_some() {
+        return error(StatusCode::FORBIDDEN, "Forbidden");
+    }
+    let (parts, body) = request.into_parts();
+    let Some(token) = session_identity::token(&parts.headers, &app.secret, app.secure) else {
+        return error(StatusCode::UNAUTHORIZED, "Unauthorized");
+    };
+    let Ok(bytes) = to_bytes(body, 8192).await else {
+        return error(StatusCode::BAD_REQUEST, "Invalid request");
+    };
+    let Ok(input) = serde_json::from_slice::<FirstPassword>(&bytes) else {
+        return error(StatusCode::BAD_REQUEST, "Invalid request");
+    };
+    if !(8..=128).contains(&input.new_password.encode_utf16().count()) {
+        return error(StatusCode::BAD_REQUEST, "Invalid password length");
+    }
+    let Ok(mut db) = app.pool.get().await else {
+        return unavailable();
+    };
+    let Ok(tx) = db.transaction().await else {
+        return unavailable();
+    };
+    if tx
+        .query_one(
+            "SELECT pg_advisory_xact_lock(hashtextextended('auth-mutations', 0))",
+            &[],
+        )
+        .await
+        .is_err()
+    {
+        return unavailable();
+    }
+    let user_id: String = match tx.query_opt(USER, &[&token]).await {
+        Ok(Some(user)) => user.get(0),
+        Ok(None) => return error(StatusCode::UNAUTHORIZED, "Unauthorized"),
+        Err(_) => return unavailable(),
+    };
+    if parts
+        .headers
+        .get("x-user-id")
+        .is_none_or(|value| value.as_bytes() != user_id.as_bytes())
+    {
+        return error(StatusCode::UNAUTHORIZED, "Unauthorized");
+    }
+    let grant = match access::load(&tx, &user_id).await {
+        Ok(Some(grant)) if !grant.is_admin() => grant,
+        Ok(_) => return error(StatusCode::FORBIDDEN, "Forbidden"),
+        Err(_) => return unavailable(),
+    };
+    if grant.requires_setup() {
+        return error(StatusCode::FORBIDDEN, "Forbidden");
+    }
+    let verified = tx
+        .query_opt(
+            "SELECT 1 FROM app_accounts WHERE auth_user_id = $1 AND verified_phone IS NOT NULL",
+            &[&user_id],
+        )
+        .await;
+    match verified {
+        Ok(Some(_)) => (),
+        Ok(None) => return error(StatusCode::FORBIDDEN, "Forbidden"),
+        Err(_) => return unavailable(),
+    }
+    let Ok(account) = tx
+        .query_opt(
+            r#"SELECT id::text, password FROM neon_auth.account
+               WHERE "userId" = $1::text::uuid AND "providerId" = 'credential'
+                 AND "accountId" = $1 FOR UPDATE"#,
+            &[&user_id],
+        )
+        .await
+    else {
+        return unavailable();
+    };
+    if account
+        .as_ref()
+        .is_some_and(|row| row.get::<_, Option<&str>>(1).is_some())
+    {
+        return error(StatusCode::CONFLICT, "Password already set");
+    }
+    let Ok(Ok(hash)) =
+        tokio::task::spawn_blocking(move || credentials::hash_password(&input.new_password)).await
+    else {
+        return unavailable();
+    };
+    let saved = if let Some(account) = account {
+        let id: String = account.get(0);
+        tx.execute(
+            r#"UPDATE neon_auth.account SET password = $2, "updatedAt" = statement_timestamp()
+               WHERE id = $1::text::uuid AND password IS NULL"#,
+            &[&id, &hash],
+        )
+        .await
+    } else {
+        tx.execute(
+            r#"INSERT INTO neon_auth.account ("accountId", "providerId", "userId", password)
+               VALUES ($1, 'credential', $1::text::uuid, $2)"#,
+            &[&user_id, &hash],
+        )
+        .await
+    };
+    if !matches!(saved, Ok(1)) || tx.commit().await.is_err() {
+        return unavailable();
+    }
+    response(StatusCode::OK, json!({"status":true}), &[])
 }
 #[cfg(test)]
 mod tests {

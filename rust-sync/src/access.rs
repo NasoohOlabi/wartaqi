@@ -15,6 +15,7 @@ pub(crate) struct Grant {
     requires_setup: bool,
     temporary_password: bool,
     verified_phone: Option<String>,
+    can_set_password: bool,
 }
 
 impl Grant {
@@ -39,6 +40,9 @@ impl Grant {
         let mut result = self.me();
         if self.temporary_password {
             result["account"]["temporaryPasswordLogin"] = json!({"phone": self.verified_phone});
+        }
+        if self.can_set_password {
+            result["account"]["canSetPassword"] = json!(true);
         }
         result
     }
@@ -89,16 +93,21 @@ pub(crate) async fn load_with_lock(
     subject: &str,
     lock: bool,
 ) -> Result<Option<Grant>, tokio_postgres::Error> {
+    let credential_subject = crate::ledger::valid_uuid(subject).then_some(subject);
     let Some(account) = tx
         .query_typed_opt(
             &r#"SELECT role, teacher_id::text, student_id::text, active,
                   floor(extract(epoch from expires_at) * 1000)::bigint AS expires_ms,
                   invitation_username IS NOT NULL OR invitation_request_id IS NOT NULL AS invited,
                   verified_phone, invitation_phone, invitation_requires_setup, password_is_temporary,
+                  role IN ('student', 'teacher') AND verified_phone IS NOT NULL AND $2 IS NOT NULL AND NOT EXISTS (
+                    SELECT 1 FROM neon_auth.account c WHERE c."userId" = $2::text::uuid
+                      AND c."providerId" = 'credential' AND c."accountId" = $1 AND c.password IS NOT NULL
+                  ) AS can_set_password,
                   to_char(expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS expiry
            FROM app_accounts WHERE auth_user_id = $1 FOR UPDATE"#
                 .replace(" FOR UPDATE", if lock { " FOR UPDATE" } else { "" }),
-            &[(&subject, Type::TEXT)],
+            &[(&subject, Type::TEXT), (&credential_subject, Type::TEXT)],
         )
         .await?
     else {
@@ -179,6 +188,7 @@ pub(crate) async fn load_with_lock(
         requires_setup: invited && setup,
         temporary_password: setup || account.get::<_, bool>("password_is_temporary"),
         verified_phone: account.get("verified_phone"),
+        can_set_password: account.get("can_set_password"),
     }))
 }
 

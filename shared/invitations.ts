@@ -24,6 +24,22 @@ export const verifiedPhoneInputSchema = z.strictObject({
   phoneConfirmed: z.literal(true),
 })
 
+const teacherName = z.string().trim().min(1).max(100)
+export const teacherCreateInputSchema = z.union([
+  z.strictObject({ teacherId: z.uuid(), name: teacherName }),
+  z.strictObject({
+    teacherId: z.uuid(),
+    name: teacherName,
+    phone: phoneSchema,
+    phoneConfirmed: z.literal(true),
+  }),
+])
+export const teacherPhoneInputSchema = z.strictObject({
+  teacherId: z.uuid(),
+  phone: phoneSchema,
+  phoneConfirmed: z.literal(true),
+})
+
 const name = z.string().trim().min(1).max(49)
 const role = z.enum(['administrator', 'teacher', 'student'])
 export const invitationRequestSchema = z.strictObject({
@@ -73,6 +89,16 @@ export const invitationResponseSchema = z.object({
 })
 
 export const phoneSignInPath = '/?page=app&login=phone'
+
+export const invitationCodeSchema = z.string().regex(/^[A-Za-z0-9_-]{43}$/)
+export const signInLinkResponseSchema = z.object({ code: invitationCodeSchema })
+
+export function signInLinkMessage(name: string, code: string, ar: boolean, origin: string) {
+  const url = `${origin}/?page=app#invite=${code}`
+  return ar
+    ? `مرحباً ${name}،\nافتح هذا الرابط لتسجيل الدخول إلى وارتق على جهازك. يعمل الرابط مرة واحدة وتنتهي صلاحيته بعد سبعة أيام.\n${url}`
+    : `Hello ${name},\nOpen this link to sign in to Wartaq on your device. It works once and expires in seven days.\n${url}`
+}
 
 export function invitationMessage(
   item: z.infer<typeof invitationResponseSchema>['invitations'][number],
