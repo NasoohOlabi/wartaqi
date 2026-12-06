@@ -3178,3 +3178,9 @@ The owner asked for a familiar chat layout and support for polls, photos, videos
 Desktop and mobile Chromium passed 16 messaging cases in English and Arabic, including the composer at 320px, real browser video playback and voice recording from a synthetic source. Two instances of the release container passed integration checks on disposable PostgreSQL for vote delivery, retraction, retries, media ranges and revoked access. Browser emulation does not cover physical-device microphones, keyboards or codecs.
 
 Nine measured rounds per load on the local Docker runtime gave cross-instance p95 delivery of 49.94 ms for text and 69.12 ms for vote updates at 96 readers. A 7.28 MB photo upload measured 105.77 ms p95 over nine samples. A 256 KiB range measured 11.42 ms p95 over 72 samples at eight readers. These exclude internet latency. The delivery PR records the exact deployment and live checks.
+
+## 2026-12-06 22:25 Asia/Damascus - Show voice recording duration
+
+The owner asked for an elapsed timer while recording and shared feedback on the voice preview. The recording row now shows minutes and seconds from microphone capture. Stopping opens a compact player with play, pause, seek and duration. The preview and remove button fit on one row.
+
+Desktop and mobile Chromium exercised timer progress, cancellation and reset, playback, seeking and sending. The mobile case uses Arabic at 320px. Physical-device recording and playback require a separate check. The delivery PR records the release and production results.
