@@ -106,14 +106,45 @@ window.addEventListener('storage', (event) => {
   if (event.key === grantStorageKey || event.key === null) clearPrivateReads()
 })
 
-export async function request(
+export function request(
   path: string,
   userId: string,
   body?: unknown,
   reportDenial = true,
   edit = body !== undefined ? newEditVersion() : undefined,
-  signal?: AbortSignal,
 ): Promise<unknown> {
+  return requestJson({ path, userId, body, reportDenial, edit }, (value) => value)
+}
+
+export function readProjection<T>(
+  path: string,
+  userId: string,
+  parse: (value: unknown) => T,
+  signal?: AbortSignal,
+) {
+  return requestJson({ path, userId, reportDenial: true, signal, projection: true }, parse)
+}
+
+async function requestJson<T>(
+  {
+    path,
+    userId,
+    body,
+    reportDenial,
+    edit,
+    signal,
+    projection,
+  }: {
+    path: string
+    userId: string
+    body?: unknown
+    reportDenial: boolean
+    edit?: ReturnType<typeof newEditVersion>
+    signal?: AbortSignal
+    projection?: true
+  },
+  parse: (value: unknown) => T,
+): Promise<T> {
   const generation = localGrant(userId)?.generation
   const scope = generation ? JSON.stringify([userId, generation]) : ''
   if (scope !== privateReadScope) {
@@ -121,7 +152,7 @@ export async function request(
     privateReadScope = scope
   }
   const endpoint = path.split('?', 1)[0]
-  const cacheable = body === undefined && !!scope && privateReadPaths.has(endpoint)
+  const cacheable = projection && !!scope && privateReadPaths.has(endpoint)
   const entry = cacheable ? privateReads.get(endpoint) : undefined
   const cached = entry?.path === path ? entry : undefined
   const epoch = privateReadSequence
@@ -142,7 +173,7 @@ export async function request(
       localGrant(userId)?.generation === generation &&
       privateReads.get(endpoint) === cached
     )
-      return cached.value
+      return parse(cached.value)
     if (privateReadScope !== scope || localGrant(userId)?.generation !== generation)
       throw new NeonRequestError(409)
     response = await accountFetch(path, userId, body, edit, undefined, signal)
@@ -152,6 +183,7 @@ export async function request(
     throw new NeonRequestError(response.status)
   }
   const value: unknown = await response.json()
+  const parsed = parse(value)
   const validator = response.headers.get('ETag')
   if (
     cacheable &&
@@ -162,7 +194,7 @@ export async function request(
     version === privateReadVersions.get(endpoint)
   )
     privateReads.set(endpoint, { path, validator, value })
-  return value
+  return parsed
 }
 export type InvitationProfile = z.infer<
   typeof import('../shared/invitations').invitationProfileSchema
@@ -202,12 +234,17 @@ export async function getNotebookView(userId: string, focus?: NotebookFocus, sig
   }
   try {
     const path = focus ? `/api/notebook?${query}` : '/api/notebook'
-    const snapshot = notebookViewSchema.parse(
-      await request(path, userId, undefined, true, undefined, signal),
+    return await readProjection(
+      path,
+      userId,
+      (value) => {
+        const snapshot = notebookViewSchema.parse(value)
+        if (snapshot.focus && snapshot.focus.kind !== focus?.kind)
+          throw new InvalidNotebookSnapshotError()
+        return snapshot
+      },
+      signal,
     )
-    if (snapshot.focus && snapshot.focus.kind !== focus?.kind)
-      throw new InvalidNotebookSnapshotError()
-    return snapshot
   } catch (cause) {
     if (cause instanceof NeonRequestError) throw cause
     if (cause instanceof z.ZodError || cause instanceof SyntaxError)

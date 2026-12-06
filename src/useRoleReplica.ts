@@ -8,7 +8,7 @@ import {
   useState,
   type ReactNode,
 } from 'react'
-import { NeonRequestError, request } from './neon'
+import { NeonRequestError, readProjection } from './neon'
 import {
   adminBoardReplica,
   parseRoleProjection,
@@ -48,11 +48,12 @@ export function useRoleReplica<T>(definition: RoleReplica<T>, userId: string, ac
       do {
         trailing = false
         try {
-          const value = await request(definition.path, userId)
+          const data = await readProjection(definition.path, userId, (value) => {
+            const id = replicaScope(definition, userId)?.account.id ?? accountId
+            if (definition.matches && !id) throw new NeonRequestError(403)
+            return parseRoleProjection(definition, value, id ?? '')
+          })
           if (!stillCurrent()) return
-          const id = replicaScope(definition, userId)?.account.id ?? accountId
-          if (definition.matches && !id) throw new NeonRequestError(403)
-          const data = parseRoleProjection(definition, value, id ?? '')
           confirmed = true
           setSnapshot({ userId, generation, data })
           setError('')

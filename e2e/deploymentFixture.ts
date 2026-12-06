@@ -26,8 +26,11 @@ export async function startDeploymentFixture(assets = 'dist') {
   ])
   const initialVersion = worker.match(workerVersion)?.[2]
   if (!initialVersion) throw new Error('Missing built service worker version')
-  const nextVersion =
-    initialVersion === '1111111111111111' ? '2222222222222222' : '1111111111111111'
+  const [nextVersion, failedVersion] = [
+    '1111111111111111',
+    '2222222222222222',
+    '3333333333333333',
+  ].filter((version) => version !== initialVersion)
   let version = initialVersion
   let failPrecache = false
   const counts = {
@@ -137,7 +140,7 @@ export async function startDeploymentFixture(assets = 'dist') {
       io.emit('app:version', payload)
     },
     deploy({ breakPrecache = false } = {}) {
-      version = nextVersion
+      version = breakPrecache ? failedVersion : nextVersion
       failPrecache = breakPrecache
       const publishedAt = performance.now()
       // Railway closes old connections as the previous instance retires.

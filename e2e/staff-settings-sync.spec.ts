@@ -647,6 +647,7 @@ test('a roster replace queued during outcome setup keeps the saved mark', async 
         page.evaluate(() => Reflect.get(window, '__wartaqSnapshotReplaceWaiting') === true),
       )
       .toBe(true)
+    const { revision } = await storedSnapshotFacts(page)
     await page.evaluate(() => Reflect.set(window, '__wartaqSnapshotReplaceSettled', false))
     const posted = page.waitForResponse((response) =>
       response.url().includes('/api/attendance/sync'),
@@ -671,7 +672,7 @@ test('a roster replace queued during outcome setup keeps the saved mark', async 
     expect(await pendingEventIds(page)).not.toContain(savedId)
     const stored = await storedSnapshotFacts(page)
     expect(stored.eventIds).toContain(savedId)
-    expect(stored.revision).toBe(1)
+    expect(stored.revision).toBe(revision + 1)
     blockApi = true
     await context.setOffline(true)
     await page.reload()
@@ -841,6 +842,7 @@ test('a notebook read started at the current revision stores the fresh roster', 
   await expect
     .poll(() => page.evaluate(() => Boolean(localStorage.getItem('halaqa-offline-access'))))
     .toBe(true)
+  const { revision } = await storedSnapshotFacts(page)
   await page.route('**/api/notebook**', async (route) => {
     await route.fulfill({
       status: 200,
@@ -854,8 +856,90 @@ test('a notebook read started at the current revision stores the fresh roster', 
     .toContain('Fresh student')
   const stored = await storedSnapshotFacts(page)
   expect(stored.names).not.toContain('First student')
-  expect(stored.revision).toBe(0)
+  expect(stored.revision).toBeGreaterThan(revision)
 })
+
+for (const { title, freshFirst } of [
+  {
+    title: 'a late notebook response cannot replace a fresher snapshot from another tab',
+    freshFirst: true,
+  },
+  {
+    title: 'a notebook snapshot loss requests fresh data when the older tab writes first',
+    freshFirst: false,
+  },
+]) {
+  test(title, async ({ context, page }) => {
+    const url = '/?page=app&tab=attendance'
+    await page.route('**/socket.io/**', (route) => route.abort())
+    await mockSyntheticNotebook(page, { names: ['Original student'], role: 'teacher' })
+    const firstRead = page.waitForResponse('**/api/notebook**')
+    await page.goto(url)
+    const original = await (await firstRead).text()
+    const updatedBody = original.replaceAll('Original student', 'Updated student')
+    await expect
+      .poll(() => storedSnapshotFacts(page).then(({ names }) => names))
+      .toEqual(['Original student'])
+    const { revision } = await storedSnapshotFacts(page)
+    const readStarted = Promise.withResolvers<void>()
+    const releaseRead = Promise.withResolvers<void>()
+    let reads = 0
+    await page.route('**/api/notebook**', async (route) => {
+      const requestNumber = ++reads
+      if (requestNumber === 1) {
+        readStarted.resolve()
+        await releaseRead.promise
+      }
+      await route.fulfill({
+        contentType: 'application/json',
+        body: requestNumber === 1 && freshFirst ? original : updatedBody,
+      })
+    })
+
+    const peer = await context.newPage()
+    try {
+      await page.reload()
+      await readStarted.promise
+      await peer.route('**/socket.io/**', (route) => route.abort())
+      await mockSyntheticNotebook(peer, { names: ['Original student'], role: 'teacher' })
+      await peer.route('**/api/notebook**', (route) =>
+        route.fulfill({
+          contentType: 'application/json',
+          body: freshFirst ? updatedBody : original,
+        }),
+      )
+      await peer.goto(url)
+      await expect
+        .poll(() => storedSnapshotFacts(page).then((facts) => facts.revision))
+        .toBeGreaterThan(revision)
+      const peerSnapshot = await storedSnapshotFacts(page)
+      expect(peerSnapshot.names).toEqual([freshFirst ? 'Updated student' : 'Original student'])
+
+      releaseRead.resolve()
+      await expect.poll(() => reads).toBe(2)
+      await expect
+        .poll(() => storedSnapshotFacts(page).then((facts) => facts.revision))
+        .toBeGreaterThan(peerSnapshot.revision)
+      await expect
+        .poll(() => storedSnapshotFacts(page).then(({ names }) => names))
+        .toEqual(['Updated student'])
+      const updated = page.getByRole('group', { name: 'Attendance for Updated student' })
+      await expect(updated).toBeVisible()
+
+      await page.route('**/api/**', (route) => route.abort('internetdisconnected'))
+      await context.setOffline(true)
+      await page.reload()
+      await expect(updated).toBeVisible()
+      await expect(
+        page.getByRole('group', { name: 'Attendance for Original student' }),
+      ).toHaveCount(0)
+    } finally {
+      releaseRead.resolve()
+      await context.setOffline(false)
+      await peer.close()
+    }
+  })
+}
 
 test('a notebook read started in another tab does not drop a saved mark', async ({
   context,
@@ -930,12 +1014,15 @@ test('a notebook read started in another tab does not drop a saved mark', async 
     const reloaded = page.reload()
     await opening
     await staleSeen
+    const { revision } = await storedSnapshotFacts(page)
     const posted = peer.waitForResponse((response) =>
       response.url().includes('/api/attendance/sync'),
     )
     await peerRow.getByRole('button', { name: 'absent', exact: true }).click()
     expect((await posted).ok()).toBe(true)
-    await expect.poll(() => storedSnapshotFacts(page).then((facts) => facts.revision)).toBe(1)
+    await expect
+      .poll(() => storedSnapshotFacts(page).then((facts) => facts.revision))
+      .toBe(revision + 1)
     await expect
       .poll(() => storedSnapshotFacts(page).then((facts) => facts.eventIds))
       .toContain(savedId)
@@ -949,7 +1036,7 @@ test('a notebook read started in another tab does not drop a saved mark', async 
       .toBe(true)
     const stored = await storedSnapshotFacts(page)
     expect(stored.eventIds).toContain(savedId)
-    expect(stored.revision).toBe(1)
+    expect(stored.revision).toBe(revision + 1)
     await page.route('**/api/**', (route) => route.abort('internetdisconnected'))
     await context.setOffline(true)
     await page.reload()
