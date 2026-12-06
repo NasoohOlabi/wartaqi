@@ -5,6 +5,7 @@ import { defineConfig, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import { appViewQueryKeys } from './src/appViewQueryKeys.ts'
+import { pushWorker } from './src/messaging/pushWorker.ts'
 
 const legacyIcons = new Set([
   'favicon.ico',
@@ -108,6 +109,7 @@ self.addEventListener('fetch', (event) => {
     })())
   }
 })
+${pushWorker}
 `
       const version = hash.update(worker).digest('hex').slice(0, 16)
       const shell = bundle['index.html']

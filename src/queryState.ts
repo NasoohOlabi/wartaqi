@@ -1,5 +1,6 @@
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import { z } from 'zod'
+import { messageGroupSchema } from './messaging/contracts'
 import { appViewQueryKeys } from './appViewQueryKeys'
 
 export function useRosterSearch(
@@ -48,6 +49,7 @@ export function useQueryState() {
         'history',
         'telegram',
         'changes',
+        'messages',
       ])
       .safeParse(query.get('view')).data ?? 'notebook'
   const registration =
@@ -69,6 +71,8 @@ export function useQueryState() {
     inviteMessage: z.uuid().safeParse(query.get('inviteMessage')).data ?? '',
     account: z.string().min(1).max(256).safeParse(query.get('account')).data ?? '',
     course: z.uuid().safeParse(query.get('course')).data ?? '',
+    messageCourse: query.get('messageCourse') ?? '',
+    messageGroup: query.get('messageGroup') ?? '',
     courseScope:
       z.union([z.uuid(), z.literal('none'), z.literal('all')]).safeParse(query.get('course'))
         .data ?? '',
@@ -91,9 +95,27 @@ export function useQueryState() {
 }
 // Invitation receipts and sign-in stay in the URL and are absent from the service worker allowlist.
 const allowedKeys = new Set<string>([...appViewQueryKeys, 'inviteMessage', 'login'])
+const messageKeys = new Set(['page', 'view', 'login', 'messageCourse', 'messageGroup'])
+
+function sanitizeMessageNavigation(query: URLSearchParams) {
+  if (query.get('view') === 'messages') {
+    for (const key of [...query.keys()]) if (!messageKeys.has(key)) query.delete(key)
+    const course = z.uuid().safeParse(query.get('messageCourse')).data
+    const group = messageGroupSchema.safeParse(query.get('messageGroup')).data
+    if (course && group) {
+      query.set('messageCourse', course.toLowerCase())
+      query.set('messageGroup', group.toLowerCase())
+      return
+    }
+  }
+  query.delete('messageCourse')
+  query.delete('messageGroup')
+}
+
 export function sanitizedSearch(search: string) {
   const query = new URLSearchParams(search)
   for (const key of [...query.keys()]) if (!allowedKeys.has(key)) query.delete(key)
+  sanitizeMessageNavigation(query)
   if (query.get('view') === 'diagnostics') {
     query.set('view', 'settings')
     query.delete('account')
@@ -136,6 +158,7 @@ export function queryHref(values: Record<string, string>) {
     if (value) query.set(key, value)
     else query.delete(key)
   }
+  sanitizeMessageNavigation(query)
   const search = query.toString()
   return window.location.pathname + (search ? `?${search}` : '')
 }

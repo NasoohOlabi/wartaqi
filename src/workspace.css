@@ -43,8 +43,10 @@
 .workspace-rail nav {
   display: grid;
   gap: 5px;
+  min-height: 0;
+  overflow-y: auto;
 }
-.workspace-rail nav button {
+.workspace-rail nav :is(button, a) {
   display: flex;
   align-items: center;
   gap: 13px;
@@ -56,14 +58,21 @@
   background: transparent;
   text-align: start;
 }
-.workspace-rail nav button.active {
+.workspace-rail nav :is(button, a).active {
   background: #176571;
   color: white;
   box-shadow: inset 4px 0 #55d4d7;
   font-weight: 700;
 }
-[dir='rtl'] .workspace-rail nav button.active {
+[dir='rtl'] .workspace-rail nav :is(button, a).active {
   box-shadow: inset -4px 0 #55d4d7;
+}
+:root[data-theme='dark'] .workspace-rail nav a {
+  color: var(--dark-muted);
+}
+:root[data-theme='dark'] .workspace-rail nav a:is(:hover, .active) {
+  background: var(--dark-active);
+  color: var(--dark-text);
 }
 .workspace-identity {
   margin-top: auto;
@@ -325,13 +334,13 @@
     overflow-x: auto;
     gap: 3px;
   }
-  .workspace-rail nav button {
+  .workspace-rail nav :is(button, a) {
     flex: none;
     white-space: nowrap;
     padding: 0 12px;
   }
-  .workspace-rail nav button.active,
-  [dir='rtl'] .workspace-rail nav button.active {
+  .workspace-rail nav :is(button, a).active,
+  [dir='rtl'] .workspace-rail nav :is(button, a).active {
     box-shadow: inset 0 -3px #55d4d7;
   }
   .workspace-identity {
@@ -410,7 +419,7 @@
   }
   .workspace-rail nav {
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(4, minmax(0, 1fr));
     overflow: visible;
     position: fixed;
     inset-inline: 0;
@@ -421,7 +430,7 @@
     padding: 5px max(8px, env(safe-area-inset-right)) max(5px, env(safe-area-inset-bottom))
       max(8px, env(safe-area-inset-left));
   }
-  .workspace-rail nav button {
+  .workspace-rail nav :is(button, a) {
     white-space: normal;
     padding: 4px 2px;
     gap: 4px;
@@ -1253,11 +1262,12 @@
     height: auto;
   }
   .workspace-rail nav[data-courses='true'] {
-    grid-template-columns: repeat(5, minmax(0, 1fr));
+    grid-template-columns: repeat(6, minmax(44px, 1fr));
+    gap: 2px;
     overflow: visible;
   }
   .workspace-rail nav[data-student='true'] {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
 @media (max-width: 1020px) {

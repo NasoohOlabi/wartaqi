@@ -24,7 +24,7 @@ import {
   UserRound,
 } from 'lucide-react'
 import { useLanguage, type TranslationKey } from './useLanguage'
-import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { attendanceExitDuration, AttendanceRows } from './AttendanceRows'
 import {
   attendanceScopeKey,
@@ -78,6 +78,8 @@ import { teacherStudentUpdateSchema, type NeonTeacher } from '../shared/neon'
 import { OfflineAttendance } from './OfflineAttendance'
 import { TelegramConversationsPage } from './TelegramConversationsPage'
 
+const MessagesPage = lazy(() => import('./messaging/MessagesPage'))
+
 type Projection = ReturnType<typeof projectEvents>
 type Save = (payloads: Payload[]) => Promise<boolean>
 
@@ -110,6 +112,20 @@ export default function Workspace({ goHome }: { goHome: () => void }) {
     <NeonAuth onSignOut={goHome} phoneSignIn={query.phoneSignIn}>
       {(userId, account, signOut, profile, cached) => {
         const administrator = account.role === 'administrator'
+        if (query.view === 'messages') {
+          return (
+            <Suspense fallback={<WorkspaceLoading message={t('Loading records…')} />}>
+              <MessagesPage
+                key={`${userId}:${account.role}:${account.id}`}
+                userId={userId}
+                role={account.role}
+                profile={profile}
+                signOut={signOut}
+                cached={cached}
+              />
+            </Suspense>
+          )
+        }
         const liveOnly =
           query.view === 'profile' ||
           (administrator && ['invitation-message', 'telegram'].includes(query.view))

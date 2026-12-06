@@ -361,7 +361,7 @@ fn write_error(problem: Error) -> Response {
     error(status, message)
 }
 
-async fn bounded_body(body: Body, limit: usize) -> Result<Vec<u8>, Error> {
+pub(crate) async fn bounded_body(body: Body, limit: usize) -> Result<Vec<u8>, Error> {
     let mut chunks = body.into_data_stream();
     let mut bytes = Vec::new();
     while let Some(chunk) = chunks.next().await {

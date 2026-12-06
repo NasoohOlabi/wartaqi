@@ -138,7 +138,10 @@ function viewQueryValue(key: (typeof appViewQueryKeys)[number]) {
     case 'tables':
       return 'synthetic'
     case 'course':
+    case 'messageCourse':
       return courseId
+    case 'messageGroup':
+      return 'announcements'
     case 'courseView':
       return 'students'
     case 'studentMode':
@@ -381,6 +384,8 @@ test('recognized view keys open the cached shell offline and private navigation 
     'account',
     'course',
     'courseView',
+    'messageCourse',
+    'messageGroup',
     'studentMode',
     'all',
     'missing',
@@ -397,11 +402,15 @@ test('recognized view keys open the cached shell offline and private navigation 
   expect(workerSource).not.toContain('inviteMessage')
   expect(workerSource).not.toContain('"login"')
   for (const key of appViewQueryKeys) expect(workerSource).toContain(JSON.stringify(key))
-  const joint = `?${appViewQueryKeys.map((key) => `${key}=${viewQueryValue(key)}`).join('&')}`
+  const joint = `?${appViewQueryKeys
+    .filter((key) => key !== 'messageCourse' && key !== 'messageGroup')
+    .map((key) => `${key}=${viewQueryValue(key)}`)
+    .join('&')}`
   const views = [
     '?page=home',
     '?page=app&registration=recorded',
     `?page=app&view=courses&course=${courseId}&courseView=students&studentMode=groups`,
+    `?page=app&view=messages&messageCourse=${viewQueryValue('messageCourse')}&messageGroup=${viewQueryValue('messageGroup')}`,
     joint,
     '?page=app#access=synthetic-private-token',
   ]
@@ -423,7 +432,9 @@ test('recognized view keys open the cached shell offline and private navigation 
     const cachedUrls = await cachedRequestUrls(page)
     expect(
       cachedUrls.some((url) =>
-        /api\/|token=|inviteMessage=|login=|access=|page=|registration=|studentMode=/.test(url),
+        /api\/|token=|inviteMessage=|login=|access=|page=|registration=|studentMode=|messageCourse=|messageGroup=/.test(
+          url,
+        ),
       ),
     ).toBe(false)
     for (const search of [

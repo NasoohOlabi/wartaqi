@@ -1,0 +1,147 @@
+.messages-page {
+  display: grid;
+  gap: 1rem;
+  width: 100%;
+  max-width: 62rem;
+  min-width: 0;
+}
+
+.messages-page .workspace-page-header {
+  margin-block-end: 0;
+}
+
+.message-course-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr));
+  align-items: start;
+  gap: 1rem;
+}
+
+.message-course h2 {
+  font-size: 1.125rem;
+  font-weight: 700;
+  margin-block-end: 0.5rem;
+  text-align: start;
+}
+
+.message-course li + li {
+  border-block-start: 1px solid var(--dark-border, #d6e8ea);
+}
+
+.message-room-link {
+  display: grid;
+  grid-template-columns: 1.25rem minmax(0, 1fr) 1.125rem;
+  gap: 0.75rem;
+  align-items: center;
+  width: 100%;
+  min-height: 48px;
+  padding: 0.4rem 0.5rem;
+  border-radius: 0.5rem;
+  text-align: start;
+}
+
+.message-room-link:is(:hover, :focus-visible) {
+  background-color: var(--dark-raised, #e7f5f6);
+}
+
+.chat-room {
+  display: grid;
+  gap: 0.875rem;
+}
+
+.chat-older {
+  justify-self: start;
+}
+
+.chat-log {
+  max-height: min(52svh, 34rem);
+  overflow: auto;
+  scrollbar-gutter: stable;
+  padding: 0.25rem;
+  overflow-anchor: none;
+}
+
+.chat-messages {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.chat-bubble {
+  justify-self: start;
+  max-width: min(91%, 41rem);
+  min-width: 0;
+  padding: 0.65rem 0.8rem;
+  background: var(--dark-raised, #edf5f7);
+  border-radius: 0.75rem;
+  overflow-wrap: anywhere;
+}
+
+.chat-bubble[data-mine='true'] {
+  justify-self: end;
+  background: var(--dark-active, #d8f1f0);
+}
+
+.chat-message-byline {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.2rem 0.75rem;
+  align-items: baseline;
+  padding-block-end: 0.2rem;
+}
+
+.chat-message-byline strong {
+  font-size: 0.875rem;
+}
+
+.chat-message-byline time {
+  color: var(--dark-muted, #46676b);
+  font-size: 0.75rem;
+}
+
+.chat-bubble p {
+  white-space: pre-wrap;
+  text-align: start;
+}
+
+.chat-composer {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 0.5rem;
+}
+
+.chat-composer > p {
+  grid-column: 1 / -1;
+}
+
+.chat-composer textarea {
+  resize: vertical;
+}
+
+.chat-composer button,
+.chat-notifications button {
+  min-width: 44px;
+}
+
+.chat-status,
+.chat-notifications,
+.chat-notifications button {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.chat-notification-note,
+.chat-notifications > p {
+  font-size: 0.875rem;
+}
+
+@media (max-width: 700px) {
+  .chat-room {
+    padding: 0.75rem;
+  }
+  .chat-log {
+    max-height: clamp(6rem, calc(100svh - 30rem), 25rem);
+  }
+}

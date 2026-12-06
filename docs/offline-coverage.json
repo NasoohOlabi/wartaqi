@@ -1,6 +1,10 @@
 {
   "selected": [
     {
+      "id": "messaging.spec.ts :: chat catches up after reconnect without queuing a send",
+      "evidence": "Disconnects after the authorized chat opens and hides message history and Send. After reconnect it displays the missed message without sending the draft. The Cache API contains no messaging requests."
+    },
+    {
       "id": "offline-attendance.spec.ts :: the full roster, attendance, notes and profile edits survive a cold offline restart and reconcile",
       "evidence": "Disconnects after a prepared teacher grant, reopens the roster, and queues Present, Absent, notes, and profile edits. It keeps the same retry id after a lost reply. A student removed by the authorized snapshot stays off the roster while Offline."
     },
@@ -91,6 +95,22 @@
     }
   ],
   "excluded": [
+    {
+      "kind": "online-fault",
+      "reason": "The browser stays online while a send acknowledgment fails, then receives the message after retry. The account loses its group while online.",
+      "tests": [
+        "messaging.spec.ts :: student can read announcements, chat, retry a send and lose withdrawn access"
+      ]
+    },
+    {
+      "kind": "unasserted",
+      "reason": "These cases check connected layout, opt-in and service worker notification events.",
+      "tests": [
+        "messaging.spec.ts :: Arabic chat deep link stays within the page at the project width",
+        "messaging.spec.ts :: notification opt-in and opt-out follow the user action",
+        "messaging.spec.ts :: service worker shows a generic notification and validates its conversation link"
+      ]
+    },
     {
       "kind": "online-fault",
       "reason": "The browser stays online. The test blocks storage, a lock, or a restored batch. Disconnecting would not reproduce that failure.",

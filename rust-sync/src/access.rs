@@ -46,6 +46,9 @@ impl Grant {
     pub(crate) fn requires_setup(&self) -> bool {
         self.requires_setup
     }
+    pub(crate) fn temporary_password(&self) -> bool {
+        self.temporary_password
+    }
     pub(crate) fn is_admin(&self) -> bool {
         self.role == "administrator"
     }

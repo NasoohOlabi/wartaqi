@@ -1,0 +1,263 @@
+use super::*;
+use web_push_native::p256::{SecretKey, elliptic_curve::sec1::ToEncodedPoint};
+
+#[test]
+fn limits_delivery_to_browser_push_providers() {
+    for endpoint in [
+        "https://fcm.googleapis.com/fcm/send/fixture",
+        "https://updates.push.services.mozilla.com/wpush/v2/fixture",
+        "https://web.push.apple.com/fixture",
+        "https://wns2-example.notify.windows.com/fixture?mode=push",
+    ] {
+        assert!(provider_endpoint(endpoint).is_ok(), "{endpoint}");
+    }
+    for endpoint in [
+        "http://web.push.apple.com/fixture",
+        "https://localhost/fixture",
+        "https://fcm.googleapis.com.attacker.test/fixture",
+        "https://fcm.googleapis.com@attacker.test/fixture",
+        "https://attacker@fcm.googleapis.com/fixture",
+        "https://@fcm.googleapis.com/fixture",
+        "https://web.push.apple.com:8443/fixture",
+        "https://web.push.apple.com/fixture#has-fragment",
+        "https://web.push.apple.com/./fixture",
+        "https://evilnotify.windows.com/fixture",
+        "https://[::1]/fixture",
+    ] {
+        assert!(provider_endpoint(endpoint).is_err(), "{endpoint}");
+    }
+}
+
+#[test]
+fn encrypts_a_generic_notification_with_the_browser_key_and_vapid() {
+    let push = Push::new(
+        &URL_SAFE_NO_PAD.encode([1; 32]),
+        "mailto:push-fixture@example.test".to_owned(),
+    )
+    .unwrap();
+    let receiver = SecretKey::from_slice(&[2; 32]).unwrap();
+    let auth = [3; 16];
+    let mut device = Device {
+        subscription: Subscription {
+            endpoint: "https://web.push.apple.com/fixture".to_owned(),
+            keys: Keys {
+                p256dh: URL_SAFE_NO_PAD.encode(receiver.public_key().to_encoded_point(false)),
+                auth: URL_SAFE_NO_PAD.encode(auth),
+            },
+        },
+        locale: "ar".to_owned(),
+    };
+    let job = Job {
+        subscription: 1,
+        course_id: "00000000-0000-4000-8000-000000000001".to_owned(),
+        group_id: "announcements".to_owned(),
+        message_id: "00000000-0000-4000-8000-000000000002".to_owned(),
+        session_id: "00000000-0000-4000-8000-000000000003".to_owned(),
+        attempts: 1,
+    };
+    let request = push.request(&job, &device).unwrap();
+    let headers = request.headers();
+    let authorization = headers[header::AUTHORIZATION].to_str().unwrap();
+    let uncompressed_key = URL_SAFE_NO_PAD.decode(push.public_key()).unwrap();
+    assert_eq!(uncompressed_key.len(), 65);
+    assert_eq!(uncompressed_key[0], 4);
+    assert!(authorization.starts_with("vapid t="));
+    assert!(authorization.ends_with(push.public_key()));
+    assert_eq!(headers["ttl"], "300");
+    assert_eq!(headers["topic"].as_bytes().len(), 32);
+    assert_eq!(headers[header::CONTENT_ENCODING], "aes128gcm");
+    let cipher = request.body().unwrap().as_bytes().unwrap().to_vec();
+    let plaintext = web_push_native::decrypt(cipher, &receiver, &Auth::from(auth)).unwrap();
+    assert_eq!(
+        serde_json::from_slice::<Value>(&plaintext).unwrap(),
+        json!({
+            "title": "وارتق",
+            "body": "لديك إعلان جديد في الدورة.",
+            "courseId": job.course_id,
+            "groupId": "announcements"
+        }),
+    );
+    device.subscription.keys.auth = URL_SAFE_NO_PAD.encode([3; 17]);
+    assert!(push.request(&job, &device).is_err());
+}
+
+#[test]
+fn treats_expired_endpoints_and_transient_errors_differently() {
+    let mut headers = HeaderMap::new();
+    headers.insert(header::RETRY_AFTER, header::HeaderValue::from_static("30"));
+    assert_eq!(
+        classify_response(StatusCode::TOO_MANY_REQUESTS, &headers),
+        Delivery::Retry(Some(Duration::from_secs(30))),
+    );
+    assert_eq!(
+        classify_response(StatusCode::SERVICE_UNAVAILABLE, &HeaderMap::new()),
+        Delivery::Retry(None),
+    );
+    for status in [StatusCode::NOT_FOUND, StatusCode::GONE] {
+        assert_eq!(classify_response(status, &headers), Delivery::Unsubscribe);
+    }
+    for status in [StatusCode::CREATED, StatusCode::FORBIDDEN] {
+        assert_eq!(classify_response(status, &headers), Delivery::Complete);
+    }
+}
+
+struct TestLearner {
+    subject: String,
+    student: String,
+    session: String,
+}
+
+async fn subscribe_learner(tx: &Transaction<'_>, course_id: Option<&str>) -> TestLearner {
+    let subject: String = tx
+        .query_one("SELECT gen_random_uuid()::text", &[])
+        .await
+        .unwrap()
+        .get(0);
+    let learner = tx
+        .query_one(
+            r#"WITH identity AS (
+                 INSERT INTO neon_auth."user" (id, name, email)
+                 VALUES ($1::text::uuid, 'Push fixture', $1 || '@example.test')
+               ), student AS (
+                 INSERT INTO students (id, name) VALUES (gen_random_uuid(), 'Push fixture')
+                 RETURNING id
+               ), account AS (
+                 INSERT INTO app_accounts (auth_user_id, role, student_id)
+                 SELECT $1, 'student', id FROM student
+               ), session AS (
+                 INSERT INTO neon_auth.session (id, "userId", "expiresAt", token)
+                 VALUES (gen_random_uuid(), $1::text::uuid, now() + interval '1 hour', $1)
+                 RETURNING id
+               )
+               SELECT student.id::text, session.id::text FROM student CROSS JOIN session"#,
+            &[&subject],
+        )
+        .await
+        .unwrap();
+    let student: String = learner.get(0);
+    let session: String = learner.get(1);
+    if let Some(course_id) = course_id {
+        tx.execute(
+            r#"INSERT INTO course_enrollments (id, course_id, student_id)
+               VALUES (gen_random_uuid(), $1::text::uuid, $2::text::uuid)"#,
+            &[&course_id, &student],
+        )
+        .await
+        .unwrap();
+    }
+    let receiver = SecretKey::from_slice(&[2; 32]).unwrap();
+    let subscription = json!({
+        "action": "subscribe",
+        "subscription": {
+            "endpoint": format!("https://fcm.googleapis.com/fcm/send/{subject}"),
+            "keys": {
+                "p256dh": URL_SAFE_NO_PAD.encode(receiver.public_key().to_encoded_point(false)),
+                "auth": URL_SAFE_NO_PAD.encode([3; 16]),
+            }
+        },
+        "locale": "en"
+    });
+    update(tx, &subject, &subject, subscription, true)
+        .await
+        .unwrap();
+    TestLearner {
+        subject,
+        student,
+        session,
+    }
+}
+
+async fn enqueue_test_message(tx: &Transaction<'_>, course_id: &str, author: &str) -> String {
+    let message: String = tx
+        .query_one(
+            r#"INSERT INTO course_messages (id, course_id, group_id, author_subject, sender_name, body)
+               VALUES (gen_random_uuid(), $1::text::uuid, 'unassigned', $2, 'Push fixture', 'Hello')
+               RETURNING id::text"#,
+            &[&course_id, &author],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    enqueue(tx, &message).await.unwrap();
+    message
+}
+
+#[tokio::test]
+async fn queues_only_current_members_and_rechecks_after_membership_or_session_changes() {
+    let Ok(url) = std::env::var("TEST_RAILWAY_DATABASE_URL") else {
+        return;
+    };
+    let (mut client, connection) = tokio_postgres::connect(&url, tokio_postgres::NoTls)
+        .await
+        .unwrap();
+    let connection = tokio::spawn(connection);
+    let tx = client.transaction().await.unwrap();
+    let course: String = tx
+        .query_one(
+            "INSERT INTO courses (id, name) VALUES (gen_random_uuid(), 'Push fixture') RETURNING id::text",
+            &[],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    tx.execute(
+        "INSERT INTO course_message_rooms (course_id, group_id) VALUES ($1::text::uuid, 'unassigned')",
+        &[&course],
+    )
+    .await
+    .unwrap();
+    let sender = subscribe_learner(&tx, Some(&course)).await;
+    let recipient = subscribe_learner(&tx, Some(&course)).await;
+    subscribe_learner(&tx, None).await;
+
+    let first = enqueue_test_message(&tx, &course, &sender.subject).await;
+    let [job] = claim(&tx).await.unwrap().try_into().ok().unwrap();
+    assert_eq!(job.message_id, first);
+    assert_eq!(job.session_id, recipient.session);
+    assert_eq!(job.attempts, 1);
+    assert!(claim(&tx).await.unwrap().is_empty());
+    assert!(authorized_device(&tx, &job).await.unwrap().is_some());
+    settle(&tx, &job, None, Delivery::Retry(None))
+        .await
+        .unwrap();
+    assert!(claim(&tx).await.unwrap().is_empty());
+
+    let second = enqueue_test_message(&tx, &course, &sender.subject).await;
+    let [new_job] = claim(&tx).await.unwrap().try_into().ok().unwrap();
+    assert_eq!(new_job.message_id, second);
+    settle(&tx, &job, None, Delivery::Complete).await.unwrap();
+    assert!(authorized_device(&tx, &new_job).await.unwrap().is_some());
+    tx.execute(
+        r#"UPDATE course_enrollments SET active = false
+           WHERE course_id = $1::text::uuid AND student_id = $2::text::uuid"#,
+        &[&course, &recipient.student],
+    )
+    .await
+    .unwrap();
+    assert!(authorized_device(&tx, &new_job).await.unwrap().is_none());
+    settle(&tx, &new_job, None, Delivery::Complete)
+        .await
+        .unwrap();
+    enqueue_test_message(&tx, &course, &sender.subject).await;
+    assert!(claim(&tx).await.unwrap().is_empty());
+
+    tx.execute(
+        r#"UPDATE course_enrollments SET active = true
+           WHERE course_id = $1::text::uuid AND student_id = $2::text::uuid"#,
+        &[&course, &recipient.student],
+    )
+    .await
+    .unwrap();
+    enqueue_test_message(&tx, &course, &sender.subject).await;
+    tx.execute(
+        "DELETE FROM neon_auth.session WHERE id = $1::text::uuid",
+        &[&recipient.session],
+    )
+    .await
+    .unwrap();
+    assert!(claim(&tx).await.unwrap().is_empty());
+
+    tx.rollback().await.unwrap();
+    drop(client);
+    connection.await.unwrap().unwrap();
+}
