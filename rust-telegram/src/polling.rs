@@ -15,7 +15,7 @@ use crate::{Telegram, storage::Storage};
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 const RECEIPT_TTL_MS: i64 = 6 * 24 * 60 * 60 * 1_000;
 
-/// A poller persists each accepted update before invoking its handler.
+/// A poller persists each new update's offset before invoking its handler.
 /// Run only one poller against a given Telegram bot and state database.
 pub struct Poller<'a> {
     telegram: &'a Telegram,
@@ -42,9 +42,29 @@ impl<'a> Poller<'a> {
         self.ready.clone()
     }
 
-    /// Processes a single provider batch. A validator checks the worker's input contract
-    /// before the durable receipt is written. Failed handlers invoke `notify_failure`.
+    /// Processes a single provider batch, claiming each update before validation or handling.
+    /// Rejected updates and failed handlers invoke `notify_failure`.
     pub async fn poll_once<V, H, F, N, NF>(
+        &mut self,
+        validate: &mut V,
+        handle: &mut H,
+        notify_failure: &mut N,
+    ) -> Result<()>
+    where
+        V: FnMut(&Update) -> bool,
+        H: FnMut(Update) -> F,
+        F: Future<Output = Result<()>>,
+        N: FnMut(Update) -> NF,
+        NF: Future<Output = ()>,
+    {
+        let result = self.poll_batch(validate, handle, notify_failure).await;
+        if result.is_err() {
+            self.ready.store(false, Ordering::Relaxed);
+        }
+        result
+    }
+
+    async fn poll_batch<V, H, F, N, NF>(
         &mut self,
         validate: &mut V,
         handle: &mut H,
@@ -65,19 +85,9 @@ impl<'a> Poller<'a> {
             self.last_prune = Some(Instant::now());
         }
         let offset = read_offset(self.storage)?;
-        let updates = match self.telegram.updates(offset, self.ready()).await {
-            Ok(updates) => updates,
-            Err(error) => {
-                self.ready.store(false, Ordering::Relaxed);
-                return Err(error.into());
-            }
-        };
+        let updates = self.telegram.updates(offset, self.ready()).await?;
         self.ready.store(true, Ordering::Relaxed);
         for update in updates {
-            if matches!(update.kind, UpdateKind::Error(_)) || !validate(&update) {
-                notify_failure(update).await;
-                continue;
-            }
             if i64::from(update.id.0) < i64::from(read_offset(self.storage)?) {
                 continue;
             }
@@ -88,11 +98,15 @@ impl<'a> Poller<'a> {
                 .duration_since(UNIX_EPOCH)?
                 .as_millis()
                 .try_into()?;
-            if self
+            if let Err(error) = self
                 .storage
                 .set("offset", &json!(next), now + RECEIPT_TTL_MS)
-                .is_err()
             {
+                self.ready.store(false, Ordering::Relaxed);
+                notify_failure(update).await;
+                return Err(error);
+            }
+            if matches!(update.kind, UpdateKind::Error(_)) || !validate(&update) {
                 notify_failure(update).await;
                 continue;
             }
@@ -123,7 +137,6 @@ impl<'a> Poller<'a> {
                 .await
                 .is_err()
             {
-                self.ready.store(false, Ordering::Relaxed);
                 tokio::time::sleep(Duration::from_secs(3)).await;
             }
         }
@@ -144,6 +157,102 @@ mod tests {
     use base64::{Engine, engine::general_purpose::STANDARD};
     use serde_json::Value;
     use std::sync::{Arc, Mutex};
+
+    #[tokio::test]
+    async fn rejected_and_malformed_updates_are_acknowledged_once() -> Result<()> {
+        let requests = Arc::new(Mutex::new(Vec::<Value>::new()));
+        let app = Router::new().route("/bottest/GetUpdates", post(
+            |State(requests): State<Arc<Mutex<Vec<Value>>>>, Json(body): Json<Value>| async move {
+                requests.lock().unwrap().push(body);
+                Json(json!({"ok": true, "result": [
+                    {"update_id": 42, "message": {"message_id": 7, "date": 1, "chat": {"id": 2, "type": "private"}, "text": "hello"}},
+                    {"update_id": 43, "message": null}
+                ]}))
+            }
+        )).with_state(requests.clone());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let address = listener.local_addr()?;
+        let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let telegram = Telegram::new("test", format!("http://{address}/").parse()?)?;
+        let storage = Storage::open(":memory:", &STANDARD.encode([37; 32]))?;
+        let mut poller = Poller::new(&telegram, &storage);
+        let failures = Arc::new(Mutex::new(Vec::new()));
+        let mut validate = |_: &Update| false;
+        let mut handle = |_: Update| async { Err("unexpected handler".into()) };
+        let mut notify = {
+            let failures = failures.clone();
+            move |update: Update| {
+                failures.lock().unwrap().push(update.id.0);
+                async {}
+            }
+        };
+        poller
+            .poll_once(&mut validate, &mut handle, &mut notify)
+            .await?;
+        poller
+            .poll_once(&mut validate, &mut handle, &mut notify)
+            .await?;
+        assert_eq!(*failures.lock().unwrap(), vec![42, 43]);
+        assert_eq!(storage.get("offset")?, Some(json!(44)));
+        assert_eq!(requests.lock().unwrap()[1]["offset"], 44);
+        task.abort();
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn receipt_failure_stops_batch_and_clears_readiness() -> Result<()> {
+        let app = Router::new().route("/bottest/GetUpdates", post(|| async {
+            Json(json!({"ok": true, "result": [
+                {"update_id": 42, "message": {"message_id": 7, "date": 1, "chat": {"id": 2, "type": "private"}, "text": "one"}},
+                {"update_id": 43, "message": {"message_id": 8, "date": 1, "chat": {"id": 2, "type": "private"}, "text": "two"}}
+            ]}))
+        }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let address = listener.local_addr()?;
+        let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let telegram = Telegram::new("test", format!("http://{address}/").parse()?)?;
+        let path = std::env::temp_dir().join(format!(
+            "wartaq-poll-failure-{}-{}.sqlite",
+            std::process::id(),
+            SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos()
+        ));
+        let storage = Storage::open(&path, &STANDARD.encode([37; 32]))?;
+        let db = rusqlite::Connection::open(&path)?;
+        db.execute_batch("CREATE TRIGGER reject_receipt BEFORE INSERT ON state WHEN NEW.key = 'offset' BEGIN SELECT RAISE(FAIL, 'synthetic'); END;")?;
+        let mut poller = Poller::new(&telegram, &storage);
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let mut validate = |_: &Update| true;
+        let mut handle = {
+            let calls = calls.clone();
+            move |update: Update| {
+                calls.lock().unwrap().push(update.id.0);
+                async { Ok(()) }
+            }
+        };
+        let mut notify = |_: Update| async {};
+        assert!(
+            poller
+                .poll_once(&mut validate, &mut handle, &mut notify)
+                .await
+                .is_err()
+        );
+        assert!(!poller.ready());
+        assert_eq!(storage.get("offset")?, None);
+        assert!(calls.lock().unwrap().is_empty());
+        db.execute_batch("DROP TRIGGER reject_receipt")?;
+        poller
+            .poll_once(&mut validate, &mut handle, &mut notify)
+            .await?;
+        assert!(poller.ready());
+        assert_eq!(*calls.lock().unwrap(), vec![42, 43]);
+        assert_eq!(storage.get("offset")?, Some(json!(44)));
+        task.abort();
+        drop(poller);
+        drop(db);
+        drop(storage);
+        std::fs::remove_file(path)?;
+        Ok(())
+    }
 
     #[tokio::test]
     async fn receipt_survives_failure_restart_and_duplicate_delivery() -> Result<()> {
