@@ -3,7 +3,7 @@ use std::{sync::Arc, time::Duration};
 use axum::{
     Json, Router,
     body::Body,
-    extract::{Query, Request, State, rejection::QueryRejection},
+    extract::{DefaultBodyLimit, Query, Request, State, rejection::QueryRejection},
     http::{HeaderMap, HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
     routing::{get, post},
@@ -15,6 +15,11 @@ use tokio::sync::{broadcast, watch};
 use tokio_postgres::{IsolationLevel, Row, Transaction};
 
 use crate::{access, api, ledger, message_push, session_identity, writes::Error};
+
+#[path = "message_media.rs"]
+mod media;
+#[path = "message_polls.rs"]
+mod polls;
 
 const PAGE_SIZE: usize = 50;
 const WAIT: Duration = Duration::from_secs(20);
@@ -80,6 +85,16 @@ pub(crate) fn router(
         .route("/api/messages/rooms", get(rooms))
         .route("/api/messages/history", get(history))
         .route("/api/messages/send", post(send))
+        .route("/api/messages/vote", post(polls::vote))
+        .route("/api/messages/poll-voters", get(polls::voters))
+        .route(
+            "/api/messages/media",
+            post(media::upload).layer(DefaultBodyLimit::max(media::MAX_UPLOAD_BODY)),
+        )
+        .route(
+            "/api/messages/media/{id}",
+            get(media::download).head(media::download),
+        )
         .route("/api/messages/push", get(push_key).post(update_push))
         .with_state(App {
             pool,
@@ -222,6 +237,16 @@ async fn room_access(tx: &Transaction<'_>, subject: &str, room: &Room) -> Result
     .ok_or(Problem::Forbidden)
 }
 
+async fn lock_course(tx: &Transaction<'_>, room: &Room) -> Result<(), Problem> {
+    // Sharing the catalog's course lock orders posting and voting against reassignment and closure.
+    tx.query_one(
+        "SELECT pg_advisory_xact_lock_shared(hashtextextended($1, 0))",
+        &[&room.course_id],
+    )
+    .await?;
+    Ok(())
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct History {
@@ -230,6 +255,7 @@ struct History {
     before: Option<i64>,
     after: Option<i64>,
     wait: Option<u8>,
+    polls: Option<String>,
 }
 
 #[derive(Clone, Copy)]
@@ -242,6 +268,7 @@ enum Cursor {
 struct Page {
     messages: Vec<Value>,
     has_more: bool,
+    poll_updates: Vec<Value>,
 }
 
 fn message(row: &Row, subject: &str) -> Value {
@@ -255,7 +282,14 @@ fn message(row: &Row, subject: &str) -> Value {
     })
 }
 
-async fn read_page(app: &App, auth: &Auth, room: &Room, cursor: Cursor) -> Result<Page, Problem> {
+async fn read_page(
+    app: &App,
+    auth: &Auth,
+    room: &Room,
+    cursor: Cursor,
+    tracked: &[String],
+    wait_if_empty: bool,
+) -> Result<Page, Problem> {
     let mut client = app.pool.get().await?;
     let tx = client
         .build_transaction()
@@ -271,8 +305,10 @@ async fn read_page(app: &App, auth: &Auth, room: &Room, cursor: Cursor) -> Resul
         Cursor::After(sequence) => ("sequence > $3", "ASC", Some(sequence)),
     };
     let query = format!(
-        "SELECT {MESSAGE_COLUMNS} FROM public.course_messages WHERE course_id = $1::text::uuid
-         AND group_id = $2 AND {boundary} ORDER BY sequence {sort} LIMIT $4"
+        "SELECT {MESSAGE_COLUMNS}, poll IS NOT NULL AS has_poll, {}
+         FROM public.course_messages WHERE course_id = $1::text::uuid
+         AND group_id = $2 AND {boundary} ORDER BY sequence {sort} LIMIT $4",
+        media::ATTACHMENT_SQL,
     );
     let rows = tx
         .query(
@@ -285,17 +321,47 @@ async fn read_page(app: &App, auth: &Auth, room: &Room, cursor: Cursor) -> Resul
             ],
         )
         .await?;
-    tx.commit().await?;
     let has_more = rows.len() > PAGE_SIZE;
+    let rows = &rows[..rows.len().min(PAGE_SIZE)];
+    let tracked = if wait_if_empty && rows.is_empty() {
+        &[]
+    } else {
+        tracked
+    };
+    let mut poll_ids = tracked.to_vec();
+    poll_ids.extend(rows.iter().filter_map(|row| {
+        row.get::<_, bool>("has_poll")
+            .then(|| row.get::<_, String>("id"))
+    }));
+    poll_ids.sort_unstable();
+    poll_ids.dedup();
+    let views = polls::views(&tx, &auth.subject, room, &poll_ids).await?;
+    tx.commit().await?;
+    let poll_updates = tracked
+        .iter()
+        .filter_map(|id| views.get(id).map(|poll| json!({ "id": id, "poll": poll })))
+        .collect();
     let mut messages: Vec<_> = rows
         .iter()
-        .take(PAGE_SIZE)
-        .map(|row| message(row, &auth.subject))
+        .map(|row| {
+            let mut result = message(row, &auth.subject);
+            if let Some(poll) = views.get(row.get::<_, &str>("id")) {
+                result["poll"] = poll.clone();
+            }
+            if let Some(attachment) = row.get::<_, Option<Value>>("attachment") {
+                result["attachment"] = attachment;
+            }
+            result
+        })
         .collect();
     if !matches!(cursor, Cursor::After(_)) {
         messages.reverse();
     }
-    Ok(Page { messages, has_more })
+    Ok(Page {
+        messages,
+        has_more,
+        poll_updates,
+    })
 }
 
 async fn wait_for_room(receiver: &mut broadcast::Receiver<Option<Room>>, room: &Room) {
@@ -327,9 +393,11 @@ async fn history(
         }
         _ => return Err(Problem::Invalid),
     };
+    let tracked = query.polls.as_deref().map(polls::tracked_ids).transpose()?;
+    let ids = tracked.as_deref().unwrap_or_default();
     // Subscribe before reading so a commit between the first query and the wait still wakes us.
     let mut receiver = wait.then(|| app.hints.subscribe());
-    let mut page = read_page(&app, &auth, &room, cursor).await?;
+    let mut page = read_page(&app, &auth, &room, cursor, ids, wait).await?;
     if let Some(receiver) = &mut receiver
         && page.messages.is_empty()
     {
@@ -338,11 +406,13 @@ async fn history(
             _ = app.shutdown.changed() => return Err(Problem::Unavailable),
         }
         // The wait holds no pool slot or grant. A move, sign-out or expiry can revoke this request.
-        page = read_page(&app, &auth, &room, cursor).await?;
+        page = read_page(&app, &auth, &room, cursor, ids, false).await?;
     }
-    Ok(reply(
-        json!({ "messages": page.messages, "hasMore": page.has_more }),
-    ))
+    let mut result = json!({ "messages": page.messages, "hasMore": page.has_more });
+    if tracked.is_some() {
+        result["pollUpdates"] = json!(page.poll_updates);
+    }
+    Ok(reply(result))
 }
 
 #[derive(Deserialize)]
@@ -351,6 +421,7 @@ struct SendMessage {
     room: Room,
     id: String,
     body: String,
+    poll: Option<polls::Poll>,
 }
 
 async fn input<T: serde::de::DeserializeOwned>(body: Body) -> Result<T, Problem> {
@@ -364,20 +435,129 @@ async fn retry(
     room: &Room,
     id: &str,
     body: &str,
+    poll: Option<&Value>,
+    attachment: Option<&media::Upload>,
 ) -> Result<Option<Value>, Problem> {
-    let query =
-        format!("SELECT {MESSAGE_COLUMNS} FROM public.course_messages WHERE id = $1::text::uuid");
+    let query = format!(
+        "SELECT {MESSAGE_COLUMNS}, poll, {} FROM public.course_messages WHERE id = $1::text::uuid",
+        media::ATTACHMENT_SQL,
+    );
     let Some(row) = tx.query_opt(&query, &[&id]).await? else {
         return Ok(None);
     };
+    let stored_attachment: Option<Value> = row.get("attachment");
     if row.get::<_, String>("author_subject") != auth.subject
         || row.get::<_, String>("course_id") != room.course_id
         || row.get::<_, String>("group_id") != room.group_id
         || row.get::<_, String>("body") != body
+        || row.get::<_, Option<Value>>("poll").as_ref() != poll
+        || stored_attachment.is_some() != attachment.is_some()
     {
         return Err(Problem::Conflict);
     }
-    Ok(Some(message(&row, &auth.subject)))
+    let mut result = message(&row, &auth.subject);
+    if let Some(upload) = attachment {
+        if !media::matches(tx, id, upload).await? {
+            return Err(Problem::Conflict);
+        }
+        result["attachment"] = json!(stored_attachment);
+    }
+    if poll.is_some() {
+        result["poll"] = poll_view(tx, auth, room, id).await?;
+    }
+    Ok(Some(result))
+}
+
+async fn poll_view(
+    tx: &Transaction<'_>,
+    auth: &Auth,
+    room: &Room,
+    id: &str,
+) -> Result<Value, Problem> {
+    let mut views = polls::views(tx, &auth.subject, room, &[id.to_ascii_lowercase()]).await?;
+    views
+        .pop_first()
+        .map(|(_, view)| view)
+        .ok_or(Problem::Unavailable)
+}
+
+async fn append(
+    app: &App,
+    auth: &Auth,
+    room: &Room,
+    id: &str,
+    body: &str,
+    poll: Option<&Value>,
+    attachment: Option<&media::Upload>,
+) -> Result<Value, Problem> {
+    let mut client = app.pool.get().await?;
+    let tx = client.transaction().await?;
+    auth.check_session(&tx).await?;
+    if !room_access(&tx, &auth.subject, room).await? {
+        let value = retry(&tx, auth, room, id, body, poll, attachment)
+            .await?
+            .ok_or(Problem::Forbidden)?;
+        tx.commit().await?;
+        return Ok(value);
+    }
+
+    lock_course(&tx, room).await?;
+    tx.execute(
+        "INSERT INTO public.course_message_rooms(course_id, group_id) VALUES ($1::text::uuid, $2)
+         ON CONFLICT DO NOTHING",
+        &[&room.course_id, &room.group_id],
+    )
+    .await?;
+    // Hold the room until commit so higher sequence numbers cannot become visible first.
+    tx.query_one(
+        "SELECT 1 FROM public.course_message_rooms WHERE course_id = $1::text::uuid AND group_id = $2 FOR UPDATE",
+        &[&room.course_id, &room.group_id],
+    ).await?;
+    auth.check_session(&tx).await?;
+    let grant = auth.grant(&tx).await?;
+    if !room_access(&tx, &auth.subject, room).await? {
+        return Err(Problem::Forbidden);
+    }
+
+    let insert = format!(
+        "INSERT INTO public.course_messages(id, course_id, group_id, author_subject, sender_name, body, poll)
+         VALUES ($1::text::uuid, $2::text::uuid, $3, $4, $5, $6, $7) ON CONFLICT (id) DO NOTHING
+         RETURNING {MESSAGE_COLUMNS}"
+    );
+    let saved = tx
+        .query_opt(
+            &insert,
+            &[
+                &id,
+                &room.course_id,
+                &room.group_id,
+                &auth.subject,
+                &grant.name(),
+                &body,
+                &poll,
+            ],
+        )
+        .await?;
+    let value = if let Some(row) = saved {
+        let mut result = message(&row, &auth.subject);
+        if let Some(upload) = attachment {
+            media::insert(&tx, id, &auth.subject, upload).await?;
+            result["attachment"] = media::view(upload);
+        }
+        if poll.is_some() {
+            result["poll"] = poll_view(&tx, auth, room, id).await?;
+        }
+        if app.push.is_some() {
+            message_push::enqueue(&tx, id).await?;
+        }
+        result
+    } else {
+        retry(&tx, auth, room, id, body, poll, attachment)
+            .await?
+            .ok_or(Problem::Conflict)?
+    };
+    tx.commit().await?;
+    Ok(value)
 }
 
 async fn send(State(app): State<App>, request: Request) -> Result<Response, Problem> {
@@ -393,70 +573,11 @@ async fn send(State(app): State<App>, request: Request) -> Result<Response, Prob
     {
         return Err(Problem::Invalid);
     }
-
-    let mut client = app.pool.get().await?;
-    let tx = client.transaction().await?;
-    auth.check_session(&tx).await?;
-    if !room_access(&tx, &auth.subject, &room).await? {
-        let message = retry(&tx, &auth, &room, &id, body)
-            .await?
-            .ok_or(Problem::Forbidden)?;
-        tx.commit().await?;
-        return Ok(reply(json!({ "message": message })));
-    }
-
-    // Sharing the catalog's course lock orders posting against reassignment and closure.
-    tx.query_one(
-        "SELECT pg_advisory_xact_lock_shared(hashtextextended($1, 0))",
-        &[&room.course_id],
-    )
-    .await?;
-    tx.execute(
-        "INSERT INTO public.course_message_rooms(course_id, group_id) VALUES ($1::text::uuid, $2)
-         ON CONFLICT DO NOTHING",
-        &[&room.course_id, &room.group_id],
-    )
-    .await?;
-    // Hold the room until commit so higher sequence numbers cannot become visible first.
-    tx.query_one(
-        "SELECT 1 FROM public.course_message_rooms WHERE course_id = $1::text::uuid AND group_id = $2 FOR UPDATE",
-        &[&room.course_id, &room.group_id],
-    ).await?;
-    auth.check_session(&tx).await?;
-    let grant = auth.grant(&tx).await?;
-    if !room_access(&tx, &auth.subject, &room).await? {
-        return Err(Problem::Forbidden);
-    }
-
-    let insert = format!(
-        "INSERT INTO public.course_messages(id, course_id, group_id, author_subject, sender_name, body)
-         VALUES ($1::text::uuid, $2::text::uuid, $3, $4, $5, $6) ON CONFLICT (id) DO NOTHING
-         RETURNING {MESSAGE_COLUMNS}"
-    );
-    let saved = tx
-        .query_opt(
-            &insert,
-            &[
-                &id,
-                &room.course_id,
-                &room.group_id,
-                &auth.subject,
-                &grant.name(),
-                &body,
-            ],
-        )
-        .await?;
-    let value = if let Some(row) = saved {
-        if app.push.is_some() {
-            message_push::enqueue(&tx, &id).await?;
-        }
-        message(&row, &auth.subject)
-    } else {
-        retry(&tx, &auth, &room, &id, body)
-            .await?
-            .ok_or(Problem::Conflict)?
-    };
-    tx.commit().await?;
+    let poll = request
+        .poll
+        .map(|poll| serde_json::to_value(poll.clean()?).map_err(|_| Problem::Unavailable))
+        .transpose()?;
+    let value = append(&app, &auth, &room, &id, body, poll.as_ref(), None).await?;
     Ok(reply(json!({ "message": value })))
 }
 

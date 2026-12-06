@@ -2,6 +2,7 @@ import { expect, test, type Page } from '@playwright/test'
 import { randomUUID } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 import { z } from 'zod'
+import { type ChatMessage, pollDraftSchema } from '../src/messaging/contracts'
 
 const userId = 'c03e5f91-8ad1-407c-a12d-8a3d8afc2e09'
 const studentId = 'f7d8a359-cc44-4c28-9c52-5cc6d0960762'
@@ -18,7 +19,12 @@ const postBody = z.object({
   body: z.string(),
   courseId: z.uuid(),
   groupId: z.string(),
+  poll: pollDraftSchema.optional(),
 })
+const png = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9lHh0AAAAASUVORK5CYII=',
+  'base64',
+)
 
 function message(sequence: number, body: string, mine = false, id: string = randomUUID()) {
   return {
@@ -34,7 +40,8 @@ function message(sequence: number, body: string, mine = false, id: string = rand
 async function mockMessaging(page: Page, publicKey: string | null = null) {
   const posts: z.infer<typeof postBody>[] = []
   const pushActions: string[] = []
-  const group = [message(1, 'Earlier message'), message(2, 'Recent message')]
+  const group: ChatMessage[] = [message(1, 'Earlier message'), message(2, 'Recent message')]
+  const uploaded = new Map<string, { bytes: Buffer; mimeType: string }>()
   const news = message(7, 'Course news')
   let canRead = true
   let loseReply = true
@@ -106,12 +113,79 @@ async function mockMessaging(page: Page, publicKey: string | null = null) {
       const post = postBody.parse(request.postDataJSON())
       posts.push(post)
       const saved = group.find(({ id }) => id === post.id) ?? message(4, post.body, true, post.id)
+      if (post.poll && !('poll' in saved)) {
+        group.push({
+          ...saved,
+          poll: {
+            question: post.body,
+            options: post.poll.options.map((label) => ({ label, votes: 0 })),
+            canVote: true,
+            multiple: post.poll.multiple,
+            selected: [],
+          },
+        })
+        return route.fulfill({ json: { message: group.at(-1) } })
+      }
       if (!group.includes(saved)) group.push(saved)
       if (loseReply) {
         loseReply = false
         return route.abort('failed')
       }
       return route.fulfill({ json: { message: saved } })
+    }
+    if (pathname === '/api/messages/vote') {
+      const { id, choices } = z
+        .object({ id: z.uuid(), choices: z.array(z.int()) })
+        .parse(request.postDataJSON())
+      const current = group.find((item) => item.id === id)
+      if (!current?.poll) return route.fulfill({ status: 404 })
+      current.poll.selected = choices
+      current.poll.options.forEach((option, index) => {
+        option.votes = Number(choices.includes(index))
+      })
+      return route.fulfill({ json: { poll: current.poll } })
+    }
+    if (pathname === '/api/messages/poll-voters') {
+      const poll = group.find(({ id }) => id === searchParams.get('id'))?.poll
+      if (!poll) return route.fulfill({ status: 404 })
+      return route.fulfill({
+        json: {
+          options: poll.options.map(({ label }, index) => ({
+            label,
+            voters: poll.selected.includes(index) ? [learner] : [],
+          })),
+        },
+      })
+    }
+    if (pathname === '/api/messages/media' && request.method() === 'POST') {
+      const payload = request.postDataBuffer()
+      if (!payload) throw new Error('Expected multipart bytes')
+      const form = await new Response(new Uint8Array(payload), {
+        headers: { 'content-type': request.headers()['content-type'] },
+      }).formData()
+      const meta = postBody
+        .extend({ kind: z.enum(['image', 'video', 'voice']) })
+        .parse(JSON.parse(z.string().parse(form.get('metadata'))))
+      const file = form.get('file')
+      if (!(file instanceof File)) throw new Error('Expected an uploaded attachment')
+      const bytes = Buffer.from(await file.arrayBuffer())
+      uploaded.set(meta.id, { bytes, mimeType: file.type })
+      const saved = {
+        ...message(group.length + 3, meta.body, true, meta.id),
+        attachment: {
+          kind: meta.kind,
+          filename: file.name,
+          mimeType: file.type,
+          bytes: bytes.length,
+        },
+      }
+      group.push(saved)
+      return route.fulfill({ json: { message: saved } })
+    }
+    if (pathname.startsWith('/api/messages/media/')) {
+      const file = uploaded.get(pathname.split('/').at(-1) ?? '')
+      if (!file) return route.fulfill({ status: 404 })
+      return route.fulfill({ body: file.bytes, contentType: file.mimeType })
     }
     if (pathname === '/api/messages/history') {
       if (searchParams.get('wait') === '1') await delay(350)
@@ -130,13 +204,20 @@ async function mockMessaging(page: Page, publicKey: string | null = null) {
               ({ sequence }) => sequence > Number(after) && (posts.length !== 1 || sequence < 4),
             )
           : group.slice(1)
-      return route.fulfill({ json: { messages, hasMore: before === null && after === null } })
+      const polls = searchParams.get('polls')?.split(',') ?? []
+      const pollUpdates = group.flatMap(({ id, poll }) =>
+        poll && polls.includes(id) ? [{ id, poll }] : [],
+      )
+      return route.fulfill({
+        json: { messages, hasMore: before === null && after === null, pollUpdates },
+      })
     }
     return route.fulfill({ status: 404 })
   })
   return {
     posts,
     pushActions,
+    uploaded,
     setDisconnected: (value: boolean) => {
       disconnected = value
     },
@@ -238,6 +319,140 @@ test('Arabic chat deep link stays within the page at the project width', async (
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(
     true,
   )
+})
+
+test('chat creates a poll, updates the vote and sends a photo', async ({ page, isMobile }) => {
+  if (isMobile) await page.setViewportSize({ width: 320, height: 640 })
+  const fixture = await mockMessaging(page)
+  await page.goto(room)
+  const attachments = page.getByLabel('Add attachment', { exact: true })
+  const log = page.getByRole('log')
+  await expect(log.getByText('Recent message')).toBeVisible()
+  const composer = await attachments.boundingBox()
+  const viewport = page.viewportSize()
+  if (!composer || !viewport) throw new Error('Expected the composer inside the viewport')
+  expect(composer.y).toBeGreaterThan(viewport.height / 2)
+  expect(composer.y + composer.height).toBeLessThanOrEqual(viewport.height)
+  await attachments.click()
+  await page.getByRole('button', { name: 'Create poll' }).click()
+  await page.getByRole('textbox', { name: 'Poll question' }).fill('When should we meet?')
+  await page.getByRole('textbox', { name: 'Option 1' }).fill('Monday')
+  await page.getByRole('textbox', { name: 'Option 2' }).fill('Tuesday')
+  await page.getByRole('checkbox', { name: 'Allow multiple answers' }).check()
+  await page.getByRole('button', { name: 'Post poll' }).click()
+  await expect(log.getByText('When should we meet?')).toBeVisible()
+  await log.getByRole('checkbox', { name: /Monday/ }).check()
+  await log.getByRole('checkbox', { name: /Tuesday/ }).check()
+  await log.getByRole('button', { name: 'Vote', exact: true }).click()
+  await expect(log.getByRole('button', { name: 'Remove vote' })).toBeVisible()
+  await log.getByRole('button', { name: 'View votes' }).click()
+  const votes = page.getByRole('dialog', { name: 'Poll votes' })
+  await expect(votes.getByText(learner, { exact: true })).toHaveCount(2)
+  await votes.getByRole('button', { name: 'Close' }).click()
+
+  await attachments.click()
+  const picker = page.waitForEvent('filechooser')
+  await page.getByRole('button', { name: 'Photo', exact: true }).click()
+  await (await picker).setFiles({ name: 'pixel.png', mimeType: 'image/png', buffer: png })
+  await page.getByRole('textbox', { name: 'Caption' }).fill('Course photo')
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  await expect(log.getByText('Course photo')).toBeVisible()
+  const photo = log.locator('[data-attachment-kind="image"] img')
+  await expect(photo).toBeVisible()
+  await expect
+    .poll(() => photo.evaluate((node) => node instanceof HTMLImageElement && node.naturalWidth))
+    .toBe(1)
+  expect([...fixture.uploaded.values()].map(({ bytes }) => bytes)).toEqual([png])
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(
+    true,
+  )
+})
+
+test('chat can attach and play a video', async ({ page }) => {
+  const fixture = await mockMessaging(page)
+  await page.goto(room)
+  const clip = Buffer.from(
+    await page.evaluate(async () => {
+      const canvas = document.createElement('canvas')
+      canvas.width = canvas.height = 32
+      const context = canvas.getContext('2d')
+      if (!context) throw new Error('Expected canvas context')
+      const stream = canvas.captureStream(12)
+      const recorder = new MediaRecorder(stream, { mimeType: 'video/webm' })
+      const recorded = new Promise<Blob>((resolve) => {
+        recorder.addEventListener('dataavailable', (event) => resolve(event.data), { once: true })
+      })
+      recorder.start()
+      context.fillStyle = '#095863'
+      context.fillRect(0, 0, 32, 32)
+      await new Promise((resolve) => window.setTimeout(resolve, 180))
+      context.fillStyle = '#71a2a3'
+      context.fillRect(0, 0, 32, 32)
+      await new Promise((resolve) => window.setTimeout(resolve, 180))
+      recorder.stop()
+      stream.getTracks().forEach((track) => track.stop())
+      return [...new Uint8Array(await (await recorded).arrayBuffer())]
+    }),
+  )
+  await page.getByLabel('Add attachment', { exact: true }).click()
+  const picker = page.waitForEvent('filechooser')
+  await page.getByRole('button', { name: 'Video', exact: true }).click()
+  await (await picker).setFiles({ name: 'clip.webm', mimeType: 'video/webm', buffer: clip })
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  const video = page.getByRole('log').locator('[data-attachment-kind="video"] video')
+  const width = await video.evaluate(async (node) => {
+    if (!(node instanceof HTMLVideoElement)) throw new Error('Expected video element')
+    node.muted = true
+    await node.play()
+    return node.videoWidth
+  })
+  expect(width).toBe(32)
+  expect([...fixture.uploaded.values()].map(({ bytes }) => bytes)).toEqual([clip])
+})
+
+test('chat records, previews and sends a voice note', async ({ page }) => {
+  const fixture = await mockMessaging(page)
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator.mediaDevices, 'getUserMedia', {
+      value: async () => {
+        const context = new AudioContext()
+        const source = context.createOscillator()
+        const destination = context.createMediaStreamDestination()
+        source.connect(destination)
+        source.start()
+        await context.resume()
+        const track = destination.stream.getAudioTracks()[0]
+        const stop = track.stop.bind(track)
+        track.stop = () => {
+          stop()
+          source.stop()
+          void context.close()
+        }
+        return destination.stream
+      },
+    })
+  })
+  await page.goto(room)
+  await page.getByRole('button', { name: 'Record voice message' }).click()
+  const stop = page.getByRole('button', { name: 'Stop recording' })
+  await expect(stop).toBeVisible()
+  await page.getByRole('button', { name: 'Cancel recording' }).click()
+  await page.getByRole('button', { name: 'Record voice message' }).click()
+  await expect(stop).toBeVisible()
+  await delay(350)
+  await stop.click()
+  const preview = page.locator('audio[src^="blob:"]')
+  await preview.evaluate(async (node) => {
+    if (!(node instanceof HTMLAudioElement)) throw new Error('Expected audio element')
+    node.muted = true
+    await node.play()
+  })
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  const voice = page.getByRole('log').locator('[data-attachment-kind="voice"] audio')
+  await expect(voice).toBeVisible()
+  expect([...fixture.uploaded.values()].map(({ mimeType }) => mimeType)).toEqual([
+    expect.stringMatching(/^audio\//),
+  ])
 })
 
 test('chat catches up after reconnect without queuing a send', async ({ page, context }) => {

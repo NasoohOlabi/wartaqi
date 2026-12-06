@@ -1,10 +1,28 @@
-import { memo, useEffect, useId, useLayoutEffect, useRef, useState, type Dispatch } from 'react'
+import { ArrowDown, MessageCircle } from 'lucide-react'
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type Dispatch,
+} from 'react'
 import { NeonRequestError } from '../neon'
 import { useLanguage, type Language } from '../useLanguage'
-import { accessDenied, readHistory, sendMessage } from './api'
-import { maximumMessageLength, type ChatMessage, type MessageRoom } from './contracts'
-
-export type Draft = { text: string; receipt?: string }
+import {
+  accessDenied,
+  readHistory,
+  readPollVoters,
+  sendAttachment,
+  sendMessage,
+  voteInPoll,
+} from './api'
+import { ChatAttachment } from './ChatAttachment'
+import { ChatComposer } from './ChatComposer'
+import { ChatPoll } from './ChatPoll'
+import type { ChatMessage, MessagePoll, MessageRoom } from './contracts'
+import { draftValidation, type Draft } from './draft'
 
 type History = {
   messages: ChatMessage[]
@@ -12,9 +30,29 @@ type History = {
 }
 
 function mergeMessages(saved: ChatMessage[], incoming: ChatMessage[]) {
+  if (!incoming.length) return saved
   return [
     ...new Map([...saved, ...incoming].map((message) => [message.id, message])).values(),
   ].sort((first, second) => first.sequence - second.sequence)
+}
+
+function updatePolls(messages: ChatMessage[], updates: Map<string, MessagePoll>) {
+  if (!updates.size) return messages
+  let changed = false
+  const updated = messages.map((message) => {
+    const poll = updates.get(message.id)
+    if (
+      !poll ||
+      (message.poll &&
+        message.poll.canVote === poll.canVote &&
+        message.poll.selected.join(',') === poll.selected.join(',') &&
+        message.poll.options.every((option, index) => option.votes === poll.options[index]?.votes))
+    )
+      return message
+    changed = true
+    return { ...message, poll }
+  })
+  return changed ? updated : messages
 }
 
 function pause(ms: number, signal: AbortSignal) {
@@ -30,30 +68,108 @@ function pause(ms: number, signal: AbortSignal) {
   })
 }
 
+const ChatBubble = memo(function ChatBubble({
+  message,
+  timestamp,
+  language,
+  connected,
+  vote,
+  viewVoters,
+}: {
+  message: ChatMessage
+  timestamp: string
+  language: Language
+  connected: boolean
+  vote: (id: string, choices: number[]) => Promise<void>
+  viewVoters: (id: string) => ReturnType<typeof readPollVoters>
+}) {
+  return (
+    <li
+      className="chat-bubble"
+      data-mine={message.mine}
+      data-poll-id={message.poll ? message.id : undefined}
+    >
+      <strong className="chat-sender">
+        <bdi>{message.senderName}</bdi>
+      </strong>
+      {message.poll ? (
+        <ChatPoll
+          poll={message.poll}
+          language={language}
+          connected={connected}
+          vote={(choices) => vote(message.id, choices)}
+          viewVoters={() => viewVoters(message.id)}
+        />
+      ) : (
+        <>
+          {message.attachment && (
+            <ChatAttachment
+              kind={message.attachment.kind}
+              filename={message.attachment.filename}
+              source={`/api/messages/media/${message.id}`}
+              language={language}
+            />
+          )}
+          {message.body && (
+            <p className="chat-body" dir="auto">
+              {message.body}
+            </p>
+          )}
+        </>
+      )}
+      <time dateTime={message.createdAt}>{timestamp}</time>
+    </li>
+  )
+})
+
 const MessageList = memo(function MessageList({
   messages,
   language,
+  connected,
+  vote,
+  viewVoters,
 }: {
   messages: ChatMessage[]
   language: Language
+  connected: boolean
+  vote: (id: string, choices: number[]) => Promise<void>
+  viewVoters: (id: string) => ReturnType<typeof readPollVoters>
 }) {
   const formatter = new Intl.DateTimeFormat(language, { dateStyle: 'medium', timeStyle: 'short' })
   return (
     <ol className="chat-messages">
       {messages.map((message) => (
-        <li className="chat-bubble" data-mine={message.mine} key={message.id}>
-          <div className="chat-message-byline">
-            <strong dir="auto">{message.senderName}</strong>
-            <time dateTime={message.createdAt}>
-              {formatter.format(Date.parse(message.createdAt))}
-            </time>
-          </div>
-          <p dir="auto">{message.body}</p>
-        </li>
+        <ChatBubble
+          key={message.id}
+          message={message}
+          timestamp={formatter.format(Date.parse(message.createdAt))}
+          language={language}
+          connected={connected}
+          vote={vote}
+          viewVoters={viewVoters}
+        />
       ))}
     </ol>
   )
 })
+
+function historyPollIds(log: HTMLDivElement | null) {
+  if (!log) return []
+  const items = [...log.querySelectorAll<HTMLElement>('[data-poll-id]')]
+  if (items.length <= 50) return items.map(({ dataset }) => dataset.pollId ?? '')
+  const { top, bottom } = log.getBoundingClientRect()
+  return items
+    .map((item) => {
+      const bounds = item.getBoundingClientRect()
+      return {
+        id: item.dataset.pollId ?? '',
+        distance: Math.max(0, top - bounds.bottom, bounds.top - bottom),
+      }
+    })
+    .sort((first, second) => first.distance - second.distance)
+    .slice(0, 50)
+    .map(({ id }) => id)
+}
 
 export function ChatRoom({
   userId,
@@ -76,19 +192,16 @@ export function ChatRoom({
   const [loadingOlder, setLoadingOlder] = useState(false)
   const [olderFailed, setOlderFailed] = useState(false)
   const [sending, setSending] = useState(false)
-  const [sendError, setSendError] = useState<'failed' | 'rate-limited' | null>(null)
+  const [sendError, setSendError] = useState<'failed' | 'rate-limited' | 'format' | null>(null)
   const [attempt, setAttempt] = useState(0)
+  const [atTail, setAtTail] = useState(true)
   const lifetime = useRef<AbortController | null>(null)
   const log = useRef<HTMLDivElement>(null)
+  const transcript = useRef<HTMLDivElement>(null)
   const followTail = useRef(true)
   const prepend = useRef<{ height: number; top: number } | null>(null)
-  const composerId = useId()
-  const messageLabel = ar ? 'الرسالة' : 'Message'
-  const logLabel = ar ? 'سجل الرسائل' : 'Message history'
-  const text = draft?.text ?? ''
-  const body = text.trim()
-  const validation =
-    body.length > maximumMessageLength ? 'length' : body.includes('\0') ? 'characters' : null
+  const pollRevision = useRef(0)
+  const pollRevisions = useRef(new Map<string, number>())
 
   useEffect(() => {
     const controller = new AbortController()
@@ -103,12 +216,15 @@ export function ChatRoom({
     async function listen() {
       while (!signal.aborted) {
         const startedAt = performance.now()
+        const requestedAtRevision = pollRevision.current
         try {
           const initial = cursor === undefined
           const page = await readHistory(
             session,
             key,
-            cursor === undefined ? undefined : { after: cursor, wait },
+            cursor === undefined
+              ? undefined
+              : { after: cursor, wait, polls: historyPollIds(log.current) },
           )
           const last = page.messages.at(-1)?.sequence
           cursor = last ?? cursor ?? 0
@@ -116,14 +232,19 @@ export function ChatRoom({
           backoff = 1000
           setConnectionLost(false)
           if (initial) setHistory({ messages: page.messages, hasOlder: page.hasMore })
-          else if (page.messages.length) {
-            setHistory(
-              (previous) =>
-                previous && {
-                  ...previous,
-                  messages: mergeMessages(previous.messages, page.messages),
-                },
+          else if (page.messages.length || page.pollUpdates?.length) {
+            const stale = (id: string) => (pollRevisions.current.get(id) ?? 0) > requestedAtRevision
+            const updates = new Map(
+              page.pollUpdates?.filter(({ id }) => !stale(id)).map(({ id, poll }) => [id, poll]),
             )
+            setHistory((previous) => {
+              if (!previous) return previous
+              const incoming = page.messages.filter(
+                (message) => !message.poll || !stale(message.id),
+              )
+              const messages = updatePolls(mergeMessages(previous.messages, incoming), updates)
+              return messages === previous.messages ? previous : { ...previous, messages }
+            })
           }
           if (page.messages.length) {
             setDraft((current) =>
@@ -159,22 +280,26 @@ export function ChatRoom({
   }, [attempt, courseId, groupId, onDenied, setDraft, userId])
 
   useLayoutEffect(() => {
-    if (!log.current) return
+    const element = log.current
+    if (!element) return
     if (prepend.current) {
-      log.current.scrollTop =
-        prepend.current.top + log.current.scrollHeight - prepend.current.height
+      element.scrollTop = prepend.current.top + element.scrollHeight - prepend.current.height
       prepend.current = null
     } else if (followTail.current) {
-      log.current.scrollTop = log.current.scrollHeight
+      element.scrollTop = element.scrollHeight
     }
   }, [history])
 
   useEffect(() => {
-    function keepTailVisible() {
-      if (followTail.current && log.current) log.current.scrollTop = log.current.scrollHeight
-    }
-    window.addEventListener('resize', keepTailVisible)
-    return () => window.removeEventListener('resize', keepTailVisible)
+    const element = log.current
+    const contents = transcript.current
+    if (!element || !contents) return
+    const observer = new ResizeObserver(() => {
+      if (followTail.current) element.scrollTop = element.scrollHeight
+    })
+    observer.observe(element)
+    observer.observe(contents)
+    return () => observer.disconnect()
   }, [])
 
   async function loadOlder() {
@@ -215,22 +340,39 @@ export function ChatRoom({
       !room.canPost ||
       sending ||
       !history ||
-      !body ||
-      validation ||
+      !draft ||
+      draftValidation(draft) ||
       connectionLost
     )
       return
-    const id = draft?.receipt ?? crypto.randomUUID()
-    setDraft({ text, receipt: id })
+    const body = draft.text.trim()
+    if (!body && !draft.details) return
+    const id = draft.receipt ?? crypto.randomUUID()
+    setDraft({ ...draft, receipt: id })
     setSending(true)
     setSendError(null)
     try {
-      const message = await sendMessage(
-        { userId, signal: controller.signal },
-        { courseId, groupId },
-        { id, body },
-      )
+      const session = { userId, signal: controller.signal }
+      const key = { courseId, groupId }
+      const details = draft.details
+      const message =
+        details?.kind === 'attachment'
+          ? await sendAttachment(session, key, {
+              id,
+              body,
+              kind: details.media,
+              file: details.file,
+            })
+          : await sendMessage(session, key, {
+              id,
+              body,
+              poll: details && {
+                options: details.options.map(({ label }) => label.trim()),
+                multiple: details.multiple,
+              },
+            })
       followTail.current = true
+      setAtTail(true)
       setHistory(
         (previous) =>
           previous && { ...previous, messages: mergeMessages(previous.messages, [message]) },
@@ -243,16 +385,47 @@ export function ChatRoom({
         onDenied('send')
         return
       }
+      const status = cause instanceof NeonRequestError ? cause.status : 0
       setSendError(
-        cause instanceof NeonRequestError && cause.status === 429 ? 'rate-limited' : 'failed',
+        status === 429
+          ? 'rate-limited'
+          : [400, 413, 415, 422].includes(status)
+            ? 'format'
+            : 'failed',
       )
     } finally {
       if (!controller.signal.aborted) setSending(false)
     }
   }
 
+  const vote = useCallback(
+    async (id: string, choices: number[]) => {
+      const signal = lifetime.current?.signal
+      if (!signal || signal.aborted) throw new Error('Chat session is unavailable')
+      const poll = await voteInPoll({ userId, signal }, { courseId, groupId }, id, choices)
+      pollRevisions.current.set(id, ++pollRevision.current)
+      setHistory(
+        (previous) =>
+          previous && {
+            ...previous,
+            messages: updatePolls(previous.messages, new Map([[id, poll]])),
+          },
+      )
+    },
+    [courseId, groupId, userId],
+  )
+
+  const viewVoters = useCallback(
+    async (id: string) => {
+      const signal = lifetime.current?.signal
+      if (!signal || signal.aborted) throw new Error('Chat session is unavailable')
+      return readPollVoters({ userId, signal }, { courseId, groupId }, id)
+    },
+    [courseId, groupId, userId],
+  )
+
   return (
-    <section className="panel chat-room">
+    <section className="chat-room">
       {connectionLost && (
         <div className="chat-status">
           <p role="status">
@@ -271,102 +444,90 @@ export function ChatRoom({
           )}
         </div>
       )}
-      {!history && !connectionLost && (
-        <p role="status">{ar ? 'جارٍ تحميل الرسائل…' : 'Loading messages…'}</p>
-      )}
-      {history && (
-        <>
-          {history.hasOlder && (
-            <button
-              type="button"
-              className="secondary chat-older"
-              disabled={loadingOlder}
-              onClick={() => void loadOlder()}
-            >
-              {ar ? 'تحميل الرسائل السابقة' : 'Load earlier messages'}
-            </button>
-          )}
-          {olderFailed && (
-            <p role="alert">
-              {ar ? 'تعذّر تحميل الرسائل السابقة.' : 'Could not load earlier messages.'}
-            </p>
-          )}
-          <div
-            ref={log}
-            role="log"
-            aria-label={logLabel}
-            tabIndex={history.messages.length ? 0 : undefined}
-            className="chat-log"
-            onScroll={(event) => {
-              const list = event.currentTarget
-              followTail.current = list.scrollHeight - list.clientHeight - list.scrollTop < 50
-            }}
-          >
-            {history.messages.length ? (
-              <MessageList messages={history.messages} language={language} />
-            ) : (
-              <p className="muted">{ar ? 'لا توجد رسائل بعد.' : 'No messages yet.'}</p>
-            )}
-          </div>
-        </>
-      )}
-      {room.canPost && history && (
-        <form
-          className="chat-composer"
-          onSubmit={(event) => {
-            event.preventDefault()
-            void submit()
+      <div className="chat-transcript">
+        <div
+          ref={log}
+          role="log"
+          aria-label={ar ? 'سجل الرسائل' : 'Message history'}
+          tabIndex={history?.messages.length ? 0 : undefined}
+          className="chat-log"
+          onScroll={(event) => {
+            const list = event.currentTarget
+            const tail = list.scrollHeight - list.clientHeight - list.scrollTop < 50
+            followTail.current = tail
+            setAtTail(tail)
           }}
         >
-          <label htmlFor={composerId} className="sr-only">
-            {messageLabel}
-          </label>
-          <textarea
-            id={composerId}
-            rows={2}
-            dir="auto"
-            placeholder={ar ? 'اكتب رسالة' : 'Write a message'}
-            maxLength={maximumMessageLength * 2}
-            value={text}
-            readOnly={sending}
-            aria-invalid={Boolean(validation) || undefined}
-            aria-describedby={validation ? `${composerId}-validation` : undefined}
-            onChange={(event) => {
-              setDraft({ text: event.target.value })
-              setSendError(null)
-            }}
-          />
+          <div className="chat-log-contents" ref={transcript}>
+            {!history && !connectionLost && (
+              <p className="chat-empty" role="status">
+                {ar ? 'جارٍ تحميل الرسائل…' : 'Loading messages…'}
+              </p>
+            )}
+            {history?.hasOlder && (
+              <button
+                type="button"
+                className="secondary chat-older"
+                disabled={loadingOlder}
+                onClick={() => void loadOlder()}
+              >
+                {ar ? 'تحميل الرسائل السابقة' : 'Load earlier messages'}
+              </button>
+            )}
+            {olderFailed && (
+              <p role="alert">
+                {ar ? 'تعذّر تحميل الرسائل السابقة.' : 'Could not load earlier messages.'}
+              </p>
+            )}
+            {history &&
+              (history.messages.length ? (
+                <MessageList
+                  messages={history.messages}
+                  language={language}
+                  connected={!connectionLost}
+                  vote={vote}
+                  viewVoters={viewVoters}
+                />
+              ) : (
+                <div className="chat-empty">
+                  <MessageCircle size={30} aria-hidden="true" />
+                  <p>{ar ? 'لا توجد رسائل بعد.' : 'No messages yet.'}</p>
+                </div>
+              ))}
+          </div>
+        </div>
+        {history?.messages.length && !atTail ? (
           <button
-            type="submit"
-            className="primary"
-            disabled={sending || !body || Boolean(validation) || connectionLost}
+            type="button"
+            className="chat-latest chat-icon"
+            aria-label={ar ? 'أحدث الرسائل' : 'Latest messages'}
+            title={ar ? 'أحدث الرسائل' : 'Latest messages'}
+            onClick={() => {
+              followTail.current = true
+              setAtTail(true)
+              if (log.current) log.current.scrollTop = log.current.scrollHeight
+            }}
           >
-            {sending ? (ar ? 'جارٍ الإرسال…' : 'Sending…') : ar ? 'إرسال' : 'Send'}
+            <ArrowDown size={20} aria-hidden="true" />
           </button>
-          {validation && (
-            <p id={`${composerId}-validation`}>
-              {validation === 'length'
-                ? ar
-                  ? 'الحد الأقصى ٢٠٠٠ حرف.'
-                  : 'Use 2,000 characters or fewer.'
-                : ar
-                  ? 'احذف الرموز غير المدعومة.'
-                  : 'Remove unsupported characters.'}
-            </p>
-          )}
-          {sendError && draft?.receipt && (
-            <p role="alert">
-              {sendError === 'rate-limited'
-                ? ar
-                  ? 'أرسلت رسائل كثيرة. انتظر قليلاً ثم حاول مجدداً.'
-                  : 'Too many messages. Wait a moment and try again.'
-                : ar
-                  ? 'تعذّر تأكيد الإرسال. اضغط إرسال للمحاولة مجدداً.'
-                  : 'Could not confirm delivery. Press Send to try again.'}
-            </p>
-          )}
-        </form>
-      )}
+        ) : null}
+      </div>
+      {history &&
+        (room.canPost ? (
+          <ChatComposer
+            draft={draft}
+            setDraft={setDraft}
+            send={() => void submit()}
+            sending={sending}
+            connectionLost={connectionLost}
+            sendError={sendError}
+            language={language}
+          />
+        ) : (
+          <p className="chat-read-only muted">
+            {ar ? 'هذه المحادثة للقراءة فقط.' : 'This conversation is read-only.'}
+          </p>
+        ))}
     </section>
   )
 }

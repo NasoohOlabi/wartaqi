@@ -2,7 +2,11 @@
 
 Open **Messages** from the app navigation. Each available course has an **Announcements** room and one or more teacher-group chats. Students can read announcements for their active enrollments and post to the group assigned on each enrollment. Students without an assigned teacher use **Unassigned**. Teachers can post announcements for courses with an active group of their own. Administrators can post course-wide announcements and use all groups. Closing a course keeps authorized history available and closes the composer.
 
-Open a room to see its latest messages and load earlier messages as needed. Group membership and account access are checked again on every read and send. Changing a course assignment changes the student's available room. Messages stay on the server and require a connection. If a send cannot be confirmed, retry it with the original text to confirm the same message.
+Open a room to see the conversation above the composer. Load earlier messages at the top. Group membership and account access are checked on each read and send. Changing a course assignment changes the student's available room. If delivery cannot be confirmed, retry with the same draft to recover the original message.
+
+Use the attachment menu to share a photo, video, or poll. Polls have 2–12 choices and can accept one or several answers. Eligible readers can vote in open courses, including on announcements, and can change or remove their vote. Counts update in the room. Open the vote details to see participant names available to your account.
+
+Use the microphone to record a voice note, then listen before sending. The browser asks for microphone access. Photos accept JPEG, PNG, GIF or WebP up to 8 MiB. Videos accept MP4, WebM or MOV up to 24 MiB. Voice notes accept WebM, Ogg or MP4 audio up to 4 MiB. Attachments share a 96 MiB upload allowance per account over 24 hours. Playback depends on the device's support for the recording's codec.
 
 Choose **Enable notifications** in Messages to receive Web Push on that browser. Notifications use generic text and open the conversation after sign-in. Each browser needs permission. The server binds each subscription to the session that enabled it. Enable notifications again if the session changed. Safari on iPhone and iPad requires a Home Screen web app and iOS or iPadOS 16.4 or later. [Apple Web Push support](https://developer.apple.com/documentation/usernotifications/sending-web-push-notifications-in-web-apps-and-browsers)
 
@@ -13,3 +17,5 @@ The native web server stores room history in PostgreSQL. Writes to a room serial
 Web Push sends from a PostgreSQL queue. The worker checks the subscription's live session and room access before delivery. Provider retries are bounded, older alerts may coalesce into one room notification, and expired endpoints are removed. A push alert is a hint to open the server's saved history.
 
 Use the [Railway runbook](railway-setup.md) for migrations and provider configuration. Use private full PostgreSQL backups for message history. The selective notebook transfer covers notebook data and does not include message history, device subscriptions or pending push delivery.
+
+Polls, votes and attachment bytes are part of PostgreSQL message history. The server checks current room access for every attachment request, including video seeking. Plan backup storage for attachments as the room archive grows.

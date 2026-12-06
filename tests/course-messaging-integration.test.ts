@@ -2,6 +2,7 @@ import { createECDH, randomBytes, randomUUID } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 import { expect, test, vi } from 'vitest-runner'
 import { z } from 'zod'
+import { sentMessageSchema } from '../src/messaging/contracts'
 import { messagePage, messagingFixture, messagingRequest, sendResponse } from './messaging-fixture'
 
 const databaseUrl = process.env.TEST_RAILWAY_DATABASE_URL
@@ -168,6 +169,136 @@ integration(
     }
   },
   60_000,
+)
+
+integration(
+  'delivers poll updates across instances and serves original media only to current room members',
+  async () => {
+    if (!databaseUrl) throw new Error('Disposable database required')
+    const fixture = await messagingFixture(databaseUrl)
+    try {
+      const { origin, pool } = fixture
+      const otherOrigin = await fixture.start()
+      const [teacher, student, outsider] = await Promise.all([
+        fixture.staff('Poll teacher', 'teacher'),
+        fixture.student('Poll learner'),
+        fixture.student('Unenrolled learner'),
+      ])
+      const courseId = await fixture.course('Poll and media course')
+      const membership = await fixture.enroll(courseId, student.id, teacher.id)
+      const group = { courseId, groupId: teacher.id }
+      const announcement = { courseId, groupId: 'announcements' }
+      const ballot = { id: randomUUID(), ...announcement }
+      const question = {
+        ...ballot,
+        body: 'Which day?',
+        poll: { options: ['Monday', 'Tuesday'], multiple: true },
+      }
+      const call = (actor: typeof student, path: string, body?: unknown) =>
+        messagingRequest(origin, actor, path, body)
+      const sent = sentMessageSchema
+      expect((await call(student, 'send', question)).status).toBe(403)
+      const first = sent.parse(await (await call(teacher, 'send', question)).json()).message
+      expect(first.poll).toMatchObject({ question: question.body, selected: [], canVote: true })
+      expect(sent.parse(await (await call(teacher, 'send', question)).json()).message).toEqual(
+        first,
+      )
+      expect(
+        (await call(teacher, 'send', { ...question, poll: { ...question.poll, multiple: false } }))
+          .status,
+      ).toBe(409)
+      expect((await call(outsider, 'vote', { ...ballot, choices: [0] })).status).toBe(403)
+      expect((await call(student, 'vote', { ...ballot, choices: [2] })).ok).toBe(false)
+      const history = new URLSearchParams({
+        ...announcement,
+        after: String(first.sequence),
+        wait: '1',
+        polls: ballot.id,
+      })
+      const started = performance.now()
+      const receiving = messagingRequest(otherOrigin, teacher, `history?${history}`)
+      await delay(150)
+      expect((await call(student, 'vote', { ...ballot, choices: [0, 1] })).ok).toBe(true)
+      const result = await receiving
+      expect(result.ok).toBe(true)
+      expect(await result.json()).toMatchObject({
+        messages: [],
+        pollUpdates: [
+          { id: ballot.id, poll: { options: [{ votes: 1 }, { votes: 1 }], selected: [] } },
+        ],
+      })
+      expect(performance.now() - started).toBeLessThan(4000)
+      const voters = new URLSearchParams(ballot)
+      expect(await (await call(teacher, `poll-voters?${voters}`)).json()).toMatchObject({
+        options: [
+          { label: 'Monday', voters: ['Poll learner'] },
+          { label: 'Tuesday', voters: ['Poll learner'] },
+        ],
+      })
+      expect((await call(student, 'vote', { ...ballot, choices: [] })).ok).toBe(true)
+      expect(await (await call(teacher, `poll-voters?${voters}`)).json()).toMatchObject({
+        options: [{ voters: [] }, { voters: [] }],
+      })
+
+      const png = Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9lHh0AAAAASUVORK5CYII=',
+        'base64',
+      )
+      const metadata = { ...group, id: randomUUID(), body: '', kind: 'image' }
+      const upload = (body: string, payload: Uint8Array<ArrayBuffer> = Uint8Array.from(png)) => {
+        const form = new FormData()
+        form.set('metadata', JSON.stringify({ ...metadata, body }))
+        form.set('file', new Blob([payload], { type: 'image/png' }), 'pixel.png')
+        return fetch(`${origin}/api/messages/media`, {
+          method: 'POST',
+          headers: { origin, cookie: student.cookie, 'x-user-id': student.subject },
+          body: form,
+          signal: AbortSignal.timeout(10_000),
+        })
+      }
+      expect((await upload('', Uint8Array.of(1, 2, 3))).ok).toBe(false)
+      const posted = sent.parse(await (await upload('')).json()).message
+      expect(posted).toMatchObject({
+        id: metadata.id,
+        body: '',
+        attachment: {
+          kind: 'image',
+          mimeType: 'image/png',
+          filename: 'pixel.png',
+          bytes: png.length,
+        },
+      })
+      expect(sent.parse(await (await upload('')).json()).message).toEqual(posted)
+      expect((await upload('Changed caption')).status).toBe(409)
+      const media = `${otherOrigin}/api/messages/media/${metadata.id}`
+      expect((await fetch(media)).status).toBe(401)
+      expect((await fetch(media, { headers: { cookie: outsider.cookie } })).status).toBe(403)
+      const partial = await fetch(media, {
+        headers: { cookie: teacher.cookie, range: 'bytes=0-7' },
+      })
+      expect(partial.status).toBe(206)
+      expect(partial.headers.get('content-range')).toBe(`bytes 0-7/${png.length}`)
+      expect(partial.headers.get('cache-control')).toContain('no-store')
+      expect(partial.headers.get('x-content-type-options')).toBe('nosniff')
+      expect(Buffer.from(await partial.arrayBuffer())).toEqual(png.subarray(0, 8))
+      const head = await fetch(media, { method: 'HEAD', headers: { cookie: teacher.cookie } })
+      expect(head.status).toBe(200)
+      expect(head.headers.get('content-length')).toBe(String(png.length))
+      const transcript = await call(teacher, `history?${new URLSearchParams(group)}`)
+      expect(await transcript.json()).toMatchObject({
+        messages: [{ id: metadata.id, attachment: posted.attachment }],
+      })
+
+      await pool.query('UPDATE courses SET open = false WHERE id = $1', [courseId])
+      expect((await call(student, 'vote', { ...ballot, choices: [0] })).status).toBe(403)
+      expect((await fetch(media, { headers: { cookie: student.cookie } })).ok).toBe(true)
+      await pool.query('UPDATE course_enrollments SET active = false WHERE id = $1', [membership])
+      expect((await fetch(media, { headers: { cookie: student.cookie } })).status).toBe(403)
+    } finally {
+      await fixture.close()
+    }
+  },
+  45_000,
 )
 
 integration(
