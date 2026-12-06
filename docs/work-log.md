@@ -3088,3 +3088,7 @@ The isolated Linux rerun used a container without a network interface. Chromium 
 The owner asked for a full feature inventory in user scenarios to expose missing workflows and poor UX. The product catalog traces the public site, accounts, roster, courses, attendance, grades, offline use, Telegram, MCP and operations at `5b6c092`. It records expected outcomes and prioritizes gaps with concrete acceptance checks. Updated the older sign-in description to match the current runtime.
 
 Evidence comes from the current browser and Rust source, feature maps and tests. Real-user usability, physical devices and live provider behavior are outside that source evidence. The delivery PR records release checks and Railway verification.
+
+## 2026-12-06 10:35 Asia/Damascus - Clear the dependency audit gate
+
+The documentation branch passed the repository checks and 308 local browser cases, with six skipped. Its release audit then flagged `cross-spawn` 7.1.0 under [GHSA-w3gc-668g-rf8f](https://github.com/advisories/GHSA-w3gc-668g-rf8f). Updated the existing override and its single lockfile resolution to 7.1.1. The dependency audit passed with an empty report after the update. The advisory exception rules are unchanged. The delivery PR records verification on the patched dependency set.
