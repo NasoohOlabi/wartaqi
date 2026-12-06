@@ -3159,6 +3159,6 @@ Two native web instances on disposable Postgres passed role and group isolation,
 
 The production Docker binary measured cross-instance delivery p95 of 58, 58, 139, and 325 ms at 1, 16, 48, and 96 concurrent readers, respectively. Each load used nine measured rounds. The reconnect check recovered all 60 messages in order across two requests in 9 ms. Corrected the offline browser assertion to expect chat history and Send to disappear until the session reconnects. Both browser projects passed the corrected case.
 
-The bilingual phone regression reached a short landscape viewport where the new Messages row pushed Settings below the sticky sidebar. The navigation now scrolls inside the sidebar when needed.
+The bilingual phone regression reached a short landscape viewport where the new Messages row pushed Settings below the sticky sidebar. The navigation now scrolls inside the sidebar when needed. The native reconnect test locates the listener when its startup statement subscribes to both channels, then terminates it and verifies delivery after it reconnects.
 
 Applied migrations 027 and 028 together over private Railway SSH and verified database objects and health. Configured VAPID on the web service without redeploying, and confirmed the production trigger uses Wait for CI on main. The delivery PR records final validation, the paired benchmark, rollout and any provider or device limits.

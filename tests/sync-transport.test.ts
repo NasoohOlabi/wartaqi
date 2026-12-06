@@ -162,7 +162,7 @@ integration(
       async function listenerId() {
         const result = await pool.query(
           `SELECT pid FROM pg_stat_activity WHERE application_name = $1
-           AND query = 'LISTEN wartaq_workspace_changed' AND state = 'idle'`,
+           AND query LIKE 'LISTEN wartaq_workspace_changed%' AND state = 'idle'`,
           [target.searchParams.get('application_name')],
         )
         return z.number().optional().parse(result.rows[0]?.pid)
