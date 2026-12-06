@@ -1,6 +1,15 @@
 import { z } from 'zod'
 import { AccessDeniedEvent, NeonRequestError } from '../neon'
-import { historySchema, roomsSchema, sentMessageSchema, type RoomKey } from './contracts'
+import {
+  historySchema,
+  pollVoteSchema,
+  pollVotersSchema,
+  roomsSchema,
+  sentMessageSchema,
+  type AttachmentKind,
+  type PollDraft,
+  type RoomKey,
+} from './contracts'
 
 export type ChatSession = { userId: string; signal: AbortSignal }
 
@@ -11,14 +20,18 @@ export async function messagingRequest<Schema extends z.ZodType>(
   body?: unknown,
 ): Promise<z.output<Schema>> {
   const headers = new Headers({ 'X-User-Id': session.userId })
-  if (body !== undefined) headers.set('Content-Type', 'application/json')
+  if (body !== undefined && !(body instanceof FormData))
+    headers.set('Content-Type', 'application/json')
   const response = await fetch(`/api/messages/${path}`, {
     method: body === undefined ? 'GET' : 'POST',
     headers,
-    body: body === undefined ? undefined : JSON.stringify(body),
+    body: body instanceof FormData || body === undefined ? body : JSON.stringify(body),
     cache: 'no-store',
     credentials: 'same-origin',
-    signal: AbortSignal.any([session.signal, AbortSignal.timeout(30_000)]),
+    signal: AbortSignal.any([
+      session.signal,
+      AbortSignal.timeout(body instanceof FormData ? 185_000 : 30_000),
+    ]),
   })
   session.signal.throwIfAborted()
   if (response.status === 401) window.dispatchEvent(new AccessDeniedEvent(session.userId, 401))
@@ -32,7 +45,7 @@ export async function readRooms(session: ChatSession) {
   return (await messagingRequest(session, 'rooms', roomsSchema)).rooms
 }
 
-type HistoryPage = { before: number } | { after: number; wait: boolean }
+type HistoryPage = { before: number } | { after: number; wait: boolean; polls: string[] }
 
 export async function readHistory(session: ChatSession, room: RoomKey, page?: HistoryPage) {
   const query = new URLSearchParams({ courseId: room.courseId, groupId: room.groupId })
@@ -40,6 +53,7 @@ export async function readHistory(session: ChatSession, room: RoomKey, page?: Hi
   if (page && 'after' in page) {
     query.set('after', String(page.after))
     if (page.wait) query.set('wait', '1')
+    if (page.polls.length) query.set('polls', page.polls.join(','))
   }
   return messagingRequest(session, `history?${query}`, historySchema)
 }
@@ -47,9 +61,35 @@ export async function readHistory(session: ChatSession, room: RoomKey, page?: Hi
 export async function sendMessage(
   session: ChatSession,
   room: RoomKey,
-  draft: { id: string; body: string },
+  draft: { id: string; body: string; poll?: PollDraft },
 ) {
   return (await messagingRequest(session, 'send', sentMessageSchema, { ...room, ...draft })).message
+}
+
+export async function sendAttachment(
+  session: ChatSession,
+  room: RoomKey,
+  draft: { id: string; body: string; kind: AttachmentKind; file: File },
+) {
+  const { file, ...metadata } = draft
+  const form = new FormData()
+  form.set('metadata', JSON.stringify({ ...room, ...metadata }))
+  form.set('file', file)
+  return (await messagingRequest(session, 'media', sentMessageSchema, form)).message
+}
+
+export async function voteInPoll(
+  session: ChatSession,
+  room: RoomKey,
+  id: string,
+  choices: number[],
+) {
+  return (await messagingRequest(session, 'vote', pollVoteSchema, { ...room, id, choices })).poll
+}
+
+export async function readPollVoters(session: ChatSession, room: RoomKey, id: string) {
+  const query = new URLSearchParams({ courseId: room.courseId, groupId: room.groupId, id })
+  return (await messagingRequest(session, `poll-voters?${query}`, pollVotersSchema)).options
 }
 
 export function accessDenied(cause: unknown) {

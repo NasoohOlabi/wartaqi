@@ -3170,3 +3170,11 @@ The owner asked for student and teacher accounts to follow roster membership, wi
 Administrators can copy a one-time link from Account details. Opening it signs that browser in directly. Recipients can set a password in Profile settings to sign in on another device. Migration 029 reconciles existing roster records, and backup version 17 preserves pending teacher phones. The legacy administrator invitation and password reset paths remain available.
 
 The migrated disposable PostgreSQL fixture passed 61 native tests, including competing redemptions, role checks and cross-role duplicate recovery. Node HTTP checks exercised provisioning, link redemption and password setup. The browser cases exercise English and Arabic, desktop and phone, and a lost roster-save reply. The delivery PR records the final release checks and Railway verification.
+
+## 2026-12-06 21:38 Asia/Damascus - Add rich course messages
+
+The owner asked for a familiar chat layout and support for polls, photos, videos and voice. Course conversations now use Wartaq-styled message bubbles, a scrolling history and a bottom composer. Anyone with access to an open room can vote in its polls, including students reading course announcements. Photos and videos can be previewed and captioned. Voice notes can be recorded, previewed, cancelled and sent. Media lives in PostgreSQL. The server checks room access for every request and enforces size and daily upload limits.
+
+Desktop and mobile Chromium passed 16 messaging cases in English and Arabic, including the composer at 320px, real browser video playback and voice recording from a synthetic source. Two instances of the release container passed integration checks on disposable PostgreSQL for vote delivery, retraction, retries, media ranges and revoked access. Browser emulation does not cover physical-device microphones, keyboards or codecs.
+
+Nine measured rounds per load on the local Docker runtime gave cross-instance p95 delivery of 49.94 ms for text and 69.12 ms for vote updates at 96 readers. A 7.28 MB photo upload measured 105.77 ms p95 over nine samples. A 256 KiB range measured 11.42 ms p95 over 72 samples at eight readers. These exclude internet latency. The delivery PR records the exact deployment and live checks.

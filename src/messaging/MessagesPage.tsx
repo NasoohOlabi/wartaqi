@@ -1,5 +1,5 @@
 import { ArrowLeft, ChevronRight, Megaphone, MessagesSquare } from 'lucide-react'
-import { useCallback, useEffect, useState, type SetStateAction } from 'react'
+import { useCallback, useEffect, useRef, useState, type SetStateAction } from 'react'
 import type { CachedAccess } from '../offlineAccess'
 import type { Profile } from '../ProfileMenu'
 import { openChildView, returnToParent, useQueryState } from '../queryState'
@@ -8,8 +8,9 @@ import { useLanguage, type Language } from '../useLanguage'
 import { WorkspaceNavigation } from '../WorkspaceNavigation'
 import { WorkspacePageHeader } from '../WorkspacePageHeader'
 import { accessDenied, readRooms } from './api'
-import { ChatRoom, type Draft } from './ChatRoom'
+import { ChatRoom } from './ChatRoom'
 import type { MessageRoom } from './contracts'
+import type { Draft } from './draft'
 import { PushPreferences } from './PushPreferences'
 import './messages.css'
 
@@ -38,6 +39,8 @@ export default function MessagesPage({
   const ar = language === 'ar'
   const { messageCourse, messageGroup } = useQueryState()
   const roomKey = messageCourse && messageGroup ? `${messageCourse}:${messageGroup}` : ''
+  const chatOpen = Boolean(roomKey && !cached)
+  const workspace = useRef<HTMLDivElement>(null)
   const [localDraft, setLocalDraft] = useState<{ roomKey: string; draft: Draft } | null>(null)
   const setDraft = useCallback(
     (next: SetStateAction<Draft | null>) =>
@@ -55,18 +58,43 @@ export default function MessagesPage({
       }
     : undefined
 
+  useEffect(() => {
+    const viewport = window.visualViewport
+    const element = workspace.current
+    const site = element?.closest<HTMLElement>('.wartaq-site')
+    if (!chatOpen || !viewport || !element || !site) return
+    const phone = window.matchMedia('(max-width: 700px)')
+    function resize() {
+      if (!element || !viewport || !site) return
+      const keyboard =
+        phone.matches && viewport.scale === 1 && window.innerHeight - viewport.height > 100
+      element.toggleAttribute('data-chat-keyboard', keyboard)
+      if (keyboard) site.style.setProperty('--chat-viewport-height', `${viewport.height}px`)
+      else site.style.removeProperty('--chat-viewport-height')
+    }
+    resize()
+    viewport.addEventListener('resize', resize)
+    window.addEventListener('resize', resize)
+    return () => {
+      viewport.removeEventListener('resize', resize)
+      window.removeEventListener('resize', resize)
+      element.removeAttribute('data-chat-keyboard')
+      site.style.removeProperty('--chat-viewport-height')
+    }
+  }, [chatOpen])
+
   return (
-    <div className="workspace">
+    <div ref={workspace} className={chatOpen ? 'workspace workspace-chat' : 'workspace'}>
       <WorkspaceNavigation
         administrator={role === 'administrator'}
         student={role === 'student'}
         offline={cached?.offline}
         profile={profile}
         leave={signOut}
-        back={back}
+        back={chatOpen ? undefined : back}
       />
       <main id="main-content" tabIndex={-1} className="workspace-main">
-        <div className="messages-page">
+        <div className="messages-page" data-chat-open={chatOpen || undefined}>
           {cached ? (
             <>
               <WorkspacePageHeader title={ar ? 'الرسائل' : 'Messages'} />
@@ -157,26 +185,41 @@ function LiveMessages({
       : undefined
   return (
     <>
-      <WorkspacePageHeader
-        title={room ? <bdi>{roomName(room, language)}</bdi> : ar ? 'الرسائل' : 'Messages'}
-        parent={
-          back && (
-            <button type="button" className="secondary workspace-page-back" onClick={back.onClick}>
-              <span className="inline-flex items-center gap-2">
-                <ArrowLeft className="icon-directional" size={18} aria-hidden="true" />
-                {back.label}
-              </span>
-            </button>
-          )
-        }
-        actions={!roomKey && list.kind === 'ready' && <PushPreferences userId={userId} />}
-      >
-        {room && (
-          <p className="muted" dir="auto">
-            {room.courseName}
-          </p>
-        )}
-      </WorkspacePageHeader>
+      {back ? (
+        <header className="chat-heading">
+          <button
+            type="button"
+            className="chat-icon"
+            aria-label={back.label}
+            title={back.label}
+            onClick={back.onClick}
+          >
+            <ArrowLeft className="icon-directional" size={22} aria-hidden="true" />
+          </button>
+          <span className="chat-heading-icon" aria-hidden="true">
+            {room?.groupId === 'announcements' ? (
+              <Megaphone size={22} />
+            ) : (
+              <MessagesSquare size={22} />
+            )}
+          </span>
+          <div>
+            <h1>
+              <bdi>{room ? roomName(room, language) : ar ? 'الرسائل' : 'Messages'}</bdi>
+            </h1>
+            {room && (
+              <p>
+                <bdi>{room.courseName}</bdi>
+              </p>
+            )}
+          </div>
+        </header>
+      ) : (
+        <WorkspacePageHeader
+          title={ar ? 'الرسائل' : 'Messages'}
+          actions={list.kind === 'ready' && <PushPreferences userId={userId} />}
+        />
+      )}
       {list.kind === 'loading' && (
         <p role="status">{ar ? 'جارٍ تحميل المحادثات…' : 'Loading conversations…'}</p>
       )}
