@@ -114,6 +114,45 @@ jobs:
           TEST_RAILWAY_DATABASE_URL: postgres://postgres@127.0.0.1:5432/notebook_test
         run: npx playwright test e2e/workspace-sync.spec.ts --project=chromium --trace=off
 
+  native-data:
+    name: Native tests and attendance rollback
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      PGHOST: 127.0.0.1
+      PGUSER: postgres
+      TEST_RAILWAY_DATABASE_URL: postgres://postgres@127.0.0.1:5432/notebook_test
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+          POSTGRES_DB: notebook_test
+        ports:
+          - 127.0.0.1:5432:5432
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres -d notebook_test"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rehearse attendance compaction and rollback
+        run: |
+          createdb attendance_compaction_test
+          psql -X -v ON_ERROR_STOP=1 -d attendance_compaction_test -f tests/compact-attendance.sql
+      - name: Prepare disposable database for native web tests
+        run: |
+          for migration in railway/*.sql neon/*.sql; do
+            psql -X -v ON_ERROR_STOP=1 -q -d notebook_test -f "$migration"
+          done
+      - name: Verify native web and shared Rust contracts
+        run: |
+          cargo test --locked --manifest-path rust-sync/Cargo.toml
+          cargo test --locked --manifest-path rust-sync/Cargo.toml -p wartaq-common
+
   web-image:
     name: Production web image
     runs-on: ubuntu-latest
@@ -153,6 +192,13 @@ jobs:
             grep -qi "^content-encoding: $encoding" "$RUNNER_TEMP/asset-headers"
             grep -qi '^cache-control: .*immutable' "$RUNNER_TEMP/asset-headers"
           done
+          for mode in --compressed --head; do
+            curl "$mode" -H 'Accept-Encoding: gzip, identity;q=0' -fsS -D "$RUNNER_TEMP/asset-headers" -o /dev/null "$BETTER_AUTH_URL/"
+            grep -qi '^content-encoding: gzip' "$RUNNER_TEMP/asset-headers"
+          done
+          status=$(curl -sS -H 'Accept-Encoding: *;q=0' -D "$RUNNER_TEMP/asset-headers" -o /dev/null -w '%{http_code}' "$BETTER_AUTH_URL/")
+          test "$status" = 406
+          grep -qi '^vary: accept-encoding' "$RUNNER_TEMP/asset-headers"
           curl -fsS "$BETTER_AUTH_URL/api/auth/get-session" | jq -e '. == null'
           curl -fsS "$BETTER_AUTH_URL/.well-known/oauth-protected-resource/mcp" | jq -e --arg resource "$BETTER_AUTH_URL/mcp" '.resource == $resource'
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
@@ -215,15 +261,19 @@ jobs:
     name: Verify
     runs-on: ubuntu-latest
     timeout-minutes: 2
-    needs: [core, browser, web-image]
+    needs: [core, browser, web-image, native-data]
     if: ${{ always() }}
     steps:
-      - name: Require core and browser results
+      - name: Require all validation results
         env:
           CORE_RESULT: ${{ needs.core.result }}
           BROWSER_RESULT: ${{ needs.browser.result }}
           WEB_IMAGE_RESULT: ${{ needs['web-image'].result }}
+          NATIVE_DATA_RESULT: ${{ needs['native-data'].result }}
         run: |
-          printf 'Core checks: %s\nBrowser tests: %s\n' "$CORE_RESULT" "$BROWSER_RESULT"
-          test "$CORE_RESULT" = success && test "$BROWSER_RESULT" = success
+          printf 'Core checks: %s\nBrowser tests: %s\nWeb image: %s\nNative tests and rollback: %s\n' \
+            "$CORE_RESULT" "$BROWSER_RESULT" "$WEB_IMAGE_RESULT" "$NATIVE_DATA_RESULT"
+          test "$CORE_RESULT" = success
+          test "$BROWSER_RESULT" = success
           test "$WEB_IMAGE_RESULT" = success
+          test "$NATIVE_DATA_RESULT" = success

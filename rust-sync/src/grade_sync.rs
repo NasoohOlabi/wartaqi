@@ -1,6 +1,9 @@
 use crate::{access::Grant, writes::Error};
 use serde_json::{Value, json};
 
+const RECEIPT_LOCK: &str =
+    "SELECT pg_advisory_xact_lock(hashtextextended('grade-sync:' || ($1::text::uuid)::text, 0))";
+
 fn keys(v: &Value, names: &[&str]) -> bool {
     v.as_object()
         .is_some_and(|o| o.keys().all(|k| names.contains(&k.as_str())))
@@ -129,11 +132,7 @@ pub(crate) async fn apply(
         )
         .await?
         .get(0);
-    tx.query_one(
-        "SELECT pg_advisory_xact_lock(hashtextextended('grade-sync:' || $1, 0))",
-        &[&request],
-    )
-    .await?;
+    tx.query_one(RECEIPT_LOCK, &[&request]).await?;
     if let Some(row) = tx
         .query_opt(
             "SELECT fingerprint FROM grade_sync_receipts WHERE request_id = $1::text::uuid",
@@ -196,6 +195,43 @@ pub(crate) async fn apply(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn receipt_lock_serializes_uuid_case_variants() {
+        let Ok(url) = std::env::var("TEST_RAILWAY_DATABASE_URL") else {
+            return;
+        };
+        let (mut first, first_connection) = tokio_postgres::connect(&url, tokio_postgres::NoTls)
+            .await
+            .unwrap();
+        let (mut second, second_connection) = tokio_postgres::connect(&url, tokio_postgres::NoTls)
+            .await
+            .unwrap();
+        tokio::spawn(async move { first_connection.await.unwrap() });
+        tokio::spawn(async move { second_connection.await.unwrap() });
+        let first = first.transaction().await.unwrap();
+        let second = second.transaction().await.unwrap();
+        let lower = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+        let upper = "AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA";
+        first.query_one(RECEIPT_LOCK, &[&lower]).await.unwrap();
+        let try_lock = "SELECT pg_try_advisory_xact_lock(hashtextextended('grade-sync:' || ($1::text::uuid)::text, 0))";
+        assert!(
+            !second
+                .query_one(try_lock, &[&upper])
+                .await
+                .unwrap()
+                .get::<_, bool>(0)
+        );
+        first.commit().await.unwrap();
+        assert!(
+            second
+                .query_one(try_lock, &[&upper])
+                .await
+                .unwrap()
+                .get::<_, bool>(0)
+        );
+        second.rollback().await.unwrap();
+    }
 
     #[test]
     fn timestamped_fingerprint_matches_parsed_typescript_operation() {
