@@ -3138,3 +3138,9 @@ Round 20 passed 24 of 26 stages. Its audit and large offline preparation timed o
 The audit trace showed a delayed return from the saved editor navigating back to the dashboard after the audit had opened the course. The audit now waits for the editor to close after each successful save. All 23 checks passed with the corrected audit against both images. The original measurements retain their original workload and failed stages.
 
 Large LAN notebook preparation and its offline summary passed on both images in isolated follow-up runs. The Linux browser suite passed all 315 executed cases. The full Windows release command timed out in two cross-tab cases on both devices. All four passed in isolated runs on the candidate and baseline. The repository checks, file scan, history scan and dependency audit passed.
+
+## 2026-12-06 16:16 Asia/Damascus - Keep web image builds portable on Railway
+
+After PR #279 merged, the mobile service worker recovery check timed out in GitHub CI. The failed check passed on retry for the same `main` commit. The first Railway deployment stayed skipped. A redeploy of the verified commit failed before building because Railway requires a service-specific prefix on Docker cache mount IDs.
+
+The web build now uses standard Docker layer caching. Cargo compiles third-party dependencies in a layer keyed by the manifests and lockfile, removes the two temporary workspace builds, and compiles the real sources in the next layer. Bun installation still has its existing dependency layer. Reusing the Bun download cache across lockfile changes remains a local experiment. The 20 recorded benchmark rounds retain their original image and scores.
