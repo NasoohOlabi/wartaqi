@@ -1186,6 +1186,16 @@
   background: #d5eeee;
   font-weight: 700;
 }
+.workspace-course-default {
+  display: inline-block;
+  margin-inline-start: 0.5rem;
+  padding-inline: 0.4rem;
+  border-radius: 0.5rem;
+  background: var(--dark-page, #e4f2f3);
+  color: var(--dark-muted, #496d73);
+  font-size: 0.75rem;
+  font-weight: 500;
+}
 
 :root[data-theme='dark'] .workspace-course-menu {
   background: var(--dark-raised);

@@ -16,6 +16,9 @@ test('dashboard fits the session controls and add-student icon in both direction
     const controls = page.locator('.dashboard-actions')
     const dateInput = controls.locator('input[type="date"]')
     const status = controls.locator('.dashboard-status')
+    const steppers = controls
+      .getByRole('group', { name: ar ? 'التنقل بين الأيام' : 'Date navigation' })
+      .getByRole('button')
     const attendance = controls.getByRole('button', {
       name: ar ? /متابعة الحضور/ : /Continue attendance/,
     })
@@ -25,7 +28,8 @@ test('dashboard fits the session controls and add-student icon in both direction
     })
     await expect(add).toHaveText('')
     await expect(add.locator('svg')).toBeVisible()
-    for (const width of testInfo.project.name === 'mobile' ? [320, 360] : [1280]) {
+    await expect(steppers).toHaveCount(3)
+    for (const width of testInfo.project.name === 'mobile' ? [320, 360, 390] : [1280]) {
       await page.setViewportSize({ width, height: 844 })
       const [dateBox, statusBox, attendanceBox, addBox] = await Promise.all(
         [dateInput, status, attendance, add].map((control) => control.boundingBox()),
@@ -41,6 +45,14 @@ test('dashboard fits the session controls and add-student icon in both direction
       expect(addBox.y).toBeLessThan(attendanceBox.y + attendanceBox.height)
       expect(addBox.y + addBox.height).toBeGreaterThan(attendanceBox.y)
       expect(attendanceBox.y < dateBox.y + dateBox.height).toBe(width === 1280)
+      for (const stepper of await steppers.all()) {
+        const box = await stepper.boundingBox()
+        if (!box) throw new Error('Expected a visible date stepper')
+        expect(box.width).toBeGreaterThanOrEqual(44)
+        expect(box.height).toBeGreaterThanOrEqual(44)
+        expect(box.x).toBeGreaterThanOrEqual(0)
+        expect(box.x + box.width).toBeLessThanOrEqual(width)
+      }
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
         true,
       )
@@ -52,6 +64,46 @@ test('dashboard fits the session controls and add-student icon in both direction
     await expect(page).toHaveURL(/view=add-student/)
     await page.goBack()
   }
+})
+
+test('session date steppers update the dashboard and attendance across a leap day', async ({
+  page,
+}, testInfo) => {
+  const ar = testInfo.project.name === 'mobile'
+  await page.addInitScript(
+    (language) => localStorage.setItem('halaqa-language-preference', language),
+    ar ? 'ar' : 'en',
+  )
+  await mockSyntheticNotebook(page, { role: 'teacher' })
+  await page.setViewportSize({ width: ar ? 320 : 1280, height: 800 })
+  await page.goto('/?page=app')
+
+  const date = page.getByLabel(ar ? 'تاريخ الجلسة' : 'Session date', { exact: true })
+  const previous = page.getByRole('button', { name: ar ? 'اليوم السابق' : 'Previous day' })
+  const next = page.getByRole('button', { name: ar ? 'اليوم التالي' : 'Next day' })
+  const today = page.getByRole('button', { name: ar ? 'العودة لليوم' : 'Today', exact: true })
+  await expect(previous).toBeVisible()
+  await expect(today).toBeDisabled()
+  const currentDate = await date.inputValue()
+
+  await date.fill('2024-03-01')
+  await previous.click()
+  await expect(date).toHaveValue('2024-02-29')
+  await next.click()
+  await expect(date).toHaveValue('2024-03-01')
+  await today.click()
+  await expect(date).toHaveValue(currentDate)
+  await expect(today).toBeDisabled()
+
+  await date.fill('2024-03-01')
+  await page.getByRole('button', { name: ar ? 'تسجيل الحضور' : 'Take attendance' }).click()
+  await expect(page).toHaveURL(/tab=attendance/)
+  await previous.press('Enter')
+  await expect(previous).toBeFocused()
+  await expect(date).toHaveValue('2024-02-29')
+  await expect(page).toHaveURL(/date=2024-02-29/)
+  await today.click()
+  await expect(date).toHaveValue(currentDate)
 })
 
 test('dashboard charts and alphabetic attendance reflect immediate marks', async ({

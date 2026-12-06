@@ -160,6 +160,7 @@ async function syntheticTables(
             { date: '2026-11-14', status: 'absent', course: 'Zebra course' },
             { date: '2026-11-12', status: 'present', course: 'Alpha course' },
             { date: '2026-11-13', status: 'excused', course: 'Alpha course' },
+            { date: '2026-11-15', status: 'absent' },
           ],
         },
       })
@@ -1154,38 +1155,98 @@ test('student portal dates sort chronologically and combine course/status filter
       .locator('dd'),
   ).toHaveText('1')
   const table = page.locator('table')
+  const totals = page.locator('.student-detail-totals')
   for (const ar of [false, true]) {
     if (ar) await clickAccountAction(page, 'العربية')
     const title = page.getByRole('heading', { name: ar ? 'حضوري' : 'My attendance' })
-    const refresh = page.getByRole('button', { name: ar ? 'تحديث' : 'Refresh', exact: true })
-    await expect(table.locator('tbody tr')).toHaveCount(3)
+    const filterName = ar ? 'خيارات التصفية' : 'Filter options'
+    const controls = [
+      page.getByRole('button', { name: ar ? 'خيارات الفرز' : 'Sort options' }),
+      page.getByRole('button', { name: filterName }),
+      page.getByRole('button', { name: ar ? 'تحديث' : 'Refresh', exact: true }),
+    ]
+    await expect(table.locator('tbody tr')).toHaveCount(4)
+    await expect(totals.locator('dt')).toHaveText(
+      ar
+        ? ['حاضر', 'غائب', 'معذور', 'الجلسات المسجلة', 'نسبة الحضور']
+        : ['present', 'absent', 'excused', 'Recorded sessions', 'Attendance rate'],
+    )
+    await expect(totals.locator('dd')).toHaveText(['1', '2', '1', '4', '25.0%'])
+    const disclosure = page.getByText(ar ? 'الحضور حسب الدورة' : 'Attendance by course', {
+      exact: true,
+    })
+    await disclosure.click()
+    const breakdown = disclosure.locator('..').getByRole('listitem')
+    await expect(breakdown).toHaveText([
+      /Zebra course\s*0\/1 \(0\.0%\)/,
+      /Alpha course\s*1\/2 \(50\.0%\)/,
+      ar ? /سجل سابق\s*0\/1 \(0\.0%\)/ : /Previous record\s*0\/1 \(0\.0%\)/,
+    ])
     for (const width of [320, 360, 390, 1280]) {
       await page.setViewportSize({ width, height: 844 })
       const heading = await title.boundingBox()
-      const button = await refresh.boundingBox()
-      if (!heading || !button) throw new Error('Student portal heading or refresh is hidden')
-      expect(button.y + button.height / 2).toBeCloseTo(heading.y + heading.height / 2, 0)
+      if (!heading) throw new Error('Student portal heading is hidden')
+      for (const control of controls) {
+        const button = await control.boundingBox()
+        if (!button) throw new Error('Student portal toolbar control is hidden')
+        expect(button.y + button.height / 2).toBeCloseTo(heading.y + heading.height / 2, 0)
+      }
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
         width,
       )
     }
+    await page.getByRole('button', { name: filterName }).click()
+    const dialog = page.getByRole('dialog', { name: filterName })
+    await dialog.getByLabel(ar ? 'إضافة تصفية' : 'Add filter').selectOption('date')
+    await dialog
+      .getByLabel(ar ? 'تصفية التاريخ' : 'Filter Date', { exact: true })
+      .fill('2099-01-01')
+    await dialog.getByRole('button', { name: ar ? 'إغلاق' : 'Close', exact: true }).click()
+    const empty = page.getByText(
+      ar
+        ? 'لا توجد سجلات حضور تطابق عوامل التصفية الحالية.'
+        : 'No attendance records match the current filters.',
+      { exact: true },
+    )
+    await expect(empty).toBeVisible()
+    await expect(table.locator('tbody tr')).toHaveCount(0)
+    await expect(totals.locator('dd')).toHaveText(['1', '2', '1', '4', '25.0%'])
+    const clear = page.getByRole('button', {
+      name: ar ? 'مسح التصفية' : 'Clear filters',
+      exact: true,
+    })
+    for (const width of [1280, 390, 320]) {
+      await page.setViewportSize({ width, height: 844 })
+      await expect(clear).toBeVisible()
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+        width,
+      )
+    }
+    await clear.click()
+    await expect(empty).toHaveCount(0)
+    await expect(table.locator('tbody tr')).toHaveCount(4)
+    await page.reload()
+    await expect(table.locator('tbody tr')).toHaveCount(4)
   }
   await clickAccountAction(page, 'English')
+  await page.setViewportSize({ width: 1280, height: 844 })
   await everyColumn(table, 3)
   await sortFromToolbar(page, { column: 'date' })
   await expect(table.locator('tbody tr td:nth-child(2)')).toHaveText([
     '2026-11-12',
     '2026-11-13',
     '2026-11-14',
+    '2026-11-15',
   ])
+  const filters = page.getByRole('dialog', { name: 'Filter options' })
   await page.getByRole('button', { name: 'Filter options' }).click()
-  await page.getByLabel('Add filter').selectOption({ label: 'Course' })
-  await page.getByLabel('Filter Course', { exact: true }).fill('Alpha')
-  await page.getByLabel('Add filter').selectOption({ label: 'Status' })
-  await page.getByLabel('Filter Status', { exact: true }).selectOption({ label: 'present' })
-  await page.getByRole('button', { name: 'Remove filter Status' }).click()
-  await page.getByLabel('Add filter').selectOption({ label: 'Status' })
-  await page.getByLabel('Filter Status', { exact: true }).selectOption({ label: 'present' })
+  await filters.getByLabel('Add filter').selectOption({ label: 'Course' })
+  await filters.getByLabel('Filter Course', { exact: true }).fill('Alpha')
+  await filters.getByLabel('Add filter').selectOption({ label: 'Status' })
+  await filters.getByLabel('Filter Status', { exact: true }).selectOption({ label: 'present' })
+  await filters.getByRole('button', { name: 'Remove filter Status' }).click()
+  await filters.getByLabel('Add filter').selectOption({ label: 'Status' })
+  await filters.getByLabel('Filter Status', { exact: true }).selectOption({ label: 'present' })
   await expect(table.locator('tbody tr')).toHaveCount(1)
   await expect(table.locator('tbody')).toContainText('2026-11-12')
   await page.reload()
@@ -1193,13 +1254,13 @@ test('student portal dates sort chronologically and combine course/status filter
   await page.getByRole('button', { name: 'Sort options' }).click()
   await page.getByRole('button', { name: 'Reset sort', exact: true }).click()
   await page.getByRole('button', { name: 'Filter options' }).click()
-  await expect(page.getByLabel('Filter Course', { exact: true })).toHaveValue('Alpha')
+  await expect(filters.getByLabel('Filter Course', { exact: true })).toHaveValue('Alpha')
   await expect(
-    page.getByLabel('Filter Status', { exact: true }).locator('option:checked'),
+    filters.getByLabel('Filter Status', { exact: true }).locator('option:checked'),
   ).toHaveText('present')
   await expect(table.locator('tbody tr')).toHaveCount(1)
-  await page.getByRole('button', { name: 'Clear filters' }).click()
-  await expect(table.locator('tbody tr')).toHaveCount(3)
+  await filters.getByRole('button', { name: 'Clear filters' }).click()
+  await expect(table.locator('tbody tr')).toHaveCount(4)
   expect(writes).toEqual([])
 })
 

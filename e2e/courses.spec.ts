@@ -2137,6 +2137,79 @@ test('missing scores uses the left side of the Grades controls', async ({ page }
   }
 })
 
+test('grade drafts can be saved together or discarded', async ({ page }) => {
+  const { enrollments } = await setupCourses(page)
+  const secondEnrollmentId = '40000000-0000-4000-8000-000000000099'
+  enrollments.push({
+    ...enrollments[0],
+    id: secondEnrollmentId,
+    studentId: secondStudentId,
+  })
+  const savedPractical = () =>
+    enrollments.find((entry) => entry.id === secondEnrollmentId)?.practical
+  await page.goto(`/?page=app&view=courses&courseView=grades&course=${courseA}`)
+
+  const firstScore = page.getByLabel('Theory: Synthetic Student')
+  const secondScore = page.getByLabel('Practical: New Student')
+  const grades = page.getByRole('region', { name: 'Course grades' })
+  const firstRow = grades.getByRole('row').filter({ has: firstScore })
+  const secondRow = grades.getByRole('row').filter({ has: secondScore })
+  const firstSave = firstRow.getByRole('button', { name: 'Save grades' })
+  const secondSave = secondRow.getByRole('button', { name: 'Save grades' })
+  const saveAll = page.getByRole('button', { name: 'Save all changes (2)', exact: true })
+  const discard = page.getByRole('button', { name: 'Discard edits' })
+  const dirtyRows = grades.locator('tr[data-dirty="true"]')
+  const warnsBeforeUnload = () =>
+    page.evaluate(() => {
+      const event = new Event('beforeunload', { cancelable: true })
+      window.dispatchEvent(event)
+      return event.defaultPrevented
+    })
+
+  await expect(firstSave).toBeDisabled()
+  await expect(secondSave).toBeDisabled()
+  await expect(discard).toHaveCount(0)
+  await firstScore.fill('82')
+  await expect(firstRow).toHaveAttribute('data-dirty', 'true')
+  await expect(firstRow).toHaveCSS('outline-style', 'solid')
+  await expect(firstSave).toBeEnabled()
+  await expect(secondSave).toBeDisabled()
+  await secondScore.fill('76')
+  await expect(dirtyRows).toHaveCount(2)
+  await expect(page.getByText('2 unsaved grade edits', { exact: true })).toBeVisible()
+  await expect.poll(warnsBeforeUnload).toBe(true)
+  await saveAll.click()
+  await expect(dirtyRows).toHaveCount(0)
+  await expect(discard).toHaveCount(0)
+  await expect.poll(warnsBeforeUnload).toBe(false)
+  await expect.poll(() => enrollments[0].theory).toBe(82)
+  await expect.poll(savedPractical).toBe(76)
+
+  await page.reload()
+  await expect(firstScore).toHaveValue('82')
+  await expect(secondScore).toHaveValue('76')
+  await firstScore.fill('91')
+  await secondScore.fill('')
+  await expect(saveAll).toBeVisible()
+  await discard.click()
+  await expect(saveAll).toHaveCount(0)
+  await expect(dirtyRows).toHaveCount(0)
+  await expect(firstScore).toHaveValue('82')
+  await expect(secondScore).toHaveValue('76')
+  await expect(firstSave).toBeDisabled()
+  await expect(secondSave).toBeDisabled()
+  await expect.poll(warnsBeforeUnload).toBe(false)
+  expect(enrollments[0].theory).toBe(82)
+  expect(savedPractical()).toBe(76)
+
+  const threshold = page.getByLabel('Minimum attendance %')
+  const savedThreshold = await threshold.inputValue()
+  await threshold.fill('50')
+  await expect.poll(warnsBeforeUnload).toBe(true)
+  await threshold.fill(savedThreshold)
+  await expect.poll(warnsBeforeUnload).toBe(false)
+})
+
 test('grades, attendance, and withdrawal preserve course history', async ({ page }, testInfo) => {
   const { board, enrollments, events } = await setupCourses(page)
   enrollments[0].level = 'Intermediate'

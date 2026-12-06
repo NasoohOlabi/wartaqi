@@ -45,19 +45,26 @@
 .home-actions a:hover {
   text-decoration: underline;
 }
-.home-footer .language-switch {
+.home-header .language-switch {
   padding: 0;
   margin: 0;
   gap: 4px;
 }
-.home-footer .language-switch button {
-  color: #e3f3f4;
+.home-header .language-switch button,
+.home-header .theme-select,
+.home-header .theme-select select {
+  color: var(--dark-text, #e3f3f4);
 }
-.home-footer .language-switch button:hover {
-  background: #17636c;
+.home-header .theme-select select {
+  background: var(--dark-raised, #004d57);
+  border-color: var(--dark-control-border, #b9dcdf);
+  padding-inline: 2rem 1rem;
 }
-.home-footer .language-switch button:focus-visible {
-  outline-color: #e3f3f4;
+.home-header .language-switch button:hover {
+  background: var(--dark-active, #17636c);
+}
+.home-header .language-switch :is(button, select):focus-visible {
+  outline-color: var(--dark-accent, #e3f3f4);
 }
 .home-sign-in {
   min-height: 44px;

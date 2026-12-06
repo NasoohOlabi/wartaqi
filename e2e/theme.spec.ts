@@ -10,8 +10,9 @@ test('theme follows the device, persists a choice, and works in the notebook on 
   await page.setViewportSize({ width: 320, height: 700 })
   await page.goto('/')
   const theme = page.getByRole('combobox', { name: 'Color theme' })
-  await expect(page.locator('.home-header .language-switch')).toHaveCount(0)
-  await expect(page.locator('.home-footer .language-switch')).toHaveCount(1)
+  const headerSwitch = page.locator('.home-header .language-switch')
+  await expect(headerSwitch).toHaveCount(1)
+  await expect(page.locator('.home-footer .language-switch')).toHaveCount(0)
   await expect(theme).toHaveValue('light')
   await expect(page.locator('.wartaq-home')).toHaveCSS('background-color', 'rgb(245, 250, 252)')
   await theme.selectOption('system')
@@ -35,20 +36,21 @@ test('theme follows the device, persists a choice, and works in the notebook on 
   await page.reload()
   await expect(theme).toHaveValue('dark')
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
-  await page.getByRole('button', { name: 'العربية', exact: true }).click()
-  await expect(page.getByRole('combobox', { name: 'المظهر' })).toHaveValue('dark')
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(
-    true,
-  )
-  for (const width of [320, 400]) {
-    await page.setViewportSize({ width, height: 700 })
-    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(
-      true,
-    )
-    for (const control of await page
-      .locator('.home-footer .language-switch :is(button, select)')
-      .all()) {
-      expect((await control.boundingBox())?.height).toBeGreaterThanOrEqual(44)
+  for (const language of ['en', 'ar']) {
+    if (language === 'ar') {
+      await headerSwitch.getByRole('button', { name: 'العربية', exact: true }).click()
+      await expect(headerSwitch.getByRole('combobox', { name: 'المظهر' })).toHaveValue('dark')
+    }
+    for (const width of [1280, 390, 360, 320]) {
+      await page.setViewportSize({ width, height: 700 })
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1),
+      ).toBe(true)
+      for (const control of await headerSwitch.locator('button, select').all()) {
+        const box = await control.boundingBox()
+        expect(box?.width).toBeGreaterThanOrEqual(44)
+        expect(box?.height).toBeGreaterThanOrEqual(44)
+      }
     }
   }
   await page.screenshot({ path: `.artifacts/theme-home-arabic-phone-${testInfo.project.name}.png` })
@@ -78,6 +80,7 @@ test('dark attendance uses charcoal surfaces, a blue primary action and red abse
   await mockSyntheticNotebook(page, { role: 'teacher' })
   await page.goto('/?page=app')
   await page.getByRole('button', { name: /Continue attendance/ }).click()
+  await expect(page).toHaveTitle('Attendance · Wartaq')
   await page.getByRole('button', { name: 'Filter options' }).click()
   await page.getByRole('button', { name: 'All', exact: true }).click()
   await page

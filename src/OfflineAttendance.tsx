@@ -48,6 +48,7 @@ export function OfflineAttendance({
 }) {
   const { language, t } = useLanguage()
   const ar = language === 'ar'
+  const conflictError = ar ? 'تعذّر حل التعارض.' : 'Could not resolve conflict.'
   const [pending, setPending] = useState<PendingAttendance[]>([])
   const [snapshot, setSnapshot] = useState<OfflineSnapshot | null>(null)
   const [studentPending, setStudentPending] = useState<PendingStudent[]>([])
@@ -79,7 +80,10 @@ export function OfflineAttendance({
     setLoaded(true)
   }, [userId])
   useEffect(() => {
-    const readQueue = () => void refresh().catch(() => setError('Offline storage is unavailable.'))
+    const readQueue = () =>
+      void refresh().catch(() =>
+        setError(ar ? 'التخزين دون اتصال غير متاح.' : 'Offline storage is unavailable.'),
+      )
     queueMicrotask(readQueue)
     const unsubscribe = subscribeOfflineQueue(readQueue)
     const timer = window.setInterval(() => {
@@ -90,7 +94,7 @@ export function OfflineAttendance({
       unsubscribe()
       window.clearInterval(timer)
     }
-  }, [refresh, userId])
+  }, [ar, refresh, userId])
   useEffect(() => {
     reviewHeading.current?.focus({ preventScroll: true })
   }, [])
@@ -209,7 +213,7 @@ export function OfflineAttendance({
                     onClick={() =>
                       void resolveAttendanceConflict(userId, item.event.id, 'server')
                         .then(refresh)
-                        .catch(() => setError('Could not resolve conflict.'))
+                        .catch(() => setError(conflictError))
                     }
                   >
                     {ar
@@ -224,7 +228,7 @@ export function OfflineAttendance({
                           await refresh()
                           await sync()
                         })
-                        .catch(() => setError('Could not resolve conflict.'))
+                        .catch(() => setError(conflictError))
                     }
                   >
                     {ar
@@ -286,9 +290,7 @@ export function OfflineAttendance({
                                 await refresh()
                                 await sync()
                               })
-                              .catch(() =>
-                                setError(ar ? 'تعذّر حل التعارض.' : 'Could not resolve conflict.'),
-                              )
+                              .catch(() => setError(conflictError))
                           }
                         >
                           {ar ? `الاحتفاظ بالقيمة المحفوظة لحقل ${label}` : `Keep saved ${label}`}
@@ -301,9 +303,7 @@ export function OfflineAttendance({
                                 await refresh()
                                 await sync()
                               })
-                              .catch(() =>
-                                setError(ar ? 'تعذّر حل التعارض.' : 'Could not resolve conflict.'),
-                              )
+                              .catch(() => setError(conflictError))
                           }
                         >
                           {ar ? `استخدام القيمة التي أدخلتها لحقل ${label}` : `Use my ${label}`}
@@ -328,7 +328,7 @@ export function OfflineAttendance({
                       onClick={() =>
                         void resolveStudentConflict(userId, id, 'server')
                           .then(refresh)
-                          .catch(() => setError('Could not resolve conflict.'))
+                          .catch(() => setError(conflictError))
                       }
                     >
                       {ar ? 'استخدام المحفوظ' : 'Keep saved phone'}
@@ -341,7 +341,7 @@ export function OfflineAttendance({
                             await refresh()
                             await sync()
                           })
-                          .catch(() => setError('Could not resolve conflict.'))
+                          .catch(() => setError(conflictError))
                       }
                     >
                       {ar ? 'استخدام هاتفي' : 'Use my phone'}

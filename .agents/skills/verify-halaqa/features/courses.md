@@ -44,7 +44,9 @@ At 320/390/430px in English and Arabic, verify one three-dot trigger beside each
 
 On Grades verify independent attendance, practical and theory thresholds save per course, including decimals and 0/100 boundaries. Attendance counts Present / (Present + Absent + Excused), excludes unmarked days, applies corrections and shows unavailable with no records. Both exam scores and attendance must meet their respective thresholds to pass. Check pending results, unsaved sibling drafts, inactive membership and Close course gating before and after saving, on desktop and 320/390px English/Arabic. Manual list closure remains independent. Migration 008 is repeatable and version 7 backups preserve thresholds.
 
-On Grades, verify the visible Save grades label is localized, the button remains at least 44px square, and it saves the scores. Check compact desktop rows in both languages and labelled, non-overflowing mobile records.
+On Grades, verify the visible Save grades label is localized, the button remains at least 44px square, is disabled on clean rows, and saves modified scores. Confirm edited rows show a dirty highlight and display the inline unsaved bar with **Save all changes (N)** and **Discard edits**. Check compact desktop rows in both languages and labelled, non-overflowing mobile records.
+
+Open the header switcher, verify the current default course shows its localized Default indicator without altering the course button's exact accessible name, select a course, and choose Make default.
 
 On Grades, save multiline enrollment notes, reload and clear them. Check independent courses, membership changes, student privacy, and labelled layouts at 320/390/430px in English and Arabic. Migration 010 is repeatable; version 9 backups retain notes and legacy comparisons reject nonempty target notes.
 

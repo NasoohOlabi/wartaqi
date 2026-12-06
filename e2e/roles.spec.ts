@@ -174,12 +174,23 @@ test('student sees only their attendance and loses it after access is denied', a
   await expect(page.getByRole('heading', { name: 'My attendance' })).toBeVisible()
   await expect(page.getByRole('heading', { name: 'History & corrections' })).toHaveCount(0)
   await expect(page.getByText('Synthetic Student')).toBeVisible()
-  await expect(page.locator('dl')).toContainText('Roster level')
-  await expect(page.locator('dl dd')).toHaveText(['Synthetic Student', 'Synthetic Group'])
+  const identity = page.locator('dl:not(.student-detail-totals)')
+  await expect(identity.locator('dt')).toHaveText(['Student', 'Roster level'])
+  await expect(identity.locator('dd')).toHaveText(['Synthetic Student', 'Synthetic Group'])
+  const totals = page.locator('.student-detail-totals')
+  await expect(totals.locator('dt')).toHaveText([
+    'present',
+    'absent',
+    'excused',
+    'Recorded sessions',
+    'Attendance rate',
+  ])
+  await expect(totals.locator('dd')).toHaveText(['1', '0', '1', '2', '50.0%'])
+  await expect(page.getByText('Attendance by course', { exact: true })).toHaveCount(0)
   for (const width of [320, 390, 430]) {
     await page.setViewportSize({ width, height: 844 })
-    const fields = await page
-      .locator('dl > div')
+    const fields = await identity
+      .locator(':scope > div')
       .evaluateAll((items) => items.map((item) => item.getBoundingClientRect().top))
     expect(new Set(fields).size).toBe(1)
     expect(
@@ -223,8 +234,8 @@ test('student sees only their attendance and loses it after access is denied', a
   await expect(page.getByRole('heading', { name: 'حضوري' })).toBeVisible()
   for (const width of [320, 390]) {
     await page.setViewportSize({ width, height: 844 })
-    const fields = await page
-      .locator('dl > div')
+    const fields = await identity
+      .locator(':scope > div')
       .evaluateAll((items) => items.map((item) => item.getBoundingClientRect().top))
     expect(new Set(fields).size).toBe(1)
   }
@@ -240,6 +251,7 @@ test('student sees only their attendance and loses it after access is denied', a
   await expect(page.getByRole('alert')).toBeVisible()
   await expect(page.getByText('2026-11-12')).toHaveCount(0)
   await expect(page.getByText('Synthetic Student')).toHaveCount(0)
+  await expect(totals).toHaveCount(0)
   expect(paths.filter((path) => path === '/api/student/attendance').length).toBeGreaterThanOrEqual(
     2,
   )

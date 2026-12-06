@@ -47,6 +47,7 @@ export function WorkspaceNavigation({
   back?: WorkspaceBack
 }) {
   const { t, language } = useLanguage()
+  const defaultLabel = language === 'ar' ? 'افتراضية' : 'Default'
   const query = useQueryState()
   const notebookCourse =
     query.view === 'notebook' ||
@@ -187,6 +188,9 @@ export function WorkspaceNavigation({
                   <button
                     key={course.id}
                     type="button"
+                    aria-description={
+                      defaultCourse && course.id === defaultCourse ? defaultLabel : undefined
+                    }
                     aria-pressed={
                       (roster && (!currentCourse || currentCourse === 'none')
                         ? 'all'
@@ -204,6 +208,11 @@ export function WorkspaceNavigation({
                     dir="auto"
                   >
                     {course.name}
+                    {defaultCourse && course.id === defaultCourse && (
+                      <span className="workspace-course-default" aria-hidden="true">
+                        {defaultLabel}
+                      </span>
+                    )}
                   </button>
                 ))}
                 {currentCourse !== 'all' &&

@@ -10,6 +10,83 @@ const names = Array.from(
   (_, index) => `Practice student ${String(index + 1).padStart(2, '0')}`,
 )
 
+test('marking the final student shows completion and Show all restores the marks', async ({
+  page,
+}, testInfo) => {
+  const ar = testInfo.project.name === 'mobile'
+  await page.addInitScript(
+    (language) => localStorage.setItem('halaqa-language-preference', language),
+    ar ? 'ar' : 'en',
+  )
+  await mockSyntheticNotebook(page, { names: ['Maya', 'Omar'], role: 'teacher' })
+  await page.goto(`/?page=app&tab=attendance&course=${courseId}&registration=unmarked`)
+
+  const attendance = (name: string) =>
+    page.getByRole('group', {
+      name: `${ar ? 'الحضور للطالب' : 'Attendance for'} ${name}`,
+      exact: true,
+    })
+  const completion = page.getByRole('status').filter({
+    hasText: ar ? 'تم تسجيل حضور جميع الطلاب لهذا التاريخ.' : 'All students marked for this date.',
+  })
+  await expect(attendance('Maya')).toHaveCount(0)
+  await expect(completion).toHaveCount(0)
+  await attendance('Omar')
+    .getByRole('button', { name: ar ? 'غائب' : 'absent', exact: true })
+    .click()
+  await expect(completion).toBeVisible()
+  await expect(attendance('Omar')).toHaveCount(0)
+
+  await page.getByRole('button', { name: ar ? 'عرض الكل' : 'Show all', exact: true }).click()
+  await expect(completion).toHaveCount(0)
+  expect(new URL(page.url()).searchParams.has('registration')).toBe(false)
+  await expect(attendance('Maya').getByRole('button', { pressed: true })).toHaveAccessibleName(
+    ar ? 'حاضر' : 'present',
+  )
+  await expect(attendance('Omar').getByRole('button', { pressed: true })).toHaveAccessibleName(
+    ar ? 'غائب' : 'absent',
+  )
+})
+
+test('an empty recording-date filter can be cleared from the attendance list', async ({ page }) => {
+  await mockSyntheticNotebook(page, { role: 'teacher' })
+  await page.goto(
+    `/?page=app&tab=attendance&course=${courseId}&date=2001-01-01&registration=recorded`,
+  )
+
+  const empty = page.getByText('No matching students. Change or clear filters.', { exact: true })
+  await expect(empty).toBeVisible()
+  await empty.locator('..').getByRole('button', { name: 'Clear filters', exact: true }).click()
+  await expect(empty).toHaveCount(0)
+  await expect(page.getByRole('group', { name: 'Attendance for Omar', exact: true })).toBeVisible()
+})
+
+test('attendance, roster and summary can clear filters that hide every student', async ({
+  page,
+}) => {
+  await mockSyntheticNotebook(page, { role: 'teacher' })
+  for (const tab of ['attendance', 'roster', 'summary']) {
+    const registration = tab === 'attendance' ? '&registration=unmarked' : ''
+    await page.goto(`/?page=app&tab=${tab}&course=${courseId}${registration}`)
+
+    const filterLabel = 'Filter options'
+    await page.getByRole('button', { name: filterLabel, exact: true }).click()
+    const filters = page.getByRole('dialog', { name: filterLabel })
+    const column = tab === 'roster' ? 'First name' : 'Student'
+    await filters.getByLabel('Add filter').selectOption({ label: column })
+    await filters.getByLabel(`Filter ${column}`, { exact: true }).fill('zzzzzzzz')
+    await filters.getByRole('button', { name: 'Close', exact: true }).click()
+
+    const empty = page.getByText('No matching students. Change or clear filters.', { exact: true })
+    await expect(empty).toBeVisible()
+    await empty.locator('..').getByRole('button', { name: 'Clear filters', exact: true }).click()
+    await expect(empty).toHaveCount(0)
+    await expect(page.getByRole('row').filter({ hasText: 'Omar' })).toBeVisible()
+    expect(new URL(page.url()).searchParams.has('tables')).toBe(false)
+    expect(new URL(page.url()).searchParams.has('registration')).toBe(false)
+  }
+})
+
 test('Show unmarked confirms the mark and removes rows without a scroll jump', async ({
   page,
 }, testInfo) => {
