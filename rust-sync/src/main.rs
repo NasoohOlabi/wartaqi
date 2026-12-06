@@ -330,7 +330,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
             }
         });
-        app = app.merge(static_files.layer(tower_http::compression::CompressionLayer::new()));
+        app = app.merge(
+            static_files
+                .layer(tower_http::compression::CompressionLayer::new())
+                .layer(middleware::from_fn(assets::require_acceptable_encoding)),
+        );
     }
     app = app.layer(middleware::from_fn(move |request: Request, next: Next| {
         let routes = oauth_routes.clone();

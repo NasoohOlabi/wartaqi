@@ -2,7 +2,9 @@ use std::path::{Path, PathBuf};
 
 use axum::{
     body::Body,
+    extract::Request,
     http::{HeaderMap, Method, StatusCode, header},
+    middleware::Next,
     response::{IntoResponse, Response},
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -96,6 +98,28 @@ fn encoding_quality(headers: &HeaderMap, coding: &str) -> f32 {
     }
 }
 
+pub(crate) async fn require_acceptable_encoding(request: Request, next: Next) -> Response {
+    let identity_forbidden = encoding_quality(request.headers(), "identity") == 0.0;
+    let head = request.method() == Method::HEAD;
+    let mut response = next.run(request).await;
+    // Both precompressed assets and the dynamic gzip layer can supply an encoding.
+    if identity_forbidden
+        && response.status() == StatusCode::OK
+        && !response.headers().contains_key(header::CONTENT_ENCODING)
+    {
+        response = (
+            StatusCode::NOT_ACCEPTABLE,
+            [(header::VARY, "accept-encoding")],
+            "No acceptable encoding",
+        )
+            .into_response();
+    }
+    if head {
+        *response.body_mut() = Body::empty();
+    }
+    response
+}
+
 /// Serve a non-API request from the configured asset root.
 pub(crate) fn serve(root: &Path, method: &Method, path: &str, headers: &HeaderMap) -> Response {
     if method != Method::GET && method != Method::HEAD {
@@ -145,17 +169,6 @@ pub(crate) fn serve(root: &Path, method: &Method, path: &str, headers: &HeaderMa
             }
         }
     }
-    if selected.is_none()
-        && encoding_quality(headers, "identity") == 0.0
-        && safe_file(root, relative).is_some()
-    {
-        return (
-            StatusCode::NOT_ACCEPTABLE,
-            [(header::VARY, "accept-encoding")],
-            "No acceptable encoding",
-        )
-            .into_response();
-    }
     let Some((file, bytes, encoding)) =
         selected.or_else(|| read_file(root, relative).map(|(file, bytes)| (file, bytes, None)))
     else {
@@ -193,11 +206,6 @@ pub(crate) fn serve(root: &Path, method: &Method, path: &str, headers: &HeaderMa
     } else {
         response
     };
-    let body = if method == Method::HEAD {
-        Body::empty()
-    } else {
-        Body::from(bytes)
-    };
     let response = response.header(header::VARY, "accept-encoding");
     let response = if let Some(encoding) = encoding {
         response.header(header::CONTENT_ENCODING, encoding)
@@ -208,7 +216,7 @@ pub(crate) fn serve(root: &Path, method: &Method, path: &str, headers: &HeaderMa
         .status(StatusCode::OK)
         .header(header::CONTENT_TYPE, content_type(&file))
         .header(header::CONTENT_LENGTH, length)
-        .body(body)
+        .body(Body::from(bytes))
         .expect("static response headers are valid")
 }
 
@@ -297,9 +305,6 @@ mod tests {
             );
         }
         headers.insert(header::ACCEPT_ENCODING, "*;q=0".parse().unwrap());
-        let response = serve(&root, &Method::GET, "/assets/app-abcdef12.js", &headers);
-        assert_eq!(response.status(), StatusCode::NOT_ACCEPTABLE);
-        assert_eq!(response.headers()[header::VARY], "accept-encoding");
         assert_eq!(
             serve(&root, &Method::GET, "/assets/app-abcdef12.js.br", &headers).status(),
             StatusCode::NOT_FOUND
@@ -351,14 +356,6 @@ mod tests {
         assert_eq!(
             serve(&root, &Method::GET, "/assets/current.js", &conditional).status(),
             StatusCode::OK
-        );
-        conditional.insert(header::ACCEPT_ENCODING, "identity;q=0".parse().unwrap());
-        let rejected = serve(&root, &Method::GET, "/assets/current.js", &conditional);
-        assert_eq!(rejected.status(), StatusCode::NOT_ACCEPTABLE);
-        assert_eq!(rejected.headers()[header::VARY], "accept-encoding");
-        assert_eq!(
-            serve(&root, &Method::HEAD, "/", &conditional).status(),
-            StatusCode::NOT_ACCEPTABLE
         );
         assert_eq!(
             serve(&root, &Method::POST, "/", &headers).status(),
