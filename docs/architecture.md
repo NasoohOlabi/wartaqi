@@ -20,7 +20,7 @@ Protected browser requests send the expected account and use the same-origin ses
 
 A database error during browser session lookup returns HTTP 503. Prepared devices can retain their previously authorized notebook and queue changes while the lookup recovers. Missing or mismatched sessions still fail authorization, and replay checks current access before saving.
 
-The Rust server can validate a repeat read of a notebook, administrator board or student attendance view without rebuilding the response. It checks the current role and uses a consistent PostgreSQL snapshot for the validator and response. The browser holds one conditional response per projection in memory for the active grant. A denial or grant change clears it. Responses remain private and excluded from the service worker.
+The Rust server can validate a repeat read of a notebook, administrator board or student attendance view without rebuilding the response. It checks the current role and uses a consistent PostgreSQL snapshot for the validator and response. The browser keeps one parsed conditional response per projection for the active grant and reuses it on a matching 304. A denial or grant change clears it. A mounted role view skips duplicate IndexedDB copies of the same accepted response and retries an interrupted copy on refresh. Responses remain private and excluded from the service worker.
 
 Overlapping notebook reads share response encoding after each request passes authorization and matches the account, request target, database snapshot validator and compression. Full notebook reads serialize packed attendance directly from validated fields. Unpacked events use the canonical event reader.
 

@@ -2,21 +2,9 @@ import { z } from 'zod'
 import { neonAdminBoardSchema, neonStudentAttendanceSchema } from '../shared/neon'
 import { localGrant } from './offlineAccess'
 
-export const studentAttendanceReplica = {
-  kind: 'student-attendance',
-  role: 'student',
-  path: '/api/student/attendance',
-  schema: neonStudentAttendanceSchema,
-  matches: (data: z.output<typeof neonStudentAttendanceSchema>, id: string) =>
-    data.student.studentId === id,
-} as const
-
-export const adminBoardReplica = {
-  kind: 'admin-board',
-  role: 'administrator',
-  path: '/api/admin',
-  schema: neonAdminBoardSchema,
-} as const
+type RoleProjectionReader<T> = ReturnType<
+  typeof import('./neon').createProjectionReader<string | undefined, T>
+>
 
 export type RoleReplica<T> = {
   kind: string
@@ -24,7 +12,32 @@ export type RoleReplica<T> = {
   path: string
   schema: z.ZodType<T>
   matches?: (data: T, id: string) => boolean
+  projectionReader?: (initialize: () => RoleProjectionReader<T>) => RoleProjectionReader<T>
 }
+
+function defineRoleReplica<T>(definition: RoleReplica<T>) {
+  let reader: RoleProjectionReader<T> | undefined
+  return {
+    ...definition,
+    projectionReader: (initialize: () => RoleProjectionReader<T>) => (reader ??= initialize()),
+  }
+}
+
+export const studentAttendanceReplica = defineRoleReplica({
+  kind: 'student-attendance',
+  role: 'student',
+  path: '/api/student/attendance',
+  schema: neonStudentAttendanceSchema,
+  matches: (data: z.output<typeof neonStudentAttendanceSchema>, id: string) =>
+    data.student.studentId === id,
+})
+
+export const adminBoardReplica = defineRoleReplica({
+  kind: 'admin-board',
+  role: 'administrator',
+  path: '/api/admin',
+  schema: neonAdminBoardSchema,
+})
 
 export function replicaScope<T>(definition: RoleReplica<T>, userId: string) {
   const grant = localGrant(userId)

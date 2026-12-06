@@ -8,7 +8,7 @@ import {
   useState,
   type ReactNode,
 } from 'react'
-import { NeonRequestError, readProjection } from './neon'
+import { createProjectionReader, NeonRequestError } from './neon'
 import {
   adminBoardReplica,
   parseRoleProjection,
@@ -18,6 +18,13 @@ import {
   writeRoleReplica,
 } from './roleReplica'
 import { subscribeWorkspaceChanges } from './syncStream'
+
+function roleProjectionReader<T>(definition: RoleReplica<T>) {
+  return createProjectionReader((value, id: string | undefined) => {
+    if (definition.matches && !id) throw new NeonRequestError(403)
+    return parseRoleProjection(definition, value, id ?? '')
+  })
+}
 
 export function useRoleReplica<T>(definition: RoleReplica<T>, userId: string, accountId?: string) {
   const generation = replicaScope(definition, userId)?.generation
@@ -34,10 +41,14 @@ export function useRoleReplica<T>(definition: RoleReplica<T>, userId: string, ac
   useEffect(() => {
     let disposed = false
     let confirmed = false
+    let current: { data: T } | undefined
+    let copyingOrSaved: { data: T } | undefined
     let flight: Promise<void> | null = null
     let trailing = false
     const stillCurrent = () =>
       !disposed && generation === replicaScope(definition, userId)?.generation
+    const initializeReader = () => roleProjectionReader(definition)
+    const read = definition.projectionReader?.(initializeReader) ?? initializeReader()
     if (generation)
       void readRoleReplica(definition, userId, generation)
         .then((data) => {
@@ -48,21 +59,29 @@ export function useRoleReplica<T>(definition: RoleReplica<T>, userId: string, ac
       do {
         trailing = false
         try {
-          const data = await readProjection(definition.path, userId, (value) => {
-            const id = replicaScope(definition, userId)?.account.id ?? accountId
-            if (definition.matches && !id) throw new NeonRequestError(403)
-            return parseRoleProjection(definition, value, id ?? '')
-          })
+          const id = replicaScope(definition, userId)?.account.id ?? accountId
+          const data = await read(definition.path, userId, id)
           if (!stillCurrent()) return
           confirmed = true
-          setSnapshot({ userId, generation, data })
+          if (!current || !Object.is(current.data, data)) {
+            current = { data }
+            setSnapshot({ userId, generation, data })
+          }
           setError('')
-          if (generation)
-            void writeRoleReplica(definition, userId, generation, data).catch(() => {})
+          if (generation && copyingOrSaved !== current) {
+            const copy = current
+            // An unchanged response must retry an interrupted offline copy.
+            copyingOrSaved = copy
+            void writeRoleReplica(definition, userId, generation, data).catch(() => {
+              if (copyingOrSaved === copy) copyingOrSaved = undefined
+            })
+          }
         } catch (cause) {
           if (!stillCurrent()) return
           if (cause instanceof NeonRequestError && (cause.status === 401 || cause.status === 403)) {
             confirmed = true
+            current = undefined
+            copyingOrSaved = undefined
             setSnapshot(null)
           }
           setError(cause instanceof Error ? cause.message : new NeonRequestError(500).message)

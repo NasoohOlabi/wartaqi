@@ -217,3 +217,83 @@ test('administrator opens a prewarmed board during a stalled refresh and preserv
   await expect(page.getByText(profileName, { exact: true })).toBeVisible()
   await expect(name).toHaveValue('Unsaved edit')
 })
+
+test('an unchanged refresh retries an interrupted offline copy and skips a committed copy', async ({
+  context,
+  page,
+}) => {
+  const path = '/api/student/attendance'
+  const changedDate = '2026-11-19'
+  const account = {
+    role: 'student',
+    id: studentId,
+    name: 'Cached Student',
+    canRead: true,
+    canWrite: false,
+    expiresAt: null,
+  }
+  let connected = true
+  let recordedDate = date
+  await page.addInitScript(() => {
+    const put = IDBObjectStore.prototype.put
+    IDBObjectStore.prototype.put = function (...args: Parameters<IDBObjectStore['put']>) {
+      const request = put.apply(this, args)
+      if (this.name === 'replicas' && this.transaction.db.name === 'wartaq-role-replicas') {
+        const key = 'synthetic-role-replica-put-count'
+        const attempts = Number(sessionStorage.getItem(key)) + 1
+        sessionStorage.setItem(key, String(attempts))
+        if (attempts === 1) this.transaction.abort()
+      }
+      return request
+    }
+  })
+  const writes = () =>
+    page.evaluate(() => Number(sessionStorage.getItem('synthetic-role-replica-put-count')))
+  await mockSession(page, userId, () => connected)
+  await page.route('**/api/me', (route) =>
+    connected ? route.fulfill({ json: { account } }) : route.abort('internetdisconnected'),
+  )
+  await page.route('**/api/device-accounts', (route) => route.fulfill({ json: { accounts: [] } }))
+  await page.route(`**${path}`, (route) => {
+    if (!connected) return route.abort('internetdisconnected')
+    const validator = `W/"${recordedDate}"`
+    const headers = { etag: validator, 'cache-control': 'private, no-store' }
+    if (route.request().headers()['if-none-match'] === validator)
+      return route.fulfill({ status: 304, headers })
+    return route.fulfill({
+      headers,
+      json: {
+        student: { studentId, name: account.name, group: 'Group 2' },
+        attendance: [{ date: recordedDate, status: 'present' }],
+      },
+    })
+  })
+
+  async function refresh() {
+    const response = page.waitForResponse((reply) => reply.url().endsWith(path))
+    await page.getByRole('button', { name: 'Refresh' }).click()
+    return (await response).status()
+  }
+
+  await page.goto('/?page=app')
+  await expect(page.getByRole('cell', { name: date })).toBeVisible()
+  await expect.poll(writes).toBe(1)
+  await expect.poll(() => storedReplicas(page)).toBe('[]')
+
+  expect(await refresh()).toBe(304)
+  await expect.poll(() => storedReplicas(page)).toContain(date)
+  expect(await writes()).toBe(2)
+
+  expect(await refresh()).toBe(304)
+  recordedDate = changedDate
+  expect(await refresh()).toBe(200)
+  await expect.poll(() => storedReplicas(page)).toContain(changedDate)
+  expect(await writes()).toBe(3)
+
+  await page.evaluate(() => navigator.serviceWorker.ready)
+  connected = false
+  await context.setOffline(true)
+  await page.reload()
+  await expect(page.getByText('Offline', { exact: true })).toBeVisible()
+  await expect(page.getByRole('cell', { name: changedDate })).toBeVisible()
+})
