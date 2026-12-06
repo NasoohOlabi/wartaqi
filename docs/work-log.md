@@ -3082,3 +3082,9 @@ Benchmark and development containers owned by this task were removed. Named volu
 The owner asked to update the repo skills and validation suites, merge the Ashbal port, and allow the guarded Railway deployment. The branch integrates the administrator roster-level fix from `main`. The local verification and benchmark skills now describe the real service worker checks and how to reproduce them in Docker.
 
 The isolated Linux rerun used a container without a network interface. Chromium reported offline while loopback still worked, so the app never requested the replacement worker. With a bridge network, all 18 deployment test repetitions passed across desktop and emulated phones. The updated test proves the fixture rejected a precache request, the old shell and URL opened offline, and the repaired shell reopened offline after reconnecting and showing the Arabic update toast once. Release verification now checks the offline inventory first. It classified 157 scenarios and selected 15 for the standalone suite.
+
+## 2026-12-06 10:25 Asia/Damascus - Map product scenarios and gaps
+
+The owner asked for a full feature inventory in user scenarios to expose missing workflows and poor UX. The product catalog traces the public site, accounts, roster, courses, attendance, grades, offline use, Telegram, MCP and operations at `5b6c092`. It records expected outcomes and prioritizes gaps with concrete acceptance checks. Updated the older sign-in description to match the current runtime.
+
+Evidence comes from the current browser and Rust source, feature maps and tests. Real-user usability, physical devices and live provider behavior are outside that source evidence. The delivery PR records release checks and Railway verification.
