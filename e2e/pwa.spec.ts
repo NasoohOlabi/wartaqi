@@ -138,7 +138,10 @@ function viewQueryValue(key: (typeof appViewQueryKeys)[number]) {
     case 'tables':
       return 'synthetic'
     case 'course':
+    case 'messageCourse':
       return courseId
+    case 'messageGroup':
+      return 'announcements'
     case 'courseView':
       return 'students'
     case 'studentMode':

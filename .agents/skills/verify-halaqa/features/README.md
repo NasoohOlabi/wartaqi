@@ -14,6 +14,7 @@ Run the affected scenarios and the full UI suite as directed by the [verificatio
 | [Corrections](corrections.md)                       | Append reversal and retain original history.                |
 | [Access and delivery](access.md)                    | Session, role scope, retries, storage and tabs.             |
 | [Courses](courses.md)                               | Course enrollment and independent attendance.               |
+| [Course messaging](messaging.md)                    | Group chat, announcements, access and Web Push.             |
 | [Assignments](assigned.md)                          | Teacher scope and reassignment.                             |
 | [Website telemetry retirement](diagnostics.md)      | Legacy Settings link and zero website telemetry requests.   |
 | [Telegram conversations](telegram-conversations.md) | Administrator transcript and delivery diagnostics.          |

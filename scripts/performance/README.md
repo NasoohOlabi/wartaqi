@@ -21,6 +21,16 @@ Generate a chart report from existing run artifacts with `node scripts/performan
 
 Keep the same fixture and protocol, browser, hardware, container limits, and network conditions. Close other heavy workloads for timing comparisons. UI paint and UI ready are separate browser timings, and cross-device sync measures delivery between browser contexts. The H+ mobile transfer figures estimate the encoded HTTP and WebSocket bytes for the scenario. Carrier usage, physical device performance and Railway latency vary independently.
 
+### Course messaging load
+
+Set `TEST_RAILWAY_DATABASE_URL` to a disposable PostgreSQL database with permission to create and drop a test database, and set `TEST_RUST_WEB_BINARY` to the built native web executable for the current host. Build the production assets first. Use a fresh label.
+
+```powershell
+node --import tsx scripts/performance/messaging.ts messaging-local
+```
+
+The script migrates its own database, starts two web instances and signs in three synthetic users. It reports posting and delivery latency across 1, 16, 48 and 96 concurrent long polls, with nine measured rounds per load. It then verifies that a reader catches up in order after missing 60 concurrent writes. The output under `.artifacts/performance/` records response body bytes and timing in milliseconds. Use a build with Web Push unconfigured for comparable local transport results. The script closes both servers and drops its database.
+
 Protocol v2 reads cumulative CPU and I/O counters and sampled memory through the local Docker Engine socket used by the CLI. This works with the shell-free production image. Use the same protocol for both runs. The LAN journey checks that a prepared teacher can queue a mark during an isolated PostgreSQL session lookup failure and deliver it after recovery. That check is recorded separately from timed steps. The run manifest records the retained dependency volume after the benchmark containers stop.
 
 Use [$maintain-wartaqi-benchmark](../../.agents/skills/maintain-wartaqi-benchmark/SKILL.md) when workloads or fixture scale drift. A private production clone can inform synthetic counts and distributions. The benchmark connects only to its own disposable databases and stays outside CI.

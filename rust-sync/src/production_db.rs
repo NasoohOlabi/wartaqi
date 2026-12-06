@@ -25,7 +25,22 @@ pub(crate) async fn health(pool: &Pool) -> Response {
             &[],
         )
             .await?;
-        Ok(sync == 6 && versions == 3)
+        db.query(
+            "SELECT 1 FROM public.course_message_rooms, public.course_messages,
+             public.message_push_subscriptions, public.message_push_deliveries LIMIT 0",
+            &[],
+        )
+        .await?;
+        let messaging: bool = db
+            .query_one(
+                "SELECT to_regprocedure('public.wartaq_message_rooms(text,uuid,text)') IS NOT NULL
+             AND EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid = 'public.course_messages'::regclass
+                         AND tgname = 'notify_course_message_changed' AND tgenabled IN ('O','A'))",
+                &[],
+            )
+            .await?
+            .get(0);
+        Ok(sync == 6 && versions == 3 && messaging)
     }
     let ok = matches!(check(pool).await, Ok(true));
     (

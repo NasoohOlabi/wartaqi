@@ -1,0 +1,225 @@
+import { createECDH, randomBytes, randomUUID } from 'node:crypto'
+import { setTimeout as delay } from 'node:timers/promises'
+import { expect, test, vi } from 'vitest-runner'
+import { z } from 'zod'
+import { messagePage, messagingFixture, messagingRequest, sendResponse } from './messaging-fixture'
+
+const databaseUrl = process.env.TEST_RAILWAY_DATABASE_URL
+const integration = databaseUrl && process.env.TEST_RUST_WEB_BINARY ? test : test.skip
+const roomList = z.object({
+  rooms: z.array(
+    z.object({
+      courseId: z.uuid(),
+      groupId: z.string(),
+      canPost: z.boolean(),
+    }),
+  ),
+})
+
+integration(
+  'isolates course messaging, preserves retry identity and wakes between web instances',
+  async () => {
+    if (!databaseUrl) throw new Error('Disposable database required')
+    const fixture = await messagingFixture(databaseUrl)
+    try {
+      const { origin, pool } = fixture
+      const otherOrigin = await fixture.start()
+      const [admin, teacher, otherTeacher, student, otherStudent, outsider] = await Promise.all([
+        fixture.staff('Synthetic administrator', 'administrator'),
+        fixture.staff('Group A teacher', 'teacher'),
+        fixture.staff('Group B teacher', 'teacher'),
+        fixture.student('Group A learner'),
+        fixture.student('Group B learner'),
+        fixture.withdrawnAccount('Withdrawn visitor'),
+      ])
+      const course = await fixture.course('Messaging fixture')
+      const unrelated = await fixture.course('Unrelated course')
+      const membership = await fixture.enroll(course, student.id, teacher.id)
+      await fixture.enroll(course, otherStudent.id, otherTeacher.id)
+      const endpoint = (groupId: string, courseId = course) =>
+        `history?${new URLSearchParams({ courseId, groupId })}`
+      const room = endpoint(teacher.id)
+      const announcement = endpoint('announcements')
+      const write = (groupId: string, body: string) => ({
+        id: randomUUID(),
+        courseId: course,
+        groupId,
+        body,
+      })
+      const call = (actor: typeof student | typeof outsider, path: string, body?: unknown) =>
+        messagingRequest(origin, actor, path, body)
+
+      const rooms = await call(student, 'rooms')
+      expect(rooms.status).toBe(200)
+      expect(rooms.headers.get('cache-control')).toContain('no-store')
+      expect(roomList.parse(await rooms.json()).rooms).toEqual(
+        expect.arrayContaining([
+          { courseId: course, groupId: 'announcements', canPost: false },
+          { courseId: course, groupId: teacher.id, canPost: true },
+        ]),
+      )
+      expect((await call(outsider, 'rooms')).status).toBe(403)
+      expect((await call(otherStudent, room)).status).toBe(403)
+      expect((await call(otherTeacher, room)).status).toBe(403)
+      expect((await call(student, endpoint('announcements', unrelated))).status).toBe(403)
+      expect((await call(student, 'send', write('announcements', 'Denied'))).status).toBe(403)
+      expect((await call(student, 'send', write(otherTeacher.id, 'Denied'))).status).toBe(403)
+      const initial = messagePage.parse(await (await call(student, room)).json())
+      expect(initial.messages).toEqual([])
+
+      const first = write(teacher.id, 'First course message')
+      expect(
+        (
+          await messagingRequest(origin, student, 'send', first, {
+            origin: 'https://other.invalid',
+          })
+        ).status,
+      ).toBe(403)
+      expect(
+        (
+          await messagingRequest(origin, student, room, undefined, {
+            'x-user-id': otherStudent.subject,
+          })
+        ).status,
+      ).toBe(401)
+      const created = await call(student, 'send', first)
+      expect(created.ok).toBe(true)
+      const { message } = sendResponse.parse(await created.json())
+      expect(message).toMatchObject({
+        id: first.id,
+        body: first.body,
+        senderName: 'Group A learner',
+        mine: true,
+      })
+      expect(sendResponse.parse(await (await call(student, 'send', first)).json()).message).toEqual(
+        message,
+      )
+      expect((await call(student, 'send', { ...first, body: 'Changed retry' })).status).toBe(409)
+      const post = write('announcements', 'Course-wide announcement')
+      expect((await call(teacher, 'send', post)).ok).toBe(true)
+      expect(
+        messagePage.parse(await (await call(otherStudent, announcement)).json()).messages,
+      ).toMatchObject([{ id: post.id, body: post.body, mine: false }])
+
+      const started = performance.now()
+      const receiving = messagingRequest(
+        otherOrigin,
+        teacher,
+        `${room}&after=${message.sequence}&wait=1`,
+      )
+      await delay(150)
+      const second = write(teacher.id, 'Cross-instance reply')
+      expect((await call(student, 'send', second)).ok).toBe(true)
+      expect(messagePage.parse(await (await receiving).json()).messages).toMatchObject([
+        { id: second.id, body: second.body, mine: false },
+      ])
+      expect(performance.now() - started).toBeLessThan(4000)
+
+      for (let batch = 0; batch < 6; batch++) {
+        const responses = await Promise.all(
+          Array.from({ length: 10 }, (_, index) =>
+            call(
+              index % 2 ? student : teacher,
+              'send',
+              write(teacher.id, `Message ${batch}.${index}`),
+            ),
+          ),
+        )
+        expect(responses.every((response) => response.ok)).toBe(true)
+        await Promise.all(responses.map((response) => response.arrayBuffer()))
+      }
+      const latest = messagePage.parse(await (await call(admin, room)).json())
+      expect(latest).toMatchObject({ hasMore: true })
+      expect(latest.messages).toHaveLength(50)
+      const earliest = latest.messages[0].sequence
+      const older = messagePage.parse(
+        await (await call(admin, `${room}&before=${earliest}`)).json(),
+      )
+      const all = [...older.messages, ...latest.messages]
+      expect(older.hasMore).toBe(false)
+      expect(all).toHaveLength(62)
+      expect(new Set(all.map(({ sequence }) => sequence)).size).toBe(62)
+      expect(all.map(({ sequence }) => sequence)).toEqual(
+        all.map(({ sequence }) => sequence).sort((a, b) => a - b),
+      )
+      expect(all[0].id).toBe(first.id)
+      expect(all[1].id).toBe(second.id)
+
+      const revoked = messagingRequest(
+        otherOrigin,
+        student,
+        `${room}&after=${all[all.length - 1].sequence}&wait=1`,
+      )
+      await delay(100)
+      await pool.query('UPDATE course_enrollments SET teacher_id = $1 WHERE id = $2', [
+        null,
+        membership,
+      ])
+      expect((await call(admin, 'send', write(teacher.id, 'After reassignment'))).ok).toBe(true)
+      expect((await revoked).status).toBe(403)
+      expect((await call(student, endpoint('unassigned'))).status).toBe(200)
+      await pool.query('UPDATE course_enrollments SET active = false WHERE id = $1', [membership])
+      expect((await call(student, announcement)).status).toBe(403)
+      await pool.query('UPDATE courses SET open = false WHERE id = $1', [course])
+      expect((await call(otherStudent, announcement)).status).toBe(200)
+      expect((await call(admin, 'send', write('announcements', 'Closed course'))).status).toBe(403)
+    } finally {
+      await fixture.close()
+    }
+  },
+  60_000,
+)
+
+integration(
+  'registers Web Push by authenticated session and rejects invalid endpoints',
+  async () => {
+    if (!databaseUrl) throw new Error('Disposable database required')
+    const signingKey = createECDH('prime256v1')
+    const publicKey = signingKey.generateKeys().toString('base64url')
+    const privateKey = Buffer.alloc(32)
+    const rawPrivateKey = signingKey.getPrivateKey()
+    rawPrivateKey.copy(privateKey, privateKey.length - rawPrivateKey.length)
+    vi.stubEnv('WEB_PUSH_VAPID_PRIVATE_KEY', privateKey.toString('base64url'))
+    vi.stubEnv('WEB_PUSH_VAPID_SUBJECT', 'mailto:synthetic@example.test')
+    try {
+      const fixture = await messagingFixture(databaseUrl)
+      try {
+        const actor = await fixture.student('Push recipient', true)
+        const other = await fixture.student('Different recipient')
+        const push = (body?: unknown) => messagingRequest(fixture.origin, actor, 'push', body)
+        expect(await (await push()).json()).toEqual({ publicKey })
+        const subscription = {
+          endpoint: `https://fcm.googleapis.com/fcm/send/${randomUUID()}`,
+          keys: {
+            p256dh: createECDH('prime256v1').generateKeys().toString('base64url'),
+            auth: randomBytes(16).toString('base64url'),
+          },
+        }
+        const subscribe = { action: 'subscribe', subscription, locale: 'ar' }
+        const status = { action: 'status', endpoint: subscription.endpoint }
+        for (const endpoint of [
+          'http://fcm.googleapis.com/fcm/send/example',
+          'https://fcm.googleapis.com.example.invalid/fcm/send/example',
+          'https://127.0.0.1/push',
+        ]) {
+          expect(
+            (await push({ ...subscribe, subscription: { ...subscription, endpoint } })).status,
+          ).toBe(400)
+        }
+        expect(await (await push(status)).json()).toEqual({ subscribed: false })
+        expect((await push(subscribe)).ok).toBe(true)
+        expect(await (await push(status)).json()).toEqual({ subscribed: true })
+        expect(
+          await (await messagingRequest(fixture.origin, other, 'push', status)).json(),
+        ).toEqual({ subscribed: false })
+        expect((await push({ ...status, action: 'unsubscribe' })).ok).toBe(true)
+        expect(await (await push(status)).json()).toEqual({ subscribed: false })
+      } finally {
+        await fixture.close()
+      }
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  },
+  25_000,
+)

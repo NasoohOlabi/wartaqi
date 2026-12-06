@@ -22,6 +22,8 @@ mod mcp_notebook;
 mod mcp_operations;
 mod mcp_tools;
 mod mcp_workbook;
+mod message_push;
+mod messages;
 mod notebook_focus;
 mod notebook_history;
 mod notebook_student;
@@ -124,7 +126,7 @@ async fn gate(
     next.run(req).await
 }
 
-async fn listen(database_url: String, io: SocketIo) {
+async fn listen(database_url: String, io: SocketIo, hints: messages::Hints) {
     let mut delay = 250;
     loop {
         let result = async {
@@ -136,7 +138,9 @@ async fn listen(database_url: String, io: SocketIo) {
             let (client, mut connection) =
                 tokio::time::timeout(Duration::from_secs(10), config.connect(NoTls)).await??;
             let startup = async {
-                let query = client.batch_execute("LISTEN wartaq_workspace_changed");
+                let query = client.batch_execute(
+                    "LISTEN wartaq_workspace_changed; LISTEN wartaq_course_message",
+                );
                 tokio::pin!(query);
                 loop {
                     tokio::select! {
@@ -150,13 +154,20 @@ async fn listen(database_url: String, io: SocketIo) {
             tokio::time::timeout(Duration::from_secs(10), startup).await??;
             delay = 250;
             let _ = io.emit("workspace:changed", &[(); 0]).await;
+            let _ = hints.send(None);
             while let Some(message) = poll_fn(|cx| connection.poll_message(cx)).await {
                 match message {
                     Ok(AsyncMessage::Notification(n)) if n.channel() == "wartaq_workspace_changed" => {
                         if n.payload() == "ledger" {
                             let _ = io.emit("workspace:changed", &"ledger").await;
                         } else {
+                            let _ = hints.send(None);
                             let _ = io.emit("workspace:changed", &[(); 0]).await;
+                        }
+                    }
+                    Ok(AsyncMessage::Notification(n)) if n.channel() == "wartaq_course_message" => {
+                        if let Some(room) = messages::Room::from_notification(n.payload()) {
+                            let _ = hints.send(Some(room));
                         }
                     }
                     Ok(_) => {},
@@ -207,6 +218,21 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     )?;
     let routes = api.router();
     let pool = api.pool().clone();
+    let (hints, _) = tokio::sync::broadcast::channel(256);
+    let (stop_polls, shutdown) = tokio::sync::watch::channel(());
+    let push = message_push::Push::from_env()?;
+    let push_task = push
+        .clone()
+        .map(|settings| tokio::spawn(message_push::run(pool.clone(), settings)));
+    let message_routes = messages::router(
+        pool.clone(),
+        origin.parse()?,
+        secret.clone(),
+        origin.starts_with("https://"),
+        hints.clone(),
+        shutdown.clone(),
+        push,
+    );
     let asset_root = env::var_os("ASSET_DIR")
         .map(|root| PathBuf::from(root).canonicalize())
         .transpose()?;
@@ -244,8 +270,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
     let listener = tokio::net::TcpListener::bind(("0.0.0.0", port)).await?;
     let address = listener.local_addr()?;
-    let task = tokio::spawn(listen(database_url, io.clone()));
-    let mut app = Router::new().merge(routes);
+    let task = tokio::spawn(listen(database_url, io.clone(), hints));
+    let mut app = Router::new().merge(routes).merge(message_routes);
     let oauth_routes = oauth::router(
         pool.clone(),
         origin.parse()?,
@@ -377,7 +403,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     },
                 )),
         );
-    let (stop_polls, shutdown) = tokio::sync::watch::channel(());
     let app = app
         .route_service("/socket.io/", socket_service)
         .layer(middleware::from_fn(move |req, next| {
@@ -388,6 +413,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .with_graceful_shutdown(async move {
             shutdown_signal().await;
             task.abort();
+            if let Some(task) = push_task {
+                task.abort();
+            }
             // Let pending polls consume their Engine.IO close packets before canceling them.
             let _ = tokio::time::timeout(Duration::from_secs(2), io.close()).await;
             drop(stop_polls);

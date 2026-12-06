@@ -1,11 +1,11 @@
 import { useEffect, useRef } from 'react'
 import { ProfileMenu, type Profile } from './ProfileMenu'
-import { ArrowLeft, BookOpen, House, Settings, UserRound } from 'lucide-react'
+import { ArrowLeft, BookOpen, House, MessagesSquare, Settings, UserRound } from 'lucide-react'
 import { useLanguage, type TranslationKey } from './useLanguage'
 import {
   navigateNotebook,
   openChildView,
-  returnToParent,
+  queryHref,
   setQuery,
   useQueryState,
   type Tab,
@@ -68,6 +68,24 @@ export function WorkspaceNavigation({
     'telegram',
     'invitation-message',
   ].includes(query.view)
+  const messagesActive = query.view === 'messages'
+  const inbox = { view: 'messages', messageCourse: '', messageGroup: '' }
+  const messagesButton = (
+    <a
+      href={queryHref(inbox)}
+      className={messagesActive ? 'active' : ''}
+      aria-current={messagesActive ? 'page' : undefined}
+      onClick={(event) => {
+        if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey)
+          return
+        event.preventDefault()
+        setQuery(inbox, true)
+      }}
+    >
+      <MessagesSquare size={20} strokeWidth={1.6} aria-hidden="true" focusable="false" />
+      <span>{language === 'ar' ? 'الرسائل' : 'Messages'}</span>
+    </a>
+  )
   const notebookActive = query.view === 'notebook' || (studentSubview && !query.courseView)
   const courseNumber = courseName?.match(/^وارتق\s+([0-9\u0660-\u0669\u06f0-\u06f9]+)$/u)?.[1]
   const switcher = useRef<HTMLDetailsElement>(null)
@@ -230,13 +248,14 @@ export function WorkspaceNavigation({
         {student ? (
           <>
             <button
-              className={query.view !== 'profile' ? 'active' : ''}
-              aria-current={query.view !== 'profile' ? 'page' : undefined}
-              onClick={() => returnToParent({ view: 'notebook' })}
+              className={query.view !== 'profile' && !messagesActive ? 'active' : ''}
+              aria-current={query.view !== 'profile' && !messagesActive ? 'page' : undefined}
+              onClick={() => setQuery({ view: 'notebook' }, true)}
             >
               <WartaqIcon name="attendance" />
               <span>{language === 'ar' ? 'حضوري' : 'My attendance'}</span>
             </button>
+            {messagesButton}
             <button
               className={query.view === 'profile' ? 'active' : ''}
               aria-current={query.view === 'profile' ? 'page' : undefined}
@@ -325,6 +344,7 @@ export function WorkspaceNavigation({
                 </button>
               )
             })}
+            {messagesButton}
             {administrator && (
               <button
                 className={settingsActive ? 'active' : ''}

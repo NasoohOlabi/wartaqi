@@ -14,6 +14,8 @@ Administrators can reset another credential account's password from Settings. Th
 
 Events are append-only through the API. Pending batches can contain private student information in browser storage; reconcile uncertain delivery before clearing storage. Revocation cannot retract data already downloaded; an idle view clears on the next denied request. Keep real accounts, records, credentials and private snapshots out of Git, logs, screenshots and recorded traces. Live checks use synthetic fixtures with tracing disabled and clean up afterward.
 
+Course messages use the active course enrollment and teacher-group assignment on every read and send. Chat history stays out of browser caches and offline writes. Push subscriptions stay server-side and are tied to the Better Auth session that enabled them. The worker rechecks room access before delivery. Lock-screen notifications use generic text, with no message, sender or course name. Keep the VAPID signing key in private server configuration. See [course messaging](docs/messaging.md).
+
 [Railway setup](docs/railway-setup.md) covers deployment and recovery. Preserve the Neon source services and data and backup branch `backup/neon-current-2026-11-15` (`77cedae`). Local and synthetic tests do not prove live provider behavior.
 
 The frontend CSP permits three exact SHA-256 style hashes for dnd kit 0.5.3's feedback, grabbing cursor and selection rules. Arbitrary inline styles remain blocked. When upgrading dnd kit, regenerate hashes from its exact emitted style text and verify the actual dragged pill position under the production CSP; ordering alone does not prove the preview works. The synthetic table browser scenario asserts that visual geometry.

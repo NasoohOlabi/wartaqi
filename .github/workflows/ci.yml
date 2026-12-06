@@ -217,7 +217,7 @@ jobs:
           docker stop wartaq-web
           export TEST_RUST_SYNC_BINARY="$RUNNER_TEMP/wartaq-web" TEST_RUST_BROWSER_BINARY="$RUNNER_TEMP/wartaq-web"
           npm test -- tests/rust-backend-parity.test.ts tests/rust-backend-first-writes.test.ts tests/sync-transport.test.ts
-          TEST_RUST_WEB_BINARY="$RUNNER_TEMP/wartaq-web" npm test -- tests/oauth-runtime-parity.test.ts tests/mcp-integration.test.ts tests/telegram-integration.test.ts tests/telegram-phone-integration.test.ts tests/invitations-integration.test.ts tests/device-accounts-integration.test.ts tests/admin-password-reset.test.ts
+          TEST_RUST_WEB_BINARY="$RUNNER_TEMP/wartaq-web" npm test -- tests/oauth-runtime-parity.test.ts tests/mcp-integration.test.ts tests/telegram-integration.test.ts tests/telegram-phone-integration.test.ts tests/invitations-integration.test.ts tests/device-accounts-integration.test.ts tests/admin-password-reset.test.ts tests/course-messaging-integration.test.ts
           sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources
           npx playwright install --with-deps chromium
           npx playwright test e2e/workspace-sync.spec.ts --project=chromium --trace=off
