@@ -21,7 +21,9 @@ export const chatMedia = {
   },
 }
 
-export type AttachmentFile = { kind: 'attachment'; media: AttachmentKind; file: File }
+export type AttachmentFile = { kind: 'attachment'; file: File } & (
+  { media: 'voice'; durationSeconds?: number } | { media: Exclude<AttachmentKind, 'voice'> }
+)
 
 export function prepareAttachment(media: AttachmentKind, file: File): AttachmentFile | null {
   const { size, types } = chatMedia[media]
@@ -43,16 +45,22 @@ export function prepareAttachment(media: AttachmentKind, file: File): Attachment
   }
 }
 
-type Capture = 'idle' | 'requesting' | 'recording' | 'processing'
+type Capture =
+  { kind: 'idle' | 'requesting' | 'processing' } | { kind: 'recording'; startedAt: number }
 type CaptureError = 'unavailable' | 'permission' | 'failed' | 'size'
+
+export function formatVoiceTime(seconds: number) {
+  const whole = Math.floor(seconds)
+  return `${String(Math.floor(whole / 60)).padStart(2, '0')}:${String(whole % 60).padStart(2, '0')}`
+}
 
 export function useVoiceRecording(
   onRecorded: (attachment: AttachmentFile) => void,
   onError: (error: CaptureError) => void,
 ) {
-  const [capture, setCapture] = useState<Capture>('idle')
+  const [capture, setCapture] = useState<Capture>({ kind: 'idle' })
   const active = useRef<AbortController | null>(null)
-  const recorder = useRef<MediaRecorder | null>(null)
+  const recorder = useRef<{ media: MediaRecorder; stoppedAt: number | null } | null>(null)
 
   useEffect(() => () => active.current?.abort(), [])
 
@@ -60,13 +68,15 @@ export function useVoiceRecording(
     active.current?.abort()
     active.current = null
     recorder.current = null
-    setCapture('idle')
+    setCapture({ kind: 'idle' })
   }
 
   function stop() {
-    if (recorder.current?.state !== 'recording') return
-    setCapture('processing')
-    recorder.current.stop()
+    const take = recorder.current
+    if (take?.media.state !== 'recording') return
+    take.stoppedAt = performance.now()
+    setCapture({ kind: 'processing' })
+    take.media.stop()
   }
 
   async function start() {
@@ -83,7 +93,7 @@ export function useVoiceRecording(
     const controller = new AbortController()
     const { signal } = controller
     active.current = controller
-    setCapture('requesting')
+    setCapture({ kind: 'requesting' })
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
       const release = () => stream.getTracks().forEach((track) => track.stop())
@@ -94,7 +104,8 @@ export function useVoiceRecording(
 
       signal.addEventListener('abort', release, { once: true })
       const recording = new MediaRecorder(stream, { mimeType, audioBitsPerSecond: 48_000 })
-      recorder.current = recording
+      const take: NonNullable<typeof recorder.current> = { media: recording, stoppedAt: null }
+      recorder.current = take
       const chunks: Blob[] = []
       const maximumBytes = chatMedia.voice.size * 1024 * 1024
       let bytes = 0
@@ -120,9 +131,10 @@ export function useVoiceRecording(
       })
       recording.addEventListener('stop', () => {
         if (signal.aborted) return
+        const durationSeconds = ((take.stoppedAt ?? performance.now()) - startedAt) / 1000
         const file = new File(chunks, `voice-message.${extension}`, { type: mimeType })
         cancel()
-        if (file.size) onRecorded({ kind: 'attachment', media: 'voice', file })
+        if (file.size) onRecorded({ kind: 'attachment', media: 'voice', file, durationSeconds })
         else onError('failed')
       })
       recording.addEventListener('error', () => {
@@ -130,9 +142,10 @@ export function useVoiceRecording(
         cancel()
         onError('failed')
       })
+      const startedAt = performance.now()
       recording.start(1000)
       timer = window.setTimeout(stop, 180_000)
-      setCapture('recording')
+      setCapture({ kind: 'recording', startedAt })
     } catch (cause) {
       if (signal.aborted) return
       cancel()
