@@ -43,6 +43,8 @@
 .workspace-rail nav {
   display: grid;
   gap: 5px;
+  min-height: 0;
+  overflow-y: auto;
 }
 .workspace-rail nav :is(button, a) {
   display: flex;
