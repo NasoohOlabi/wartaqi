@@ -5,6 +5,7 @@ use std::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
+    time::Duration,
 };
 
 use axum::{
@@ -22,6 +23,7 @@ use teloxide_core::types::{
     ButtonRequest, ChatId, InlineKeyboardButton, InlineKeyboardMarkup, KeyboardButton,
     KeyboardMarkup, KeyboardRemove, Message, MessageId, ParseMode, Update, UpdateKind,
 };
+use tokio::sync::watch;
 use url::Url;
 
 #[cfg(test)]
@@ -40,6 +42,8 @@ use crate::{
 
 const PHONE_TTL: i64 = 5 * 60 * 1000;
 const BUTTON_TTL: i64 = 15 * 60 * 1000;
+const CALLBACK_ACK_TIMEOUT: Duration = Duration::from_secs(2);
+const SHUTDOWN_GRACE: Duration = Duration::from_secs(20);
 const LINK_PAGE: &str = include_str!("link.html");
 
 pub struct Config {
@@ -228,16 +232,33 @@ impl Worker {
             });
         }
         let mut poller = Poller::new(&self.telegram, &self.auth.store);
-        let http = axum::serve(listener, self.router(poller.readiness())).into_future();
+        let ready = poller.readiness();
+        let (stop, poll_shutdown) = watch::channel(false);
+        let mut http_shutdown = poll_shutdown.clone();
+        let http = axum::serve(listener, self.router(ready.clone()))
+            .with_graceful_shutdown(async move {
+                let _ = http_shutdown.wait_for(|requested| *requested).await;
+            })
+            .into_future();
         let poll = poller.run(
+            poll_shutdown,
             |_| true,
             |update| self.handle(update),
             |update| self.notify_failure(update),
         );
+        tokio::pin!(http, poll);
         tokio::select! {
-            result = http => result?,
-            _ = poll => {},
+            biased;
             result = shutdown() => result?,
+            result = &mut http => return result.map_err(Into::into),
+            () = &mut poll => return Ok(()),
+        }
+        ready.store(false, Ordering::Relaxed);
+        stop.send_replace(true);
+        if let Ok((result, ())) =
+            tokio::time::timeout(SHUTDOWN_GRACE, async { tokio::join!(&mut http, &mut poll) }).await
+        {
+            result?;
         }
         Ok(())
     }
@@ -524,7 +545,11 @@ impl Worker {
     async fn handle(&self, update: Update) -> Result<()> {
         match update.kind {
             UpdateKind::CallbackQuery(callback) => {
-                let _ = self.telegram.answer_callback(callback.id.0).await;
+                let _ = tokio::time::timeout(
+                    CALLBACK_ACK_TIMEOUT,
+                    self.telegram.answer_callback(callback.id.0),
+                )
+                .await;
                 let Some(message) = callback.message else {
                     return Ok(());
                 };

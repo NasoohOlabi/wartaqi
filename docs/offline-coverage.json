@@ -29,6 +29,14 @@
       "evidence": "Another tab saves Absent while this tab holds its notebook read. The mark remains after that read settles, and an offline reload still shows Absent."
     },
     {
+      "id": "staff-settings-sync.spec.ts :: a late notebook response cannot replace a fresher snapshot from another tab",
+      "evidence": "A later response in another tab updates the stored roster. The held older response cannot replace it, and an offline reload shows the updated roster."
+    },
+    {
+      "id": "staff-settings-sync.spec.ts :: a notebook snapshot loss requests fresh data when the older tab writes first",
+      "evidence": "The older response takes the snapshot revision first. The other tab rechecks the server once, stores the fresh roster, and opens it after an offline reload."
+    },
+    {
       "id": "courses.spec.ts :: offline grades survive reload and replay from the dashboard with review",
       "evidence": "While disconnected, a quota failure keeps the draft and the next save queues 75 and the note across reload. Keep my grade changes wins against the server value 85."
     },
@@ -58,7 +66,7 @@
     },
     {
       "id": "deployment-sync.spec.ts :: a notebook keeps its URL and saved state when the first precache fails",
-      "evidence": "After an HTTP error rejects the first precache, the old shell still opens offline. Reconnection activates the repaired version with the same URL and saved state. Another offline reload opens the repaired shell without repeating the Arabic update toast."
+      "evidence": "After an HTTP error rejects the first precache, the old shell still opens offline. Reconnection activates a distinct repaired version with the same URL and saved state. An offline reload keeps the repaired shell, preserves the last complete cache and its assets, and does not repeat the Arabic update toast."
     }
   ],
   "mapped": [

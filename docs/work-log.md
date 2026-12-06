@@ -3106,3 +3106,19 @@ The release run passed 308 desktop and mobile browser tests with six skips. The 
 The documentation branch passed the repository checks and 308 local browser cases, with six skipped. Its release audit then flagged `cross-spawn` 7.1.0 under [GHSA-w3gc-668g-rf8f](https://github.com/advisories/GHSA-w3gc-668g-rf8f). Updated the existing override and its single lockfile resolution to 7.1.1. The dependency audit passed with an empty report after the update. The advisory exception rules are unchanged. The delivery PR records verification on the patched dependency set.
 
 The patched local release passed 308 browser tests with six skips and an empty dependency audit. While it ran, PR #275 added the same dependency pin to main. The scenario branch incorporated that commit and kept its security record. The final PR diff is documentation only.
+
+## 2026-12-06 11:24 Asia/Damascus - Strengthen reliability behind the web and bot interfaces
+
+The owner asked for a second round of ten improvements after PR #275. Three GPT-6.2 Sol workers investigated and implemented independent slices from `84d71a8`. Grok Build was disabled. The changes preserve the browser presentation and Telegram messages and menus.
+
+Telegram polling now follows the provider's `retry_after` when supplied. Shutdown stops new claims and allows active work up to 20 seconds to finish. A slow callback acknowledgement can delay a button action by up to two seconds. A general crash-replay inbox would also replay single-use prompts and actions with uncertain delivery. This pass addresses bounded shutdown and preserves the existing hard-crash limit.
+
+The native web server returns a retryable 503 when MCP token lookup is unavailable. Focused history includes legacy student snapshots and their reversal state across pages. Bounded write bodies finish uploading before the server reserves a database connection. Session and role checks still precede any returned body error.
+
+Competing tabs advance the offline snapshot revision on each successful replace and recheck the server once after a collision. A repaired service worker retains the last complete cache across a failed precache. Notebook, Administrator and Student projections validate before caching an ETag response. Required CI also runs Node and the shipped Rust executable against independent migrated databases to verify first writes alongside the existing shared-database replay checks.
+
+The final focused browser run passed 72 desktop and emulated mobile cases. All 54 locked Rust web tests passed against disposable PostgreSQL 17 and all 20 locked Telegram tests passed against synthetic provider and SQLite fixtures. The rebuilt Rust executable passed five parity and transport checks, including independent attendance, clear, note, correction, grade and rejected-batch writes. Three account and Telegram integration cases timed out on the debug binary. The optimized binary passed all seven integration suites with their standard deadlines and delivered a teacher's offline edit to a signed-in student in a second browser.
+
+`npm run verify`, the file and history scans and the dependency audit passed. The full browser run passed 311 cases with six skips and one Chromium renderer crash. The crashed mobile case then passed three consecutive reruns on the same build. The release gate's remaining security stages passed separately.
+
+The release PR records the guarded Railway deployment status and checks. The release uses the existing database schema. Wartaqi's Telegram service was configured for 25 seconds of draining without triggering a deployment. Hard kills and detached assistant work remain outside the worker's grace guarantee.

@@ -16,6 +16,7 @@ struct Fixtures {
     mark: Mutex<Option<Value>>,
     course_name: Mutex<Option<String>>,
     fail_poll: AtomicBool,
+    stall_callback_ack: AtomicBool,
     agent_catalog: AtomicBool,
 }
 
@@ -65,7 +66,12 @@ async fn telegram(
             }
             json!(mock.updates.lock().unwrap().drain(..).collect::<Vec<_>>())
         }
-        "AnswerCallbackQuery" => json!(true),
+        "AnswerCallbackQuery" => {
+            if mock.stall_callback_ack.load(Ordering::Relaxed) {
+                std::future::pending::<()>().await;
+            }
+            json!(true)
+        }
         "SendMessage" | "EditMessageText" => json!({
             "message_id": body["message_id"].as_i64().unwrap_or(mock.count("SendMessage") as i64),
             "date": 1, "chat": {"id": body["chat_id"], "type": "private"}, "text": body["text"],
@@ -233,6 +239,58 @@ async fn poll(worker: &Worker, poller: &mut Poller<'_>) -> Result<()> {
             &mut |update| worker.notify_failure(update),
         )
         .await
+}
+
+#[tokio::test]
+async fn stalled_callback_ack_does_not_prevent_attendance_or_the_next_chat() -> Result<()> {
+    let mock = Arc::new(Fixtures::default());
+    let server = Router::new()
+        .route("/bottest/{method}", post(telegram))
+        .route("/api/telegram/teacher-mcp", post(mcp));
+    let (url, task) = spawn(server.with_state(mock.clone())).await?;
+    let worker = test_worker(&url, &url)?;
+    worker
+        .auth
+        .store
+        .set("teacher:9", &json!("synthetic-teacher"), 0)?;
+    worker
+        .show(
+            PrivateChat {
+                id: ChatId(9),
+                user: 9,
+            },
+            Action::new("nb.roll")
+                .arg("courseId", COURSE)
+                .arg("date", "2026-11-23"),
+            Some("Synthetic Student"),
+            None,
+        )
+        .await?;
+    let choice = handle(
+        mock.last("SendMessage"),
+        "Synthetic Student \u{0645}\u{062d}\u{0645}\u{062f}",
+    );
+    mock.stall_callback_ack.store(true, Ordering::Relaxed);
+    mock.update(press(1, 9, 1, &choice));
+    mock.update(message(2, 10, "/help"));
+    let mut poller = Poller::new(&worker.telegram, &worker.auth.store);
+    tokio::time::timeout(Duration::from_secs(6), poll(&worker, &mut poller)).await??;
+    assert_eq!(mock.count("AnswerCallbackQuery"), 1);
+    assert_eq!(mock.count("sync_attendance"), 1);
+    assert_eq!(
+        mock.last("sync_attendance")["records"][0]["event"]["payload"]["status"],
+        "present"
+    );
+    assert!(
+        mock.last("EditMessageText")["text"]
+            .as_str()
+            .unwrap()
+            .contains("Attendance saved")
+    );
+    assert_eq!(mock.last("SendMessage")["chat_id"], 10);
+    assert_eq!(worker.auth.store.get("offset")?, Some(json!(3)));
+    task.abort();
+    Ok(())
 }
 
 #[tokio::test]

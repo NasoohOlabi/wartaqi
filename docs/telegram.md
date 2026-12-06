@@ -118,9 +118,11 @@ Register new destinations in the native screen dispatcher. Check the caller's av
 
 ## Railway worker
 
-`telegram/Dockerfile` builds the Rust worker, which opens the existing encrypted SQLite state. Use the repository root as the build context, `main` as the source branch, Wait for CI, one replica and an always-on service. Attach a writable volume at `/data`. The public domain accepts the OAuth redirect at `/callback`. The worker receives Telegram updates through long polling. `/health` returns 200 after successful polling and 503 after a provider or local polling-state failure.
+`telegram/Dockerfile` builds the Rust worker, which opens the existing encrypted SQLite state. Use the repository root as the build context, `main` as the source branch, Wait for CI, one replica and an always-on service. Attach a writable volume at `/data`. The public domain accepts the OAuth redirect at `/callback`. The worker receives Telegram updates through long polling. `/health` returns 200 after successful polling and 503 after a provider or local polling-state failure or when shutdown starts. The worker waits for Telegram's `retry_after` when supplied and otherwise waits three seconds after a poll returns an error. It waits up to two seconds for a callback acknowledgement before continuing with the button action.
 
 The worker saves the next offset before handling an update, including updates it can identify but cannot handle. If saving the offset fails, the worker stops that batch and retries from the durable offset. A crash after saving the offset can still interrupt the current action. Check the result before resubmitting an uncertain action.
+
+On SIGTERM or interrupt, the worker stops claiming updates and allows up to 20 seconds for the current dispatch and active OAuth requests to finish. Set `RAILWAY_DEPLOYMENT_DRAINING_SECONDS=25` on the Telegram service to give the worker that window before Railway forces it to stop. A hard kill or an expired window can still interrupt a claimed update. Detached assistant tasks can stop when the worker exits. [Railway deployment teardown](https://docs.railway.com/deployments/deployment-teardown)
 
 | Worker variable          | Value                                                  |
 | ------------------------ | ------------------------------------------------------ |

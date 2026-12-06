@@ -549,13 +549,28 @@ async fn authorized(
     let Some(token) = session_identity::token(headers, &state.secret, state.secure) else {
         return Ok(unauthorized());
     };
+    // Keep an incomplete upload out of the database pool. Check the session and grant
+    // before returning any body error, as with a complete upload.
+    let input = if matches!(route, Route::Write) {
+        read_body(body).await
+    } else {
+        Ok(Value::Null)
+    };
     let Ok(mut client) = state.pool.get().await else {
-        return Ok(error(StatusCode::SERVICE_UNAVAILABLE, "Session unavailable"));
+        return Ok(error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Session unavailable",
+        ));
     };
     let subject = match session_identity::user_id(&**client, &token).await {
         Ok(Some(user_id)) if user_id == expected => user_id,
         Ok(_) => return Ok(unauthorized()),
-        Err(_) => return Ok(error(StatusCode::SERVICE_UNAVAILABLE, "Session unavailable")),
+        Err(_) => {
+            return Ok(error(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "Session unavailable",
+            ));
+        }
     };
     let conditional_read = matches!(
         route,
@@ -706,7 +721,7 @@ async fn authorized(
             if !grant.is_admin() || !grant.can_read() || !grant.can_write() {
                 return Err(Error::Forbidden);
             }
-            let input = read_body(body).await?;
+            let input = input?;
             if admin_accounts::PATHS.contains(&path) {
                 admin_accounts::apply(
                     &tx,
@@ -741,7 +756,7 @@ async fn authorized(
                 && (!matches!(path, "/api/attendance/sync" | "/api/student/sync")
                     || grant.can_read()) =>
         {
-            let input = read_body(body).await?;
+            let input = input?;
             match path {
                 "/api/events/correct" => ledger_writes::correct(&tx, &grant, input).await?,
                 "/api/student/update" => {
@@ -805,5 +820,147 @@ mod snapshot_encoding_tests {
         assert!(!accepts_gzip(&headers));
         headers.insert(header::ACCEPT_ENCODING, HeaderValue::from_static("*;q=0.5"));
         assert!(accepts_gzip(&headers));
+    }
+}
+
+#[cfg(test)]
+mod write_body_tests {
+    use super::*;
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    use ring::hmac;
+    use std::convert::Infallible;
+    use tokio::{sync::oneshot, time::timeout};
+    use tower::ServiceExt;
+
+    #[tokio::test]
+    async fn paused_upload_does_not_hold_database_connection_or_grant() {
+        let Ok(url) = std::env::var("TEST_RAILWAY_DATABASE_URL") else {
+            return;
+        };
+        let origin = "http://wartaq.test";
+        let secret = "synthetic-secret-for-upload-fixture";
+        let state = create(&url, origin, Arc::from(secret), None).unwrap();
+        let db = state.pool.get().await.unwrap();
+        let fixture = db
+            .query_one(
+                "SELECT gen_random_uuid()::text, gen_random_uuid()::text, gen_random_uuid()::text",
+                &[],
+            )
+            .await
+            .unwrap();
+        let admin: String = fixture.get(0);
+        let slow_id: String = fixture.get(1);
+        let fast_id: String = fixture.get(2);
+        db.execute(r#"INSERT INTO neon_auth."user" (id, name, email) VALUES ($1::text::uuid, 'Fixture admin', $2)"#, &[&admin, &format!("{admin}@example.test")]).await.unwrap();
+        db.execute(r#"INSERT INTO neon_auth.session ("userId", token, "expiresAt") VALUES ($1::text::uuid, $1, now() + interval '1 hour')"#, &[&admin]).await.unwrap();
+        db.execute("INSERT INTO teachers (id, auth_user_id, name, access_mode) VALUES ($1::text::uuid, $1, 'Fixture admin', 'read_write')", &[&admin]).await.unwrap();
+        db.execute("INSERT INTO app_accounts (auth_user_id, role, teacher_id) VALUES ($1, 'administrator', $1::text::uuid)", &[&admin]).await.unwrap();
+        drop(db);
+
+        let signature = STANDARD.encode(hmac::sign(
+            &hmac::Key::new(hmac::HMAC_SHA256, secret.as_bytes()),
+            admin.as_bytes(),
+        ));
+        let cookie = format!("better-auth.session_token={admin}.{signature}");
+        let post = |user: &str, body: Body| {
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/admin/courses")
+                .header(header::ORIGIN, origin)
+                .header(header::COOKIE, &cookie)
+                .header("x-user-id", user)
+                .body(body)
+                .unwrap()
+        };
+        let app = state.router();
+        let slow_payload = json!({"id":slow_id,"name":"Slow fixture course"}).to_string();
+        let (upload_started, started) = oneshot::channel();
+        let (release_upload, release) = oneshot::channel();
+        let body = Body::from_stream(futures_util::stream::once(async move {
+            upload_started.send(()).unwrap();
+            release.await.unwrap();
+            Ok::<_, Infallible>(Bytes::from(slow_payload))
+        }));
+        let slow_write = tokio::spawn(app.clone().oneshot(post(&admin, body)));
+        let wait = Duration::from_secs(5);
+        timeout(wait, started).await.unwrap().unwrap();
+        let pool = state.pool.status();
+        assert_eq!(pool.size, pool.available);
+        let fast_payload = json!({"id":fast_id,"name":"Fast fixture course"}).to_string();
+        let fast = timeout(
+            wait,
+            app.clone().oneshot(post(&admin, Body::from(fast_payload))),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(fast.status(), StatusCode::OK);
+        release_upload.send(()).unwrap();
+        assert_eq!(
+            timeout(wait, slow_write)
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap()
+                .status(),
+            StatusCode::OK,
+        );
+
+        for (user, body, status) in [
+            ("mismatched-user", Body::from("["), StatusCode::UNAUTHORIZED),
+            (admin.as_str(), Body::from("["), StatusCode::BAD_REQUEST),
+            (
+                admin.as_str(),
+                Body::from(vec![b' '; 2 * 1024 * 1024 + 1]),
+                StatusCode::PAYLOAD_TOO_LARGE,
+            ),
+        ] {
+            assert_eq!(
+                app.clone()
+                    .oneshot(post(user, body))
+                    .await
+                    .unwrap()
+                    .status(),
+                status
+            );
+        }
+        let db = state.pool.get().await.unwrap();
+        db.execute(
+            "UPDATE app_accounts SET active = false WHERE auth_user_id = $1",
+            &[&admin],
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            app.oneshot(post(&admin, Body::from("[")))
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(
+            db.execute(
+                "DELETE FROM courses WHERE id::text = ANY($1)",
+                &[&vec![slow_id, fast_id]]
+            )
+            .await
+            .unwrap(),
+            2
+        );
+        db.execute(
+            "DELETE FROM app_accounts WHERE auth_user_id = $1",
+            &[&admin],
+        )
+        .await
+        .unwrap();
+        db.execute("DELETE FROM teachers WHERE id = $1::text::uuid", &[&admin])
+            .await
+            .unwrap();
+        db.execute(
+            r#"DELETE FROM neon_auth."user" WHERE id = $1::text::uuid"#,
+            &[&admin],
+        )
+        .await
+        .unwrap();
     }
 }

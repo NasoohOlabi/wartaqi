@@ -54,9 +54,19 @@ self.addEventListener('install', (event) => {
   event.waitUntil(caches.open(cacheName).then((cache) => cache.addAll(urls)).then(() => self.skipWaiting()))
 })
 self.addEventListener('activate', (event) => {
-  event.waitUntil(caches.keys().then((keys) => Promise.all(
-    keys.filter((key) => key.startsWith(prefix) && key !== cacheName).slice(0, -1).map((key) => caches.delete(key))
-  )).then(() => self.clients.claim()))
+  event.waitUntil((async () => {
+    const previous = (await caches.keys()).filter((key) => key.startsWith(prefix) && key !== cacheName)
+    let keptPrevious = false
+    for (const key of previous.reverse()) {
+      // addAll is atomic. The shell's presence proves this generation finished precaching.
+      if (!keptPrevious && await (await caches.open(key)).match(index, { ignoreVary: true })) {
+        keptPrevious = true
+      } else {
+        await caches.delete(key)
+      }
+    }
+    await self.clients.claim()
+  })())
 })
 self.addEventListener('fetch', (event) => {
   const request = event.request

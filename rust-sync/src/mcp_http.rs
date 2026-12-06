@@ -42,17 +42,17 @@ pub(crate) async fn public(
         .headers()
         .get(header::AUTHORIZATION)
         .filter(|value| !value.is_empty());
-    let validated = if authorization.is_some() {
-        match pool.get().await {
-            Ok(db) => oauth::validate_resource(&db, origin, request.headers(), request.method())
-                .await
-                .ok()
-                .flatten(),
-            Err(_) => None,
-        }
-    } else {
-        None
-    };
+    let validated =
+        match oauth::validate_resource(pool, origin, request.headers(), request.method()).await {
+            Ok(grant) => grant,
+            Err(_) => {
+                return rpc_error(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    -32000,
+                    "Service unavailable",
+                );
+            }
+        };
     let Some(grant) = validated else {
         let invalid = if authorization.is_some() {
             ", error=\"invalid_token\""
@@ -479,5 +479,144 @@ mod tests {
             Message::parse(json!({"jsonrpc":"2.0","method":"notifications/initialized"})).is_some()
         );
         assert!(Message::parse(json!({"jsonrpc":"2.0","id":null,"method":"ping"})).is_none());
+    }
+
+    #[tokio::test]
+    async fn resource_lookup_outage_does_not_invalidate_token() {
+        let Ok(url) = std::env::var("TEST_RAILWAY_DATABASE_URL") else {
+            return;
+        };
+        let pool = Pool::builder(deadpool_postgres::Manager::new(
+            url.parse().unwrap(),
+            tokio_postgres::NoTls,
+        ))
+        .max_size(1)
+        .build()
+        .unwrap();
+        let db = pool.get().await.unwrap();
+        let user: String = db
+            .query_one("SELECT gen_random_uuid()::text", &[])
+            .await
+            .unwrap()
+            .get(0);
+        let host = format!("wartaq-{user}.example");
+        let origin = format!("https://{host}");
+        let resource = format!("{origin}/mcp");
+        let token = format!("synthetic-{user}");
+        let hash = oauth::hash(token.as_bytes());
+        db.execute(
+            r#"INSERT INTO neon_auth."user" (id, name, email) VALUES ($1::text::uuid, 'Fixture user', $2)"#,
+            &[&user, &format!("{user}@example.test")],
+        ).await.unwrap();
+        db.execute(
+            r#"INSERT INTO neon_auth.session ("userId", token, "expiresAt") VALUES ($1::text::uuid, $1, now() + interval '1 hour')"#,
+            &[&user],
+        ).await.unwrap();
+        db.execute(
+            r#"INSERT INTO neon_auth."oauthClient" ("clientId", "redirectUris") VALUES ($1, '[]')"#,
+            &[&user],
+        )
+        .await
+        .unwrap();
+        db.execute(
+            r#"INSERT INTO neon_auth."oauthResource" (identifier, name) VALUES ($1, 'Fixture resource')"#,
+            &[&resource],
+        ).await.unwrap();
+        db.execute(
+            r#"INSERT INTO neon_auth."oauthAccessToken" (token, "clientId", "userId", "sessionId", resources, scopes, "createdAt", "expiresAt")
+               SELECT $2, $1, s."userId", s.id, jsonb_build_array($3::text), '["mcp:read"]', now(), now() + interval '1 hour'
+               FROM neon_auth.session s WHERE s.token = $1"#,
+            &[&user, &hash, &resource],
+        ).await.unwrap();
+
+        let request = |authorization: &str| {
+            Request::builder()
+                .uri("/mcp")
+                .header(header::HOST, &host)
+                .header(header::AUTHORIZATION, authorization)
+                .body(axum::body::Body::empty())
+                .unwrap()
+        };
+        let bearer = format!("Bearer {token}");
+        let dpop = format!("DPoP {token}");
+        let call = |authorization| public(&pool, &origin, None, request(authorization));
+        let assert_invalid_token = |response: Response| {
+            assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+            assert!(
+                response.headers()[header::WWW_AUTHENTICATE]
+                    .to_str()
+                    .unwrap()
+                    .contains("invalid_token")
+            );
+        };
+        let assert_unavailable = |response: Response| {
+            assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+            assert!(!response.headers().contains_key(header::WWW_AUTHENTICATE));
+        };
+
+        db.batch_execute("BEGIN").await.unwrap();
+        assert!(db.batch_execute("SELECT 1 / 0").await.is_err());
+        drop(db);
+        assert_unavailable(call(&bearer).await);
+        let db = pool.get().await.unwrap();
+        db.batch_execute("ROLLBACK").await.unwrap();
+        drop(db);
+        let recovered = call(&bearer).await;
+        assert_eq!(recovered.status(), StatusCode::METHOD_NOT_ALLOWED);
+        assert_eq!(recovered.headers()[header::ALLOW], "POST");
+        assert_invalid_token(call("Bearer absent-token").await);
+        assert_invalid_token(call(&dpop).await);
+
+        let db = pool.get().await.unwrap();
+        db.execute(
+            r#"UPDATE neon_auth."oauthClient" SET "clientDiscoveryId" = 'unsupported' WHERE "clientId" = $1"#,
+            &[&user],
+        ).await.unwrap();
+        drop(db);
+        assert_invalid_token(call(&bearer).await);
+
+        let db = pool.get().await.unwrap();
+        db.execute(
+            r#"UPDATE neon_auth."oauthClient" SET "clientDiscoveryId" = NULL WHERE "clientId" = $1"#,
+            &[&user],
+        ).await.unwrap();
+        db.execute(
+            r#"UPDATE neon_auth."oauthAccessToken" SET revoked = now() WHERE token = $1"#,
+            &[&hash],
+        )
+        .await
+        .unwrap();
+        drop(db);
+        assert_invalid_token(call(&bearer).await);
+
+        let db = pool.get().await.unwrap();
+        db.execute(
+            r#"DELETE FROM neon_auth."oauthAccessToken" WHERE token = $1"#,
+            &[&hash],
+        )
+        .await
+        .unwrap();
+        db.execute(
+            r#"DELETE FROM neon_auth."oauthResource" WHERE identifier = $1"#,
+            &[&resource],
+        )
+        .await
+        .unwrap();
+        db.execute(
+            r#"DELETE FROM neon_auth."oauthClient" WHERE "clientId" = $1"#,
+            &[&user],
+        )
+        .await
+        .unwrap();
+        db.execute(
+            r#"DELETE FROM neon_auth."user" WHERE id = $1::text::uuid"#,
+            &[&user],
+        )
+        .await
+        .unwrap();
+        drop(db);
+        pool.close();
+        assert_unavailable(call(&bearer).await);
+        assert_invalid_token(call("Bearer").await);
     }
 }

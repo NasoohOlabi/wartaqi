@@ -550,7 +550,7 @@ function replaceSnapshotIfCurrent(
   observed: SnapshotObservation,
   sinceGeneration: number,
 ) {
-  return new Promise<void>((resolve, reject) => {
+  return new Promise<boolean>((resolve, reject) => {
     const tx = db.transaction(['snapshots', 'rosters'], 'readwrite')
     const request = tx.objectStore('snapshots').get(key)
     let replaced = false
@@ -560,7 +560,7 @@ function replaceSnapshotIfCurrent(
       if (!matches) return
       const snapshots = tx.objectStore('snapshots')
       const next = snapshotForReplace(snapshot, userId, sinceGeneration)
-      snapshots.put({ ...next, revision: observed.key === key ? observed.revision : 0 }, key)
+      snapshots.put({ ...next, revision: stored + 1 }, key)
       if (key !== userId) snapshots.delete(userId)
       deleteUserRosters(tx, userId)
       replaced = true
@@ -571,7 +571,7 @@ function replaceSnapshotIfCurrent(
           (commit) => commit.userId !== userId || commit.generation > sinceGeneration,
         )
       }
-      resolve()
+      resolve(replaced)
     }
     tx.onerror = () => reject(tx.error)
     tx.onabort = () => reject(tx.error ?? new Error('Offline storage transaction aborted.'))
@@ -586,7 +586,8 @@ type ParkedSnapshotReplace = {
   observed: SnapshotObservation
   sinceGeneration: number
   claimed: boolean
-  finish: (error?: unknown) => void
+  resolve: (replaced: boolean) => void
+  reject: (error: unknown) => void
 }
 let parkedSnapshotReplace: ParkedSnapshotReplace | undefined
 
@@ -606,10 +607,7 @@ function runParkedSnapshotReplace(job: ParkedSnapshotReplace) {
     job.key,
     job.observed,
     job.sinceGeneration,
-  ).then(
-    () => job.finish(),
-    (error: unknown) => job.finish(error),
-  )
+  ).then(job.resolve, job.reject)
 }
 
 function releaseParkedSnapshotReplace() {
@@ -634,7 +632,7 @@ function finishHeldSnapshotReplace(
   sinceGeneration: number,
 ) {
   Reflect.set(globalThis, '__wartaqSnapshotReplaceWaiting', true)
-  return new Promise<void>((finish, reject) => {
+  return new Promise<boolean>((resolve, reject) => {
     parkedSnapshotReplace = {
       db,
       userId,
@@ -643,11 +641,8 @@ function finishHeldSnapshotReplace(
       observed,
       sinceGeneration,
       claimed: false,
-      finish: (error) => {
-        if (error)
-          reject(error instanceof Error ? error : new Error('Offline snapshot replace failed.'))
-        else finish()
-      },
+      resolve,
+      reject,
     }
     void hold.then(
       () => {
@@ -656,7 +651,7 @@ function finishHeldSnapshotReplace(
       },
       (error: unknown) => {
         const job = claimParkedSnapshotReplace()
-        if (job) job.finish(error)
+        if (job) job.reject(error)
       },
     )
   })
@@ -707,9 +702,9 @@ export async function cacheOfflineRoster(
   const db = await openDatabase()
   try {
     const held = import.meta.env.MODE === 'verification' ? snapshotReplaceHold() : undefined
-    if (held)
-      await finishHeldSnapshotReplace(held, db, userId, snapshot, key, observed, sinceGeneration)
-    else await replaceSnapshotIfCurrent(db, userId, snapshot, key, observed, sinceGeneration)
+    return held
+      ? await finishHeldSnapshotReplace(held, db, userId, snapshot, key, observed, sinceGeneration)
+      : await replaceSnapshotIfCurrent(db, userId, snapshot, key, observed, sinceGeneration)
   } finally {
     if (import.meta.env.MODE === 'verification') {
       Reflect.set(globalThis, '__wartaqSnapshotReplaceWaiting', false)

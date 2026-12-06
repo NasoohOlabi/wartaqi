@@ -126,6 +126,19 @@ test('a notebook keeps its URL and saved state when the first precache fails', a
   await page.reload()
   await expect(version(page)).toHaveAttribute('content', deployment.nextVersion)
   await expect(page.getByText('تم تحديث التطبيق', { exact: true })).toHaveCount(0)
+  const previous = await page.evaluate(async (previousVersion) => {
+    const prefix = 'wartaq-%2F-'
+    const keys = (await caches.keys()).filter((key) => key.startsWith(prefix))
+    const previousKey = prefix + previousVersion
+    const icon = keys.includes(previousKey)
+      ? await (await caches.open(previousKey)).match('./favicon.svg')
+      : undefined
+    return { keys, icon: await icon?.text() }
+  }, deployment.initialVersion)
+  expect(previous.keys.sort()).toEqual(
+    [`wartaq-%2F-${deployment.initialVersion}`, `wartaq-%2F-${deployment.nextVersion}`].sort(),
+  )
+  expect(previous.icon).toContain(`fixture release ${deployment.initialVersion}`)
 })
 
 test('the public home opens without a socket and picks up updates when it comes online', async ({
