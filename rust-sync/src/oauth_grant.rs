@@ -8,6 +8,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
+use deadpool_postgres::Pool;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio_postgres::{GenericClient, Row};
@@ -57,11 +58,11 @@ async fn access_row(
 }
 
 pub(crate) async fn validate_resource(
-    db: &tokio_postgres::Client,
+    pool: &Pool,
     origin: &str,
     headers: &HeaderMap,
     method: &Method,
-) -> Result<Option<Grant>, tokio_postgres::Error> {
+) -> Result<Option<Grant>, Error> {
     let Ok(Some(value)) = oauth_dpop::one_header(headers, "authorization", 4096) else {
         return Ok(None);
     };
@@ -74,10 +75,12 @@ pub(crate) async fn validate_resource(
     }
     let resource = format!("{origin}/mcp");
     let hash = oauth::hash(token.as_bytes());
+    let db = pool.get().await.map_err(|_| Error::Internal)?;
+    let db = &**db;
     let Some(row) = access_row(db, &hash, Some(&resource)).await? else {
         return Ok(None);
     };
-    if !access_client_active(db, origin, &resource, &row).await {
+    if !access_client_active(db, origin, &resource, &row).await? {
         return Ok(None);
     }
     let value: Option<Value> = row.get("confirmation");
@@ -114,15 +117,17 @@ async fn access_client_active(
     origin: &str,
     resource: &str,
     row: &Row,
-) -> bool {
+) -> Result<bool, Error> {
     let discovery: Option<String> = row.get("discovery");
     if discovery.is_none() {
-        return true;
+        return Ok(true);
     }
     let client_id: String = row.get("client");
-    oauth_client::lookup(db, origin, resource, &client_id)
-        .await
-        .is_ok_and(|client| client.is_some_and(|c| c.disabled != Some(true)))
+    match oauth_client::lookup(db, origin, resource, &client_id).await {
+        Ok(client) => Ok(client.is_some_and(|c| c.disabled != Some(true))),
+        Err(Error::Protocol(..)) => Ok(false),
+        Err(error) => Err(error),
+    }
 }
 
 pub(crate) struct Policy {
@@ -935,7 +940,10 @@ async fn introspect(
                     return Ok(inactive());
                 }
             }
-            if !access_client_active(db, &app.origin, &app.resource, &row).await {
+            if !access_client_active(db, &app.origin, &app.resource, &row)
+                .await
+                .unwrap_or(false)
+            {
                 return Ok(inactive());
             }
             let mut result = introspection_response(&row, &app.issuer)?;
