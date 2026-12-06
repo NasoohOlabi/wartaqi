@@ -1,6 +1,6 @@
 # Security
 
-The lockfile pins `cross-spawn` to 7.1.0, which fixes the Windows batch argument issue in [GHSA-ghv9-86vm-4v8m](https://github.com/advisories/GHSA-ghv9-86vm-4v8m). Remove the override when the MCP SDK resolves a fixed version on its own.
+The lockfile pins `cross-spawn` to 7.1.1. This includes the Windows process-spawning fixes in [GHSA-ghv9-86vm-4v8m](https://github.com/advisories/GHSA-ghv9-86vm-4v8m) and [GHSA-w3gc-668g-rf8f](https://github.com/advisories/GHSA-w3gc-668g-rf8f). Remove the override when the MCP SDK resolves a fixed version on its own.
 
 The development toolchain pins picomatch 4.0.7 and applies `patches/picomatch@4.0.7.patch`, a backport of [upstream PR #237](https://github.com/micromatch/picomatch/pull/237) at `1bf0d04563cb9ce568cf36efc5f6b7187d9911d5` for [GHSA-fc5q-39xc-vjpf](https://github.com/advisories/GHSA-fc5q-39xc-vjpf). No patched npm release was available on 2026-11-17. The change removes nested repetition from single-branch star extglobs while preserving their matching behavior.
 
