@@ -145,12 +145,16 @@ pub(crate) fn serve(root: &Path, method: &Method, path: &str, headers: &HeaderMa
             }
         }
     }
-    if eligible
-        && selected.is_none()
+    if selected.is_none()
         && encoding_quality(headers, "identity") == 0.0
         && safe_file(root, relative).is_some()
     {
-        return (StatusCode::NOT_ACCEPTABLE, "No acceptable encoding").into_response();
+        return (
+            StatusCode::NOT_ACCEPTABLE,
+            [(header::VARY, "accept-encoding")],
+            "No acceptable encoding",
+        )
+            .into_response();
     }
     let Some((file, bytes, encoding)) =
         selected.or_else(|| read_file(root, relative).map(|(file, bytes)| (file, bytes, None)))
@@ -158,8 +162,8 @@ pub(crate) fn serve(root: &Path, method: &Method, path: &str, headers: &HeaderMa
         return (StatusCode::NOT_FOUND, "Not found").into_response();
     };
     let length = bytes.len();
-    // Vite puts content-hashed build output in assets/.
-    let (cache, tag) = if relative.starts_with("assets/") {
+    // Only recognized content-hashed build output can be cached indefinitely.
+    let (cache, tag) = if eligible {
         ("public, max-age=31536000, immutable", None)
     } else {
         // The same content can be served with different content encodings.
@@ -293,10 +297,9 @@ mod tests {
             );
         }
         headers.insert(header::ACCEPT_ENCODING, "*;q=0".parse().unwrap());
-        assert_eq!(
-            serve(&root, &Method::GET, "/assets/app-abcdef12.js", &headers).status(),
-            StatusCode::NOT_ACCEPTABLE
-        );
+        let response = serve(&root, &Method::GET, "/assets/app-abcdef12.js", &headers);
+        assert_eq!(response.status(), StatusCode::NOT_ACCEPTABLE);
+        assert_eq!(response.headers()[header::VARY], "accept-encoding");
         assert_eq!(
             serve(&root, &Method::GET, "/assets/app-abcdef12.js.br", &headers).status(),
             StatusCode::NOT_FOUND
@@ -335,6 +338,27 @@ mod tests {
         assert_eq!(
             asset.headers()[header::CACHE_CONTROL],
             "public, max-age=31536000, immutable"
+        );
+        std::fs::write(root.join("assets/current.js"), "first").unwrap();
+        let mutable = serve(&root, &Method::GET, "/assets/current.js", &HeaderMap::new());
+        assert_eq!(mutable.headers()[header::CACHE_CONTROL], "no-cache");
+        let mut conditional = HeaderMap::new();
+        conditional.insert(
+            header::IF_NONE_MATCH,
+            mutable.headers()[header::ETAG].clone(),
+        );
+        std::fs::write(root.join("assets/current.js"), "second").unwrap();
+        assert_eq!(
+            serve(&root, &Method::GET, "/assets/current.js", &conditional).status(),
+            StatusCode::OK
+        );
+        conditional.insert(header::ACCEPT_ENCODING, "identity;q=0".parse().unwrap());
+        let rejected = serve(&root, &Method::GET, "/assets/current.js", &conditional);
+        assert_eq!(rejected.status(), StatusCode::NOT_ACCEPTABLE);
+        assert_eq!(rejected.headers()[header::VARY], "accept-encoding");
+        assert_eq!(
+            serve(&root, &Method::HEAD, "/", &conditional).status(),
+            StatusCode::NOT_ACCEPTABLE
         );
         assert_eq!(
             serve(&root, &Method::POST, "/", &headers).status(),
