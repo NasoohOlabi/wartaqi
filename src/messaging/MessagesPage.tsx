@@ -645,8 +645,14 @@ function NewChat({
       <WorkspacePageHeader
         title={newChatLabel(ar)}
         parent={
-          <button type="button" className="secondary workspace-page-back" onClick={back.onClick}>
-            {back.label}
+          <button
+            type="button"
+            className="icon-button workspace-page-back"
+            aria-label={back.label}
+            title={back.label}
+            onClick={back.onClick}
+          >
+            <ArrowLeft className="icon-directional" size={22} aria-hidden="true" />
           </button>
         }
       />

@@ -22,11 +22,11 @@ On the owner's command, use [benchmark-wartaqi](.agents/skills/benchmark-wartaqi
 
 **Benchmark cleanup is required before handback.** As soon as benchmarking ends, even after failure or cancellation, stop and remove any remaining Docker containers created by this task. Remove containers without `-v` and preserve their volumes for reuse. Use named volumes for data that must survive automatic container removal, and record their names for reattachment. Verify container IDs are absent from `docker ps -a` and retained volumes are listed by `docker volume ls`. Preserve benchmark reports and leave containers from other runs and services alone.
 
-Prefer mobile-first, page-oriented navigation: list pages open on saved records, and add/edit, membership and grading actions lead to separate destinations. Keep each page focused, avoid repeated role labels and generic introductory text, and keep the course list's row actions visible on phones.
+## UI
 
-Use available horizontal space for related controls and panels. Share a row when they fit naturally, then wrap on narrow screens. During UI verification, check wide desktop and narrow phone widths in English and Arabic for stranded controls, wasted rows, and horizontal overflow.
-
-Prefer familiar icons for buttons such as Export. Give icon buttons a localized accessible name, a tooltip, and a 44px touch target. If the icon may be unclear on its own, ask the user whether they prefer an icon or a text label.
+- Use icon-only Back and Export controls by default. Give icon buttons a localized accessible name and tooltip and a 44 × 44 px minimum target. Keep Back beside the page title when they fit. Point it left in English and right in Arabic. Keep visible labels for records, destinations and unfamiliar actions.
+- Use mobile-first pages. Open lists on saved records and give add, edit, membership and grading actions their own pages. Keep course row actions visible on phones.
+- Omit repeated role labels and generic intros. Place related controls side by side where they fit and wrap them on narrow screens. Check desktop and phone layouts in English and Arabic for overflow and hidden controls.
 
 ## Validation and safety
 

@@ -3276,3 +3276,15 @@ All six native messaging integration tests passed on disposable PostgreSQL 17 wi
 The owner asked to make `wartaqi.masjid-albouti.net` the sign-in domain and permanently redirect the old Railway hostname. Set the web Auth origin and Telegram worker origin to the custom domain on the verified `9510591` build. Railway edge rule `rul_v924uyu7stm6y` returns 308 for the old host and preserves paths and query strings. Updated the published links, MCP reconnect instructions and installable app manifest.
 
 The custom origin passed live synthetic sign-in, secure session cookie, reload and sign-out checks at desktop and 320px in Chromium. Removed the synthetic account and roster fixture after verification. Both services passed production health checks. The old hostname returned 308 for the homepage, notebook, MCP and health URLs, including a repeated, percent-encoded query parameter. OAuth discovery advertises the custom issuer and MCP resource. `npm run verify` passed. Native app migration, Telegram interactions and an end-to-end live MCP authorization were outside these checks. The delivery PR records release checks and the deployed merge commit.
+
+## 2026-12-07 18:24 Asia/Damascus - Use an arrow for New Chat Back
+
+The owner asked to simplify the UI guidance and replace the text Back button on New Chat. Grouped the UI guidance in AGENTS.md and made icon-only Back and Export the default. New Chat uses the existing arrow styling, with a localized accessible name and tooltip and a minimum 44 × 44 px target. Back points left in English and right in Arabic and returns to the inbox.
+
+The existing teacher messaging journey reproduced the old desktop text button in both languages and passed all four desktop and 320 px phone cases after the fix. The browser cases use synthetic data. The delivery PR records release checks and Railway verification.
+
+## 2026-12-07 18:38 Asia/Damascus - Keep New Chat Back beside the title
+
+The owner pointed out the wasted header row in the landscape preview. The shared workspace breakpoint puts header buttons on a full grid row at widths up to 1020 px. New Chat keeps its arrow and title together on one row, with the arrow on the leading side in each language. The UI guidance now calls for that placement when both fit.
+
+The teacher messaging journey reproduced the extra row at 800 × 360 in English and Arabic, then passed all four cases across desktop, phone portrait and landscape after the change. Browser checks use synthetic data and emulated phones. The delivery PR records release checks and Railway verification.
