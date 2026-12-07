@@ -25,7 +25,10 @@ const PAGE_SIZE: usize = 50;
 const WAIT: Duration = Duration::from_secs(20);
 const BODY_LIMIT: usize = 16 * 1024;
 const MESSAGE_COLUMNS: &str = "id::text, sequence, course_id::text, group_id, author_subject,
-  sender_name, body, to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS created_at";
+  body, to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS created_at";
+const CURRENT_SENDER_NAME: &str = r#"COALESCE((SELECT NULLIF(u.name, '') FROM neon_auth."user" u
+  WHERE u.id = CASE WHEN pg_input_is_valid(course_messages.author_subject, 'uuid')
+    THEN course_messages.author_subject::uuid END), sender_name) AS sender_name"#;
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -305,7 +308,7 @@ async fn read_page(
         Cursor::After(sequence) => ("sequence > $3", "ASC", Some(sequence)),
     };
     let query = format!(
-        "SELECT {MESSAGE_COLUMNS}, poll IS NOT NULL AS has_poll, {}
+        "SELECT {MESSAGE_COLUMNS}, {CURRENT_SENDER_NAME}, poll IS NOT NULL AS has_poll, {}
          FROM public.course_messages WHERE course_id = $1::text::uuid
          AND group_id = $2 AND {boundary} ORDER BY sequence {sort} LIMIT $4",
         media::ATTACHMENT_SQL,
@@ -439,7 +442,8 @@ async fn retry(
     attachment: Option<&media::Upload>,
 ) -> Result<Option<Value>, Problem> {
     let query = format!(
-        "SELECT {MESSAGE_COLUMNS}, poll, {} FROM public.course_messages WHERE id = $1::text::uuid",
+        "SELECT {MESSAGE_COLUMNS}, {CURRENT_SENDER_NAME}, poll, {}
+         FROM public.course_messages WHERE id = $1::text::uuid",
         media::ATTACHMENT_SQL,
     );
     let Some(row) = tx.query_opt(&query, &[&id]).await? else {
@@ -520,9 +524,10 @@ async fn append(
     }
 
     let insert = format!(
-        "INSERT INTO public.course_messages(id, course_id, group_id, author_subject, sender_name, body, poll)
-         VALUES ($1::text::uuid, $2::text::uuid, $3, $4, $5, $6, $7) ON CONFLICT (id) DO NOTHING
-         RETURNING {MESSAGE_COLUMNS}"
+        r#"INSERT INTO public.course_messages(id, course_id, group_id, author_subject, sender_name, body, poll)
+         VALUES ($1::text::uuid, $2::text::uuid, $3, $4,
+           COALESCE((SELECT NULLIF(name, '') FROM neon_auth."user" WHERE id = $4::text::uuid), $5), $6, $7)
+         ON CONFLICT (id) DO NOTHING RETURNING {MESSAGE_COLUMNS}, sender_name"#
     );
     let saved = tx
         .query_opt(
