@@ -3224,3 +3224,5 @@ All three browser shards failed because the shared notebook and offline attendan
 The owner asked to use the empty space on wide screens, remove Manage, and add search, filters, grouping and sorting. Settings shows a wide table with name, role, status, sign-in phone and expiry, with a direct edit action. Phones use a chevron accordion. Both layouts support name and phone search, role and status filters and grouping, and column sorting. Copied links retain filters, grouping and sorting. Search terms stay in memory.
 
 All 18 focused Chromium cases passed, covering English and Arabic, 1440px and 320px layouts, search, filters, grouping, sorting, reload and zero browsing writes. The suite also checked keyboard disclosure, invitations, grants, phone confirmation and password reset with synthetic accounts. The delivery PR records full gate and Railway results. Browser emulation does not cover physical devices.
+
+The full browser run caught a missing sign-in phone on the account page linked from grade decision history. Restored that phone display and retained the dedicated editor page.

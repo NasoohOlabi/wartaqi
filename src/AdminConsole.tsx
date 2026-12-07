@@ -309,6 +309,15 @@ export function AdminConsole({
                           <h2 className="title" dir="auto">
                             {account.name}
                           </h2>
+                          <p className="muted mt-2">
+                            {account.verifiedPhone ? (
+                              <bdi dir="ltr">{account.verifiedPhone}</bdi>
+                            ) : ar ? (
+                              'رقم الهاتف غير متاح'
+                            ) : (
+                              'Phone unavailable'
+                            )}
+                          </p>
                           <AccountForm
                             key={account.authUserId}
                             account={account}
