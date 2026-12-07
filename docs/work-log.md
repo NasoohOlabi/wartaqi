@@ -3197,6 +3197,12 @@ The owner asked to implement the full set of UX improvements across the workspac
 
 Verification: `npm run verify` passed (Prettier, 34 test files / 165 unit tests, Oxlint with 0 warnings/errors, `tsc -b && vite build`, and `check:artifact`). Full Playwright suite (`npm run verify:ui`, 358 tests across desktop Chromium and mobile) passed 346/352 on the first run and 14/14 after tightening strict-mode `getByLabel(..., { exact: true })` selectors in `e2e/table-controls.spec.ts` and `e2e/unmarked-attendance.spec.ts`. Live provider checks and physical-device verification are recorded after PR merge and Railway deployment.
 
+## 2026-12-07 08:13 Asia/Damascus - Use profile names in course chat
+
+The owner reported that existing messages still showed Administrator after saving a profile name. The Rust web server now uses the current profile name for loaded messages and retries and saves that name with new messages for fallback. The fix requires no database migration.
+
+On disposable PostgreSQL, the same history request showed Administrator before the fix and the updated profile name afterward. All four native messaging integration tests and 32 desktop and mobile Chromium cases passed. `npm run verify` and Rust formatting passed. The delivery PR records release checks and Railway verification.
+
 ## 2026-12-07 08:23 Asia/Damascus - Add private student messages and a closed course archive
 
 The owner asked for a message icon inside Student information and a Chats list ordered by active courses, direct messages and closed courses. Writable administrators and assigned teachers can start a private text conversation with an eligible linked student. Both participants can reopen it from Direct messages. The closed course archive starts collapsed and retains authorized course history.
