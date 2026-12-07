@@ -232,7 +232,13 @@ async fn rooms(State(app): State<App>, headers: HeaderMap) -> Result<Response, P
     auth.check_session(&tx).await?;
     auth.grant(&tx).await?;
     let rooms = tx.query(
-        "SELECT r.course_id::text, r.course_name, r.group_id, r.group_name, r.can_post, c.open
+        "SELECT r.course_id::text, r.course_name, r.group_id, r.group_name, r.can_post, c.open,
+           CASE WHEN r.group_id <> 'announcements' THEN (
+             SELECT count(*) FROM public.course_enrollments e
+             JOIN public.students s ON s.id = e.student_id AND s.active
+             WHERE e.course_id = r.course_id AND e.active
+               AND e.teacher_id IS NOT DISTINCT FROM NULLIF(r.group_id, 'unassigned')::uuid
+           ) END AS active_student_count
          FROM public.wartaq_message_rooms($1) r JOIN public.courses c ON c.id = r.course_id
          ORDER BY r.course_name, r.course_id, (r.group_id <> 'announcements'), r.group_name NULLS LAST, r.group_id",
         &[&auth.subject],
@@ -240,6 +246,7 @@ async fn rooms(State(app): State<App>, headers: HeaderMap) -> Result<Response, P
         "courseId": row.get::<_, String>(0), "courseName": row.get::<_, String>(1),
         "groupId": row.get::<_, String>(2), "groupName": row.get::<_, Option<String>>(3),
         "canPost": row.get::<_, bool>(4), "courseOpen": row.get::<_, bool>(5),
+        "activeStudentCount": row.get::<_, Option<i64>>("active_student_count"),
     })).collect::<Vec<_>>();
     tx.commit().await?;
     Ok(reply(json!({ "rooms": rooms })))

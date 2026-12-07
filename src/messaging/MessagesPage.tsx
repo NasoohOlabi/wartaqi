@@ -6,8 +6,17 @@ import {
   MessageCircle,
   MessagesSquare,
   Plus,
+  X,
 } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useRef, useState, type SetStateAction } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type SetStateAction,
+} from 'react'
 import { matchesText } from '../../shared/studentSearch'
 import type { CachedAccess } from '../offlineAccess'
 import type { Profile } from '../ProfileMenu'
@@ -349,6 +358,9 @@ function LiveConversation({
 }) {
   const { language } = useLanguage()
   const ar = language === 'ar'
+  const groupDialog = useRef<HTMLDialogElement>(null)
+  const groupDialogTitle = useId()
+  const groupInfoLabel = ar ? 'معلومات المجموعة' : 'Group info'
   const direct = 'peerId' in selection
   const load = useCallback(
     (session: ChatSession) => readConversation(session, selection),
@@ -383,6 +395,7 @@ function LiveConversation({
     return () => onDirectRoom(undefined)
   }, [direct, onDirectRoom, room])
   const courseRoom = room && 'courseId' in room ? room : undefined
+  const group = courseRoom?.groupId === 'announcements' ? undefined : courseRoom
   const title = room
     ? 'peerId' in room
       ? room.peerName
@@ -407,20 +420,78 @@ function LiveConversation({
         >
           <ArrowLeft className="icon-directional" size={22} aria-hidden="true" />
         </button>
-        <span className="chat-heading-icon" aria-hidden="true">
-          <Icon size={22} />
-        </span>
-        <div>
-          <h1>
-            <bdi>{title}</bdi>
-          </h1>
-          {courseRoom && (
-            <p>
-              <bdi>{courseRoom.courseName}</bdi>
-            </p>
+        <div className="chat-heading-identity">
+          <span className="chat-heading-icon" aria-hidden="true">
+            <Icon size={22} />
+          </span>
+          <div className="chat-heading-label">
+            <h1>
+              <bdi>{title}</bdi>
+            </h1>
+            {courseRoom && (
+              <p>
+                <bdi>{courseRoom.courseName}</bdi>
+              </p>
+            )}
+          </div>
+          {group && (
+            <>
+              <ChevronRight
+                className="icon-directional chat-group-chevron"
+                size={18}
+                aria-hidden="true"
+              />
+              <button
+                type="button"
+                className="chat-group-trigger"
+                aria-label={groupInfoLabel}
+                aria-haspopup="dialog"
+                title={groupInfoLabel}
+                onClick={() => groupDialog.current?.showModal()}
+              />
+            </>
           )}
         </div>
       </header>
+      {group && (
+        <dialog ref={groupDialog} className="chat-group-info" aria-labelledby={groupDialogTitle}>
+          <form className="chat-composer-heading" method="dialog">
+            <h2 id={groupDialogTitle}>{groupInfoLabel}</h2>
+            <button
+              type="submit"
+              className="chat-icon"
+              aria-label={ar ? 'إغلاق' : 'Close'}
+              title={ar ? 'إغلاق' : 'Close'}
+            >
+              <X size={20} aria-hidden="true" />
+            </button>
+          </form>
+          <dl className="chat-group-details">
+            <div>
+              <dt>{ar ? 'المجموعة' : 'Group'}</dt>
+              <dd>
+                <bdi>{title}</bdi>
+              </dd>
+            </div>
+            <div>
+              <dt>{ar ? 'الدورة' : 'Course'}</dt>
+              <dd>
+                <bdi>{group.courseName}</bdi>
+              </dd>
+            </div>
+            <div>
+              <dt>{ar ? 'حالة الدورة' : 'Course status'}</dt>
+              <dd>{group.courseOpen ? (ar ? 'مفتوحة' : 'Open') : ar ? 'مغلقة' : 'Closed'}</dd>
+            </div>
+            {group.activeStudentCount != null && (
+              <div>
+                <dt>{ar ? 'الطلاب النشطون المسجّلون' : 'Active enrolled students'}</dt>
+                <dd>{new Intl.NumberFormat(language).format(group.activeStudentCount)}</dd>
+              </div>
+            )}
+          </dl>
+        </dialog>
+      )}
       {room ? (
         <ChatRoom
           room={room}

@@ -47,6 +47,7 @@ const roomSchema = z.object({
   groupId: messageGroupSchema,
   groupName: z.string().nullable(),
   canPost: z.boolean(),
+  activeStudentCount: z.int().nonnegative().nullish(),
 })
 
 const directRoomSchema = z.object({

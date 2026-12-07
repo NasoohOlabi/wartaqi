@@ -123,7 +123,9 @@ async function mockMessaging(
       const base = { courseId, courseName: 'Synthetic course', courseOpen: true }
       const rooms = [
         { ...base, groupId: 'announcements', groupName: null, canPost: false },
-        ...(canRead ? [{ ...base, groupId, groupName: groupTitle, canPost: true }] : []),
+        ...(canRead
+          ? [{ ...base, groupId, groupName: groupTitle, canPost: true, activeStudentCount: 12 }]
+          : []),
         {
           courseId: archivedCourseId,
           courseName: 'Archived course',
@@ -131,6 +133,15 @@ async function mockMessaging(
           groupId: 'announcements',
           groupName: null,
           canPost: false,
+        },
+        {
+          courseId: archivedCourseId,
+          courseName: 'Archived course',
+          courseOpen: false,
+          groupId: 'unassigned',
+          groupName: null,
+          canPost: false,
+          activeStudentCount: 0,
         },
       ]
       return route.fulfill({ json: { rooms } })
@@ -309,6 +320,67 @@ async function mockMessaging(
 }
 
 for (const language of ['en', 'ar']) {
+  test(`course group header opens group info in ${language}`, async ({ page, hasTouch }) => {
+    const ar = language === 'ar'
+    const width = hasTouch ? 320 : 1280
+    const info = ar ? 'معلومات المجموعة' : 'Group info'
+    const fixture = await mockMessaging(page)
+    await page.addInitScript((value) => {
+      localStorage.setItem('halaqa-language-preference', value)
+      localStorage.setItem('halaqa-theme', value === 'ar' ? 'dark' : 'light')
+    }, language)
+    await page.setViewportSize({ width, height: 800 })
+    await page.goto(room)
+
+    const trigger = page.getByRole('button', { name: info, exact: true })
+    const dialog = page.getByRole('dialog', { name: info })
+    const draft = page.getByRole('textbox', { name: ar ? 'الرسالة' : 'Message', exact: true })
+    await draft.fill('Draft before opening group info')
+    await expect(trigger).toHaveAttribute('title', info)
+    const target = await page.locator('.chat-heading .chat-heading-icon').boundingBox()
+    if (!target) throw new Error('Expected the group icon in the header')
+    const x = target.x + target.width / 2
+    const y = target.y + target.height / 2
+    if (hasTouch) await page.touchscreen.tap(x, y)
+    else await page.mouse.click(x, y)
+    await expect(dialog).toBeVisible()
+    await expect(dialog.getByText(groupTitle, { exact: true })).toBeVisible()
+    await expect(dialog.getByText('Synthetic course', { exact: true })).toBeVisible()
+    await expect(dialog.getByText(ar ? 'مفتوحة' : 'Open', { exact: true })).toBeVisible()
+    await expect(dialog.getByText(new Intl.NumberFormat(language).format(12))).toBeVisible()
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      width,
+    )
+    await dialog.getByRole('button', { name: ar ? 'إغلاق' : 'Close' }).click()
+    await expect(dialog).toBeHidden()
+    await expect(page).toHaveURL(room)
+    await expect(draft).toHaveValue('Draft before opening group info')
+    await expect(page.getByText('Recent message')).toBeVisible()
+
+    await trigger.focus()
+    await page.keyboard.press('Enter')
+    await expect(dialog).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(dialog).toBeHidden()
+    await expect(trigger).toBeFocused()
+
+    await trigger.click()
+    await expect(dialog).toBeVisible()
+    fixture.withdraw()
+    await expect(dialog).toHaveCount(0)
+    await expect(trigger).toHaveCount(0)
+    await page.getByRole('button', { name: ar ? 'كل المحادثات' : 'All conversations' }).click()
+    await expect(page).toHaveURL(inbox)
+    await page.getByText(ar ? 'أرشيف الدورات المغلقة' : 'Closed course archive').click()
+    const unassigned = ar ? 'بلا معلّم' : 'Unassigned'
+    await page.getByRole('button', { name: unassigned, exact: true }).click()
+    await trigger.click()
+    await expect(dialog.getByText(unassigned, { exact: true })).toBeVisible()
+    await expect(dialog.getByText('Archived course', { exact: true })).toBeVisible()
+    await expect(dialog.getByText(ar ? 'مغلقة' : 'Closed', { exact: true })).toBeVisible()
+    await expect(dialog.getByText(new Intl.NumberFormat(language).format(0))).toBeVisible()
+  })
+
   test(`inbox orders active courses, direct messages and the closed archive in ${language}`, async ({
     page,
     hasTouch,
@@ -348,6 +420,8 @@ for (const language of ['en', 'ar']) {
     await page.getByRole('button', { name: 'Synthetic teacher' }).click()
     await expect(page).toHaveURL(new RegExp(`messagePeer=${peerId}`))
     await expect(page.getByText('Private check-in')).toBeVisible()
+    const groupInfo = page.getByRole('button', { name: ar ? 'معلومات المجموعة' : 'Group info' })
+    await expect(groupInfo).toHaveCount(0)
     await expect(
       page.getByRole('button', { name: ar ? 'إضافة مرفق' : 'Add attachment' }),
     ).toHaveCount(0)
@@ -369,6 +443,7 @@ for (const language of ['en', 'ar']) {
       .getByRole('button', { name: ar ? 'الإعلانات' : 'Announcements' })
       .click()
     await expect(page.getByText('Saved archive news')).toBeVisible()
+    await expect(groupInfo).toHaveCount(0)
     await expect(
       page.getByRole('textbox', { name: ar ? 'الرسالة' : 'Message', exact: true }),
     ).toHaveCount(0)
