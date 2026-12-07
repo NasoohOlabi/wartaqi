@@ -14,7 +14,7 @@ Use PowerShell, Bun 1.3.0 for dependencies, and Node.js 24 with npm 11 for scrip
 
 ## Agent routing
 
-The orchestrator scopes tasks, reviews diffs, runs gates and owns final commits/publication. Delegate every new feature implementation to Grok 4.7 or GPT-6.2 Sol with `high` or `medium` reasoning. Use both models for independent units when the work can be split. Give each worker bounded acceptance criteria and disjoint file ownership in this checkout. Report model unavailability before substituting. Workers implement and verify their unit without spawning further workers or committing shared state. The orchestrator stages and commits serially and can handle small integration fixes and repository tooling. Read the relevant feature map and source.
+The orchestrator scopes tasks, reviews diffs, runs gates and owns final commits/publication. Delegate every new feature implementation to GPT-6.2 Sol on the `codex` provider (never `codex_techguilds`) with `high` or `medium` reasoning; split independent units across parallel workers when helpful. Give each worker bounded acceptance criteria and disjoint file ownership in this checkout. Report model unavailability before substituting. Workers implement and verify their unit without spawning further workers or committing shared state. The orchestrator stages and commits serially and can handle small integration fixes and repository tooling. Read the relevant feature map and source.
 
 After implementation is complete and the PR is merged, stop the dev servers, watchers and other background processes you started for the task. Verify they have exited before handing back.
 

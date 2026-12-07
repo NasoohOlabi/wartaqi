@@ -11,6 +11,8 @@ const courseId = 'af1099d5-0a6e-4be6-8976-cf18875763f2'
 const groupId = 'ee01b079-f81b-4c8d-b55d-346591bd450b'
 const archivedCourseId = '2ff9012b-6e8f-422b-9cf5-d3131b64d541'
 const peerId = '334f0dbc-6edf-48bd-88e8-bf1ce629a82c'
+const newPeerId = 'ed3dbaf6-80dc-4da7-a0fe-20de2140f80c'
+const newContact = 'New contact'
 const anotherTeacherId = '9b738c61-7ff8-447f-9fee-1a601b91aa17'
 const now = '2026-12-06T14:00:00.000Z'
 const groupTitle = 'Group A'
@@ -62,7 +64,13 @@ async function mockMessaging(
     peerName: role === 'teacher' ? 'أحمد السالم' : 'Synthetic teacher',
     canPost: true,
   }
-  const directHistory = role === 'teacher' ? [] : [message(8, 'Private check-in')]
+  const newDirectRoom = { peerId: newPeerId, peerName: newContact, canPost: true }
+  const directRooms = [directRoom, newDirectRoom]
+  const directHistory = new Map<string, ChatMessage[]>([
+    [peerId, role === 'teacher' ? [] : [message(8, 'Private check-in')]],
+    [newPeerId, []],
+  ])
+  let listedDirect = role === 'teacher' ? [] : [directRoom]
   let canRead = true
   let loseReply = true
   let subscribed = false
@@ -138,25 +146,29 @@ async function mockMessaging(
       })
     }
     if (pathname === '/api/messages/direct/rooms')
-      return route.fulfill({ json: { rooms: directHistory.length ? [directRoom] : [] } })
-    if (pathname === '/api/messages/direct/room' && searchParams.get('peerId') === peerId)
-      return route.fulfill({ json: { room: directRoom } })
-    if (pathname === '/api/messages/direct/history' && searchParams.get('peerId') === peerId) {
+      return route.fulfill({ json: { rooms: listedDirect } })
+    const contact = directRooms.find(({ peerId }) => peerId === searchParams.get('peerId'))
+    if (pathname === '/api/messages/direct/room' && contact)
+      return route.fulfill({ json: { room: contact } })
+    if (pathname === '/api/messages/direct/history' && contact) {
+      const history = directHistory.get(contact.peerId) ?? []
       const after = searchParams.get('after')
       if (searchParams.get('wait') === '1') await delay(350)
-      const messages = after
-        ? directHistory.filter(({ sequence }) => sequence > Number(after))
-        : directHistory
+      const messages = after ? history.filter(({ sequence }) => sequence > Number(after)) : history
       return route.fulfill({ json: { messages, hasMore: false } })
     }
     if (pathname === '/api/messages/direct/send') {
       const post = directPost.parse(request.postDataJSON())
+      const contact = directRooms.find(({ peerId }) => peerId === post.peerId)
+      const history = directHistory.get(post.peerId)
+      if (!contact || !history) return route.fulfill({ status: 404 })
       directPosts.push(post)
       const saved = {
-        ...message(directHistory.length + 8, post.body, true, post.id),
+        ...message(history.length + 8, post.body, true, post.id),
         senderName: accountName,
       }
-      directHistory.push(saved)
+      history.push(saved)
+      listedDirect = [contact, ...listedDirect.filter(({ peerId }) => peerId !== post.peerId)]
       return route.fulfill({ json: { message: saved } })
     }
     if (pathname === '/api/messages/push') {
@@ -362,6 +374,148 @@ for (const language of ['en', 'ar']) {
     ).toHaveCount(0)
   })
 
+  test(`wide chat shows and switches conversations in ${language}`, async ({ page, isMobile }) => {
+    test.skip(isMobile, 'Wide desktop layout')
+    const ar = language === 'ar'
+    const fixture = await mockMessaging(page)
+    await page.addInitScript((value) => {
+      localStorage.setItem('halaqa-language-preference', value)
+      localStorage.setItem('halaqa-theme', value === 'ar' ? 'dark' : 'light')
+    }, language)
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await page.goto(`${inbox}&messagePeer=${newPeerId}`)
+
+    const sidebarLabel = ar ? 'المحادثات' : 'Conversations'
+    const sidebar = page.getByRole('complementary', { name: sidebarLabel })
+    const pane = page.locator('.chat-pane')
+    const direct = sidebar.getByRole('region', {
+      name: ar ? 'الرسائل المباشرة' : 'Direct messages',
+    })
+    const newRoom = direct.getByRole('button', { name: newContact })
+    const previousRoom = direct.getByRole('button', { name: 'Synthetic teacher' })
+    const courseRoom = sidebar.getByRole('button', { name: groupTitle })
+    const archive = sidebar.getByText(ar ? 'أرشيف الدورات المغلقة' : 'Closed course archive', {
+      exact: true,
+    })
+    const archivedCourse = sidebar.getByRole('heading', { name: 'Archived course' })
+    await expect(sidebar.getByRole('heading', { name: sidebarLabel, level: 2 })).toBeVisible()
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText(newContact)
+    await expect(sidebar.getByRole('heading', { name: 'Synthetic course', level: 3 })).toBeVisible()
+    await expect(
+      sidebar.getByRole('button', { name: ar ? 'الإعلانات' : 'Announcements' }),
+    ).toBeVisible()
+    await expect(direct.getByRole('button')).toHaveText([newContact, 'Synthetic teacher'])
+    await expect(newRoom).toHaveAttribute('aria-current', 'page')
+    await expect(newRoom).toHaveCSS(
+      'background-color',
+      ar ? 'rgb(54, 57, 60)' : 'rgb(217, 238, 238)',
+    )
+    await expect(archive).toBeVisible()
+    await expect(archivedCourse).toBeHidden()
+    expect(fixture.directPosts).toHaveLength(0)
+    const initialUrl = page.url()
+    const historyLength = await page.evaluate(() => history.length)
+    await newRoom.click()
+    await expect(page).toHaveURL(initialUrl)
+    expect(await page.evaluate(() => history.length)).toBe(historyLength)
+
+    for (const width of [1280, 1440]) {
+      await page.setViewportSize({ width, height: 800 })
+      const [listBox, paneBox] = await Promise.all([sidebar.boundingBox(), pane.boundingBox()])
+      if (!listBox || !paneBox) throw new Error('Expected both chat panes to be visible')
+      expect(listBox.y).toBe(paneBox.y)
+      expect(listBox.height).toBe(paneBox.height)
+      if (width === 1440) expect(listBox.width + paneBox.width).toBeGreaterThan(992)
+      expect(
+        ar ? listBox.x - (paneBox.x + paneBox.width) : paneBox.x - (listBox.x + listBox.width),
+      ).toBeGreaterThanOrEqual(0)
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+        width,
+      )
+    }
+
+    await page.setViewportSize({ width: 1440, height: 390 })
+    await archive.click()
+    await expect(archivedCourse).toBeVisible()
+    expect(
+      await sidebar.locator('.chat-sidebar-body').evaluate((body) => {
+        body.scrollTop = body.scrollHeight
+        return body.scrollTop
+      }),
+    ).toBeGreaterThan(0)
+    await page.setViewportSize({ width: 1440, height: 800 })
+    await archive.click()
+
+    await pane
+      .getByRole('textbox', { name: ar ? 'الرسالة' : 'Message', exact: true })
+      .fill('First message to this contact')
+    const listEndpoint = '**/api/messages/direct/rooms'
+    const reload = Promise.withResolvers<void>()
+    await page.route(listEndpoint, async (route) => {
+      if (fixture.directPosts.length) await reload.promise
+      await route.fallback()
+    })
+    const requested = page.waitForRequest(listEndpoint)
+    const reloaded = page.waitForResponse(listEndpoint)
+    try {
+      await pane.getByRole('button', { name: ar ? 'إرسال' : 'Send', exact: true }).click()
+      await expect(pane.getByRole('log')).toContainText('First message to this contact')
+      await requested
+      await expect(previousRoom).toBeVisible()
+    } finally {
+      reload.resolve()
+    }
+    expect((await reloaded).ok()).toBe(true)
+    expect(fixture.directPosts).toMatchObject([{ peerId: newPeerId }])
+
+    await courseRoom.click()
+    await expect(pane.getByRole('heading', { level: 1 })).toHaveText(groupTitle)
+    await expect(courseRoom).toHaveAttribute('aria-current', 'page')
+    await expect(direct.getByRole('button')).toHaveText([newContact, 'Synthetic teacher'])
+    await expect(newRoom).not.toHaveAttribute('aria-current', 'page')
+    await previousRoom.click()
+    await expect(pane.getByRole('heading', { level: 1 })).toHaveText('Synthetic teacher')
+    await expect(previousRoom).toHaveAttribute('aria-current', 'page')
+    await expect(pane.getByRole('log')).toContainText('Private check-in')
+    await pane.getByRole('button', { name: ar ? 'رجوع' : 'Back', exact: true }).click()
+    await expect(page).toHaveURL(inbox)
+    await expect(sidebar).toHaveCount(0)
+    await expect(page.getByRole('button', { name: newContact })).toBeVisible()
+  })
+
+  test(`narrow direct chat opens without a conversation list in ${language}`, async ({
+    page,
+    isMobile,
+  }) => {
+    test.skip(!isMobile, 'Narrow mobile layout')
+    const ar = language === 'ar'
+    await mockMessaging(page)
+    await page.addInitScript(
+      (value) => localStorage.setItem('halaqa-language-preference', value),
+      language,
+    )
+    const listRequests: string[] = []
+    page.on('request', (request) => {
+      const path = new URL(request.url()).pathname
+      if (path === '/api/messages/rooms' || path === '/api/messages/direct/rooms')
+        listRequests.push(path)
+    })
+    for (const width of [320, 390]) {
+      await page.setViewportSize({ width, height: 720 })
+      listRequests.length = 0
+      await page.goto(`${inbox}&messagePeer=${peerId}`)
+      await expect(page.getByRole('log')).toContainText('Private check-in')
+      await expect(page.locator('.chat-sidebar')).toHaveCount(0)
+      expect(listRequests).toEqual([])
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+        width,
+      )
+      await page.getByRole('button', { name: ar ? 'رجوع' : 'Back', exact: true }).click()
+      await expect(page).toHaveURL(inbox)
+      await expect(page.getByRole('button', { name: 'Synthetic teacher' })).toBeVisible()
+    }
+  })
+
   test(`teacher starts a direct chat and reopens it from the inbox in ${language}`, async ({
     page,
     hasTouch,
@@ -480,12 +634,19 @@ test('teacher picker reports loading, allows retry, and shows an empty directory
   await expect(page.getByText('No teachers are available.')).toBeVisible()
 })
 
-test('only an eligible student profile offers the direct message icon', async ({ page }) => {
+test('only an eligible student profile offers the direct message icon', async ({
+  page,
+  isMobile,
+}) => {
   const [linkedStudent, unlinkedStudent] = await mockSyntheticNotebook(page, {
     names: ['Linked learner', 'Unlinked learner'],
   })
   const directRoom = { peerId, peerName: 'Linked learner', canPost: true }
   const sent: ChatMessage[] = []
+  let coursesAvailable = false
+  await page.route('**/api/messages/rooms', (route) =>
+    coursesAvailable ? route.fulfill({ json: { rooms: [] } }) : route.fulfill({ status: 503 }),
+  )
   await page.route('**/api/messages/direct/**', (route) => {
     const { pathname, searchParams } = new URL(route.request().url())
     if (pathname.endsWith('/target'))
@@ -531,6 +692,23 @@ test('only an eligible student profile offers the direct message icon', async ({
   const profile = page.url()
   await icon.click()
   await expect(page.getByRole('heading', { name: 'Linked learner' })).toBeVisible()
+  const sidebar = page.getByRole('complementary', { name: 'Conversations' })
+  if (!isMobile) {
+    const failed = sidebar.getByRole('status').filter({ hasText: 'Could not load conversations.' })
+    await expect(failed).toBeVisible()
+    await expect(sidebar.getByRole('status')).toContainText([
+      'Could not load conversations.',
+      'Could not load direct messages.',
+    ])
+    await expect(sidebar.getByRole('alert')).toHaveCount(0)
+    await expect(sidebar.getByRole('button', { name: 'Linked learner' })).toHaveAttribute(
+      'aria-current',
+      'page',
+    )
+    coursesAvailable = true
+    await failed.locator('..').getByRole('button', { name: 'Try again' }).click()
+    await expect(sidebar.getByRole('status')).toHaveText(['Could not load direct messages.'])
+  }
   await page.getByRole('textbox', { name: 'Message', exact: true }).fill('First private message')
   await page.getByRole('button', { name: 'Send', exact: true }).click()
   await expect(page.getByText('First private message', { exact: true })).toBeVisible()

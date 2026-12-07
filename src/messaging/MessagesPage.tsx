@@ -37,6 +37,19 @@ import { PushPreferences } from './PushPreferences'
 import './messages.css'
 
 type ChatData<Value> = { kind: 'loading' | 'failed' | 'denied' } | { kind: 'ready'; value: Value }
+type ChatQuery<Value> = { data: ChatData<Value>; refresh: () => void }
+
+function useMediaQuery(query: string) {
+  const [matches, setMatches] = useState(() => window.matchMedia(query).matches)
+  useEffect(() => {
+    const media = window.matchMedia(query)
+    const update = () => setMatches(media.matches)
+    update()
+    media.addEventListener('change', update)
+    return () => media.removeEventListener('change', update)
+  }, [query])
+  return matches
+}
 
 function newChatLabel(ar: boolean) {
   return ar ? 'محادثة جديدة' : 'New chat'
@@ -79,6 +92,12 @@ export default function MessagesPage({
   const chatOpen = Boolean(selection && !cached)
   const canStartChat = canWrite && (role === 'teacher' || role === 'administrator')
   const newChat = canStartChat && messageView === 'new'
+  const desktop = useMediaQuery('(min-width: 64rem)')
+  const loadLists = !cached && !newChat && (!chatOpen || desktop)
+  // An open course room also needs its course metadata on narrow screens.
+  const courses = useChatData(userId, readRooms, loadLists || (chatOpen && !messagePeer))
+  const direct = useChatData(userId, readDirectRooms, loadLists)
+  const [activeDirectRoom, setActiveDirectRoom] = useState<DirectRoom>()
   const workspace = useRef<HTMLDivElement>(null)
   const [archiveOpen, setArchiveOpen] = useState(false)
   const [localDraft, setLocalDraft] = useState<{ roomKey: string; draft: Draft } | null>(null)
@@ -150,23 +169,72 @@ export default function MessagesPage({
               )}
             </>
           ) : selection ? (
-            <LiveConversation
-              key={roomKey}
-              userId={userId}
-              selection={selection}
-              draft={localDraft?.roomKey === roomKey ? localDraft.draft : null}
-              setDraft={setDraft}
-              back={back}
-            />
+            <>
+              {desktop && (
+                <aside className="chat-sidebar" aria-label={ar ? 'المحادثات' : 'Conversations'}>
+                  <header className="chat-sidebar-heading">
+                    <h2>{ar ? 'المحادثات' : 'Conversations'}</h2>
+                  </header>
+                  <div className="chat-sidebar-body">
+                    <ConversationList
+                      courses={courses}
+                      direct={direct}
+                      archiveOpen={archiveOpen}
+                      setArchiveOpen={setArchiveOpen}
+                      current={selection}
+                      activeDirectRoom={
+                        activeDirectRoom?.peerId === messagePeer ? activeDirectRoom : undefined
+                      }
+                    />
+                  </div>
+                </aside>
+              )}
+              <div className="chat-pane">
+                <LiveConversation
+                  key={roomKey}
+                  userId={userId}
+                  selection={selection}
+                  courses={courses}
+                  draft={localDraft?.roomKey === roomKey ? localDraft.draft : null}
+                  setDraft={setDraft}
+                  back={back}
+                  onDirectRoom={setActiveDirectRoom}
+                  onMessageSent={direct.reload}
+                />
+              </div>
+            </>
           ) : newChat ? (
             <NewChat userId={userId} back={back} search={q} />
           ) : (
-            <Inbox
-              userId={userId}
-              canStartChat={canStartChat}
-              archiveOpen={archiveOpen}
-              setArchiveOpen={setArchiveOpen}
-            />
+            <>
+              <WorkspacePageHeader
+                title={ar ? 'الرسائل' : 'Messages'}
+                actions={
+                  (canStartChat || courses.data.kind === 'ready') && (
+                    <>
+                      {canStartChat && (
+                        <button
+                          type="button"
+                          className="primary message-start-button"
+                          aria-label={newChatLabel(ar)}
+                          title={newChatLabel(ar)}
+                          onClick={() => openChildView({ ...messagesInbox, messageView: 'new' })}
+                        >
+                          <Plus size={22} aria-hidden="true" />
+                        </button>
+                      )}
+                      {courses.data.kind === 'ready' && <PushPreferences userId={userId} />}
+                    </>
+                  )
+                }
+              />
+              <ConversationList
+                courses={courses}
+                direct={direct}
+                archiveOpen={archiveOpen}
+                setArchiveOpen={setArchiveOpen}
+              />
+            </>
           )}
         </div>
       </main>
@@ -174,14 +242,20 @@ export default function MessagesPage({
   )
 }
 
-function useChatData<Value>(userId: string, read: (session: ChatSession) => Promise<Value>) {
+function useChatData<Value>(
+  userId: string,
+  read: (session: ChatSession) => Promise<Value>,
+  enabled = true,
+) {
   const [data, setData] = useState<ChatData<Value>>({ kind: 'loading' })
   const [version, setVersion] = useState(0)
+  const reload = useCallback(() => setVersion((value) => value + 1), [])
   const refresh = useCallback(() => {
     setData({ kind: 'loading' })
-    setVersion((value) => value + 1)
-  }, [])
+    reload()
+  }, [reload])
   useEffect(() => {
+    if (!enabled) return
     const controller = new AbortController()
     const { signal } = controller
     const stop = subscribeWorkspaceChanges(
@@ -202,18 +276,20 @@ function useChatData<Value>(userId: string, read: (session: ChatSession) => Prom
       controller.abort()
       stop()
     }
-  }, [read, userId, version])
-  return { data, refresh }
+  }, [enabled, read, userId, version])
+  return { data, refresh, reload }
 }
 
 function ChatStatus({
   kind,
   retry,
   scope = 'conversations',
+  sidebar = false,
 }: {
   kind: ChatData<unknown>['kind']
   retry: () => void
   scope?: 'conversations' | 'direct' | 'contacts'
+  sidebar?: boolean
 }) {
   const { language, t } = useLanguage()
   const ar = language === 'ar'
@@ -243,27 +319,33 @@ function ChatStatus({
   if (kind === 'failed')
     return (
       <div className="chat-status">
-        <p role="alert">{label}</p>
+        <p role={sidebar ? 'status' : 'alert'}>{label}</p>
         <button className="secondary" type="button" onClick={retry}>
           {t('Try again')}
         </button>
       </div>
     )
-  return <p role={kind === 'loading' ? 'status' : 'alert'}>{label}</p>
+  return <p role={kind === 'loading' || sidebar ? 'status' : 'alert'}>{label}</p>
 }
 
 function LiveConversation({
   userId,
   selection,
+  courses,
   draft,
   setDraft,
   back,
+  onDirectRoom,
+  onMessageSent,
 }: {
   userId: string
   selection: ConversationKey
+  courses: ChatQuery<MessageRoom[]>
   draft: Draft | null
   setDraft: (next: SetStateAction<Draft | null>) => void
   back: WorkspaceBack
+  onDirectRoom: (room: DirectRoom | undefined) => void
+  onMessageSent: () => void
 }) {
   const { language } = useLanguage()
   const ar = language === 'ar'
@@ -272,7 +354,19 @@ function LiveConversation({
     (session: ChatSession) => readConversation(session, selection),
     [selection],
   )
-  const { data, refresh } = useChatData(userId, load)
+  const directRoom = useChatData(userId, load, direct)
+  const courseData = courses.data
+  const data = direct
+    ? directRoom.data
+    : courseData.kind === 'ready'
+      ? {
+          kind: courseData.kind,
+          value: courseData.value.find(
+            (room) => room.courseId === selection.courseId && room.groupId === selection.groupId,
+          ),
+        }
+      : courseData
+  const refresh = direct ? directRoom.refresh : courses.refresh
   const [denied, setDenied] = useState(false)
   const onDenied = useCallback(
     (operation: 'read' | 'send') => {
@@ -283,6 +377,11 @@ function LiveConversation({
     [direct, refresh, setDraft],
   )
   const room = !denied && data.kind === 'ready' ? data.value : undefined
+  useEffect(() => {
+    if (!direct) return
+    onDirectRoom(room && 'peerId' in room ? room : undefined)
+    return () => onDirectRoom(undefined)
+  }, [direct, onDirectRoom, room])
   const courseRoom = room && 'courseId' in room ? room : undefined
   const title = room
     ? 'peerId' in room
@@ -329,6 +428,7 @@ function LiveConversation({
           draft={draft}
           setDraft={setDraft}
           onDenied={onDenied}
+          onMessageSent={onMessageSent}
         />
       ) : denied || data.kind === 'ready' || data.kind === 'denied' ? (
         <p role="status">{ar ? 'هذه المحادثة غير متاحة.' : 'This conversation is unavailable.'}</p>
@@ -339,61 +439,54 @@ function LiveConversation({
   )
 }
 
-function Inbox({
-  userId,
-  canStartChat,
+function ConversationList({
+  courses,
+  direct,
   archiveOpen,
   setArchiveOpen,
+  current,
+  activeDirectRoom,
 }: {
-  userId: string
-  canStartChat: boolean
+  courses: ChatQuery<MessageRoom[]>
+  direct: ChatQuery<DirectRoom[]>
   archiveOpen: boolean
   setArchiveOpen: (open: boolean) => void
+  current?: ConversationKey
+  activeDirectRoom?: DirectRoom
 }) {
   const { language } = useLanguage()
   const ar = language === 'ar'
-  const startLabel = newChatLabel(ar)
-  const courses = useChatData(userId, readRooms)
-  const direct = useChatData(userId, readDirectRooms)
+  const Heading = current ? 'h3' : 'h2'
   const active =
     courses.data.kind === 'ready' ? courses.data.value.filter((room) => room.courseOpen) : []
   const closed =
     courses.data.kind === 'ready' ? courses.data.value.filter((room) => !room.courseOpen) : []
+  const listedDirect = direct.data.kind === 'ready' ? direct.data.value : []
+  const directRooms =
+    activeDirectRoom && !listedDirect.some((room) => room.peerId === activeDirectRoom.peerId)
+      ? [activeDirectRoom, ...listedDirect]
+      : listedDirect
   return (
     <>
-      <WorkspacePageHeader
-        title={ar ? 'الرسائل' : 'Messages'}
-        actions={
-          (canStartChat || courses.data.kind === 'ready') && (
-            <>
-              {canStartChat && (
-                <button
-                  type="button"
-                  className="primary message-start-button"
-                  aria-label={startLabel}
-                  title={startLabel}
-                  onClick={() => openChildView({ ...messagesInbox, messageView: 'new' })}
-                >
-                  <Plus size={22} aria-hidden="true" />
-                </button>
-              )}
-              {courses.data.kind === 'ready' && <PushPreferences userId={userId} />}
-            </>
-          )
-        }
-      />
-      <ChatStatus kind={courses.data.kind} retry={courses.refresh} />
-      {active.length > 0 && <CourseRooms rooms={active} language={language} />}
+      <ChatStatus kind={courses.data.kind} retry={courses.refresh} sidebar={Boolean(current)} />
+      {active.length > 0 && <CourseRooms rooms={active} language={language} current={current} />}
       <section className="panel message-course" aria-labelledby="direct-messages-heading">
-        <h2 id="direct-messages-heading">{ar ? 'الرسائل المباشرة' : 'Direct messages'}</h2>
-        {direct.data.kind === 'ready' ? (
+        <Heading id="direct-messages-heading">
+          {ar ? 'الرسائل المباشرة' : 'Direct messages'}
+        </Heading>
+        {(direct.data.kind === 'ready' || directRooms.length > 0) && (
           <DirectRooms
-            rooms={direct.data.value}
+            rooms={directRooms}
             emptyMessage={ar ? 'لا توجد رسائل مباشرة بعد.' : 'No direct messages yet.'}
+            current={current}
           />
-        ) : (
-          <ChatStatus kind={direct.data.kind} retry={direct.refresh} scope="direct" />
         )}
+        <ChatStatus
+          kind={direct.data.kind}
+          retry={direct.refresh}
+          scope="direct"
+          sidebar={Boolean(current)}
+        />
       </section>
       {closed.length > 0 && (
         <details
@@ -405,7 +498,7 @@ function Inbox({
             {ar ? 'أرشيف الدورات المغلقة' : 'Closed course archive'}
             <ChevronDown size={20} aria-hidden="true" />
           </summary>
-          <CourseRooms rooms={closed} language={language} />
+          <CourseRooms rooms={closed} language={language} current={current} />
         </details>
       )}
     </>
@@ -467,7 +560,15 @@ function NewChat({
   )
 }
 
-function DirectRooms({ rooms, emptyMessage }: { rooms: DirectRoom[]; emptyMessage: string }) {
+function DirectRooms({
+  rooms,
+  emptyMessage,
+  current,
+}: {
+  rooms: DirectRoom[]
+  emptyMessage: string
+  current?: ConversationKey
+}) {
   if (!rooms.length)
     return (
       <p className="muted" role="status">
@@ -481,7 +582,8 @@ function DirectRooms({ rooms, emptyMessage }: { rooms: DirectRoom[]; emptyMessag
           <ConversationButton
             icon={MessageCircle}
             name={room.peerName}
-            selection={{ messagePeer: room.peerId }}
+            selection={room}
+            current={current}
           />
         </li>
       ))}
@@ -489,7 +591,16 @@ function DirectRooms({ rooms, emptyMessage }: { rooms: DirectRoom[]; emptyMessag
   )
 }
 
-function CourseRooms({ rooms, language }: { rooms: MessageRoom[]; language: Language }) {
+function CourseRooms({
+  rooms,
+  language,
+  current,
+}: {
+  rooms: MessageRoom[]
+  language: Language
+  current?: ConversationKey
+}) {
+  const Heading = current ? 'h3' : 'h2'
   const courses = new Map<string, { name: string; rooms: MessageRoom[] }>()
   for (const room of rooms) {
     const course = courses.get(room.courseId)
@@ -500,16 +611,17 @@ function CourseRooms({ rooms, language }: { rooms: MessageRoom[]; language: Lang
     <div className="message-course-grid">
       {[...courses].map(([id, course]) => (
         <section className="panel message-course" key={id}>
-          <h2>
+          <Heading>
             <bdi>{course.name}</bdi>
-          </h2>
+          </Heading>
           <ul>
             {course.rooms.map((room) => (
               <li key={room.groupId}>
                 <ConversationButton
                   icon={room.groupId === 'announcements' ? Megaphone : MessagesSquare}
                   name={roomName(room, language)}
-                  selection={{ messageCourse: room.courseId, messageGroup: room.groupId }}
+                  selection={room}
+                  current={current}
                 />
               </li>
             ))}
@@ -524,16 +636,37 @@ function ConversationButton({
   icon: Icon,
   name,
   selection,
+  current,
 }: {
   icon: typeof MessageCircle
   name: string
-  selection: { messagePeer: string } | { messageCourse: string; messageGroup: string }
+  selection: ConversationKey
+  current?: ConversationKey
 }) {
+  const active =
+    current &&
+    ('peerId' in selection
+      ? 'peerId' in current && current.peerId === selection.peerId
+      : 'courseId' in current &&
+        current.courseId === selection.courseId &&
+        current.groupId === selection.groupId)
+
+  function open() {
+    if (active) return
+    const query =
+      'peerId' in selection
+        ? { ...messagesInbox, messagePeer: selection.peerId }
+        : { ...messagesInbox, messageCourse: selection.courseId, messageGroup: selection.groupId }
+    if (current) setQuery(query, true)
+    else openChildView(query)
+  }
+
   return (
     <button
       type="button"
       className="message-room-link"
-      onClick={() => openChildView({ ...messagesInbox, ...selection })}
+      aria-current={active ? 'page' : undefined}
+      onClick={open}
     >
       <Icon size={20} aria-hidden="true" />
       <bdi>{name}</bdi>
