@@ -3218,3 +3218,11 @@ Eight focused Playwright cases passed on desktop and emulated phones, covering t
 ## 2026-12-07 08:50 Asia/Damascus - Handle the chat lookup in browser fixtures
 
 All three browser shards failed because the shared notebook and offline attendance fixtures omitted the new direct-message eligibility request. The shared fixture fell through to a 401, and the offline fixture treated the request as an attendance write. Both fixtures now return the response for an unlinked student. The messaging test still supplies its own linked-student response. All 44 focused desktop and mobile cases passed after the fixture change. The production web image, native checks and core checks passed on the first PR run.
+
+## 2026-12-07 10:45 Asia/Damascus - Make Accounts a searchable directory
+
+The owner asked to use the empty space on wide screens, remove Manage, and add search, filters, grouping and sorting. Settings shows a wide table with name, role, status, sign-in phone and expiry, with a direct edit action. Phones use a chevron accordion. Both layouts support name and phone search, role and status filters and grouping, and column sorting. Copied links retain filters, grouping and sorting. Search terms stay in memory.
+
+All 18 focused Chromium cases passed, covering English and Arabic, 1440px and 320px layouts, search, filters, grouping, sorting, reload and zero browsing writes. The suite also checked keyboard disclosure, invitations, grants, phone confirmation and password reset with synthetic accounts. The delivery PR records full gate and Railway results. Browser emulation does not cover physical devices.
+
+The full browser run caught a missing sign-in phone on the account page linked from grade decision history. Restored that phone display and retained the dedicated editor page.
