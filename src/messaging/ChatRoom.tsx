@@ -4,6 +4,7 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type Dispatch,
@@ -15,13 +16,14 @@ import {
   readHistory,
   readPollVoters,
   sendAttachment,
+  sendDirectMessage,
   sendMessage,
   voteInPoll,
 } from './api'
 import { ChatAttachment } from './ChatAttachment'
 import { ChatComposer } from './ChatComposer'
 import { ChatPoll } from './ChatPoll'
-import type { ChatMessage, MessagePoll, MessageRoom } from './contracts'
+import type { ChatMessage, Conversation, ConversationKey, MessagePoll } from './contracts'
 import { draftValidation, type Draft } from './draft'
 
 type History = {
@@ -179,14 +181,20 @@ export function ChatRoom({
   onDenied,
 }: {
   userId: string
-  room: MessageRoom
+  room: Conversation
   draft: Draft | null
   setDraft: Dispatch<React.SetStateAction<Draft | null>>
   onDenied: (operation: 'read' | 'send') => void
 }) {
   const { language, t } = useLanguage()
   const ar = language === 'ar'
-  const { courseId, groupId } = room
+  const peerId = 'peerId' in room ? room.peerId : ''
+  const courseId = 'courseId' in room ? room.courseId : ''
+  const groupId = 'groupId' in room ? room.groupId : ''
+  const key = useMemo(
+    (): ConversationKey => (peerId ? { peerId } : { courseId, groupId }),
+    [peerId, courseId, groupId],
+  )
   const [history, setHistory] = useState<History>()
   const [connectionLost, setConnectionLost] = useState(false)
   const [loadingOlder, setLoadingOlder] = useState(false)
@@ -208,7 +216,6 @@ export function ChatRoom({
     lifetime.current = controller
     const { signal } = controller
     const session = { userId, signal }
-    const key = { courseId, groupId }
     let cursor: number | undefined
     let wait = true
     let backoff = 1000
@@ -224,7 +231,7 @@ export function ChatRoom({
             key,
             cursor === undefined
               ? undefined
-              : { after: cursor, wait, polls: historyPollIds(log.current) },
+              : { after: cursor, wait, polls: 'peerId' in key ? [] : historyPollIds(log.current) },
           )
           const last = page.messages.at(-1)?.sequence
           cursor = last ?? cursor ?? 0
@@ -277,7 +284,7 @@ export function ChatRoom({
       controller.abort()
       lifetime.current = null
     }
-  }, [attempt, courseId, groupId, onDenied, setDraft, userId])
+  }, [attempt, key, onDenied, setDraft, userId])
 
   useLayoutEffect(() => {
     const element = log.current
@@ -309,11 +316,9 @@ export function ChatRoom({
     setLoadingOlder(true)
     setOlderFailed(false)
     try {
-      const { messages, hasMore } = await readHistory(
-        { userId, signal: controller.signal },
-        { courseId, groupId },
-        { before },
-      )
+      const { messages, hasMore } = await readHistory({ userId, signal: controller.signal }, key, {
+        before,
+      })
       if (log.current)
         prepend.current = { height: log.current.scrollHeight, top: log.current.scrollTop }
       setHistory(
@@ -353,24 +358,25 @@ export function ChatRoom({
     setSendError(null)
     try {
       const session = { userId, signal: controller.signal }
-      const key = { courseId, groupId }
       const details = draft.details
       const message =
-        details?.kind === 'attachment'
-          ? await sendAttachment(session, key, {
-              id,
-              body,
-              kind: details.media,
-              file: details.file,
-            })
-          : await sendMessage(session, key, {
-              id,
-              body,
-              poll: details && {
-                options: details.options.map(({ label }) => label.trim()),
-                multiple: details.multiple,
-              },
-            })
+        'peerId' in key
+          ? await sendDirectMessage(session, key.peerId, { id, body })
+          : details?.kind === 'attachment'
+            ? await sendAttachment(session, key, {
+                id,
+                body,
+                kind: details.media,
+                file: details.file,
+              })
+            : await sendMessage(session, key, {
+                id,
+                body,
+                poll: details && {
+                  options: details.options.map(({ label }) => label.trim()),
+                  multiple: details.multiple,
+                },
+              })
       followTail.current = true
       setAtTail(true)
       setHistory(
@@ -401,8 +407,9 @@ export function ChatRoom({
   const vote = useCallback(
     async (id: string, choices: number[]) => {
       const signal = lifetime.current?.signal
-      if (!signal || signal.aborted) throw new Error('Chat session is unavailable')
-      const poll = await voteInPoll({ userId, signal }, { courseId, groupId }, id, choices)
+      if (!signal || signal.aborted || 'peerId' in key)
+        throw new Error('Course chat is unavailable')
+      const poll = await voteInPoll({ userId, signal }, key, id, choices)
       pollRevisions.current.set(id, ++pollRevision.current)
       setHistory(
         (previous) =>
@@ -412,16 +419,17 @@ export function ChatRoom({
           },
       )
     },
-    [courseId, groupId, userId],
+    [key, userId],
   )
 
   const viewVoters = useCallback(
     async (id: string) => {
       const signal = lifetime.current?.signal
-      if (!signal || signal.aborted) throw new Error('Chat session is unavailable')
-      return readPollVoters({ userId, signal }, { courseId, groupId }, id)
+      if (!signal || signal.aborted || 'peerId' in key)
+        throw new Error('Course chat is unavailable')
+      return readPollVoters({ userId, signal }, key, id)
     },
-    [courseId, groupId, userId],
+    [key, userId],
   )
 
   return (
@@ -515,6 +523,7 @@ export function ChatRoom({
       {history &&
         (room.canPost ? (
           <ChatComposer
+            allowExtras={!peerId}
             draft={draft}
             setDraft={setDraft}
             send={() => void submit()}

@@ -111,12 +111,15 @@
     },
     {
       "kind": "unasserted",
-      "reason": "These cases check connected layout, opt-in and service worker notification events.",
+      "reason": "These cases check connected messaging, inbox and profile layout, opt-in and service worker notification events.",
       "tests": [
         "messaging.spec.ts :: Arabic chat deep link stays within the page at the project width",
         "messaging.spec.ts :: chat creates a poll, updates the vote and sends a photo",
         "messaging.spec.ts :: chat can attach and play a video",
         "messaging.spec.ts :: chat records, previews and sends a voice note",
+        "messaging.spec.ts :: inbox orders active courses, direct messages and the closed archive in en",
+        "messaging.spec.ts :: inbox orders active courses, direct messages and the closed archive in ar",
+        "messaging.spec.ts :: only an eligible student profile offers the direct message icon",
         "messaging.spec.ts :: notification opt-in and opt-out follow the user action",
         "messaging.spec.ts :: service worker shows a generic notification and validates its conversation link"
       ]

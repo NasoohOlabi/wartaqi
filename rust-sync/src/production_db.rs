@@ -36,8 +36,11 @@ pub(crate) async fn health(pool: &Pool) -> Response {
         let messaging: bool = db
             .query_one(
                 "SELECT to_regprocedure('public.wartaq_message_rooms(text,uuid,text)') IS NOT NULL
+             AND to_regprocedure('public.wartaq_direct_message_peers(text,uuid,uuid)') IS NOT NULL
              AND EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid = 'public.course_messages'::regclass
-                         AND tgname = 'notify_course_message_changed' AND tgenabled IN ('O','A'))",
+                         AND tgname = 'notify_course_message_changed' AND tgenabled IN ('O','A'))
+             AND EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid = 'public.direct_messages'::regclass
+                         AND tgname = 'notify_direct_message_changed' AND tgenabled IN ('O','A'))",
                 &[],
             )
             .await?

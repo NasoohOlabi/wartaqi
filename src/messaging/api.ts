@@ -1,12 +1,16 @@
 import { z } from 'zod'
 import { AccessDeniedEvent, NeonRequestError } from '../neon'
 import {
+  directConversationSchema,
+  directRoomsSchema,
+  directTargetSchema,
   historySchema,
   pollVoteSchema,
   pollVotersSchema,
   roomsSchema,
   sentMessageSchema,
   type AttachmentKind,
+  type ConversationKey,
   type PollDraft,
   type RoomKey,
 } from './contracts'
@@ -45,17 +49,36 @@ export async function readRooms(session: ChatSession) {
   return (await messagingRequest(session, 'rooms', roomsSchema)).rooms
 }
 
+export async function readDirectRooms(session: ChatSession) {
+  return (await messagingRequest(session, 'direct/rooms', directRoomsSchema)).rooms
+}
+
+export async function readDirectTarget(session: ChatSession, studentId: string) {
+  const query = new URLSearchParams({ studentId })
+  return (await messagingRequest(session, `direct/target?${query}`, directTargetSchema)).room
+}
+
+export async function readConversation(session: ChatSession, key: ConversationKey) {
+  if ('peerId' in key) {
+    const query = new URLSearchParams(key)
+    return (await messagingRequest(session, `direct/room?${query}`, directConversationSchema)).room
+  }
+  const rooms = await readRooms(session)
+  return rooms.find((room) => room.courseId === key.courseId && room.groupId === key.groupId)
+}
+
 type HistoryPage = { before: number } | { after: number; wait: boolean; polls: string[] }
 
-export async function readHistory(session: ChatSession, room: RoomKey, page?: HistoryPage) {
-  const query = new URLSearchParams({ courseId: room.courseId, groupId: room.groupId })
+export async function readHistory(session: ChatSession, room: ConversationKey, page?: HistoryPage) {
+  const direct = 'peerId' in room
+  const query = new URLSearchParams(room)
   if (page && 'before' in page) query.set('before', String(page.before))
   if (page && 'after' in page) {
     query.set('after', String(page.after))
     if (page.wait) query.set('wait', '1')
-    if (page.polls.length) query.set('polls', page.polls.join(','))
+    if (!direct && page.polls.length) query.set('polls', page.polls.join(','))
   }
-  return messagingRequest(session, `history?${query}`, historySchema)
+  return messagingRequest(session, `${direct ? 'direct/' : ''}history?${query}`, historySchema)
 }
 
 export async function sendMessage(
@@ -64,6 +87,15 @@ export async function sendMessage(
   draft: { id: string; body: string; poll?: PollDraft },
 ) {
   return (await messagingRequest(session, 'send', sentMessageSchema, { ...room, ...draft })).message
+}
+
+export async function sendDirectMessage(
+  session: ChatSession,
+  peerId: string,
+  draft: { id: string; body: string },
+) {
+  return (await messagingRequest(session, 'direct/send', sentMessageSchema, { peerId, ...draft }))
+    .message
 }
 
 export async function sendAttachment(

@@ -3208,3 +3208,13 @@ Verification: `npm run verify` passed (Prettier, 34 test files / 165 unit tests,
 The owner reported that existing messages still showed Administrator after saving a profile name. The Rust web server now uses the current profile name for loaded messages and retries and saves that name with new messages for fallback. The fix requires no database migration.
 
 On disposable PostgreSQL, the same history request showed Administrator before the fix and the updated profile name afterward. All four native messaging integration tests and 32 desktop and mobile Chromium cases passed. `npm run verify` and Rust formatting passed. The delivery PR records release checks and Railway verification.
+
+## 2026-12-07 08:23 Asia/Damascus - Add private student messages and a closed course archive
+
+The owner asked for a message icon inside Student information and a Chats list ordered by active courses, direct messages and closed courses. Writable administrators and assigned teachers can start a private text conversation with an eligible linked student. Both participants can reopen it from Direct messages. The closed course archive starts collapsed and retains authorized course history.
+
+Eight focused Playwright cases passed on desktop and emulated phones, covering the profile icon, text replies, the inbox at 320px in English and Arabic, archived history and offline shell navigation. Four native messaging checks passed on two Rust web instances backed by disposable PostgreSQL 17. They covered retry identity, participant-only delivery and lost access after reassignment. Migration 032 applied on private Railway Postgres, and the previous web deployment stayed healthy. The delivery PR records full checks and live verification for the merged commit. Browser emulation does not cover physical devices.
+
+## 2026-12-07 08:50 Asia/Damascus - Handle the chat lookup in browser fixtures
+
+All three browser shards failed because the shared notebook and offline attendance fixtures omitted the new direct-message eligibility request. The shared fixture fell through to a 401, and the offline fixture treated the request as an attendance write. Both fixtures now return the response for an unlinked student. The messaging test still supplies its own linked-student response. All 44 focused desktop and mobile cases passed after the fixture change. The production web image, native checks and core checks passed on the first PR run.

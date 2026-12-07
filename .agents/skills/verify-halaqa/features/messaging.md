@@ -1,6 +1,8 @@
-# Course messaging
+# Messaging
 
 - Open Messages as a student, teacher and administrator. Check group membership, Unassigned, course announcements, direct room links and closed-course history. Verify English and Arabic on desktop and a narrow phone layout.
+- On the inbox, check that active course groups appear above Direct messages and that the closed-course archive starts collapsed at the bottom. Open an archived room and verify that it still shows history with the composer closed.
+- In Student information, check the 44px message icon and localized tooltip for an eligible linked student. Start a private message, go back to the profile, and reopen it from the inbox. Reply from the student's account. Verify a student without an eligible account has no icon, another account cannot read the conversation, and a reassigned teacher loses access.
 - In separate signed-in contexts, send a chat message and confirm it appears without a reload. Exercise missed responses and reconnect catch-up, load earlier messages, and verify ordering and duplicate suppression. Move or withdraw an enrollment while a room is open and verify the old chat clears.
 - At 320px and on desktop, check that the room heading and bottom composer stay visible and the history scrolls between them. Open the attachment menu, choose a photo or video, preview it, send it with a caption, and open it as a different room member. Record, cancel, preview and send a voice note with a synthetic microphone source. Verify that drafts stay in their own conversation and the microphone stops when leaving a room.
 - Check that the voice timer advances while recording and restarts at zero after cancellation. Stop and confirm that the preview shows the clip duration immediately. Play, pause and seek in the preview before sending. Check the Arabic controls and time order at phone width.

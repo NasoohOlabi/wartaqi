@@ -3,11 +3,14 @@ import { randomUUID } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 import { z } from 'zod'
 import { type ChatMessage, pollDraftSchema } from '../src/messaging/contracts'
+import { mockSyntheticNotebook } from './syntheticNotebook'
 
 const userId = 'c03e5f91-8ad1-407c-a12d-8a3d8afc2e09'
 const studentId = 'f7d8a359-cc44-4c28-9c52-5cc6d0960762'
 const courseId = 'af1099d5-0a6e-4be6-8976-cf18875763f2'
 const groupId = 'ee01b079-f81b-4c8d-b55d-346591bd450b'
+const archivedCourseId = '2ff9012b-6e8f-422b-9cf5-d3131b64d541'
+const peerId = '334f0dbc-6edf-48bd-88e8-bf1ce629a82c'
 const now = '2026-12-06T14:00:00.000Z'
 const groupTitle = 'Group A'
 const learner = 'Synthetic learner'
@@ -21,6 +24,7 @@ const postBody = z.object({
   groupId: z.string(),
   poll: pollDraftSchema.optional(),
 })
+const directPost = z.object({ id: z.uuid(), body: z.string(), peerId: z.uuid() })
 const png = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9lHh0AAAAASUVORK5CYII=',
   'base64',
@@ -39,10 +43,13 @@ function message(sequence: number, body: string, mine = false, id: string = rand
 
 async function mockMessaging(page: Page, publicKey: string | null = null) {
   const posts: z.infer<typeof postBody>[] = []
+  const directPosts: z.infer<typeof directPost>[] = []
   const pushActions: string[] = []
   const group: ChatMessage[] = [message(1, 'Earlier message'), message(2, 'Recent message')]
   const uploaded = new Map<string, { bytes: Buffer; mimeType: string }>()
   const news = message(7, 'Course news')
+  const directRoom = { peerId, peerName: 'Synthetic teacher', canPost: true }
+  const directHistory = [message(8, 'Private check-in')]
   let canRead = true
   let loseReply = true
   let subscribed = false
@@ -92,12 +99,39 @@ async function mockMessaging(page: Page, publicKey: string | null = null) {
       })
     if (pathname === '/api/messages/rooms') {
       expect(request.headers()['x-user-id']).toBe(userId)
-      const base = { courseId, courseName: 'Synthetic course' }
+      const base = { courseId, courseName: 'Synthetic course', courseOpen: true }
       const rooms = [
         { ...base, groupId: 'announcements', groupName: null, canPost: false },
         ...(canRead ? [{ ...base, groupId, groupName: groupTitle, canPost: true }] : []),
+        {
+          courseId: archivedCourseId,
+          courseName: 'Archived course',
+          courseOpen: false,
+          groupId: 'announcements',
+          groupName: null,
+          canPost: false,
+        },
       ]
       return route.fulfill({ json: { rooms } })
+    }
+    if (pathname === '/api/messages/direct/rooms')
+      return route.fulfill({ json: { rooms: [directRoom] } })
+    if (pathname === '/api/messages/direct/room' && searchParams.get('peerId') === peerId)
+      return route.fulfill({ json: { room: directRoom } })
+    if (pathname === '/api/messages/direct/history' && searchParams.get('peerId') === peerId) {
+      const after = searchParams.get('after')
+      if (searchParams.get('wait') === '1') await delay(350)
+      const messages = after
+        ? directHistory.filter(({ sequence }) => sequence > Number(after))
+        : directHistory
+      return route.fulfill({ json: { messages, hasMore: false } })
+    }
+    if (pathname === '/api/messages/direct/send') {
+      const post = directPost.parse(request.postDataJSON())
+      directPosts.push(post)
+      const saved = message(directHistory.length + 8, post.body, true, post.id)
+      directHistory.push(saved)
+      return route.fulfill({ json: { message: saved } })
     }
     if (pathname === '/api/messages/push') {
       if (request.method() === 'GET') return route.fulfill({ json: { publicKey } })
@@ -190,6 +224,13 @@ async function mockMessaging(page: Page, publicKey: string | null = null) {
     if (pathname === '/api/messages/history') {
       if (searchParams.get('wait') === '1') await delay(350)
       if (disconnected) return route.abort('internetdisconnected')
+      if (searchParams.get('courseId') === archivedCourseId)
+        return route.fulfill({
+          json: {
+            messages: searchParams.has('after') ? [] : [message(6, 'Saved archive news')],
+            hasMore: false,
+          },
+        })
       if (searchParams.get('groupId') === 'announcements') {
         const messages = searchParams.has('after') ? [] : [news]
         return route.fulfill({ json: { messages, hasMore: false } })
@@ -216,6 +257,7 @@ async function mockMessaging(page: Page, publicKey: string | null = null) {
   })
   return {
     posts,
+    directPosts,
     pushActions,
     uploaded,
     setDisconnected: (value: boolean) => {
@@ -227,6 +269,129 @@ async function mockMessaging(page: Page, publicKey: string | null = null) {
     },
   }
 }
+
+for (const language of ['en', 'ar']) {
+  test(`inbox orders active courses, direct messages and the closed archive in ${language}`, async ({
+    page,
+    hasTouch,
+  }) => {
+    const ar = language === 'ar'
+    const fixture = await mockMessaging(page)
+    await page.addInitScript(
+      (value) => localStorage.setItem('halaqa-language-preference', value),
+      language,
+    )
+    await page.setViewportSize({ width: hasTouch ? 320 : 1280, height: 800 })
+    await page.goto(inbox)
+    const active = page.getByRole('heading', { name: 'Synthetic course' })
+    const direct = page.getByRole('heading', { name: ar ? 'الرسائل المباشرة' : 'Direct messages' })
+    const archive = page.getByText(ar ? 'أرشيف الدورات المغلقة' : 'Closed course archive', {
+      exact: true,
+    })
+    const closed = page.getByRole('heading', { name: 'Archived course' })
+    await expect(active).toBeVisible()
+    await expect(direct).toBeVisible()
+    await expect(archive).toBeVisible()
+    await expect(closed).toBeHidden()
+    const [activeBox, directBox, archiveBox] = await Promise.all([
+      active.boundingBox(),
+      direct.boundingBox(),
+      archive.boundingBox(),
+    ])
+    expect(activeBox?.y ?? Infinity).toBeLessThan(directBox?.y ?? 0)
+    expect(directBox?.y ?? Infinity).toBeLessThan(archiveBox?.y ?? 0)
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      hasTouch ? 320 : 1280,
+    )
+
+    await page.getByRole('button', { name: 'Synthetic teacher' }).click()
+    await expect(page).toHaveURL(new RegExp(`messagePeer=${peerId}`))
+    await expect(page.getByText('Private check-in')).toBeVisible()
+    await expect(
+      page.getByRole('button', { name: ar ? 'إضافة مرفق' : 'Add attachment' }),
+    ).toHaveCount(0)
+    await page
+      .getByRole('textbox', { name: ar ? 'الرسالة' : 'Message', exact: true })
+      .fill('Private reply')
+    await page.getByRole('button', { name: ar ? 'إرسال' : 'Send', exact: true }).click()
+    await expect(page.getByText('Private reply', { exact: true })).toBeVisible()
+    expect(fixture.directPosts).toMatchObject([{ peerId, body: 'Private reply' }])
+    await page.reload()
+    await expect(page.getByText('Private reply', { exact: true })).toBeVisible()
+    await page.getByRole('button', { name: ar ? 'رجوع' : 'Back', exact: true }).click()
+    await expect(closed).toBeHidden()
+
+    await archive.click()
+    await expect(closed).toBeVisible()
+    await closed
+      .locator('..')
+      .getByRole('button', { name: ar ? 'الإعلانات' : 'Announcements' })
+      .click()
+    await expect(page.getByText('Saved archive news')).toBeVisible()
+    await expect(
+      page.getByRole('textbox', { name: ar ? 'الرسالة' : 'Message', exact: true }),
+    ).toHaveCount(0)
+  })
+}
+
+test('only an eligible student profile offers the direct message icon', async ({ page }) => {
+  const [linkedStudent, unlinkedStudent] = await mockSyntheticNotebook(page, {
+    names: ['Linked learner', 'Unlinked learner'],
+  })
+  const directRoom = { peerId, peerName: 'Linked learner', canPost: true }
+  const sent: ChatMessage[] = []
+  await page.route('**/api/messages/direct/**', (route) => {
+    const { pathname, searchParams } = new URL(route.request().url())
+    if (pathname.endsWith('/target'))
+      return route.fulfill({
+        json: {
+          room: searchParams.get('studentId') === linkedStudent.studentId ? directRoom : null,
+        },
+      })
+    if (pathname.endsWith('/room') && searchParams.get('peerId') === peerId)
+      return route.fulfill({ json: { room: directRoom } })
+    if (pathname.endsWith('/history') && searchParams.get('peerId') === peerId) {
+      const after = searchParams.get('after')
+      const messages = after ? sent.filter(({ sequence }) => sequence > Number(after)) : sent
+      return delay(150).then(() => route.fulfill({ json: { messages, hasMore: false } }))
+    }
+    if (pathname.endsWith('/send')) {
+      const post = directPost.parse(route.request().postDataJSON())
+      expect(post.peerId).toBe(peerId)
+      const saved = { ...message(1, post.body, true, post.id), senderName: 'Synthetic User' }
+      sent.push(saved)
+      return route.fulfill({ json: { message: saved } })
+    }
+    return route.fulfill({ status: 404 })
+  })
+  await page.goto(`${app}&tab=roster`)
+  const icon = page.getByRole('button', { name: 'Send direct message', exact: true })
+  const openStudent = (name: string) =>
+    page.getByRole('button', { name: new RegExp(`^(Open student: )?${name}$`) }).click()
+  await expect(icon).toHaveCount(0)
+  const unlinked = page.waitForResponse(
+    `**/api/messages/direct/target?studentId=${unlinkedStudent.studentId}`,
+  )
+  await openStudent(unlinkedStudent.name)
+  expect((await unlinked).ok()).toBe(true)
+  await expect(icon).toHaveCount(0)
+  await page.goBack()
+  await openStudent(linkedStudent.name)
+  await expect(icon).toBeVisible()
+  await expect(icon).toHaveAttribute('title', 'Send direct message')
+  const target = await icon.boundingBox()
+  expect(target?.width).toBeGreaterThanOrEqual(44)
+  expect(target?.height).toBeGreaterThanOrEqual(44)
+  const profile = page.url()
+  await icon.click()
+  await expect(page.getByRole('heading', { name: 'Linked learner' })).toBeVisible()
+  await page.getByRole('textbox', { name: 'Message', exact: true }).fill('First private message')
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  await expect(page.getByText('First private message', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Back', exact: true }).click()
+  await expect(page).toHaveURL(profile)
+  await expect(icon).toBeVisible()
+})
 
 test('student can read announcements, chat, retry a send and lose withdrawn access', async ({
   page,

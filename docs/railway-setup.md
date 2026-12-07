@@ -4,6 +4,8 @@ Railway replaces Neon hosting, managed Auth and Postgres. The web container serv
 
 ## Deployment
 
+Apply `neon/032-direct-messaging.sql` on the private Railway Postgres connection before deploying direct messaging. Use `psql` with `ON_ERROR_STOP` and a single transaction. Keep the table and history if rolling back the web image. Check `/health`, then use two synthetic accounts to verify delivery and participant access. Remove the synthetic messages and accounts after the check.
+
 Before deploying [course messaging](messaging.md), apply `neon/027-course-messaging.sql` and `neon/028-message-push.sql` in order in one transaction on the private Railway Postgres connection using `psql` with `ON_ERROR_STOP`. The web runtime uses its existing PostgreSQL listener. Keep both migrations and their data if rolling the web image back.
 
 Before enabling polls and attachments, apply `neon/030-message-polls.sql` and `neon/031-message-media.sql` together using the same private connection. Keep their schema and data during a web rollback. A web image from before these migrations cannot render poll choices or attachments, so restore a compatible image before resuming their use. Full PostgreSQL backups include poll votes and all attachment bytes.

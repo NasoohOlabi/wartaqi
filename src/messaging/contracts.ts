@@ -5,6 +5,7 @@ export const messageGroupSchema = z.union([
   z.literal('unassigned'),
   z.uuid(),
 ])
+export const messagePeerSchema = z.uuid()
 
 export const maximumMessageLength = 2000
 
@@ -42,8 +43,15 @@ const attachmentSchema = z.object({
 const roomSchema = z.object({
   courseId: z.uuid(),
   courseName: z.string().min(1),
+  courseOpen: z.boolean(),
   groupId: messageGroupSchema,
   groupName: z.string().nullable(),
+  canPost: z.boolean(),
+})
+
+const directRoomSchema = z.object({
+  peerId: messagePeerSchema,
+  peerName: z.string().min(1),
   canPost: z.boolean(),
 })
 
@@ -59,6 +67,9 @@ const messageSchema = z.object({
 })
 
 export const roomsSchema = z.object({ rooms: z.array(roomSchema) })
+export const directRoomsSchema = z.object({ rooms: z.array(directRoomSchema) })
+export const directConversationSchema = z.object({ room: directRoomSchema })
+export const directTargetSchema = z.object({ room: directRoomSchema.nullable() })
 export const historySchema = z.object({
   messages: z.array(messageSchema).max(50),
   hasMore: z.boolean(),
@@ -78,6 +89,9 @@ export const pollVotersSchema = z.object({
 
 export type MessageRoom = z.infer<typeof roomSchema>
 export type RoomKey = Pick<MessageRoom, 'courseId' | 'groupId'>
+export type DirectRoom = z.infer<typeof directRoomSchema>
+export type Conversation = MessageRoom | DirectRoom
+export type ConversationKey = RoomKey | Pick<DirectRoom, 'peerId'>
 export type ChatMessage = z.infer<typeof messageSchema>
 export type PollDraft = z.infer<typeof pollDraftSchema>
 export type MessagePoll = z.infer<typeof pollSchema>

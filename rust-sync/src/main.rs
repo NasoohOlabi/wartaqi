@@ -141,7 +141,7 @@ async fn listen(database_url: String, io: SocketIo, hints: messages::Hints) {
                 tokio::time::timeout(Duration::from_secs(10), config.connect(NoTls)).await??;
             let startup = async {
                 let query = client.batch_execute(
-                    "LISTEN wartaq_workspace_changed; LISTEN wartaq_course_message",
+                    "LISTEN wartaq_workspace_changed; LISTEN wartaq_course_message; LISTEN wartaq_direct_message",
                 );
                 tokio::pin!(query);
                 loop {
@@ -169,7 +169,14 @@ async fn listen(database_url: String, io: SocketIo, hints: messages::Hints) {
                     }
                     Ok(AsyncMessage::Notification(n)) if n.channel() == "wartaq_course_message" => {
                         if let Some(room) = messages::Room::from_notification(n.payload()) {
-                            let _ = hints.send(Some(room));
+                            let _ = hints.send(Some(messages::RoomChange::Course(room)));
+                        }
+                    }
+                    Ok(AsyncMessage::Notification(n)) if n.channel() == "wartaq_direct_message" => {
+                        if let Some(pair) = messages::RoomChange::direct_notification(n.payload()) {
+                            let recipients = pair.subjects().map(message_account_room);
+                            let _ = hints.send(Some(messages::RoomChange::Direct(pair)));
+                            let _ = io.to(recipients).emit("workspace:changed", &[(); 0]).await;
                         }
                     }
                     Ok(_) => {},
@@ -184,6 +191,10 @@ async fn listen(database_url: String, io: SocketIo, hints: messages::Hints) {
         tokio::time::sleep(Duration::from_millis(delay)).await;
         delay = (delay * 2).min(10_000);
     }
+}
+
+fn message_account_room(subject: &str) -> String {
+    format!("direct-messages:{subject}")
 }
 
 async fn shutdown_signal() {
@@ -266,6 +277,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 {
                     return Err("Unauthorized");
                 }
+                socket.join(message_account_room(&auth.user_id));
                 Ok(())
             }
         }),
