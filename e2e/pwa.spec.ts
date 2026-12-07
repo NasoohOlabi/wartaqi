@@ -232,7 +232,7 @@ test('repository-scoped PWA installs its real manifest and opens the public shel
   expect(manifest.related_applications).toContainEqual({
     platform: 'webapp',
     url: './manifest.webmanifest',
-    id: 'https://wartaqi.up.railway.app/',
+    id: 'https://wartaqi.masjid-albouti.net/',
   })
   for (const icon of manifest.icons) {
     const size = Number(icon.sizes.split('x')[0])

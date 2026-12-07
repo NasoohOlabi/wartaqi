@@ -22,7 +22,9 @@ Before deploying optional password changes, apply `neon/026-temporary-password.s
 
 Before deploying roster accounts, apply `neon/029-roster-accounts.sql` in one transaction over the private PostgreSQL connection. It adds the teacher roster phone fields and provisions existing eligible roster records. Existing credential hashes and record IDs are preserved. Selective backup version 17 also preserves pending teacher roster records. Restore into an empty migrated database and preserve account and roster IDs on rollback. Recipient sign-in links are temporary and can be reissued after a restore.
 
-Use the `wartaqi` project in the AppSuite Hobby workspace, the `production` environment, and the service linked to `NasoohOlabi/wartaqi`. The [production origin](https://wartaqi.up.railway.app/) also serves Auth and MCP OAuth.
+Use the `wartaqi` project in the AppSuite Hobby workspace, the `production` environment, and the service linked to `NasoohOlabi/wartaqi`. The [production origin](https://wartaqi.masjid-albouti.net/) also serves Auth and MCP OAuth.
+
+Set `BETTER_AUTH_URL` on the web service and `WARTAQI_ORIGIN` on the Telegram worker to `https://wartaqi.masjid-albouti.net`. The Railway edge rule matches `wartaqi.up.railway.app` and returns a permanent HTTP 308 redirect to the custom domain, preserving the path and query string. Browser sessions are scoped to their original host. Sign in again on the custom domain and reconnect [MCP clients](mcp.md) at the new endpoint.
 
 For direct CLI management, reuse the verified AppSuite login or a token from private credential storage. Run `railway list --json` with the AppSuite CLI login and confirm `workspace.name` is `AppSuite` and the project ID is `c6fef2bc-da82-436b-b359-7a6bff9ff753`. The personal workspace project (`6755aed9-cc26-43d1-b9bf-fe544d3eb8c8`) is retired. Pass the AppSuite project ID and `production` environment explicitly to Railway commands. `railway logout` clears the shared CLI login across local checkouts. Temporary secure handoffs expire and do not establish a shared login.
 
