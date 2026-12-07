@@ -1,8 +1,10 @@
 # Wartaq MCP
 
-1. Add **Wartaq** as a remote **Streamable HTTP** server in your MCP client. Use `https://wartaqi.up.railway.app/mcp` and choose **OAuth**.
+1. Add **Wartaq** as a remote **Streamable HTTP** server in your MCP client. Use `https://wartaqi.masjid-albouti.net/mcp` and choose **OAuth**.
 2. In the Wartaq browser window, choose the intended account or sign in with its verified phone number and password. For a new invitation, follow **Finish account setup in Wartaq**, choose your password privately, then return to the connection window.
 3. Approve the requested scopes. Ask “Which Wartaq account am I using?” to check the connection with `get_account`. Students can then ask for their attendance. Staff can ask “Which courses can I open?”
+
+If you previously connected through `wartaqi.up.railway.app`, update the MCP server URL to the custom domain above and authorize the connection again.
 
 The client lists tools for the current role and scopes. If a tool is missing, check the account, finish any pending invitation setup, and refresh the client’s tool list. Reconnect to grant a different set of scopes or use a different account.
 
