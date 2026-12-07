@@ -19,7 +19,7 @@ use web_push_native::{
     p256::PublicKey,
 };
 
-use crate::writes::Error;
+use crate::{messages::CURRENT_SENDER_NAME, writes::Error};
 
 const MAX_ATTEMPTS: i16 = 5;
 const BATCH_SIZE: i64 = 16;
@@ -27,6 +27,9 @@ const DELIVERY_CONCURRENCY: usize = 4;
 const POLL_DELAY: Duration = Duration::from_secs(2);
 const PROVIDER_TTL: Duration = Duration::from_secs(5 * 60);
 const CLEANUP_INTERVAL: Duration = Duration::from_secs(60);
+// Match the service worker's JavaScript string length limits.
+const MAX_TITLE_UNITS: usize = 80;
+const MAX_BODY_UNITS: usize = 160;
 
 #[derive(Clone)]
 pub(crate) struct Push {
@@ -81,7 +84,12 @@ impl Push {
     }
 
     fn request(&self, job: &Job, device: &Device) -> Result<reqwest::Request, Error> {
-        let payload = notification_payload(&job.course_id, &job.group_id, &device.locale);
+        let payload = notification_payload(
+            &job.course_id,
+            &job.group_id,
+            &device.locale,
+            &device.preview,
+        );
         let topic = digest(
             &SHA256,
             format!("{}:{}", job.course_id, job.group_id).as_bytes(),
@@ -307,17 +315,65 @@ pub(crate) async fn enqueue(
     Ok(())
 }
 
-fn notification_payload(course_id: &str, group_id: &str, locale: &str) -> Value {
-    let title = if locale == "ar" {
-        "وارتق"
+struct MessagePreview {
+    sender_name: String,
+    body: String,
+    attachment_kind: Option<String>,
+    has_poll: bool,
+}
+
+fn preview_text(text: &str, limit: usize) -> String {
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if text.encode_utf16().count() <= limit {
+        return text;
+    }
+    let mut remaining = limit - 1;
+    let mut preview: String = text
+        .chars()
+        .take_while(|character| {
+            let Some(left) = remaining.checked_sub(character.len_utf16()) else {
+                return false;
+            };
+            remaining = left;
+            true
+        })
+        .collect();
+    preview.truncate(preview.trim_end().len());
+    preview.push('…');
+    preview
+}
+
+fn notification_payload(
+    course_id: &str,
+    group_id: &str,
+    locale: &str,
+    preview: &MessagePreview,
+) -> Value {
+    let ar = locale == "ar";
+    let title = preview_text(&preview.sender_name, MAX_TITLE_UNITS);
+    let title = if title.is_empty() {
+        if ar { "وارتق" } else { "Wartaq" }
     } else {
-        "Wartaq"
+        &title
     };
-    let body = match (locale, group_id == "announcements") {
-        ("ar", true) => "لديك إعلان جديد في الدورة.",
-        ("ar", false) => "لديك رسالة جديدة في الدورة.",
-        (_, true) => "You have a new course announcement.",
-        (_, false) => "You have a new course message.",
+    let body = preview_text(&preview.body, MAX_BODY_UNITS);
+    let body = if body.is_empty() {
+        match (ar, preview.attachment_kind.as_deref(), preview.has_poll) {
+            (true, Some("image"), _) => "صورة",
+            (false, Some("image"), _) => "Photo",
+            (true, Some("video"), _) => "فيديو",
+            (false, Some("video"), _) => "Video",
+            (true, Some("voice"), _) => "رسالة صوتية",
+            (false, Some("voice"), _) => "Voice message",
+            (true, _, true) => "استطلاع",
+            (false, _, true) => "Poll",
+            (true, _, _) if group_id == "announcements" => "لديك إعلان جديد في الدورة.",
+            (false, _, _) if group_id == "announcements" => "You have a new course announcement.",
+            (true, _, _) => "لديك رسالة جديدة في الدورة.",
+            (false, _, _) => "You have a new course message.",
+        }
+    } else {
+        &body
     };
     json!({ "title": title, "body": body, "courseId": course_id, "groupId": group_id })
 }
@@ -366,6 +422,7 @@ struct Job {
 struct Device {
     subscription: Subscription,
     locale: String,
+    preview: MessagePreview,
 }
 
 type QueueResult<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
@@ -406,17 +463,30 @@ async fn authorized_device(
     db: &impl GenericClient,
     job: &Job,
 ) -> Result<Option<Device>, tokio_postgres::Error> {
+    let query = format!(
+        r#"SELECT p.endpoint, p.p256dh, p.auth, p.locale, {CURRENT_SENDER_NAME},
+                  course_messages.body, m.kind, course_messages.poll IS NOT NULL AS has_poll
+           FROM message_push_deliveries d
+           JOIN message_push_subscriptions p ON p.id = d.subscription_id AND p.session_id = d.session_id
+           JOIN neon_auth.session s ON s.id = d.session_id
+           JOIN public.course_messages ON course_messages.id = d.message_id
+             AND course_messages.course_id = d.course_id AND course_messages.group_id = d.group_id
+           LEFT JOIN public.course_message_media m ON m.message_id = course_messages.id
+           WHERE d.subscription_id = $1 AND d.course_id = $2::text::uuid AND d.group_id = $3
+             AND d.message_id = $4::text::uuid AND d.attempts = $5
+             AND d.expires_at > statement_timestamp() AND s."expiresAt" > statement_timestamp()
+             AND EXISTS (SELECT 1 FROM wartaq_message_rooms(s."userId"::text, d.course_id, d.group_id))"#
+    );
     Ok(db
         .query_opt(
-            r#"SELECT p.endpoint, p.p256dh, p.auth, p.locale
-               FROM message_push_deliveries d
-               JOIN message_push_subscriptions p ON p.id = d.subscription_id AND p.session_id = d.session_id
-               JOIN neon_auth.session s ON s.id = d.session_id
-               WHERE d.subscription_id = $1 AND d.course_id = $2::text::uuid AND d.group_id = $3
-                 AND d.message_id = $4::text::uuid AND d.attempts = $5
-                 AND d.expires_at > statement_timestamp() AND s."expiresAt" > statement_timestamp()
-                 AND EXISTS (SELECT 1 FROM wartaq_message_rooms(s."userId"::text, d.course_id, d.group_id))"#,
-            &[&job.subscription, &job.course_id, &job.group_id, &job.message_id, &job.attempts],
+            &query,
+            &[
+                &job.subscription,
+                &job.course_id,
+                &job.group_id,
+                &job.message_id,
+                &job.attempts,
+            ],
         )
         .await?
         .map(|row| Device {
@@ -428,6 +498,12 @@ async fn authorized_device(
                 },
             },
             locale: row.get(3),
+            preview: MessagePreview {
+                sender_name: row.get("sender_name"),
+                body: row.get("body"),
+                attachment_kind: row.get("kind"),
+                has_poll: row.get("has_poll"),
+            },
         }))
 }
 

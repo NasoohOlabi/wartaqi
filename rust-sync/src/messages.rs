@@ -28,7 +28,7 @@ const WAIT: Duration = Duration::from_secs(20);
 const BODY_LIMIT: usize = 16 * 1024;
 const MESSAGE_COLUMNS: &str = "id::text, sequence, course_id::text, group_id, author_subject,
   body, to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS created_at";
-const CURRENT_SENDER_NAME: &str = r#"COALESCE((SELECT NULLIF(u.name, '') FROM neon_auth."user" u
+pub(crate) const CURRENT_SENDER_NAME: &str = r#"COALESCE((SELECT NULLIF(u.name, '') FROM neon_auth."user" u
   WHERE u.id = CASE WHEN pg_input_is_valid(course_messages.author_subject, 'uuid')
     THEN course_messages.author_subject::uuid END), sender_name) AS sender_name"#;
 

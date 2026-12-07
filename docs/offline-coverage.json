@@ -121,7 +121,7 @@
         "messaging.spec.ts :: inbox orders active courses, direct messages and the closed archive in ar",
         "messaging.spec.ts :: only an eligible student profile offers the direct message icon",
         "messaging.spec.ts :: notification opt-in and opt-out follow the user action",
-        "messaging.spec.ts :: service worker shows a generic notification and validates its conversation link"
+        "messaging.spec.ts :: service worker shows the sender and message preview and validates its conversation link"
       ]
     },
     {

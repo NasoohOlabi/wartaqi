@@ -3226,3 +3226,11 @@ The owner asked to use the empty space on wide screens, remove Manage, and add s
 All 18 focused Chromium cases passed, covering English and Arabic, 1440px and 320px layouts, search, filters, grouping, sorting, reload and zero browsing writes. The suite also checked keyboard disclosure, invitations, grants, phone confirmation and password reset with synthetic accounts. The delivery PR records full gate and Railway results. Browser emulation does not cover physical devices.
 
 The full browser run caught a missing sign-in phone on the account page linked from grade decision history. Restored that phone display and retained the dedicated editor page.
+
+## 2026-12-07 10:49 Asia/Damascus - Preview course messages in notifications
+
+The owner asked to see who sent a course message and what it says in the phone notification. Course Web Push uses the sender's profile name and a short preview of the message, caption or poll question. Uncaptioned photos, videos and voice notes show their type in the subscriber's language. Existing course notifications open the same room when tapped.
+
+All six native push tests passed against migrated disposable PostgreSQL 17, including encrypted payloads, recipient authorization and Unicode length limits. All 22 desktop and mobile Chromium messaging cases passed, including display of an Arabic preview and its tap target. The delivery PR records release verification. Physical-device notification rendering needs a separate check.
+
+Merged the Accounts directory update from `main`, keeping both work-log entries and both sets of browser coverage records.

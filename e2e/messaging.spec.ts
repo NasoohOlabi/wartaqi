@@ -692,7 +692,7 @@ test('chat catches up after reconnect without queuing a send', async ({ page, co
   expect(fixture.posts).toHaveLength(0)
 })
 
-test('service worker shows a generic notification and validates its conversation link', async ({
+test('service worker shows the sender and message preview and validates its conversation link', async ({
   page,
   context,
 }) => {
@@ -741,8 +741,8 @@ test('service worker shows a generic notification and validates its conversation
         await work
       }
       const data = { courseId, groupId }
-      const title = 'Wartaq'
-      const body = 'New course message'
+      const title = 'سارة'
+      const body = 'موعد الحلقة غدًا الساعة الخامسة.'
       await dispatch('push', { data: { json: () => ({ ...data, title, body }) } })
       await dispatch('push', {
         data: { json: () => ({ courseId: 'https://other.invalid', groupId, title, body }) },
@@ -762,8 +762,8 @@ test('service worker shows a generic notification and validates its conversation
   )
   expect(events.notifications).toHaveLength(1)
   expect(events.notifications[0]).toMatchObject({
-    title: 'Wartaq',
-    options: { body: 'New course message', data: { courseId, groupId } },
+    title: 'سارة',
+    options: { body: 'موعد الحلقة غدًا الساعة الخامسة.', data: { courseId, groupId } },
   })
   expect(events.navigations).toHaveLength(1)
   const link = new URL(events.navigations[0], page.url())
