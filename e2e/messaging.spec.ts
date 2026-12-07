@@ -13,11 +13,13 @@ const archivedCourseId = '2ff9012b-6e8f-422b-9cf5-d3131b64d541'
 const peerId = '334f0dbc-6edf-48bd-88e8-bf1ce629a82c'
 const newPeerId = 'ed3dbaf6-80dc-4da7-a0fe-20de2140f80c'
 const newContact = 'New contact'
+const anotherTeacherId = '9b738c61-7ff8-447f-9fee-1a601b91aa17'
 const now = '2026-12-06T14:00:00.000Z'
 const groupTitle = 'Group A'
 const learner = 'Synthetic learner'
 const app = '/?page=app'
 const inbox = `${app}&view=messages`
+const newChat = `${inbox}&messageView=new`
 const room = `${inbox}&messageCourse=${courseId}&messageGroup=${groupId}`
 const postBody = z.object({
   id: z.uuid(),
@@ -43,21 +45,32 @@ function message(sequence: number, body: string, mine = false, id: string = rand
   }
 }
 
-async function mockMessaging(page: Page, publicKey: string | null = null) {
+async function mockMessaging(
+  page: Page,
+  {
+    publicKey = null,
+    role = 'student',
+  }: { publicKey?: string | null; role?: 'student' | 'teacher' | 'administrator' } = {},
+) {
   const posts: z.infer<typeof postBody>[] = []
   const directPosts: z.infer<typeof directPost>[] = []
   const pushActions: string[] = []
   const group: ChatMessage[] = [message(1, 'Earlier message'), message(2, 'Recent message')]
   const uploaded = new Map<string, { bytes: Buffer; mimeType: string }>()
   const news = message(7, 'Course news')
-  const directRoom = { peerId, peerName: 'Synthetic teacher', canPost: true }
+  const accountName = role === 'student' ? learner : 'Synthetic sender'
+  const directRoom = {
+    peerId,
+    peerName: role === 'teacher' ? 'أحمد السالم' : 'Synthetic teacher',
+    canPost: true,
+  }
   const newDirectRoom = { peerId: newPeerId, peerName: newContact, canPost: true }
   const directRooms = [directRoom, newDirectRoom]
   const directHistory = new Map<string, ChatMessage[]>([
-    [peerId, [message(8, 'Private check-in')]],
+    [peerId, role === 'teacher' ? [] : [message(8, 'Private check-in')]],
     [newPeerId, []],
   ])
-  let listedDirect = [directRoom]
+  let listedDirect = role === 'teacher' ? [] : [directRoom]
   let canRead = true
   let loseReply = true
   let subscribed = false
@@ -70,7 +83,7 @@ async function mockMessaging(page: Page, publicKey: string | null = null) {
         json: {
           user: {
             id: userId,
-            name: learner,
+            name: accountName,
             email: 'learner@example.test',
             emailVerified: true,
             createdAt: now,
@@ -91,11 +104,11 @@ async function mockMessaging(page: Page, publicKey: string | null = null) {
       return route.fulfill({
         json: {
           account: {
-            role: 'student',
-            id: studentId,
-            name: learner,
+            role,
+            id: role === 'student' ? studentId : userId,
+            name: accountName,
             canRead: true,
-            canWrite: false,
+            canWrite: role !== 'student',
             expiresAt: null,
           },
         },
@@ -122,6 +135,16 @@ async function mockMessaging(page: Page, publicKey: string | null = null) {
       ]
       return route.fulfill({ json: { rooms } })
     }
+    if (pathname === '/api/messages/direct/contacts') {
+      expect(['teacher', 'administrator']).toContain(role)
+      expect(request.method()).toBe('GET')
+      expect(request.headers()['x-user-id']).toBe(userId)
+      return route.fulfill({
+        json: {
+          rooms: [directRoom, { peerId: anotherTeacherId, peerName: 'Lina Faris', canPost: true }],
+        },
+      })
+    }
     if (pathname === '/api/messages/direct/rooms')
       return route.fulfill({ json: { rooms: listedDirect } })
     const contact = directRooms.find(({ peerId }) => peerId === searchParams.get('peerId'))
@@ -140,7 +163,10 @@ async function mockMessaging(page: Page, publicKey: string | null = null) {
       const history = directHistory.get(post.peerId)
       if (!contact || !history) return route.fulfill({ status: 404 })
       directPosts.push(post)
-      const saved = message(history.length + 8, post.body, true, post.id)
+      const saved = {
+        ...message(history.length + 8, post.body, true, post.id),
+        senderName: accountName,
+      }
       history.push(saved)
       listedDirect = [contact, ...listedDirect.filter(({ peerId }) => peerId !== post.peerId)]
       return route.fulfill({ json: { message: saved } })
@@ -303,6 +329,9 @@ for (const language of ['en', 'ar']) {
     const closed = page.getByRole('heading', { name: 'Archived course' })
     await expect(active).toBeVisible()
     await expect(direct).toBeVisible()
+    await expect(page.getByRole('button', { name: ar ? 'محادثة جديدة' : 'New chat' })).toHaveCount(
+      0,
+    )
     await expect(archive).toBeVisible()
     await expect(closed).toBeHidden()
     const [activeBox, directBox, archiveBox] = await Promise.all([
@@ -486,7 +515,124 @@ for (const language of ['en', 'ar']) {
       await expect(page.getByRole('button', { name: 'Synthetic teacher' })).toBeVisible()
     }
   })
+
+  test(`teacher starts a direct chat and reopens it from the inbox in ${language}`, async ({
+    page,
+    hasTouch,
+  }) => {
+    const ar = language === 'ar'
+    const width = hasTouch ? 320 : 1280
+    const label = ar ? 'محادثة جديدة' : 'New chat'
+    const fixture = await mockMessaging(page, {
+      role: 'teacher',
+      publicKey: Buffer.alloc(65, 4).toString('base64url'),
+    })
+    await page.addInitScript((value) => {
+      localStorage.setItem('halaqa-language-preference', value)
+      Object.defineProperty(Notification, 'permission', { value: 'granted' })
+      Object.defineProperty(PushManager.prototype, 'getSubscription', { value: async () => null })
+    }, language)
+    await page.setViewportSize({ width, height: 800 })
+    await page.goto(inbox)
+    const heading = page.getByRole('heading', { name: ar ? 'الرسائل' : 'Messages', exact: true })
+    const start = page.getByRole('button', { name: label, exact: true })
+    await expect(
+      page.getByRole('button', { name: ar ? 'تفعيل الإشعارات' : 'Enable notifications' }),
+    ).toBeVisible()
+    await expect(
+      page.getByText(ar ? 'لا توجد رسائل مباشرة بعد.' : 'No direct messages yet.'),
+    ).toBeVisible()
+    await expect(start).toBeVisible()
+    await expect(start).toHaveAttribute('title', label)
+    const [headingBox, startBox] = await Promise.all([heading.boundingBox(), start.boundingBox()])
+    expect(startBox?.width).toBeGreaterThanOrEqual(44)
+    expect(startBox?.height).toBeGreaterThanOrEqual(44)
+    expect(startBox?.y ?? Infinity).toBeLessThanOrEqual(headingBox?.y ?? 0)
+    expect((startBox?.y ?? 0) + (startBox?.height ?? 0)).toBeGreaterThan(headingBox?.y ?? Infinity)
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      width,
+    )
+
+    await start.click()
+    await expect(page).toHaveURL(newChat)
+    await expect(page.getByRole('heading', { name: label, exact: true })).toBeVisible()
+    await expect(start).toHaveCount(0)
+    const search = page.getByRole('searchbox', { name: ar ? 'البحث عن معلّم' : 'Find a teacher' })
+    const peer = page.getByRole('button', { name: 'أحمد السالم', exact: true })
+    const anotherTeacher = page.getByRole('button', { name: 'Lina Faris', exact: true })
+    await expect(anotherTeacher).toBeVisible()
+    await search.fill('zzzz')
+    await expect(
+      page.getByText(ar ? 'لا يوجد معلّمون مطابقون للبحث.' : 'No teachers match your search.'),
+    ).toBeVisible()
+    await search.fill('احمد السالم')
+    await expect(anotherTeacher).toHaveCount(0)
+    await expect(peer).toBeVisible()
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      width,
+    )
+
+    const back = page.getByRole('button', { name: ar ? 'رجوع' : 'Back', exact: true })
+    const body = page.getByRole('textbox', { name: ar ? 'الرسالة' : 'Message', exact: true })
+    const text = 'Private message to a teacher'
+    await peer.click()
+    await expect(page).toHaveURL(new RegExp(`messagePeer=${peerId}$`))
+    await expect(page.getByRole('heading', { name: 'أحمد السالم', exact: true })).toBeVisible()
+    await body.fill(text)
+    await back.click()
+    await expect(search).toHaveValue('احمد السالم')
+    await page.goForward()
+    await expect(body).toHaveValue(text)
+    await page.getByRole('button', { name: ar ? 'إرسال' : 'Send', exact: true }).click()
+    await expect(page.getByText(text, { exact: true })).toBeVisible()
+    expect(fixture.directPosts).toMatchObject([{ peerId, body: text }])
+
+    await page.goBack()
+    await expect(search).toBeVisible()
+    await back.click()
+    await expect(heading).toBeVisible()
+    await peer.click()
+    await expect(page.getByText(text, { exact: true })).toBeVisible()
+    await page.reload()
+    await expect(page.getByText(text, { exact: true })).toBeVisible()
+  })
 }
+
+test('administrator can open the same teacher picker from the inbox', async ({ page }) => {
+  await mockMessaging(page, { role: 'administrator' })
+  await page.goto(inbox)
+  await page.getByRole('button', { name: 'New chat', exact: true }).click()
+  await expect(page).toHaveURL(newChat)
+  await expect(page.getByRole('heading', { name: 'New chat', exact: true })).toBeVisible()
+  const teachers = page.getByRole('region', { name: 'Teachers', exact: true })
+  await expect(
+    teachers.getByRole('button', { name: 'Synthetic teacher', exact: true }),
+  ).toBeVisible()
+  await expect(teachers.getByRole('button', { name: 'Lina Faris', exact: true })).toBeVisible()
+})
+
+test('teacher picker reports loading, allows retry, and shows an empty directory', async ({
+  page,
+}) => {
+  await mockMessaging(page, { role: 'teacher' })
+  let releaseFailure = () => {}
+  const firstResponse = new Promise<void>((resolve) => {
+    releaseFailure = resolve
+  })
+  let retry = false
+  await page.route('**/api/messages/direct/contacts', async (route) => {
+    if (retry) return route.fulfill({ json: { rooms: [] } })
+    await firstResponse
+    return route.fulfill({ status: 503 })
+  })
+  await page.goto(newChat)
+  await expect(page.getByText('Loading teachers…')).toBeVisible()
+  releaseFailure()
+  await expect(page.getByRole('alert')).toHaveText('Could not load teachers.')
+  retry = true
+  await page.getByRole('button', { name: 'Try again', exact: true }).click()
+  await expect(page.getByText('No teachers are available.')).toBeVisible()
+})
 
 test('only an eligible student profile offers the direct message icon', async ({
   page,
@@ -607,7 +753,7 @@ test('student can read announcements, chat, retry a send and lose withdrawn acce
 
 test('notification opt-in and opt-out follow the user action', async ({ page }) => {
   const key = Buffer.alloc(65, 4)
-  const fixture = await mockMessaging(page, key.toString('base64url'))
+  const fixture = await mockMessaging(page, { publicKey: key.toString('base64url') })
   await page.addInitScript(() => {
     let subscription: object | null = null
     Object.defineProperty(Notification, 'permission', { value: 'granted' })

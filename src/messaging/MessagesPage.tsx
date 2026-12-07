@@ -5,8 +5,10 @@ import {
   Megaphone,
   MessageCircle,
   MessagesSquare,
+  Plus,
 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState, type SetStateAction } from 'react'
+import { matchesText } from '../../shared/studentSearch'
 import type { CachedAccess } from '../offlineAccess'
 import type { Profile } from '../ProfileMenu'
 import {
@@ -18,9 +20,16 @@ import {
 } from '../queryState'
 import { subscribeWorkspaceChanges } from '../syncStream'
 import { useLanguage, type Language } from '../useLanguage'
-import { WorkspaceNavigation } from '../WorkspaceNavigation'
+import { WorkspaceNavigation, type WorkspaceBack } from '../WorkspaceNavigation'
 import { WorkspacePageHeader } from '../WorkspacePageHeader'
-import { accessDenied, readConversation, readDirectRooms, readRooms, type ChatSession } from './api'
+import {
+  accessDenied,
+  readConversation,
+  readDirectContacts,
+  readDirectRooms,
+  readRooms,
+  type ChatSession,
+} from './api'
 import { ChatRoom } from './ChatRoom'
 import type { ConversationKey, DirectRoom, MessageRoom } from './contracts'
 import type { Draft } from './draft'
@@ -42,6 +51,10 @@ function useMediaQuery(query: string) {
   return matches
 }
 
+function newChatLabel(ar: boolean) {
+  return ar ? 'محادثة جديدة' : 'New chat'
+}
+
 function roomName(room: MessageRoom, language: Language) {
   if (room.groupId === 'announcements') return language === 'ar' ? 'الإعلانات' : 'Announcements'
   if (room.groupId === 'unassigned') return language === 'ar' ? 'بلا معلّم' : 'Unassigned'
@@ -53,17 +66,19 @@ export default function MessagesPage({
   profile,
   signOut,
   role,
+  canWrite,
   cached,
 }: {
   userId: string
   profile: Profile
   signOut: () => void
   role: 'administrator' | 'student' | 'teacher'
+  canWrite: boolean
   cached?: CachedAccess
 }) {
   const { language, t } = useLanguage()
   const ar = language === 'ar'
-  const { messageCourse, messageGroup, messagePeer } = useQueryState()
+  const { messageCourse, messageGroup, messagePeer, messageView, q } = useQueryState()
   const selection = useMemo<ConversationKey | null>(
     () =>
       messagePeer
@@ -75,8 +90,10 @@ export default function MessagesPage({
   )
   const roomKey = messagePeer ? `direct:${messagePeer}` : `${messageCourse}:${messageGroup}`
   const chatOpen = Boolean(selection && !cached)
+  const canStartChat = canWrite && (role === 'teacher' || role === 'administrator')
+  const newChat = canStartChat && messageView === 'new'
   const desktop = useMediaQuery('(min-width: 64rem)')
-  const loadLists = !cached && (!chatOpen || desktop)
+  const loadLists = !cached && !newChat && (!chatOpen || desktop)
   // An open course room also needs its course metadata on narrow screens.
   const courses = useChatData(userId, readRooms, loadLists || (chatOpen && !messagePeer))
   const direct = useChatData(userId, readDirectRooms, loadLists)
@@ -93,12 +110,10 @@ export default function MessagesPage({
       }),
     [roomKey],
   )
-  const back = selection
-    ? {
-        label: messagePeer ? (ar ? 'رجوع' : 'Back') : ar ? 'كل المحادثات' : 'All conversations',
-        onClick: () => returnToParent(messagesInbox),
-      }
-    : undefined
+  const back = {
+    label: messageCourse ? (ar ? 'كل المحادثات' : 'All conversations') : ar ? 'رجوع' : 'Back',
+    onClick: () => returnToParent(messagesInbox),
+  }
 
   useEffect(() => {
     const viewport = window.visualViewport
@@ -133,7 +148,7 @@ export default function MessagesPage({
         offline={cached?.offline}
         profile={profile}
         leave={signOut}
-        back={chatOpen ? undefined : back}
+        back={!chatOpen && (selection || newChat) ? back : undefined}
       />
       <main id="main-content" tabIndex={-1} className="workspace-main">
         <div className="messages-page" data-chat-open={chatOpen || undefined}>
@@ -153,7 +168,7 @@ export default function MessagesPage({
                 </button>
               )}
             </>
-          ) : selection && back ? (
+          ) : selection ? (
             <>
               {desktop && (
                 <aside className="chat-sidebar" aria-label={ar ? 'المحادثات' : 'Conversations'}>
@@ -188,11 +203,30 @@ export default function MessagesPage({
                 />
               </div>
             </>
+          ) : newChat ? (
+            <NewChat userId={userId} back={back} search={q} />
           ) : (
             <>
               <WorkspacePageHeader
                 title={ar ? 'الرسائل' : 'Messages'}
-                actions={courses.data.kind === 'ready' && <PushPreferences userId={userId} />}
+                actions={
+                  (canStartChat || courses.data.kind === 'ready') && (
+                    <>
+                      {canStartChat && (
+                        <button
+                          type="button"
+                          className="primary message-start-button"
+                          aria-label={newChatLabel(ar)}
+                          title={newChatLabel(ar)}
+                          onClick={() => openChildView({ ...messagesInbox, messageView: 'new' })}
+                        >
+                          <Plus size={22} aria-hidden="true" />
+                        </button>
+                      )}
+                      {courses.data.kind === 'ready' && <PushPreferences userId={userId} />}
+                    </>
+                  )
+                }
               />
               <ConversationList
                 courses={courses}
@@ -249,58 +283,49 @@ function useChatData<Value>(
 function ChatStatus({
   kind,
   retry,
-  direct = false,
+  scope = 'conversations',
   sidebar = false,
 }: {
   kind: ChatData<unknown>['kind']
   retry: () => void
-  direct?: boolean
+  scope?: 'conversations' | 'direct' | 'contacts'
   sidebar?: boolean
 }) {
   const { language, t } = useLanguage()
   const ar = language === 'ar'
-  if (kind === 'loading')
-    return (
-      <p role="status">
-        {direct
-          ? ar
-            ? 'جارٍ تحميل الرسائل المباشرة…'
-            : 'Loading direct messages…'
-          : ar
-            ? 'جارٍ تحميل المحادثات…'
-            : 'Loading conversations…'}
-      </p>
-    )
+  if (kind === 'ready') return null
+  const labels = {
+    conversations: {
+      loading: ar ? 'جارٍ تحميل المحادثات…' : 'Loading conversations…',
+      failed: ar ? 'تعذّر تحميل المحادثات.' : 'Could not load conversations.',
+      denied: ar ? 'لا يمكنك الوصول إلى الرسائل.' : 'Messages are unavailable for your account.',
+    },
+    direct: {
+      loading: ar ? 'جارٍ تحميل الرسائل المباشرة…' : 'Loading direct messages…',
+      failed: ar ? 'تعذّر تحميل الرسائل المباشرة.' : 'Could not load direct messages.',
+      denied: ar
+        ? 'الرسائل المباشرة غير متاحة لحسابك.'
+        : 'Direct messages are unavailable for your account.',
+    },
+    contacts: {
+      loading: ar ? 'جارٍ تحميل المعلّمين…' : 'Loading teachers…',
+      failed: ar ? 'تعذّر تحميل قائمة المعلّمين.' : 'Could not load teachers.',
+      denied: ar
+        ? 'قائمة المعلّمين غير متاحة لحسابك.'
+        : 'Teachers are unavailable for your account.',
+    },
+  }
+  const label = labels[scope][kind]
   if (kind === 'failed')
     return (
       <div className="chat-status">
-        <p role={sidebar ? 'status' : 'alert'}>
-          {direct
-            ? ar
-              ? 'تعذّر تحميل الرسائل المباشرة.'
-              : 'Could not load direct messages.'
-            : ar
-              ? 'تعذّر تحميل المحادثات.'
-              : 'Could not load conversations.'}
-        </p>
+        <p role={sidebar ? 'status' : 'alert'}>{label}</p>
         <button className="secondary" type="button" onClick={retry}>
           {t('Try again')}
         </button>
       </div>
     )
-  if (kind === 'denied')
-    return (
-      <p role={sidebar ? 'status' : 'alert'}>
-        {direct
-          ? ar
-            ? 'الرسائل المباشرة غير متاحة لحسابك.'
-            : 'Direct messages are unavailable for your account.'
-          : ar
-            ? 'لا يمكنك الوصول إلى الرسائل.'
-            : 'Messages are unavailable for your account.'}
-      </p>
-    )
-  return null
+  return <p role={kind === 'loading' || sidebar ? 'status' : 'alert'}>{label}</p>
 }
 
 function LiveConversation({
@@ -318,7 +343,7 @@ function LiveConversation({
   courses: ChatQuery<MessageRoom[]>
   draft: Draft | null
   setDraft: (next: SetStateAction<Draft | null>) => void
-  back: { label: string; onClick: () => void }
+  back: WorkspaceBack
   onDirectRoom: (room: DirectRoom | undefined) => void
   onMessageSent: () => void
 }) {
@@ -450,12 +475,16 @@ function ConversationList({
           {ar ? 'الرسائل المباشرة' : 'Direct messages'}
         </Heading>
         {(direct.data.kind === 'ready' || directRooms.length > 0) && (
-          <DirectRooms rooms={directRooms} language={language} current={current} />
+          <DirectRooms
+            rooms={directRooms}
+            emptyMessage={ar ? 'لا توجد رسائل مباشرة بعد.' : 'No direct messages yet.'}
+            current={current}
+          />
         )}
         <ChatStatus
           kind={direct.data.kind}
           retry={direct.refresh}
-          direct
+          scope="direct"
           sidebar={Boolean(current)}
         />
       </section>
@@ -476,19 +505,74 @@ function ConversationList({
   )
 }
 
+function NewChat({
+  userId,
+  back,
+  search,
+}: {
+  userId: string
+  back: WorkspaceBack
+  search: string
+}) {
+  const { language } = useLanguage()
+  const ar = language === 'ar'
+  const { data, refresh } = useChatData(userId, readDirectContacts)
+  return (
+    <>
+      <WorkspacePageHeader
+        title={newChatLabel(ar)}
+        parent={
+          <button type="button" className="secondary workspace-page-back" onClick={back.onClick}>
+            {back.label}
+          </button>
+        }
+      />
+      {data.kind === 'ready' ? (
+        <section className="panel grid min-w-0 gap-3" aria-label={ar ? 'المعلّمون' : 'Teachers'}>
+          {data.value.length > 0 && (
+            <label className="w-full max-w-sm">
+              {ar ? 'البحث عن معلّم' : 'Find a teacher'}
+              <input
+                type="search"
+                value={search}
+                onChange={(event) => setQuery({ q: event.target.value })}
+                dir="auto"
+              />
+            </label>
+          )}
+          <DirectRooms
+            rooms={data.value.filter(({ peerName }) => matchesText(peerName, search))}
+            emptyMessage={
+              data.value.length > 0
+                ? ar
+                  ? 'لا يوجد معلّمون مطابقون للبحث.'
+                  : 'No teachers match your search.'
+                : ar
+                  ? 'لا يوجد معلّمون متاحون.'
+                  : 'No teachers are available.'
+            }
+          />
+        </section>
+      ) : (
+        <ChatStatus kind={data.kind} retry={refresh} scope="contacts" />
+      )}
+    </>
+  )
+}
+
 function DirectRooms({
   rooms,
-  language,
+  emptyMessage,
   current,
 }: {
   rooms: DirectRoom[]
-  language: Language
+  emptyMessage: string
   current?: ConversationKey
 }) {
   if (!rooms.length)
     return (
-      <p className="muted">
-        {language === 'ar' ? 'لا توجد رسائل مباشرة بعد.' : 'No direct messages yet.'}
+      <p className="muted" role="status">
+        {emptyMessage}
       </p>
     )
   return (

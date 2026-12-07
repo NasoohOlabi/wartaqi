@@ -58,7 +58,7 @@
     },
     {
       "id": "pwa.spec.ts :: recognized view keys open the cached shell offline and private navigation does not",
-      "evidence": "Disconnects after the worker controls the page. Recognized view keys, including one joint query, open the cached shell. Invitation, sign-in, token, and unknown-key URLs fail, and those values stay out of the cache."
+      "evidence": "Disconnects after the worker controls the page. Recognized view keys, including New chat and one joint query, open the cached shell. Invitation, sign-in, token, and unknown-key URLs fail, and those values stay out of the cache."
     },
     {
       "id": "pwa.spec.ts :: allowlisted HTTP 5xx returns the canonical shell and private failures stay on the network",
@@ -120,8 +120,18 @@
         "messaging.spec.ts :: inbox orders active courses, direct messages and the closed archive in en",
         "messaging.spec.ts :: inbox orders active courses, direct messages and the closed archive in ar",
         "messaging.spec.ts :: only an eligible student profile offers the direct message icon",
+        "messaging.spec.ts :: teacher starts a direct chat and reopens it from the inbox in en",
+        "messaging.spec.ts :: teacher starts a direct chat and reopens it from the inbox in ar",
+        "messaging.spec.ts :: administrator can open the same teacher picker from the inbox",
         "messaging.spec.ts :: notification opt-in and opt-out follow the user action",
         "messaging.spec.ts :: service worker shows the sender and message preview and validates its conversation link"
+      ]
+    },
+    {
+      "kind": "online-fault",
+      "reason": "The chat picker stays connected while its contacts request is delayed, fails and succeeds after a retry.",
+      "tests": [
+        "messaging.spec.ts :: teacher picker reports loading, allows retry, and shows an empty directory"
       ]
     },
     {

@@ -18,6 +18,20 @@
   max-inline-size: 100%;
 }
 
+.messages-page .workspace-page-actions:has(.message-start-button) {
+  display: contents;
+}
+
+.messages-page .message-start-button {
+  display: grid;
+  flex: none;
+  place-items: center;
+  inline-size: 44px;
+  block-size: 44px;
+  margin-inline-start: auto;
+  padding: 0;
+}
+
 .message-course-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr));
