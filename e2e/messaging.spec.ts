@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 import { z } from 'zod'
 import { type ChatMessage, pollDraftSchema } from '../src/messaging/contracts'
+import { expectMobileBack } from './headerLayout'
 import { mockSyntheticNotebook } from './syntheticNotebook'
 
 const userId = 'c03e5f91-8ad1-407c-a12d-8a3d8afc2e09'
@@ -705,7 +706,23 @@ for (const language of ['en', 'ar']) {
       width,
     )
 
-    const back = page.getByRole('button', { name: ar ? 'رجوع' : 'Back', exact: true })
+    const backLabel = ar ? 'رجوع' : 'Back'
+    const back = page.getByRole('button', { name: backLabel, exact: true })
+    await expect(back).toHaveText('')
+    if (hasTouch) {
+      await expectMobileBack(page, backLabel)
+    } else {
+      await expect(back).toHaveCount(1)
+      await expect(back).toHaveAttribute('title', backLabel)
+      await expect(back.locator('svg')).toHaveCSS(
+        'transform',
+        ar ? 'matrix(-1, 0, 0, 1, 0, 0)' : 'none',
+      )
+      const target = await back.boundingBox()
+      expect(target?.height).toBeGreaterThanOrEqual(44)
+      expect(target?.width).toBeGreaterThanOrEqual(44)
+    }
+
     const body = page.getByRole('textbox', { name: ar ? 'الرسالة' : 'Message', exact: true })
     const text = 'Private message to a teacher'
     await peer.click()
@@ -723,6 +740,7 @@ for (const language of ['en', 'ar']) {
     await page.goBack()
     await expect(search).toBeVisible()
     await back.click()
+    await expect(page).toHaveURL(inbox)
     await expect(heading).toBeVisible()
     await peer.click()
     await expect(page.getByText(text, { exact: true })).toBeVisible()
