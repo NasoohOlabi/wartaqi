@@ -58,7 +58,7 @@
     },
     {
       "id": "pwa.spec.ts :: recognized view keys open the cached shell offline and private navigation does not",
-      "evidence": "Disconnects after the worker controls the page. Recognized view keys, including one joint query, open the cached shell. Invitation, sign-in, token, and unknown-key URLs fail, and those values stay out of the cache."
+      "evidence": "Disconnects after the worker controls the page. Recognized view keys, including New chat and one joint query, open the cached shell. Invitation, sign-in, token, and unknown-key URLs fail, and those values stay out of the cache."
     },
     {
       "id": "pwa.spec.ts :: allowlisted HTTP 5xx returns the canonical shell and private failures stay on the network",

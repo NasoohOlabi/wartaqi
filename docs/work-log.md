@@ -3224,3 +3224,7 @@ All three browser shards failed because the shared notebook and offline attendan
 The owner asked for a plus button in Messages to start a direct chat with a teacher. The screenshot showed the administrator workspace. Teachers and writable administrators can now select a teacher from a searchable page, send a private text message and reopen the conversation from Direct messages. Migration 033 adds the new participant combinations to the existing peer check and preserves saved history.
 
 All 30 focused Chromium cases passed, including English and Arabic at desktop and 320px widths, directory search, back navigation, and reopening a sent chat. Six native HTTP integration cases on disposable PostgreSQL passed, including replies across web instances, withdrawal, administrator access, and migration compatibility. Physical-device behavior was untested. The delivery PR records release checks and Railway verification.
+
+## 2026-12-07 11:03 Asia/Damascus - Verify the New chat URL offline
+
+Both browser shards in PR #290 found that the offline test's expected application query keys omitted `messageView`. The fixture now checks that the actual New chat URL opens the cached shell offline, uses the canonical cache entry, and leaves private routes on the network.
