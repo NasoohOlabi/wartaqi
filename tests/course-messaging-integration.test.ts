@@ -16,6 +16,7 @@ const roomList = z.object({
       groupId: z.string(),
       courseOpen: z.boolean(),
       canPost: z.boolean(),
+      activeStudentCount: z.int().nonnegative().nullable(),
     }),
   ),
 })
@@ -112,6 +113,17 @@ integration(
       const unrelated = await fixture.course('Unrelated course')
       const membership = await fixture.enroll(course, student.id, teacher.id)
       await fixture.enroll(course, otherStudent.id, otherTeacher.id)
+      await fixture.enroll(unrelated, otherStudent.id, teacher.id)
+      const [groupMate, inactiveLearner, withdrawnLearner] = await Promise.all([
+        fixture.student('Group A classmate'),
+        fixture.student('Inactive learner'),
+        fixture.student('Withdrawn enrollment'),
+      ])
+      await fixture.enroll(course, groupMate.id, teacher.id)
+      await fixture.enroll(course, inactiveLearner.id, teacher.id)
+      await pool.query('UPDATE students SET active = false WHERE id = $1', [inactiveLearner.id])
+      const withdrawn = await fixture.enroll(course, withdrawnLearner.id, teacher.id)
+      await pool.query('UPDATE course_enrollments SET active = false WHERE id = $1', [withdrawn])
       const endpoint = (groupId: string, courseId = course) =>
         `history?${new URLSearchParams({ courseId, groupId })}`
       const room = endpoint(teacher.id)
@@ -128,12 +140,22 @@ integration(
       const rooms = await call(student, 'rooms')
       expect(rooms.status).toBe(200)
       expect(rooms.headers.get('cache-control')).toContain('no-store')
-      expect(roomList.parse(await rooms.json()).rooms).toEqual(
-        expect.arrayContaining([
-          { courseId: course, groupId: 'announcements', courseOpen: true, canPost: false },
-          { courseId: course, groupId: teacher.id, courseOpen: true, canPost: true },
-        ]),
-      )
+      expect(roomList.parse(await rooms.json()).rooms).toEqual([
+        {
+          courseId: course,
+          groupId: 'announcements',
+          courseOpen: true,
+          canPost: false,
+          activeStudentCount: null,
+        },
+        {
+          courseId: course,
+          groupId: teacher.id,
+          courseOpen: true,
+          canPost: true,
+          activeStudentCount: 2,
+        },
+      ])
       expect((await call(outsider, 'rooms')).status).toBe(403)
       expect((await call(otherStudent, room)).status).toBe(403)
       expect((await call(otherTeacher, room)).status).toBe(403)
@@ -234,6 +256,13 @@ integration(
       expect((await call(admin, 'send', write(teacher.id, 'After reassignment'))).ok).toBe(true)
       expect((await revoked).status).toBe(403)
       expect((await call(student, endpoint('unassigned'))).status).toBe(200)
+      expect(roomList.parse(await (await call(student, 'rooms')).json()).rooms).toContainEqual({
+        courseId: course,
+        groupId: 'unassigned',
+        courseOpen: true,
+        canPost: true,
+        activeStudentCount: 1,
+      })
       await pool.query('UPDATE course_enrollments SET active = false WHERE id = $1', [membership])
       expect((await call(student, announcement)).status).toBe(403)
       await pool.query('UPDATE courses SET open = false WHERE id = $1', [course])
@@ -243,6 +272,7 @@ integration(
           groupId: 'announcements',
           courseOpen: false,
           canPost: false,
+          activeStudentCount: null,
         },
       )
       expect((await call(otherStudent, announcement)).status).toBe(200)
