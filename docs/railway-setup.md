@@ -4,6 +4,8 @@ Railway replaces Neon hosting, managed Auth and Postgres. The web container serv
 
 ## Deployment
 
+After deploying the web build for pending teacher chats and checking `/health`, apply `neon/034-pending-teacher-direct-messaging.sql` on private Railway Postgres with `psql`, `ON_ERROR_STOP` and a single transaction. The new build can run against migration 033 until this step. Verify a synthetic administrator can message a teacher who still has setup pending, and that the teacher can sign in with a one-time link and reply without setting a password. Remove the synthetic messages and accounts after the check. Before rolling back to an older web build, reapply migration 033 to restore its matching picker eligibility and retain the saved messages.
+
 After migration 032, apply `neon/033-teacher-direct-messaging.sql` before deploying the teacher chat picker. Run it on private Railway Postgres with `psql`, `ON_ERROR_STOP` and a single transaction. It updates peer eligibility and leaves saved messages in place. Keep the migration and chat history on web image rollback. Verify `/health`, then use synthetic staff accounts to start a chat with a teacher, reply and reopen it from both inboxes. Remove the synthetic messages and accounts after the check.
 
 Apply `neon/032-direct-messaging.sql` on the private Railway Postgres connection before deploying direct messaging. Use `psql` with `ON_ERROR_STOP` and a single transaction. Keep the table and history if rolling back the web image. Check `/health`, then use two synthetic accounts to verify delivery and participant access. Remove the synthetic messages and accounts after the check.

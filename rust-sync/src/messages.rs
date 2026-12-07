@@ -210,10 +210,14 @@ impl Auth {
         Ok(())
     }
 
-    async fn grant(&self, tx: &Transaction<'_>) -> Result<access::Grant, Problem> {
-        let grant = access::load_with_lock(tx, &self.subject, false)
+    async fn account_grant(&self, tx: &Transaction<'_>) -> Result<access::Grant, Problem> {
+        access::load_with_lock(tx, &self.subject, false)
             .await?
-            .ok_or(Problem::Forbidden)?;
+            .ok_or(Problem::Forbidden)
+    }
+
+    async fn grant(&self, tx: &Transaction<'_>) -> Result<access::Grant, Problem> {
+        let grant = self.account_grant(tx).await?;
         if grant.temporary_password() {
             return Err(Problem::Forbidden);
         }

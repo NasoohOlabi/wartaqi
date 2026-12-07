@@ -3262,3 +3262,11 @@ The focused Chromium suite passed 38 cases with four project-specific skips. The
 The owner asked to see the members behind the Group info count. The dialog now lists the active students enrolled in the selected group by name and scrolls on phones. It loads names when opened, using an authenticated request limited to the selected room. Students with the same name each appear in the list.
 
 Focused Chromium passed 38 cases with four project-specific skips, including names and scrolling on English and Arabic phone and desktop layouts. All six native messaging integration tests passed on disposable PostgreSQL 17. They covered duplicate names, inactive students and withdrawn enrollments, room isolation, reassignment, Unassigned and archived groups. The packaged web image passed a phone-layout smoke check with synthetic student sign-in and denied access to the other group's list. The delivery PR records release checks and Railway verification. Physical devices were untested.
+
+## 2026-12-07 17:43 Asia/Damascus - Message teachers before account setup
+
+The owner asked to message teachers who already have accounts and can use one-time sign-in links. Production had 11 active teachers with pending invitation setup and no teacher contacts for administrators. A synthetic administrator reproduced the picker omission through the production API. Both synthetic accounts and their sessions were removed after the check.
+
+Staff direct chats now include active teachers while password setup is pending. A teacher can open the account's existing one-time link, read the first message and reply. The web build deploys before migration 034 activates the updated database policy. Student direct chats and course chats retain their existing account checks.
+
+All six native messaging integration tests passed on disposable PostgreSQL 17 with the Linux web binary. The regression test reproduced the empty picker on the old build and the pending teacher's direct API denial with migration 034 alone. The fixed build passed administrator send before sign-in, one-time link redemption, read across instances, reply and access checks. The delivery PR records release checks and Railway verification.
