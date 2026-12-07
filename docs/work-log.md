@@ -3227,6 +3227,14 @@ All 18 focused Chromium cases passed, covering English and Arabic, 1440px and 32
 
 The full browser run caught a missing sign-in phone on the account page linked from grade decision history. Restored that phone display and retained the dedicated editor page.
 
+## 2026-12-07 10:48 Asia/Damascus - Start a private chat with a teacher
+
+The owner asked for a plus button in Messages to start a direct chat with a teacher. The screenshot showed the administrator workspace. Teachers and writable administrators can now select a teacher from a searchable page, send a private text message and reopen the conversation from Direct messages. Migration 033 adds the new participant combinations to the existing peer check and preserves saved history.
+
+All 30 focused Chromium cases passed, including English and Arabic at desktop and 320px widths, directory search, back navigation, and reopening a sent chat. Six native HTTP integration cases on disposable PostgreSQL passed, including replies across web instances, withdrawal, administrator access, and migration compatibility. Physical-device behavior was untested. The delivery PR records release checks and Railway verification.
+
+On 2026-12-07 at 11:03 Asia/Damascus, both browser shards in PR #290 found that the offline test's expected application query keys omitted `messageView`. The fixture now checks that the actual New chat URL opens the cached shell offline, uses the canonical cache entry, and leaves private routes on the network. The full local release suite then passed with 366 browser cases and six skips. The chat branch merged the Accounts directory and course notification updates from `main` and retained their work log entries.
+
 ## 2026-12-07 10:49 Asia/Damascus - Preview course messages in notifications
 
 The owner asked to see who sent a course message and what it says in the phone notification. Course Web Push uses the sender's profile name and a short preview of the message, caption or poll question. Uncaptioned photos, videos and voice notes show their type in the subscriber's language. Existing course notifications open the same room when tapped.

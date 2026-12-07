@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { AccessDeniedEvent, NeonRequestError } from '../neon'
 import {
+  directContactsSchema,
   directConversationSchema,
   directRoomsSchema,
   directTargetSchema,
@@ -51,6 +52,10 @@ export async function readRooms(session: ChatSession) {
 
 export async function readDirectRooms(session: ChatSession) {
   return (await messagingRequest(session, 'direct/rooms', directRoomsSchema)).rooms
+}
+
+export async function readDirectContacts(session: ChatSession) {
+  return (await messagingRequest(session, 'direct/contacts', directContactsSchema)).rooms
 }
 
 export async function readDirectTarget(session: ChatSession, studentId: string) {
