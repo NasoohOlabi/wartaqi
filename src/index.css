@@ -68,7 +68,7 @@
 }
 
 summary:focus-visible:not(.role-account > summary, .workspace-course-name),
-.role-account summary:focus-visible > .role-manage,
+.role-account summary:focus-visible .account-summary-name,
 .workspace-course-name:focus-visible > span {
   text-decoration: underline;
   text-underline-offset: 0.2em;
