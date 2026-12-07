@@ -130,7 +130,7 @@ On SIGTERM or interrupt, the worker stops claiming updates and allows up to 20 s
 | `TELEGRAM_STORAGE_KEY`   | Base64-encoded 32 random bytes, supplied privately     |
 | `TELEGRAM_WORKER_SECRET` | A separate random secret shared with the Wartaq server |
 | `TELEGRAM_DB_PATH`       | `/data/bot.sqlite`                                     |
-| `WARTAQI_ORIGIN`         | `https://wartaqi.up.railway.app`                       |
+| `WARTAQI_ORIGIN`         | `https://wartaqi.masjid-albouti.net`                   |
 | `TELEGRAM_PUBLIC_ORIGIN` | `https://wartaq-telegram-production.up.railway.app`    |
 | `PORT`                   | `3000`                                                 |
 

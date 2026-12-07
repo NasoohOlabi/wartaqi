@@ -2,7 +2,7 @@
 
 Wartaq is a bilingual website for Qur’an recitation courses. The public homepage introduces the course and its learning path. The private notebook gives staff a place to record attendance, keep tagged notes, and manage course progress. Students can check their own attendance by course and date.
 
-[Visit the course homepage](https://wartaqi.up.railway.app/) · [Open the notebook](https://wartaqi.up.railway.app/?page=app)
+[Visit the course homepage](https://wartaqi.masjid-albouti.net/) · [Open the notebook](https://wartaqi.masjid-albouti.net/?page=app)
 
 The site works on phones and desktops, with English and right-to-left Arabic layouts. You can install the web app on supported devices. [Installation guide](docs/pwa.md)
 
