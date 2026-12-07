@@ -24,7 +24,7 @@ On the owner's command, use [benchmark-wartaqi](.agents/skills/benchmark-wartaqi
 
 ## UI
 
-- Use icon-only Back and Export controls by default. Give icon buttons a localized accessible name and tooltip and a 44 × 44 px minimum target. Back points left in English and right in Arabic. Keep visible labels for records, destinations and unfamiliar actions.
+- Use icon-only Back and Export controls by default. Give icon buttons a localized accessible name and tooltip and a 44 × 44 px minimum target. Keep Back beside the page title when they fit. Point it left in English and right in Arabic. Keep visible labels for records, destinations and unfamiliar actions.
 - Use mobile-first pages. Open lists on saved records and give add, edit, membership and grading actions their own pages. Keep course row actions visible on phones.
 - Omit repeated role labels and generic intros. Place related controls side by side where they fit and wrap them on narrow screens. Check desktop and phone layouts in English and Arabic for overflow and hidden controls.
 

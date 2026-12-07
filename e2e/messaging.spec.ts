@@ -689,7 +689,8 @@ for (const language of ['en', 'ar']) {
 
     await start.click()
     await expect(page).toHaveURL(newChat)
-    await expect(page.getByRole('heading', { name: label, exact: true })).toBeVisible()
+    const pickerHeading = page.getByRole('heading', { name: label, exact: true })
+    await expect(pickerHeading).toBeVisible()
     await expect(start).toHaveCount(0)
     const search = page.getByRole('searchbox', { name: ar ? 'البحث عن معلّم' : 'Find a teacher' })
     const peer = page.getByRole('button', { name: 'أحمد السالم', exact: true })
@@ -708,20 +709,31 @@ for (const language of ['en', 'ar']) {
 
     const backLabel = ar ? 'رجوع' : 'Back'
     const back = page.getByRole('button', { name: backLabel, exact: true })
-    await expect(back).toHaveText('')
     if (hasTouch) {
       await expectMobileBack(page, backLabel)
-    } else {
-      await expect(back).toHaveCount(1)
-      await expect(back).toHaveAttribute('title', backLabel)
-      await expect(back.locator('svg')).toHaveCSS(
-        'transform',
-        ar ? 'matrix(-1, 0, 0, 1, 0, 0)' : 'none',
-      )
-      const target = await back.boundingBox()
-      expect(target?.height).toBeGreaterThanOrEqual(44)
-      expect(target?.width).toBeGreaterThanOrEqual(44)
+      await expect(back).toHaveText('')
+      await page.setViewportSize({ width: 800, height: 360 })
     }
+    await expect(back).toHaveCount(1)
+    await expect(back).toHaveText('')
+    await expect(back).toHaveAttribute('title', backLabel)
+    await expect(back).toBeInViewport({ ratio: 1 })
+    await expect(back.locator('svg')).toHaveCSS(
+      'transform',
+      ar ? 'matrix(-1, 0, 0, 1, 0, 0)' : 'none',
+    )
+    const [target, title] = await Promise.all([back.boundingBox(), pickerHeading.boundingBox()])
+    if (!target || !title) throw new Error('Missing New Chat header geometry')
+    expect(target.height).toBeGreaterThanOrEqual(44)
+    expect(target.width).toBeGreaterThanOrEqual(44)
+    expect(
+      Math.abs(target.y + target.height / 2 - (title.y + title.height / 2)),
+    ).toBeLessThanOrEqual(1)
+    const gap = ar ? target.x - (title.x + title.width) : title.x - (target.x + target.width)
+    expect(gap).toBeGreaterThanOrEqual(0)
+    expect(gap).toBeLessThanOrEqual(16)
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+    if (hasTouch) await page.setViewportSize({ width, height: 800 })
 
     const body = page.getByRole('textbox', { name: ar ? 'الرسالة' : 'Message', exact: true })
     const text = 'Private message to a teacher'
