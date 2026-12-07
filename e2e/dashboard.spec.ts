@@ -16,9 +16,12 @@ test('dashboard fits the session controls and add-student icon in both direction
     const controls = page.locator('.dashboard-actions')
     const dateInput = controls.locator('input[type="date"]')
     const status = controls.locator('.dashboard-status')
-    const steppers = controls
-      .getByRole('group', { name: ar ? 'التنقل بين الأيام' : 'Date navigation' })
-      .getByRole('button')
+    const navigator = controls.getByRole('group', {
+      name: ar ? 'التنقل بين الأيام' : 'Date navigation',
+    })
+    const previous = navigator.getByRole('button', { name: ar ? 'اليوم السابق' : 'Previous day' })
+    const next = navigator.getByRole('button', { name: ar ? 'اليوم التالي' : 'Next day' })
+    const today = controls.getByRole('button', { name: ar ? 'اليوم' : 'Today', exact: true })
     const attendance = controls.getByRole('button', {
       name: ar ? /متابعة الحضور/ : /Continue attendance/,
     })
@@ -28,26 +31,43 @@ test('dashboard fits the session controls and add-student icon in both direction
     })
     await expect(add).toHaveText('')
     await expect(add.locator('svg')).toBeVisible()
-    await expect(steppers).toHaveCount(3)
     for (const width of testInfo.project.name === 'mobile' ? [320, 360, 390] : [1280]) {
       await page.setViewportSize({ width, height: 844 })
-      const [dateBox, statusBox, attendanceBox, addBox] = await Promise.all(
-        [dateInput, status, attendance, add].map((control) => control.boundingBox()),
-      )
-      if (!dateBox || !statusBox || !attendanceBox || !addBox) {
+      const [dateBox, previousBox, nextBox, statusBox, todayBox, attendanceBox, addBox] =
+        await Promise.all(
+          [dateInput, previous, next, status, today, attendance, add].map((control) =>
+            control.boundingBox(),
+          ),
+        )
+      if (
+        !dateBox ||
+        !previousBox ||
+        !nextBox ||
+        !statusBox ||
+        !todayBox ||
+        !attendanceBox ||
+        !addBox
+      ) {
         throw new Error('Dashboard controls must be visible')
       }
-      expect(statusBox.y).toBeLessThan(dateBox.y + dateBox.height)
-      expect(statusBox.y + statusBox.height).toBeGreaterThan(dateBox.y)
-      expect(ar ? statusBox.x < dateBox.x : statusBox.x > dateBox.x).toBe(true)
+      const [left, right] = ar ? [nextBox, previousBox] : [previousBox, nextBox]
+      expect(left.x + left.width).toBeCloseTo(dateBox.x)
+      expect(dateBox.x + dateBox.width).toBeCloseTo(right.x)
+      expect(left.y).toBeCloseTo(dateBox.y)
+      expect(right.y).toBeCloseTo(dateBox.y)
+      expect(statusBox.y < dateBox.y + dateBox.height).toBe(width === 1280)
+      expect(statusBox.y).toBeLessThan(todayBox.y + todayBox.height)
+      expect(statusBox.y + statusBox.height).toBeGreaterThan(todayBox.y)
+      expect(ar ? statusBox.x > todayBox.x : statusBox.x < todayBox.x).toBe(true)
+      expect(await previous.locator('svg').evaluate((svg) => getComputedStyle(svg).transform)).toBe(
+        ar ? 'matrix(-1, 0, 0, 1, 0, 0)' : 'none',
+      )
       expect(addBox.width).toBe(44)
       expect(addBox.height).toBe(44)
       expect(addBox.y).toBeLessThan(attendanceBox.y + attendanceBox.height)
       expect(addBox.y + addBox.height).toBeGreaterThan(attendanceBox.y)
       expect(attendanceBox.y < dateBox.y + dateBox.height).toBe(width === 1280)
-      for (const stepper of await steppers.all()) {
-        const box = await stepper.boundingBox()
-        if (!box) throw new Error('Expected a visible date stepper')
+      for (const box of [previousBox, nextBox, todayBox]) {
         expect(box.width).toBeGreaterThanOrEqual(44)
         expect(box.height).toBeGreaterThanOrEqual(44)
         expect(box.x).toBeGreaterThanOrEqual(0)
@@ -60,6 +80,10 @@ test('dashboard fits the session controls and add-student icon in both direction
         path: `.artifacts/verification/dashboard-${width}-${language}.png`,
       })
     }
+    if (testInfo.project.name === 'mobile') await dateInput.tap()
+    else await dateInput.click()
+    await expect(dateInput.and(page.locator(':open'))).toBeVisible()
+    await page.keyboard.press('Escape')
     await add.click()
     await expect(page).toHaveURL(/view=add-student/)
     await page.goBack()
@@ -81,7 +105,7 @@ test('session date steppers update the dashboard and attendance across a leap da
   const date = page.getByLabel(ar ? 'تاريخ الجلسة' : 'Session date', { exact: true })
   const previous = page.getByRole('button', { name: ar ? 'اليوم السابق' : 'Previous day' })
   const next = page.getByRole('button', { name: ar ? 'اليوم التالي' : 'Next day' })
-  const today = page.getByRole('button', { name: ar ? 'العودة لليوم' : 'Today', exact: true })
+  const today = page.getByRole('button', { name: ar ? 'اليوم' : 'Today', exact: true })
   await expect(previous).toBeVisible()
   await expect(today).toBeDisabled()
   const currentDate = await date.inputValue()
@@ -94,6 +118,7 @@ test('session date steppers update the dashboard and attendance across a leap da
   await today.click()
   await expect(date).toHaveValue(currentDate)
   await expect(today).toBeDisabled()
+  await expect(today).toBeFocused()
 
   await date.fill('2024-03-01')
   await page.getByRole('button', { name: ar ? 'تسجيل الحضور' : 'Take attendance' }).click()
@@ -102,7 +127,7 @@ test('session date steppers update the dashboard and attendance across a leap da
   await expect(previous).toBeFocused()
   await expect(date).toHaveValue('2024-02-29')
   await expect(page).toHaveURL(/date=2024-02-29/)
-  await today.click()
+  await page.getByRole('button', { name: ar ? 'العودة لليوم' : 'Today', exact: true }).click()
   await expect(date).toHaveValue(currentDate)
 })
 
@@ -241,6 +266,9 @@ test('follow-up uses recorded absences through the selected date', async ({ page
   const day = nextDate.getUTCDate()
   const month = nextDate.getUTCMonth() + 1
   await expect(dateLabel).toHaveText(new RegExp(`^Wednesday,? 0?${day}/0?${month}$`))
+  await expect(page.locator('.toast-viewport [data-slot="toast"]')).toHaveCount(0, {
+    timeout: 8000,
+  })
   for (const language of ['en', 'ar']) {
     if (language === 'ar') {
       await clickAccountAction(page, 'العربية')
@@ -280,6 +308,12 @@ test('follow-up uses recorded absences through the selected date', async ({ page
         expect(layout.rows, label).toBe(1)
       }
       if (width === 320) expect(layout.rows, label).toBeGreaterThan(1)
+      if (width === 390 || width === 1280) {
+        await mkdir('.artifacts/verification', { recursive: true })
+        await page.screenshot({
+          path: `.artifacts/verification/dashboard-date-page-${width}-${language}.png`,
+        })
+      }
     }
   }
   await clickAccountAction(page, 'English')
