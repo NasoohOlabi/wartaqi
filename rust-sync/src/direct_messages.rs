@@ -92,8 +92,10 @@ async fn snapshot(
 
 async fn grant(auth: &Auth, tx: &Transaction<'_>) -> Result<access::Grant, Problem> {
     auth.check_session(tx).await?;
-    let grant = auth.grant(tx).await?;
-    if !grant.is_student() && !(grant.can_read() && grant.can_write()) {
+    let grant = auth.account_grant(tx).await?;
+    if (grant.temporary_password() && (grant.is_admin() || grant.is_student()))
+        || (!grant.is_student() && !(grant.can_read() && grant.can_write()))
+    {
         return Err(Problem::Forbidden);
     }
     Ok(grant)
@@ -167,7 +169,8 @@ async fn target(
     let student = uuid(query.student_id)?;
     let mut client = app.pool.get().await?;
     let tx = snapshot(&mut client).await?;
-    if grant(&auth, &tx).await?.is_student() {
+    let grant = grant(&auth, &tx).await?;
+    if grant.is_student() || grant.temporary_password() {
         return Err(Problem::Forbidden);
     }
     let peer = tx

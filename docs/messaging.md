@@ -8,6 +8,8 @@ On wide screens, **Conversations** stays beside the open chat so you can switch 
 
 Teachers and administrators with write access can select **+** in the **Messages** header, then search for and select a teacher. Send a message to add the private conversation to both participants' **Direct messages** lists. Access follows both participants' current account permissions.
 
+Active teachers can receive private staff messages while their account setup is pending. An administrator can send the message first, then share a one-time sign-in link from the teacher's account details. Opening the link signs the teacher in so they can open **Direct messages** and reply before setting a password.
+
 Open **Student information** and use the message icon to start a private conversation. It appears for writable administrators and the student's current roster teacher when the student has an eligible account. Once a message is sent, both accounts can reopen the conversation from **Direct messages** and reply. Direct conversations carry text. Each read and send checks both participants' access and the current roster assignment.
 
 Open a room to see the conversation above the composer. Load earlier messages at the top. Course messages show the sender's current profile name when loaded, including messages sent before a name change. If the profile is unavailable, the message shows the name saved when it was sent. Group membership and account access are checked on each read and send. Changing a course assignment changes the student's available room. If delivery cannot be confirmed, retry with the same draft to recover the original message.
