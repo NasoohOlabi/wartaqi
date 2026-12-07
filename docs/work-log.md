@@ -1,5 +1,11 @@
 # Work log
 
+## 2026-12-07 08:07 Asia/Damascus (UTC+03:00) - Put the session date between day controls
+
+The owner reported an L-shaped gap and awkward day navigation on the Arabic dashboard. Reviewed the baseline and two synthetic layouts with Sol, then reviewed the implemented screenshots in a second round. The dashboard now groups the native date picker with its previous and next day buttons. Attendance counts and Today occupy the next row on phones, and the attendance and Add student buttons stay together. The Attendance page keeps its inline search and date layout and original keyboard order.
+
+The browser scenarios check Arabic and English control placement, touch targets, leap-day navigation, Today and keyboard focus, Add student, attendance and follow-up. The native date field follows the device format. Screenshots use synthetic records. Physical devices were not exercised.
+
 ## 2026-11-29 11:03 Asia/Damascus (UTC+03:00) - Paint the installed title bar with the header teal
 
 The owner showed an installed window whose caption was white above the teal header. That caption followed the light page color, `#f5fafc`. Light mode now requests the header color, `#004d57`. Dark mode still requests the page color, `#181a1b`, so the charcoal notebook does not get a teal caption. The manifest theme color is the teal header. The splash background stays the light page color.

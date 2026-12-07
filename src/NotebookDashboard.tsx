@@ -1,4 +1,4 @@
-import { ChevronLeft, ChevronRight, UserRoundPlus } from 'lucide-react'
+import { CalendarDays, ChevronLeft, ChevronRight, UserRoundPlus } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { useState } from 'react'
 import type { Attendance, Student } from '../shared/ledger'
@@ -7,8 +7,16 @@ import { setQuery, today } from './queryState'
 import { shiftIsoDate } from './dateStep'
 import './dashboard.css'
 
-export function SessionDateStepper({ date, className }: { date: string; className?: string }) {
-  const { language } = useLanguage()
+export function SessionDateStepper({
+  date,
+  className = '',
+  includePicker = false,
+}: {
+  date: string
+  className?: string
+  includePicker?: boolean
+}) {
+  const { language, t } = useLanguage()
   const ar = language === 'ar'
   const previous = ar ? 'اليوم السابق' : 'Previous day'
   const next = ar ? 'اليوم التالي' : 'Next day'
@@ -18,7 +26,7 @@ export function SessionDateStepper({ date, className }: { date: string; classNam
   const nextDay = shiftIsoDate(date, 1)
   return (
     <div
-      className={`session-date-stepper ${className ?? ''}`}
+      className={`${includePicker ? 'session-date-control' : 'session-date-stepper'} ${className}`}
       role="group"
       aria-label={ar ? 'التنقل بين الأيام' : 'Date navigation'}
     >
@@ -32,16 +40,31 @@ export function SessionDateStepper({ date, className }: { date: string; classNam
       >
         <ChevronLeft className="icon-directional mx-auto" size={18} aria-hidden="true" />
       </button>
-      <button
-        type="button"
-        className="secondary min-w-11 px-2 text-sm"
-        aria-label={todayLabel}
-        title={todayLabel}
-        disabled={date === currentDay}
-        onClick={() => setQuery({ date: currentDay })}
-      >
-        {todayLabel}
-      </button>
+      {includePicker ? (
+        <div className="session-date-field">
+          <input
+            aria-label={t('Session date')}
+            type="date"
+            required
+            value={date}
+            onChange={(event) => {
+              if (event.target.value) setQuery({ date: event.target.value })
+            }}
+          />
+          <CalendarDays size={16} aria-hidden="true" />
+        </div>
+      ) : (
+        <button
+          type="button"
+          className="secondary min-w-11 px-2 text-sm"
+          aria-label={todayLabel}
+          title={todayLabel}
+          disabled={date === currentDay}
+          onClick={() => setQuery({ date: currentDay })}
+        >
+          {todayLabel}
+        </button>
+      )}
       <button
         type="button"
         className="secondary size-11 shrink-0 p-0"
@@ -53,6 +76,25 @@ export function SessionDateStepper({ date, className }: { date: string; classNam
         <ChevronRight className="icon-directional mx-auto" size={18} aria-hidden="true" />
       </button>
     </div>
+  )
+}
+
+function SessionTodayButton({ date }: { date: string }) {
+  const { language } = useLanguage()
+  const label = language === 'ar' ? 'اليوم' : 'Today'
+  const currentDay = today()
+  const isToday = date === currentDay
+  return (
+    <button
+      type="button"
+      className="session-today"
+      aria-disabled={isToday}
+      onClick={() => {
+        if (!isToday) setQuery({ date: currentDay })
+      }}
+    >
+      {label}
+    </button>
   )
 }
 
@@ -128,47 +170,39 @@ export function NotebookDashboard({
     <section className="dashboard" aria-label={ar ? 'الرئيسية' : 'Dashboard'}>
       <section className="dashboard-actions">
         <div className="dashboard-session">
-          <label>
-            {t('Session date')}
-            <input
-              className="max-sm:px-2"
-              type="date"
-              value={date}
-              onChange={(event) => {
-                if (event.target.value) setQuery({ date: event.target.value })
-              }}
-            />
-          </label>
-          <div className="dashboard-status">
-            {!canRecord ? (
-              <p>{ar ? 'الحضور متاح للعرض فقط هنا.' : 'Attendance is view-only here.'}</p>
-            ) : !students.length ? (
-              <p>
-                {ar ? 'لا يوجد طلاب حاليون في هذا العرض.' : 'No current students in this view.'}
-              </p>
-            ) : (
-              <>
+          <SessionDateStepper date={date} includePicker />
+          <div className="dashboard-session-meta">
+            <div className="dashboard-status" role="status">
+              {!canRecord ? (
+                <p>{ar ? 'الحضور متاح للعرض فقط هنا.' : 'Attendance is view-only here.'}</p>
+              ) : !students.length ? (
                 <p>
-                  <span className="inline-block">
-                    {ar ? `${number(marked)} مسجل،` : `${number(marked)} marked,`}
-                  </span>{' '}
-                  <span className="inline-block">
-                    {ar ? `${number(unmarked)} غير مسجل` : `${number(unmarked)} unmarked`}
-                  </span>
+                  {ar ? 'لا يوجد طلاب حاليون في هذا العرض.' : 'No current students in this view.'}
                 </p>
-                {unmarked === 0 && (
+              ) : (
+                <>
                   <p>
-                    {ar ? 'تم تسجيل حضور جميع الطلاب.' : 'Attendance is complete for this date.'}
+                    <span className="inline-block">
+                      {ar ? `${number(marked)} مسجل،` : `${number(marked)} marked,`}
+                    </span>{' '}
+                    <span className="inline-block">
+                      {ar ? `${number(unmarked)} غير مسجل` : `${number(unmarked)} unmarked`}
+                    </span>
                   </p>
-                )}
-              </>
-            )}
+                  {unmarked === 0 && (
+                    <p>
+                      {ar ? 'تم تسجيل حضور جميع الطلاب.' : 'Attendance is complete for this date.'}
+                    </p>
+                  )}
+                </>
+              )}
+            </div>
+            <SessionTodayButton date={date} />
           </div>
-          <SessionDateStepper date={date} className="dashboard-date-stepper" />
         </div>
-        <div className="dashboard-buttons max-sm:basis-full">
+        <div className="dashboard-buttons max-lg:w-full">
           <button
-            className="primary dashboard-primary min-w-0 leading-tight max-sm:flex-1"
+            className="primary dashboard-primary min-w-0 flex-1 leading-tight"
             onClick={() => onAttendance(canRecord && marked > 0 && unmarked > 0)}
           >
             {canRecord && marked > 0 && unmarked > 0
