@@ -106,6 +106,8 @@ export async function mockSyntheticNotebook(
         return route.fulfill({ json: { success: true } })
       case '/api/device-accounts':
         return route.fulfill({ json: { accounts: [] } })
+      case '/api/messages/direct/target':
+        return route.fulfill({ json: { room: null } })
       case '/api/me':
         return route.fulfill({ json: { account: teacher } })
       case '/api/admin':
