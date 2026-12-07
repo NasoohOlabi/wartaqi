@@ -3233,6 +3233,12 @@ The owner asked for a plus button in Messages to start a direct chat with a teac
 
 All 30 focused Chromium cases passed, including English and Arabic at desktop and 320px widths, directory search, back navigation, and reopening a sent chat. Six native HTTP integration cases on disposable PostgreSQL passed, including replies across web instances, withdrawal, administrator access, and migration compatibility. Physical-device behavior was untested. The delivery PR records release checks and Railway verification.
 
-## 2026-12-07 11:03 Asia/Damascus - Verify the New chat URL offline
+On 2026-12-07 at 11:03 Asia/Damascus, both browser shards in PR #290 found that the offline test's expected application query keys omitted `messageView`. The fixture now checks that the actual New chat URL opens the cached shell offline, uses the canonical cache entry, and leaves private routes on the network. The full local release suite then passed with 366 browser cases and six skips. The chat branch merged the Accounts directory and course notification updates from `main` and retained their work log entries.
 
-Both browser shards in PR #290 found that the offline test's expected application query keys omitted `messageView`. The fixture now checks that the actual New chat URL opens the cached shell offline, uses the canonical cache entry, and leaves private routes on the network. The full local release suite then passed with 366 browser cases and six skips. The Accounts directory landed on `main` before the merge, so the chat branch merged that update and retained both work log entries.
+## 2026-12-07 10:49 Asia/Damascus - Preview course messages in notifications
+
+The owner asked to see who sent a course message and what it says in the phone notification. Course Web Push uses the sender's profile name and a short preview of the message, caption or poll question. Uncaptioned photos, videos and voice notes show their type in the subscriber's language. Existing course notifications open the same room when tapped.
+
+All six native push tests passed against migrated disposable PostgreSQL 17, including encrypted payloads, recipient authorization and Unicode length limits. All 22 desktop and mobile Chromium messaging cases passed, including display of an Arabic preview and its tap target. The delivery PR records release verification. Physical-device notification rendering needs a separate check.
+
+Merged the Accounts directory update from `main`, keeping both work-log entries and both sets of browser coverage records.

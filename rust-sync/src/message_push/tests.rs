@@ -29,7 +29,7 @@ fn limits_delivery_to_browser_push_providers() {
 }
 
 #[test]
-fn encrypts_a_generic_notification_with_the_browser_key_and_vapid() {
+fn encrypts_the_sender_and_message_preview_with_the_browser_key_and_vapid() {
     let push = Push::new(
         &URL_SAFE_NO_PAD.encode([1; 32]),
         "mailto:push-fixture@example.test".to_owned(),
@@ -46,6 +46,12 @@ fn encrypts_a_generic_notification_with_the_browser_key_and_vapid() {
             },
         },
         locale: "ar".to_owned(),
+        preview: MessagePreview {
+            sender_name: "أحمد".to_owned(),
+            body: "موعد الدرس\nغدًا".to_owned(),
+            attachment_kind: None,
+            has_poll: false,
+        },
     };
     let job = Job {
         subscription: 1,
@@ -71,14 +77,67 @@ fn encrypts_a_generic_notification_with_the_browser_key_and_vapid() {
     assert_eq!(
         serde_json::from_slice::<Value>(&plaintext).unwrap(),
         json!({
-            "title": "وارتق",
-            "body": "لديك إعلان جديد في الدورة.",
+            "title": "أحمد",
+            "body": "موعد الدرس غدًا",
             "courseId": job.course_id,
             "groupId": "announcements"
         }),
     );
     device.subscription.keys.auth = URL_SAFE_NO_PAD.encode([3; 17]);
     assert!(push.request(&job, &device).is_err());
+}
+
+#[test]
+fn bounds_previews_to_the_service_workers_utf16_limits() {
+    let preview = MessagePreview {
+        sender_name: "🙂".repeat(60),
+        body: "🙂".repeat(100),
+        attachment_kind: None,
+        has_poll: false,
+    };
+    let payload = notification_payload("course", "unassigned", "en", &preview);
+    assert_eq!(payload["title"], format!("{}…", "🙂".repeat(39)));
+    assert_eq!(payload["body"], format!("{}…", "🙂".repeat(79)));
+    assert_eq!(
+        preview_text(&"🙂".repeat(40), MAX_TITLE_UNITS),
+        "🙂".repeat(40)
+    );
+}
+
+#[test]
+fn uses_captions_and_poll_questions_or_localized_labels() {
+    let mut preview = MessagePreview {
+        sender_name: "Sam".to_owned(),
+        body: "  ".to_owned(),
+        attachment_kind: Some("voice".to_owned()),
+        has_poll: false,
+    };
+    for (kind, english, arabic) in [
+        ("image", "Photo", "صورة"),
+        ("video", "Video", "فيديو"),
+        ("voice", "Voice message", "رسالة صوتية"),
+    ] {
+        preview.attachment_kind = Some(kind.to_owned());
+        let payload = notification_payload("course", "unassigned", "en", &preview);
+        assert_eq!(payload["title"], "Sam");
+        assert_eq!(payload["body"], english);
+        assert_eq!(
+            notification_payload("course", "unassigned", "ar", &preview)["body"],
+            arabic
+        );
+    }
+    preview.body = "Listen before class".to_owned();
+    assert_eq!(
+        notification_payload("course", "unassigned", "en", &preview)["body"],
+        "Listen before class"
+    );
+    preview.attachment_kind = None;
+    preview.has_poll = true;
+    preview.body = "Which day works?".to_owned();
+    assert_eq!(
+        notification_payload("course", "unassigned", "en", &preview)["body"],
+        "Which day works?"
+    );
 }
 
 #[test]
@@ -167,13 +226,18 @@ async fn subscribe_learner(tx: &Transaction<'_>, course_id: Option<&str>) -> Tes
     }
 }
 
-async fn enqueue_test_message(tx: &Transaction<'_>, course_id: &str, author: &str) -> String {
+async fn enqueue_test_message(
+    tx: &Transaction<'_>,
+    course_id: &str,
+    author: &str,
+    body: &str,
+) -> String {
     let message: String = tx
         .query_one(
             r#"INSERT INTO course_messages (id, course_id, group_id, author_subject, sender_name, body)
-               VALUES (gen_random_uuid(), $1::text::uuid, 'unassigned', $2, 'Push fixture', 'Hello')
+               VALUES (gen_random_uuid(), $1::text::uuid, 'unassigned', $2, 'Saved name', $3)
                RETURNING id::text"#,
-            &[&course_id, &author],
+            &[&course_id, &author, &body],
         )
         .await
         .unwrap()
@@ -210,23 +274,36 @@ async fn queues_only_current_members_and_rechecks_after_membership_or_session_ch
     let recipient = subscribe_learner(&tx, Some(&course)).await;
     subscribe_learner(&tx, None).await;
 
-    let first = enqueue_test_message(&tx, &course, &sender.subject).await;
+    let first = enqueue_test_message(&tx, &course, &sender.subject, "Hello").await;
     let [job] = claim(&tx).await.unwrap().try_into().ok().unwrap();
     assert_eq!(job.message_id, first);
     assert_eq!(job.session_id, recipient.session);
     assert_eq!(job.attempts, 1);
     assert!(claim(&tx).await.unwrap().is_empty());
-    assert!(authorized_device(&tx, &job).await.unwrap().is_some());
+    let device = authorized_device(&tx, &job).await.unwrap().unwrap();
+    assert_eq!(device.preview.sender_name, "Push fixture");
+    assert_eq!(device.preview.body, "Hello");
     settle(&tx, &job, None, Delivery::Retry(None))
         .await
         .unwrap();
     assert!(claim(&tx).await.unwrap().is_empty());
 
-    let second = enqueue_test_message(&tx, &course, &sender.subject).await;
+    let second = enqueue_test_message(&tx, &course, &sender.subject, "").await;
+    tx.execute(
+        "INSERT INTO course_message_media (message_id, kind, mime_type, filename, bytes)
+         VALUES ($1::text::uuid, 'image', 'image/png', 'private.png', '\\x01')",
+        &[&second],
+    )
+    .await
+    .unwrap();
     let [new_job] = claim(&tx).await.unwrap().try_into().ok().unwrap();
     assert_eq!(new_job.message_id, second);
     settle(&tx, &job, None, Delivery::Complete).await.unwrap();
-    assert!(authorized_device(&tx, &new_job).await.unwrap().is_some());
+    let device = authorized_device(&tx, &new_job).await.unwrap().unwrap();
+    assert_eq!(
+        notification_payload(&course, "unassigned", "en", &device.preview)["body"],
+        "Photo"
+    );
     tx.execute(
         r#"UPDATE course_enrollments SET active = false
            WHERE course_id = $1::text::uuid AND student_id = $2::text::uuid"#,
@@ -238,7 +315,7 @@ async fn queues_only_current_members_and_rechecks_after_membership_or_session_ch
     settle(&tx, &new_job, None, Delivery::Complete)
         .await
         .unwrap();
-    enqueue_test_message(&tx, &course, &sender.subject).await;
+    enqueue_test_message(&tx, &course, &sender.subject, "Hello again").await;
     assert!(claim(&tx).await.unwrap().is_empty());
 
     tx.execute(
@@ -248,7 +325,7 @@ async fn queues_only_current_members_and_rechecks_after_membership_or_session_ch
     )
     .await
     .unwrap();
-    enqueue_test_message(&tx, &course, &sender.subject).await;
+    enqueue_test_message(&tx, &course, &sender.subject, "Hello again").await;
     tx.execute(
         "DELETE FROM neon_auth.session WHERE id = $1::text::uuid",
         &[&recipient.session],

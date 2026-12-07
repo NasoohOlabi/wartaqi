@@ -124,7 +124,7 @@
         "messaging.spec.ts :: teacher starts a direct chat and reopens it from the inbox in ar",
         "messaging.spec.ts :: administrator can open the same teacher picker from the inbox",
         "messaging.spec.ts :: notification opt-in and opt-out follow the user action",
-        "messaging.spec.ts :: service worker shows a generic notification and validates its conversation link"
+        "messaging.spec.ts :: service worker shows the sender and message preview and validates its conversation link"
       ]
     },
     {
