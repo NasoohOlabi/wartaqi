@@ -3,6 +3,7 @@ import { ProfileMenu, type Profile } from './ProfileMenu'
 import { ArrowLeft, BookOpen, House, MessagesSquare, Settings, UserRound } from 'lucide-react'
 import { useLanguage, type TranslationKey } from './useLanguage'
 import {
+  messagesInbox,
   navigateNotebook,
   openChildView,
   queryHref,
@@ -70,17 +71,16 @@ export function WorkspaceNavigation({
     'invitation-message',
   ].includes(query.view)
   const messagesActive = query.view === 'messages'
-  const inbox = { view: 'messages', messageCourse: '', messageGroup: '' }
   const messagesButton = (
     <a
-      href={queryHref(inbox)}
+      href={queryHref(messagesInbox)}
       className={messagesActive ? 'active' : ''}
       aria-current={messagesActive ? 'page' : undefined}
       onClick={(event) => {
         if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey)
           return
         event.preventDefault()
-        setQuery(inbox, true)
+        setQuery(messagesInbox, true)
       }}
     >
       <MessagesSquare size={20} strokeWidth={1.6} aria-hidden="true" focusable="false" />

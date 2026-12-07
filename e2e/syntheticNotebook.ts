@@ -130,6 +130,7 @@ export async function mockSyntheticNotebook(
         return route.fallback()
     }
   })
+  return students
 }
 
 export async function openNotebookHistory(page: Page, language: 'en' | 'ar' = 'en') {

@@ -1,5 +1,6 @@
 import { createECDH, randomBytes, randomUUID } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
+import { io, type Socket } from 'socket.io-client'
 import { expect, test, vi } from 'vitest-runner'
 import { z } from 'zod'
 import { sentMessageSchema } from '../src/messaging/contracts'
@@ -12,6 +13,7 @@ const roomList = z.object({
     z.object({
       courseId: z.uuid(),
       groupId: z.string(),
+      courseOpen: z.boolean(),
       canPost: z.boolean(),
     }),
   ),
@@ -55,8 +57,8 @@ integration(
       expect(rooms.headers.get('cache-control')).toContain('no-store')
       expect(roomList.parse(await rooms.json()).rooms).toEqual(
         expect.arrayContaining([
-          { courseId: course, groupId: 'announcements', canPost: false },
-          { courseId: course, groupId: teacher.id, canPost: true },
+          { courseId: course, groupId: 'announcements', courseOpen: true, canPost: false },
+          { courseId: course, groupId: teacher.id, courseOpen: true, canPost: true },
         ]),
       )
       expect((await call(outsider, 'rooms')).status).toBe(403)
@@ -162,9 +164,148 @@ integration(
       await pool.query('UPDATE course_enrollments SET active = false WHERE id = $1', [membership])
       expect((await call(student, announcement)).status).toBe(403)
       await pool.query('UPDATE courses SET open = false WHERE id = $1', [course])
+      expect(roomList.parse(await (await call(otherStudent, 'rooms')).json()).rooms).toContainEqual(
+        {
+          courseId: course,
+          groupId: 'announcements',
+          courseOpen: false,
+          canPost: false,
+        },
+      )
       expect((await call(otherStudent, announcement)).status).toBe(200)
       expect((await call(admin, 'send', write('announcements', 'Closed course'))).status).toBe(403)
     } finally {
+      await fixture.close()
+    }
+  },
+  60_000,
+)
+
+integration(
+  'keeps direct messages private, delivers replies across instances and rechecks assignment',
+  async () => {
+    if (!databaseUrl) throw new Error('Disposable database required')
+    const fixture = await messagingFixture(databaseUrl)
+    const sockets: Socket[] = []
+    try {
+      const { origin, pool } = fixture
+      const otherOrigin = await fixture.start()
+      const [teacher, otherTeacher, admin, student, otherStudent] = await Promise.all([
+        fixture.staff('Assigned teacher', 'teacher'),
+        fixture.staff('Unassigned teacher', 'teacher'),
+        fixture.staff('Private chat administrator', 'administrator'),
+        fixture.student('Linked student'),
+        fixture.student('Other student'),
+      ])
+      await pool.query('UPDATE students SET teacher_id = $1 WHERE id = $2', [
+        teacher.id,
+        student.id,
+      ])
+      const directView = z.object({ peerId: z.uuid(), peerName: z.string(), canPost: z.boolean() })
+      const target = z.object({ room: directView.nullable() })
+      const list = z.object({ rooms: z.array(directView) })
+      const call = (actor: typeof student, path: string, body?: unknown) =>
+        messagingRequest(origin, actor, `direct/${path}`, body)
+      const tutorRoom = { peerId: teacher.subject, peerName: 'Assigned teacher', canPost: true }
+      const learnerRoom = { peerId: student.subject, peerName: 'Linked student', canPost: true }
+      const profile = `target?studentId=${student.id}`
+      const history = (peer: typeof student) => `history?peerId=${peer.subject}`
+      const thread = (peer: typeof student) => `room?peerId=${peer.subject}`
+      const post = (peer: typeof student, body: string) => ({
+        id: randomUUID(),
+        peerId: peer.subject,
+        body,
+      })
+
+      const profileResponse = await call(teacher, profile)
+      expect(profileResponse.headers.get('cache-control')).toContain('no-store')
+      expect(target.parse(await profileResponse.json()).room).toEqual(learnerRoom)
+      expect(target.parse(await (await call(admin, profile)).json()).room).toEqual(learnerRoom)
+      expect(target.parse(await (await call(otherTeacher, profile)).json()).room).toBeNull()
+      expect((await call(student, thread(teacher))).status).toBe(403)
+      expect((await call(student, 'send', post(teacher, 'Unsolicited'))).status).toBe(403)
+      expect((await call(otherTeacher, history(student))).status).toBe(403)
+      expect((await call(teacher, 'send', post(otherStudent, 'Outside the roster'))).status).toBe(
+        403,
+      )
+      expect(list.parse(await (await call(teacher, 'rooms')).json()).rooms).toEqual([])
+      expect(
+        messagePage.parse(await (await call(teacher, history(student))).json()).messages,
+      ).toEqual([])
+
+      const hints = [0, 0, 0]
+      await Promise.all(
+        [teacher, student, otherTeacher].map((actor, index) => {
+          const socket = io(otherOrigin, {
+            auth: { userId: actor.subject },
+            extraHeaders: { Cookie: actor.cookie, Origin: otherOrigin },
+            transports: ['websocket'],
+            timeout: 4_000,
+            reconnection: false,
+            autoConnect: false,
+          })
+          sockets.push(socket)
+          socket.on('workspace:changed', () => hints[index]++)
+          return new Promise<void>((resolve, reject) => {
+            socket.once('connect', resolve)
+            socket.once('connect_error', reject)
+            socket.connect()
+          })
+        }),
+      )
+
+      const first = post(student, 'First private message')
+      const sent = sendResponse.parse(await (await call(teacher, 'send', first)).json()).message
+      expect(sent).toMatchObject({ id: first.id, body: first.body, mine: true })
+      expect(sendResponse.parse(await (await call(teacher, 'send', first)).json()).message).toEqual(
+        sent,
+      )
+      expect((await call(teacher, 'send', { ...first, body: 'Changed retry' })).status).toBe(409)
+      expect(list.parse(await (await call(teacher, 'rooms')).json()).rooms).toEqual([learnerRoom])
+      expect(list.parse(await (await call(student, 'rooms')).json()).rooms).toEqual([tutorRoom])
+      expect(list.parse(await (await call(admin, 'rooms')).json()).rooms).toEqual([])
+      expect(
+        messagePage.parse(await (await call(admin, history(student))).json()).messages,
+      ).toEqual([])
+      expect((await call(otherStudent, history(teacher))).status).toBe(403)
+      expect(
+        messagePage.parse(await (await call(student, history(teacher))).json()).messages,
+      ).toMatchObject([
+        { id: first.id, body: first.body, senderName: 'Assigned teacher', mine: false },
+      ])
+
+      const started = performance.now()
+      const receiving = messagingRequest(
+        otherOrigin,
+        teacher,
+        `direct/${history(student)}&after=${sent.sequence}&wait=1`,
+      )
+      await delay(150)
+      const reply = post(teacher, 'Private reply')
+      expect((await call(student, 'send', reply)).ok).toBe(true)
+      expect(messagePage.parse(await (await receiving).json()).messages).toMatchObject([
+        { id: reply.id, body: reply.body, senderName: 'Linked student', mine: false },
+      ])
+      expect(performance.now() - started).toBeLessThan(4000)
+      await expect.poll(() => hints).toEqual([2, 2, 0])
+
+      await pool.query('UPDATE students SET teacher_id = $1 WHERE id = $2', [
+        otherTeacher.id,
+        student.id,
+      ])
+      expect((await call(teacher, history(student))).status).toBe(403)
+      expect((await call(student, 'send', post(teacher, 'After reassignment'))).status).toBe(403)
+      expect(list.parse(await (await call(student, 'rooms')).json()).rooms).toEqual([])
+      expect(
+        messagePage.parse(await (await call(otherTeacher, history(student))).json()).messages,
+      ).toEqual([])
+      await pool.query('UPDATE app_accounts SET active = false WHERE auth_user_id = $1', [
+        student.subject,
+      ])
+      expect(target.parse(await (await call(admin, profile)).json()).room).toBeNull()
+      expect((await call(admin, 'send', post(student, 'After withdrawal'))).status).toBe(403)
+    } finally {
+      sockets.forEach((socket) => socket.disconnect())
       await fixture.close()
     }
   },

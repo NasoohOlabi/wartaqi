@@ -16,6 +16,8 @@ use tokio_postgres::{IsolationLevel, Row, Transaction};
 
 use crate::{access, api, ledger, message_push, session_identity, writes::Error};
 
+#[path = "direct_messages.rs"]
+mod direct;
 #[path = "message_media.rs"]
 mod media;
 #[path = "message_polls.rs"]
@@ -58,8 +60,20 @@ impl Room {
     }
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum RoomChange {
+    Course(Room),
+    Direct(direct::Pair),
+}
+
+impl RoomChange {
+    pub(crate) fn direct_notification(payload: &str) -> Option<direct::Pair> {
+        direct::Pair::from_notification(payload)
+    }
+}
+
 // Some(room) wakes its readers. None wakes every room on listener recovery or a grant change.
-pub(crate) type Hints = broadcast::Sender<Option<Room>>;
+pub(crate) type Hints = broadcast::Sender<Option<RoomChange>>;
 
 #[derive(Clone)]
 struct App {
@@ -85,6 +99,7 @@ pub(crate) fn router(
         .route("/api/messages/rooms", get(rooms))
         .route("/api/messages/history", get(history))
         .route("/api/messages/send", post(send))
+        .merge(direct::routes())
         .route("/api/messages/vote", post(polls::vote))
         .route("/api/messages/poll-voters", get(polls::voters))
         .route(
@@ -214,14 +229,14 @@ async fn rooms(State(app): State<App>, headers: HeaderMap) -> Result<Response, P
     auth.check_session(&tx).await?;
     auth.grant(&tx).await?;
     let rooms = tx.query(
-        "SELECT course_id::text, course_name, group_id, group_name, can_post
-         FROM public.wartaq_message_rooms($1)
-         ORDER BY course_name, course_id, (group_id <> 'announcements'), group_name NULLS LAST, group_id",
+        "SELECT r.course_id::text, r.course_name, r.group_id, r.group_name, r.can_post, c.open
+         FROM public.wartaq_message_rooms($1) r JOIN public.courses c ON c.id = r.course_id
+         ORDER BY r.course_name, r.course_id, (r.group_id <> 'announcements'), r.group_name NULLS LAST, r.group_id",
         &[&auth.subject],
     ).await?.into_iter().map(|row| json!({
         "courseId": row.get::<_, String>(0), "courseName": row.get::<_, String>(1),
         "groupId": row.get::<_, String>(2), "groupName": row.get::<_, Option<String>>(3),
-        "canPost": row.get::<_, bool>(4),
+        "canPost": row.get::<_, bool>(4), "courseOpen": row.get::<_, bool>(5),
     })).collect::<Vec<_>>();
     tx.commit().await?;
     Ok(reply(json!({ "rooms": rooms })))
@@ -265,6 +280,31 @@ enum Cursor {
     After(i64),
 }
 
+impl Cursor {
+    fn parse(
+        before: Option<i64>,
+        after: Option<i64>,
+        wait: Option<u8>,
+    ) -> Result<(Self, bool), Problem> {
+        match (before, after, wait) {
+            (None, None, None) => Ok((Self::Latest, false)),
+            (Some(sequence), None, None) if sequence > 0 => Ok((Self::Before(sequence), false)),
+            (None, Some(sequence), wait @ (None | Some(1))) if sequence >= 0 => {
+                Ok((Self::After(sequence), wait.is_some()))
+            }
+            _ => Err(Problem::Invalid),
+        }
+    }
+
+    fn query(self) -> (&'static str, &'static str, Option<i64>) {
+        match self {
+            Self::Latest => ("$3::bigint IS NULL", "DESC", None),
+            Self::Before(sequence) => ("sequence < $3", "DESC", Some(sequence)),
+            Self::After(sequence) => ("sequence > $3", "ASC", Some(sequence)),
+        }
+    }
+}
+
 struct Page {
     messages: Vec<Value>,
     has_more: bool,
@@ -299,11 +339,7 @@ async fn read_page(
         .await?;
     auth.check_session(&tx).await?;
     room_access(&tx, &auth.subject, room).await?;
-    let (boundary, sort, sequence) = match cursor {
-        Cursor::Latest => ("$3::bigint IS NULL", "DESC", None),
-        Cursor::Before(sequence) => ("sequence < $3", "DESC", Some(sequence)),
-        Cursor::After(sequence) => ("sequence > $3", "ASC", Some(sequence)),
-    };
+    let (boundary, sort, sequence) = cursor.query();
     let query = format!(
         "SELECT {MESSAGE_COLUMNS}, poll IS NOT NULL AS has_poll, {}
          FROM public.course_messages WHERE course_id = $1::text::uuid
@@ -364,12 +400,22 @@ async fn read_page(
     })
 }
 
-async fn wait_for_room(receiver: &mut broadcast::Receiver<Option<Room>>, room: &Room) {
-    loop {
-        match receiver.recv().await {
-            Ok(Some(changed)) if changed != *room => continue,
-            _ => break,
+async fn wait_for_room(
+    receiver: &mut broadcast::Receiver<Option<RoomChange>>,
+    room: &RoomChange,
+    shutdown: &mut watch::Receiver<()>,
+) -> Result<(), Problem> {
+    let wake = async {
+        loop {
+            match receiver.recv().await {
+                Ok(Some(changed)) if changed != *room => continue,
+                _ => break,
+            }
         }
+    };
+    tokio::select! {
+        _ = tokio::time::timeout(WAIT, wake) => Ok(()),
+        _ = shutdown.changed() => Err(Problem::Unavailable),
     }
 }
 
@@ -385,14 +431,7 @@ async fn history(
         group_id: query.group_id,
     }
     .normalized()?;
-    let (cursor, wait) = match (query.before, query.after, query.wait) {
-        (None, None, None) => (Cursor::Latest, false),
-        (Some(sequence), None, None) if sequence > 0 => (Cursor::Before(sequence), false),
-        (None, Some(sequence), wait @ (None | Some(1))) if sequence >= 0 => {
-            (Cursor::After(sequence), wait.is_some())
-        }
-        _ => return Err(Problem::Invalid),
-    };
+    let (cursor, wait) = Cursor::parse(query.before, query.after, query.wait)?;
     let tracked = query.polls.as_deref().map(polls::tracked_ids).transpose()?;
     let ids = tracked.as_deref().unwrap_or_default();
     // Subscribe before reading so a commit between the first query and the wait still wakes us.
@@ -401,10 +440,12 @@ async fn history(
     if let Some(receiver) = &mut receiver
         && page.messages.is_empty()
     {
-        tokio::select! {
-            _ = tokio::time::timeout(WAIT, wait_for_room(receiver, &room)) => {},
-            _ = app.shutdown.changed() => return Err(Problem::Unavailable),
-        }
+        wait_for_room(
+            receiver,
+            &RoomChange::Course(room.clone()),
+            &mut app.shutdown,
+        )
+        .await?;
         // The wait holds no pool slot or grant. A move, sign-out or expiry can revoke this request.
         page = read_page(&app, &auth, &room, cursor, ids, false).await?;
     }

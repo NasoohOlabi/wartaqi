@@ -77,6 +77,7 @@ import { ProfileSettings } from './ProfileSettings'
 import { teacherStudentUpdateSchema, type NeonTeacher } from '../shared/neon'
 import { OfflineAttendance } from './OfflineAttendance'
 import { TelegramConversationsPage } from './TelegramConversationsPage'
+import { StudentMessageButton } from './messaging/StudentMessageButton'
 
 const MessagesPage = lazy(() => import('./messaging/MessagesPage'))
 
@@ -765,6 +766,7 @@ function Notebook({
             refresh={ledger.refresh}
             busy={ledger.busy}
             canWrite={!disabled}
+            canMessage={!cached && access.canWrite}
             offline={ledger.offline}
             save={ledger.save}
             saveStudentProfile={ledger.saveStudentProfile}
@@ -1017,6 +1019,7 @@ function StudentDetails({
   refresh,
   busy,
   canWrite,
+  canMessage,
   offline,
   save,
   saveStudentProfile,
@@ -1038,6 +1041,7 @@ function StudentDetails({
   refresh?: () => Promise<boolean>
   busy: boolean
   canWrite: boolean
+  canMessage: boolean
   offline: boolean
   save: Save
   saveStudentProfile: SaveStudentProfile
@@ -1133,6 +1137,13 @@ function StudentDetails({
           }
           actions={
             <>
+              {userId && canMessage && !offline && student.active && (
+                <StudentMessageButton
+                  key={`${userId}:${student.studentId}`}
+                  userId={userId}
+                  studentId={student.studentId}
+                />
+              )}
               {(editInSettings || (userId && canWrite && !editing)) && (
                 <button
                   className="icon-button"

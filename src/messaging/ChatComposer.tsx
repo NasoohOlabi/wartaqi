@@ -53,6 +53,7 @@ function attachmentName(kind: AttachmentKind, language: Language) {
 }
 
 export function ChatComposer({
+  allowExtras,
   draft,
   setDraft,
   send,
@@ -61,6 +62,7 @@ export function ChatComposer({
   sendError,
   language,
 }: {
+  allowExtras: boolean
   draft: Draft | null
   setDraft: Dispatch<SetStateAction<Draft | null>>
   send: () => void
@@ -315,7 +317,7 @@ export function ChatComposer({
             </div>
           ) : (
             <div className="chat-composer-row">
-              {!details && (
+              {allowExtras && !details && (
                 <details
                   className="chat-attachments"
                   ref={attachments}
@@ -402,7 +404,7 @@ export function ChatComposer({
                 aria-describedby={validation ? `${composerId}-validation` : undefined}
                 onChange={(event) => updateText(event.target.value)}
               />
-              {!details && (
+              {allowExtras && !details && (
                 <button
                   className="chat-icon"
                   type="button"
@@ -431,33 +433,37 @@ export function ChatComposer({
               </button>
             </div>
           )}
-          <input
-            ref={photoFile}
-            className="sr-only"
-            type="file"
-            tabIndex={-1}
-            aria-label={ar ? 'ملف الصورة' : 'Photo file'}
-            accept={Object.keys(chatMedia.image.types).join(',')}
-            onChange={(event) => pickFile('image', event.currentTarget)}
-          />
-          <input
-            ref={videoFile}
-            className="sr-only"
-            type="file"
-            tabIndex={-1}
-            aria-label={ar ? 'ملف الفيديو' : 'Video file'}
-            accept={Object.keys(chatMedia.video.types).join(',')}
-            onChange={(event) => pickFile('video', event.currentTarget)}
-          />
-          <input
-            ref={voiceFile}
-            className="sr-only"
-            type="file"
-            tabIndex={-1}
-            aria-label={ar ? 'ملف صوتي' : 'Audio file'}
-            accept={Object.keys(chatMedia.voice.types).join(',')}
-            onChange={(event) => pickFile('voice', event.currentTarget)}
-          />
+          {allowExtras && (
+            <>
+              <input
+                ref={photoFile}
+                className="sr-only"
+                type="file"
+                tabIndex={-1}
+                aria-label={ar ? 'ملف الصورة' : 'Photo file'}
+                accept={Object.keys(chatMedia.image.types).join(',')}
+                onChange={(event) => pickFile('image', event.currentTarget)}
+              />
+              <input
+                ref={videoFile}
+                className="sr-only"
+                type="file"
+                tabIndex={-1}
+                aria-label={ar ? 'ملف الفيديو' : 'Video file'}
+                accept={Object.keys(chatMedia.video.types).join(',')}
+                onChange={(event) => pickFile('video', event.currentTarget)}
+              />
+              <input
+                ref={voiceFile}
+                className="sr-only"
+                type="file"
+                tabIndex={-1}
+                aria-label={ar ? 'ملف صوتي' : 'Audio file'}
+                accept={Object.keys(chatMedia.voice.types).join(',')}
+                onChange={(event) => pickFile('voice', event.currentTarget)}
+              />
+            </>
+          )}
         </>
       )}
       {fileError && <p role="alert">{fileError}</p>}

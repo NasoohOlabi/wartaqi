@@ -1,6 +1,10 @@
-# Course messages
+# Messages
 
 Open **Messages** from the app navigation. Each available course has an **Announcements** room and one or more teacher-group chats. Students can read announcements for their active enrollments and post to the group assigned on each enrollment. Students without an assigned teacher use **Unassigned**. Teachers can post announcements for courses with an active group of their own. Administrators can post course-wide announcements and use all groups. Closing a course keeps authorized history available and closes the composer.
+
+Active course groups appear first, with **Direct messages** underneath. Expand **Closed course archive** at the bottom to read past course conversations.
+
+Open **Student information** and use the message icon to start a private conversation. It appears for writable administrators and the student's current roster teacher when the student has an eligible account. Once a message is sent, both accounts can reopen the conversation from **Direct messages** and reply. Direct conversations carry text. Each read and send checks both participants' access and the current roster assignment.
 
 Open a room to see the conversation above the composer. Load earlier messages at the top. Group membership and account access are checked on each read and send. Changing a course assignment changes the student's available room. If delivery cannot be confirmed, retry with the same draft to recover the original message.
 
@@ -19,3 +23,5 @@ Web Push sends from a PostgreSQL queue. The worker checks the subscription's liv
 Use the [Railway runbook](railway-setup.md) for migrations and provider configuration. Use private full PostgreSQL backups for message history. The selective notebook transfer covers notebook data and does not include message history, device subscriptions or pending push delivery.
 
 Polls, votes and attachment bytes are part of PostgreSQL message history. The server checks current room access for every attachment request, including video seeking. Plan backup storage for attachments as the room archive grows.
+
+Direct conversations use the same PostgreSQL sequence-based delivery and exact send retries. Full private PostgreSQL backups preserve their history. Web Push subscriptions cover course rooms.

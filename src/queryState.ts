@@ -1,6 +1,6 @@
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import { z } from 'zod'
-import { messageGroupSchema } from './messaging/contracts'
+import { messageGroupSchema, messagePeerSchema } from './messaging/contracts'
 import { appViewQueryKeys } from './appViewQueryKeys'
 
 export function useRosterSearch(
@@ -73,6 +73,7 @@ export function useQueryState() {
     course: z.uuid().safeParse(query.get('course')).data ?? '',
     messageCourse: query.get('messageCourse') ?? '',
     messageGroup: query.get('messageGroup') ?? '',
+    messagePeer: query.get('messagePeer') ?? '',
     courseScope:
       z.union([z.uuid(), z.literal('none'), z.literal('all')]).safeParse(query.get('course'))
         .data ?? '',
@@ -95,11 +96,32 @@ export function useQueryState() {
 }
 // Invitation receipts and sign-in stay in the URL and are absent from the service worker allowlist.
 const allowedKeys = new Set<string>([...appViewQueryKeys, 'inviteMessage', 'login'])
-const messageKeys = new Set(['page', 'view', 'login', 'messageCourse', 'messageGroup'])
+const messageKeys = new Set([
+  'page',
+  'view',
+  'login',
+  'messageCourse',
+  'messageGroup',
+  'messagePeer',
+])
+export const messagesInbox = {
+  view: 'messages',
+  messageCourse: '',
+  messageGroup: '',
+  messagePeer: '',
+}
 
 function sanitizeMessageNavigation(query: URLSearchParams) {
   if (query.get('view') === 'messages') {
     for (const key of [...query.keys()]) if (!messageKeys.has(key)) query.delete(key)
+    const peer = messagePeerSchema.safeParse(query.get('messagePeer')).data
+    if (peer) {
+      query.set('messagePeer', peer.toLowerCase())
+      query.delete('messageCourse')
+      query.delete('messageGroup')
+      return
+    }
+    query.delete('messagePeer')
     const course = z.uuid().safeParse(query.get('messageCourse')).data
     const group = messageGroupSchema.safeParse(query.get('messageGroup')).data
     if (course && group) {
@@ -108,6 +130,7 @@ function sanitizeMessageNavigation(query: URLSearchParams) {
       return
     }
   }
+  query.delete('messagePeer')
   query.delete('messageCourse')
   query.delete('messageGroup')
 }
