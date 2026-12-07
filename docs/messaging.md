@@ -4,6 +4,8 @@ Open **Messages** from the app navigation. Each available course has an **Announ
 
 Active course groups appear first, with **Direct messages** underneath. Expand **Closed course archive** at the bottom to read past course conversations.
 
+On wide screens, **Conversations** stays beside the open chat so you can switch rooms directly. A private conversation opened from a student profile appears in the sidebar before its first message. On phones, use the chat's return button to leave the room.
+
 Open **Student information** and use the message icon to start a private conversation. It appears for writable administrators and the student's current roster teacher when the student has an eligible account. Once a message is sent, both accounts can reopen the conversation from **Direct messages** and reply. Direct conversations carry text. Each read and send checks both participants' access and the current roster assignment.
 
 Open a room to see the conversation above the composer. Load earlier messages at the top. Course messages show the sender's current profile name when loaded, including messages sent before a name change. If the profile is unavailable, the message shows the name saved when it was sent. Group membership and account access are checked on each read and send. Changing a course assignment changes the student's available room. If delivery cannot be confirmed, retry with the same draft to recover the original message.

@@ -179,12 +179,14 @@ export function ChatRoom({
   draft,
   setDraft,
   onDenied,
+  onMessageSent,
 }: {
   userId: string
   room: Conversation
   draft: Draft | null
   setDraft: Dispatch<React.SetStateAction<Draft | null>>
   onDenied: (operation: 'read' | 'send') => void
+  onMessageSent?: () => void
 }) {
   const { language, t } = useLanguage()
   const ar = language === 'ar'
@@ -384,6 +386,7 @@ export function ChatRoom({
           previous && { ...previous, messages: mergeMessages(previous.messages, [message]) },
       )
       setDraft((current) => (current?.receipt === id ? null : current))
+      if ('peerId' in key) onMessageSent?.()
     } catch (cause) {
       if (controller.signal.aborted) return
       if (accessDenied(cause)) {
