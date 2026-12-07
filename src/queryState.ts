@@ -303,9 +303,11 @@ export function navigateNotebook(
   )
 }
 
+const accountGroupingSchema = z.enum(['role', 'status'])
 const tableStateSchema = z.object({
   sorting: z.array(z.object({ id: z.string().max(100), desc: z.boolean() })).max(30),
   filters: z.array(z.object({ id: z.string().max(100), value: z.string().max(200) })).max(30),
+  groupBy: accountGroupingSchema.optional().catch(undefined),
 })
 type TableState = z.infer<typeof tableStateSchema>
 const emptyTableState: TableState = { sorting: [], filters: [] }
@@ -345,7 +347,23 @@ export function useTableQuery(id: string) {
 }
 export function setTableQuery(id: string, state: TableState) {
   const states = readTableStates(window.location.search)
-  if (!state.sorting.length && !state.filters.length) delete states[id]
+  if (!state.sorting.length && !state.filters.length && !state.groupBy) delete states[id]
   else states[id] = state
   setQuery({ tables: Object.keys(states).length ? encodeTableState(JSON.stringify(states)) : '' })
+}
+
+export const accountsTableId = 'admin-accounts'
+
+export function useAccountGrouping() {
+  const { groupBy } = useTableQuery(accountsTableId)
+  return {
+    groupBy,
+    setGroupBy: (value: string) => {
+      const current = readTableStates(window.location.search)[accountsTableId] ?? emptyTableState
+      setTableQuery(accountsTableId, {
+        ...current,
+        groupBy: accountGroupingSchema.safeParse(value).data,
+      })
+    },
+  }
 }

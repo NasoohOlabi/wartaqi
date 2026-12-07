@@ -103,7 +103,9 @@ export function TableFilters<T>(props: TableFilterProps<T>) {
   if (drafts.length !== added.length) setAdded(drafts)
   const count = active.size + (registration && registration.value !== 'all' ? 1 : 0)
   const selected = new Set([...active, ...drafts])
-  const available = model.columns.filter((column) => !selected.has(column.id))
+  const available = model.columns.filter(
+    (column) => column.filterable !== false && !selected.has(column.id),
+  )
   return (
     <div className="sort-toolbar">
       <button
