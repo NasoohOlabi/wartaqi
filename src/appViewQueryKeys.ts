@@ -16,6 +16,7 @@ export const appViewQueryKeys = [
   'messageCourse',
   'messageGroup',
   'messagePeer',
+  'messageView',
   'studentMode',
   'all',
   'missing',

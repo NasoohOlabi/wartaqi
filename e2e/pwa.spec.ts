@@ -143,6 +143,8 @@ function viewQueryValue(key: (typeof appViewQueryKeys)[number]) {
       return courseId
     case 'messageGroup':
       return 'announcements'
+    case 'messageView':
+      return 'new'
     case 'courseView':
       return 'students'
     case 'studentMode':

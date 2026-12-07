@@ -19,6 +19,7 @@ const MESSAGE_COLUMNS: &str = "id::text, sequence, author_subject::text, sender_
 pub(super) fn routes() -> Router<App> {
     Router::new()
         .route("/api/messages/direct/rooms", get(rooms))
+        .route("/api/messages/direct/contacts", get(contacts))
         .route("/api/messages/direct/target", get(target))
         .route("/api/messages/direct/room", get(room))
         .route("/api/messages/direct/history", get(history))
@@ -27,24 +28,24 @@ pub(super) fn routes() -> Router<App> {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct Pair {
-    staff: String,
-    student: String,
+    first: String,
+    second: String,
 }
 
 impl Pair {
     pub(super) fn from_notification(payload: &str) -> Option<Self> {
-        let (staff, student) = payload.split_once(':')?;
-        if staff == student || !ledger::valid_uuid(staff) || !ledger::valid_uuid(student) {
+        let (first, second) = payload.split_once(':')?;
+        if first == second || !ledger::valid_uuid(first) || !ledger::valid_uuid(second) {
             return None;
         }
         Some(Self {
-            staff: staff.to_owned(),
-            student: student.to_owned(),
+            first: first.to_owned(),
+            second: second.to_owned(),
         })
     }
 
     pub(crate) fn subjects(&self) -> [&str; 2] {
-        [&self.staff, &self.student]
+        [&self.first, &self.second]
     }
 }
 
@@ -60,8 +61,8 @@ impl Peer {
             id: row.get(0),
             name: row.get(1),
             pair: Pair {
-                staff: row.get(2),
-                student: row.get(3),
+                first: row.get(2),
+                second: row.get(3),
             },
         }
     }
@@ -113,6 +114,32 @@ async fn rooms(State(app): State<App>, headers: HeaderMap) -> Result<Response, P
                  ORDER BY m.sequence DESC LIMIT 1
              ) latest ON true
              ORDER BY latest.sequence DESC",
+            &[&auth.subject],
+        )
+        .await?;
+    tx.commit().await?;
+    let rooms = rows
+        .into_iter()
+        .map(|row| Peer::from_row(row).view())
+        .collect::<Vec<_>>();
+    Ok(reply(json!({ "rooms": rooms })))
+}
+
+async fn contacts(State(app): State<App>, headers: HeaderMap) -> Result<Response, Problem> {
+    let auth = Auth::from_headers(&app, &headers, false)?;
+    let mut client = app.pool.get().await?;
+    let tx = snapshot(&mut client).await?;
+    let grant = grant(&auth, &tx).await?;
+    if grant.is_student() {
+        return Err(Problem::Forbidden);
+    }
+    let rows = tx
+        .query(
+            "SELECT p.peer_id::text, p.peer_name, p.staff_subject::text, p.student_subject::text
+             FROM public.wartaq_direct_message_peers($1) p
+             JOIN public.app_accounts peer ON peer.auth_user_id = p.peer_id::text
+             WHERE peer.role = 'teacher'
+             ORDER BY p.peer_name, p.peer_id",
             &[&auth.subject],
         )
         .await?;
@@ -225,7 +252,7 @@ async fn read_page(
         .await?
         .pair;
     let (boundary, sort, sequence) = cursor.query();
-    let [staff, student] = pair.subjects();
+    let [first, second] = pair.subjects();
     let query = format!(
         "SELECT {MESSAGE_COLUMNS} FROM public.direct_messages
          WHERE staff_subject = $1::text::uuid AND student_subject = $2::text::uuid
@@ -234,7 +261,7 @@ async fn read_page(
     let rows = tx
         .query(
             &query,
-            &[&staff, &student, &sequence, &((PAGE_SIZE + 1) as i64)],
+            &[&first, &second, &sequence, &((PAGE_SIZE + 1) as i64)],
         )
         .await?;
     tx.commit().await?;
@@ -316,7 +343,7 @@ async fn send(State(app): State<App>, request: Request) -> Result<Response, Prob
     let pair = require_peer(&tx, &auth, &peer_id, !grant.is_student())
         .await?
         .pair;
-    let [staff, student] = pair.subjects();
+    let [first, second] = pair.subjects();
     let insert = format!(
         "INSERT INTO public.direct_messages (id, staff_subject, student_subject, author_subject, sender_name, body)
          VALUES ($1::text::uuid, $2::text::uuid, $3::text::uuid, $4::text::uuid, $5, $6)
@@ -325,7 +352,7 @@ async fn send(State(app): State<App>, request: Request) -> Result<Response, Prob
     let row = tx
         .query_opt(
             &insert,
-            &[&id, &staff, &student, &auth.subject, &grant.name(), &body],
+            &[&id, &first, &second, &auth.subject, &grant.name(), &body],
         )
         .await?;
     let row = match row {
@@ -336,7 +363,7 @@ async fn send(State(app): State<App>, request: Request) -> Result<Response, Prob
                  AND staff_subject = $2::text::uuid AND student_subject = $3::text::uuid
                  AND author_subject = $4::text::uuid AND body = $5"
             );
-            tx.query_opt(&retry, &[&id, &staff, &student, &auth.subject, &body])
+            tx.query_opt(&retry, &[&id, &first, &second, &auth.subject, &body])
                 .await?
                 .ok_or(Problem::Conflict)?
         }

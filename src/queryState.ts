@@ -74,6 +74,7 @@ export function useQueryState() {
     messageCourse: query.get('messageCourse') ?? '',
     messageGroup: query.get('messageGroup') ?? '',
     messagePeer: query.get('messagePeer') ?? '',
+    messageView: z.literal('new').safeParse(query.get('messageView')).data ?? '',
     courseScope:
       z.union([z.uuid(), z.literal('none'), z.literal('all')]).safeParse(query.get('course'))
         .data ?? '',
@@ -103,12 +104,16 @@ const messageKeys = new Set([
   'messageCourse',
   'messageGroup',
   'messagePeer',
+  'messageView',
+  'q',
 ])
 export const messagesInbox = {
   view: 'messages',
   messageCourse: '',
   messageGroup: '',
   messagePeer: '',
+  messageView: '',
+  q: '',
 }
 
 function sanitizeMessageNavigation(query: URLSearchParams) {
@@ -119,6 +124,8 @@ function sanitizeMessageNavigation(query: URLSearchParams) {
       query.set('messagePeer', peer.toLowerCase())
       query.delete('messageCourse')
       query.delete('messageGroup')
+      query.delete('messageView')
+      query.delete('q')
       return
     }
     query.delete('messagePeer')
@@ -127,12 +134,17 @@ function sanitizeMessageNavigation(query: URLSearchParams) {
     if (course && group) {
       query.set('messageCourse', course.toLowerCase())
       query.set('messageGroup', group.toLowerCase())
+      query.delete('messageView')
+      query.delete('q')
       return
     }
+    if (query.get('messageView') !== 'new') query.delete('q')
   }
   query.delete('messagePeer')
   query.delete('messageCourse')
   query.delete('messageGroup')
+  if (query.get('view') !== 'messages' || query.get('messageView') !== 'new')
+    query.delete('messageView')
 }
 
 export function sanitizedSearch(search: string) {

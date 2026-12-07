@@ -1,4 +1,5 @@
 import { createECDH, randomBytes, randomUUID } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
 import { setTimeout as delay } from 'node:timers/promises'
 import { io, type Socket } from 'socket.io-client'
 import { expect, test, vi } from 'vitest-runner'
@@ -18,6 +19,12 @@ const roomList = z.object({
     }),
   ),
 })
+const directRoom = z.strictObject({
+  peerId: z.uuid(),
+  peerName: z.string(),
+  canPost: z.literal(true),
+})
+const directList = z.strictObject({ rooms: z.array(directRoom) })
 
 integration(
   'uses the saved profile name for existing messages, new messages and retries',
@@ -263,13 +270,12 @@ integration(
         fixture.student('Linked student'),
         fixture.student('Other student'),
       ])
+      await pool.query(await readFile('neon/032-direct-messaging.sql', 'utf8'))
       await pool.query('UPDATE students SET teacher_id = $1 WHERE id = $2', [
         teacher.id,
         student.id,
       ])
-      const directView = z.object({ peerId: z.uuid(), peerName: z.string(), canPost: z.boolean() })
-      const target = z.object({ room: directView.nullable() })
-      const list = z.object({ rooms: z.array(directView) })
+      const target = z.object({ room: directRoom.nullable() })
       const call = (actor: typeof student, path: string, body?: unknown) =>
         messagingRequest(origin, actor, `direct/${path}`, body)
       const tutorRoom = { peerId: teacher.subject, peerName: 'Assigned teacher', canPost: true }
@@ -294,7 +300,7 @@ integration(
       expect((await call(teacher, 'send', post(otherStudent, 'Outside the roster'))).status).toBe(
         403,
       )
-      expect(list.parse(await (await call(teacher, 'rooms')).json()).rooms).toEqual([])
+      expect(directList.parse(await (await call(teacher, 'rooms')).json()).rooms).toEqual([])
       expect(
         messagePage.parse(await (await call(teacher, history(student))).json()).messages,
       ).toEqual([])
@@ -323,13 +329,20 @@ integration(
       const first = post(student, 'First private message')
       const sent = sendResponse.parse(await (await call(teacher, 'send', first)).json()).message
       expect(sent).toMatchObject({ id: first.id, body: first.body, mine: true })
+      const teacherChatMigration = await readFile('neon/033-teacher-direct-messaging.sql', 'utf8')
+      await pool.query(teacherChatMigration)
+      await pool.query(teacherChatMigration)
       expect(sendResponse.parse(await (await call(teacher, 'send', first)).json()).message).toEqual(
         sent,
       )
       expect((await call(teacher, 'send', { ...first, body: 'Changed retry' })).status).toBe(409)
-      expect(list.parse(await (await call(teacher, 'rooms')).json()).rooms).toEqual([learnerRoom])
-      expect(list.parse(await (await call(student, 'rooms')).json()).rooms).toEqual([tutorRoom])
-      expect(list.parse(await (await call(admin, 'rooms')).json()).rooms).toEqual([])
+      expect(directList.parse(await (await call(teacher, 'rooms')).json()).rooms).toEqual([
+        learnerRoom,
+      ])
+      expect(directList.parse(await (await call(student, 'rooms')).json()).rooms).toEqual([
+        tutorRoom,
+      ])
+      expect(directList.parse(await (await call(admin, 'rooms')).json()).rooms).toEqual([])
       expect(
         messagePage.parse(await (await call(admin, history(student))).json()).messages,
       ).toEqual([])
@@ -361,7 +374,7 @@ integration(
       ])
       expect((await call(teacher, history(student))).status).toBe(403)
       expect((await call(student, 'send', post(teacher, 'After reassignment'))).status).toBe(403)
-      expect(list.parse(await (await call(student, 'rooms')).json()).rooms).toEqual([])
+      expect(directList.parse(await (await call(student, 'rooms')).json()).rooms).toEqual([])
       expect(
         messagePage.parse(await (await call(otherTeacher, history(student))).json()).messages,
       ).toEqual([])
@@ -372,6 +385,211 @@ integration(
       expect((await call(admin, 'send', post(student, 'After withdrawal'))).status).toBe(403)
     } finally {
       sockets.forEach((socket) => socket.disconnect())
+      await fixture.close()
+    }
+  },
+  60_000,
+)
+
+integration(
+  'lists eligible teachers for staff and keeps private messages within each pair',
+  async () => {
+    if (!databaseUrl) throw new Error('Disposable database required')
+    const fixture = await messagingFixture(databaseUrl)
+    try {
+      const { origin, pool } = fixture
+      const otherOrigin = await fixture.start()
+      const [
+        alice,
+        bob,
+        cara,
+        inactive,
+        expired,
+        pending,
+        temporary,
+        unapproved,
+        admin,
+        otherAdmin,
+        student,
+      ] = await Promise.all([
+        fixture.staff('Alice', 'teacher'),
+        fixture.staff('Bob', 'teacher'),
+        fixture.staff('Cara', 'teacher'),
+        fixture.staff('Inactive teacher', 'teacher'),
+        fixture.staff('Expired teacher', 'teacher'),
+        fixture.staff('Pending teacher', 'teacher'),
+        fixture.staff('Temporary-password teacher', 'teacher'),
+        fixture.staff('Unapproved teacher', 'teacher'),
+        fixture.staff('Administrator', 'administrator'),
+        fixture.staff('Other administrator', 'administrator'),
+        fixture.student('Assigned student'),
+      ])
+      await pool.query('UPDATE teachers SET active = false WHERE id = $1', [inactive.id])
+      await pool.query("UPDATE teachers SET expires_at = now() - interval '1 day' WHERE id = $1", [
+        expired.id,
+      ])
+      await pool.query(
+        'UPDATE app_accounts SET invitation_requires_setup = true WHERE auth_user_id = $1',
+        [pending.subject],
+      )
+      await pool.query(
+        'UPDATE app_accounts SET password_is_temporary = true WHERE auth_user_id = $1',
+        [temporary.subject],
+      )
+      await pool.query('DELETE FROM app_accounts WHERE auth_user_id = $1', [unapproved.subject])
+      await pool.query('UPDATE students SET teacher_id = $1 WHERE id = $2', [alice.id, student.id])
+
+      const aliceRoom = { peerId: alice.subject, peerName: 'Alice', canPost: true }
+      const bobRoom = { peerId: bob.subject, peerName: 'Bob', canPost: true }
+      const caraRoom = { peerId: cara.subject, peerName: 'Cara', canPost: true }
+      const adminRoom = { peerId: admin.subject, peerName: 'Administrator', canPost: true }
+      const call = (actor: typeof alice, path: string, body?: unknown) =>
+        messagingRequest(origin, actor, `direct/${path}`, body)
+      const list = async (actor: typeof alice, path = 'rooms') => {
+        const response = await call(actor, path)
+        expect(response.status).toBe(200)
+        expect(response.headers.get('cache-control')).toBe('private, no-store')
+        return directList.parse(await response.json()).rooms
+      }
+      const history = (peer: typeof alice) => `history?peerId=${peer.subject}`
+      const room = (peer: typeof alice) => `room?peerId=${peer.subject}`
+
+      expect(await list(alice, 'contacts')).toEqual([bobRoom, caraRoom])
+      expect(await list(bob, 'contacts')).toEqual([aliceRoom, caraRoom])
+      expect(await list(admin, 'contacts')).toEqual([aliceRoom, bobRoom, caraRoom])
+      for (const actor of [student, inactive, expired, pending, temporary, unapproved]) {
+        expect((await call(actor, 'contacts')).status).toBe(403)
+      }
+      expect(await list(alice)).toEqual([])
+      expect(await list(bob)).toEqual([])
+      expect((await call(alice, room(alice))).status).toBe(403)
+      expect((await call(alice, room(temporary))).status).toBe(403)
+      expect((await call(admin, room(otherAdmin))).status).toBe(403)
+      expect((await call(admin, history(otherAdmin))).status).toBe(403)
+      expect(await (await call(alice, room(bob))).json()).toEqual({ room: bobRoom })
+      expect(await (await call(bob, history(alice))).json()).toEqual({
+        messages: [],
+        hasMore: false,
+      })
+      expect(
+        (
+          await messagingRequest(origin, alice, 'direct/contacts', undefined, {
+            'x-user-id': bob.subject,
+          })
+        ).status,
+      ).toBe(401)
+      expect(
+        (
+          await messagingRequest(origin, alice, 'direct/contacts', undefined, {
+            origin: 'https://other.invalid',
+          })
+        ).status,
+      ).toBe(403)
+
+      const first = { id: randomUUID(), peerId: bob.subject, body: 'First teacher message' }
+      const sent = sendResponse.parse(await (await call(alice, 'send', first)).json()).message
+      expect(sent).toMatchObject({
+        id: first.id,
+        body: first.body,
+        senderName: 'Alice',
+        mine: true,
+      })
+      expect(sendResponse.parse(await (await call(alice, 'send', first)).json()).message).toEqual(
+        sent,
+      )
+      expect((await call(alice, 'send', { ...first, body: 'Changed retry' })).status).toBe(409)
+      expect(await list(alice)).toEqual([bobRoom])
+      expect(await list(bob)).toEqual([aliceRoom])
+      expect(await list(cara)).toEqual([])
+      expect(await (await call(cara, history(alice))).json()).toEqual({
+        messages: [],
+        hasMore: false,
+      })
+      expect((await call(cara, 'send', { ...first, peerId: alice.subject })).status).toBe(409)
+      expect(messagePage.parse(await (await call(admin, history(alice))).json()).messages).toEqual(
+        [],
+      )
+
+      const started = performance.now()
+      const receiving = messagingRequest(
+        otherOrigin,
+        alice,
+        `direct/${history(bob)}&after=${sent.sequence}&wait=1`,
+      )
+      await delay(150)
+      const reply = { id: randomUUID(), peerId: alice.subject, body: 'Teacher reply' }
+      const replied = sendResponse.parse(await (await call(bob, 'send', reply)).json()).message
+      expect(replied.sequence).toBeGreaterThan(sent.sequence)
+      expect(messagePage.parse(await (await receiving).json())).toEqual({
+        messages: [{ ...replied, mine: false }],
+        hasMore: false,
+      })
+      expect(performance.now() - started).toBeLessThan(4000)
+      expect(messagePage.parse(await (await call(bob, history(alice))).json()).messages).toEqual([
+        { ...sent, mine: false },
+        replied,
+      ])
+      const [firstSubject, secondSubject] = [alice.subject, bob.subject].sort()
+      const stored = await pool.query(
+        'SELECT staff_subject, student_subject FROM direct_messages WHERE id IN ($1, $2) ORDER BY sequence',
+        [first.id, reply.id],
+      )
+      const storedPair = { staff_subject: firstSubject, student_subject: secondSubject }
+      expect(stored.rows).toEqual([storedPair, storedPair])
+
+      expect(await (await call(admin, room(alice))).json()).toEqual({ room: aliceRoom })
+      const opening = { id: randomUUID(), peerId: alice.subject, body: 'Administrator message' }
+      expect((await call(admin, 'send', { ...opening, peerId: otherAdmin.subject })).status).toBe(
+        403,
+      )
+      const opened = sendResponse.parse(await (await call(admin, 'send', opening)).json()).message
+      expect(opened).toMatchObject({ id: opening.id, senderName: 'Administrator', mine: true })
+      expect(await (await call(alice, room(admin))).json()).toEqual({ room: adminRoom })
+      const response = { id: randomUUID(), peerId: admin.subject, body: 'Reply to administrator' }
+      const answered = sendResponse.parse(
+        await (await call(alice, 'send', response)).json(),
+      ).message
+      expect(answered).toMatchObject({ id: response.id, senderName: 'Alice', mine: true })
+      expect(await list(admin)).toEqual([aliceRoom])
+      expect(await list(alice)).toEqual([adminRoom, bobRoom])
+      expect(messagePage.parse(await (await call(admin, history(alice))).json()).messages).toEqual([
+        opened,
+        { ...answered, mine: false },
+      ])
+      expect(messagePage.parse(await (await call(alice, history(admin))).json()).messages).toEqual([
+        { ...opened, mine: false },
+        answered,
+      ])
+      for (const peer of [admin, alice]) {
+        expect(messagePage.parse(await (await call(cara, history(peer))).json()).messages).toEqual(
+          [],
+        )
+      }
+      const [adminFirst, adminSecond] = [admin.subject, alice.subject].sort()
+      const adminPair = { staff_subject: adminFirst, student_subject: adminSecond }
+      const adminMessages = await pool.query(
+        'SELECT staff_subject, student_subject FROM direct_messages WHERE id IN ($1, $2) ORDER BY sequence',
+        [opening.id, response.id],
+      )
+      expect(adminMessages.rows).toEqual([adminPair, adminPair])
+
+      await pool.query("UPDATE teachers SET access_mode = 'read_only' WHERE id = $1", [admin.id])
+      expect((await call(admin, 'contacts')).status).toBe(403)
+      expect((await call(admin, history(alice))).status).toBe(403)
+      expect((await call(admin, 'send', { ...opening, id: randomUUID() })).status).toBe(403)
+      expect((await call(alice, history(admin))).status).toBe(403)
+
+      await pool.query('UPDATE app_accounts SET active = false WHERE auth_user_id = $1', [
+        bob.subject,
+      ])
+      expect(await list(alice, 'contacts')).toEqual([caraRoom])
+      expect(await list(alice)).toEqual([])
+      expect((await call(alice, room(bob))).status).toBe(403)
+      expect((await call(alice, history(bob))).status).toBe(403)
+      expect((await call(alice, 'send', first)).status).toBe(403)
+      expect((await call(bob, 'contacts')).status).toBe(403)
+      expect((await call(bob, history(alice))).status).toBe(403)
+    } finally {
       await fixture.close()
     }
   },

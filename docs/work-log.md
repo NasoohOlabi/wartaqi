@@ -3218,3 +3218,9 @@ Eight focused Playwright cases passed on desktop and emulated phones, covering t
 ## 2026-12-07 08:50 Asia/Damascus - Handle the chat lookup in browser fixtures
 
 All three browser shards failed because the shared notebook and offline attendance fixtures omitted the new direct-message eligibility request. The shared fixture fell through to a 401, and the offline fixture treated the request as an attendance write. Both fixtures now return the response for an unlinked student. The messaging test still supplies its own linked-student response. All 44 focused desktop and mobile cases passed after the fixture change. The production web image, native checks and core checks passed on the first PR run.
+
+## 2026-12-07 10:48 Asia/Damascus - Start a private chat with a teacher
+
+The owner asked for a plus button in Messages to start a direct chat with a teacher. The screenshot showed the administrator workspace. Teachers and writable administrators can now select a teacher from a searchable page, send a private text message and reopen the conversation from Direct messages. Migration 033 adds the new participant combinations to the existing peer check and preserves saved history.
+
+All 30 focused Chromium cases passed, including English and Arabic at desktop and 320px widths, directory search, back navigation, and reopening a sent chat. Six native HTTP integration cases on disposable PostgreSQL passed, including replies across web instances, withdrawal, administrator access, and migration compatibility. Physical-device behavior was untested. The delivery PR records release checks and Railway verification.

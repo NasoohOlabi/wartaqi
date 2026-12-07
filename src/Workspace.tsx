@@ -120,6 +120,7 @@ export default function Workspace({ goHome }: { goHome: () => void }) {
                 key={`${userId}:${account.role}:${account.id}`}
                 userId={userId}
                 role={account.role}
+                canWrite={account.canWrite}
                 profile={profile}
                 signOut={signOut}
                 cached={cached}

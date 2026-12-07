@@ -120,8 +120,18 @@
         "messaging.spec.ts :: inbox orders active courses, direct messages and the closed archive in en",
         "messaging.spec.ts :: inbox orders active courses, direct messages and the closed archive in ar",
         "messaging.spec.ts :: only an eligible student profile offers the direct message icon",
+        "messaging.spec.ts :: teacher starts a direct chat and reopens it from the inbox in en",
+        "messaging.spec.ts :: teacher starts a direct chat and reopens it from the inbox in ar",
+        "messaging.spec.ts :: administrator can open the same teacher picker from the inbox",
         "messaging.spec.ts :: notification opt-in and opt-out follow the user action",
         "messaging.spec.ts :: service worker shows a generic notification and validates its conversation link"
+      ]
+    },
+    {
+      "kind": "online-fault",
+      "reason": "The chat picker stays connected while its contacts request is delayed, fails and succeeds after a retry.",
+      "tests": [
+        "messaging.spec.ts :: teacher picker reports loading, allows retry, and shows an empty directory"
       ]
     },
     {
