@@ -12,7 +12,7 @@ Open **Student information** and use the message icon to start a private convers
 
 Open a room to see the conversation above the composer. Load earlier messages at the top. Course messages show the sender's current profile name when loaded, including messages sent before a name change. If the profile is unavailable, the message shows the name saved when it was sent. Group membership and account access are checked on each read and send. Changing a course assignment changes the student's available room. If delivery cannot be confirmed, retry with the same draft to recover the original message.
 
-Select the group name or icon in a course chat header to open **Group info**. It shows the group, course, course status and number of active students enrolled in that group. Close it to return to the same conversation and draft.
+Select the group name or icon in a course chat header to open **Group info**. It shows the group, course, course status, and names and count of active students enrolled in that group. The names are loaded when you open the dialog and follow the same access rules as the chat. Close it to return to the same conversation and draft.
 
 Use the attachment menu to share a photo, video, or poll. Polls have 2–12 choices and can accept one or several answers. Eligible readers can vote in open courses, including on announcements, and can change or remove their vote. Counts update in the room. Open the vote details to see participant names available to your account.
 

@@ -100,6 +100,7 @@ pub(crate) fn router(
 ) -> Router {
     Router::new()
         .route("/api/messages/rooms", get(rooms))
+        .route("/api/messages/members", get(members))
         .route("/api/messages/history", get(history))
         .route("/api/messages/send", post(send))
         .merge(direct::routes())
@@ -250,6 +251,43 @@ async fn rooms(State(app): State<App>, headers: HeaderMap) -> Result<Response, P
     })).collect::<Vec<_>>();
     tx.commit().await?;
     Ok(reply(json!({ "rooms": rooms })))
+}
+
+async fn members(
+    State(app): State<App>,
+    headers: HeaderMap,
+    query: Result<Query<Room>, QueryRejection>,
+) -> Result<Response, Problem> {
+    let auth = Auth::from_headers(&app, &headers, false)?;
+    let Query(room) = query.map_err(|_| Problem::Invalid)?;
+    let room = room.normalized()?;
+    if room.group_id == "announcements" {
+        return Err(Problem::Forbidden);
+    }
+    let mut client = app.pool.get().await?;
+    let tx = client
+        .build_transaction()
+        .isolation_level(IsolationLevel::RepeatableRead)
+        .read_only(true)
+        .start()
+        .await?;
+    auth.check_session(&tx).await?;
+    room_access(&tx, &auth.subject, &room).await?;
+    let names = tx
+        .query(
+            "SELECT s.name FROM public.course_enrollments e
+             JOIN public.students s ON s.id = e.student_id AND s.active
+             WHERE e.course_id = $1::text::uuid AND e.active
+               AND e.teacher_id IS NOT DISTINCT FROM NULLIF($2, 'unassigned')::uuid
+             ORDER BY s.name, s.id",
+            &[&room.course_id, &room.group_id],
+        )
+        .await?
+        .into_iter()
+        .map(|row| row.get::<_, String>(0))
+        .collect::<Vec<_>>();
+    tx.commit().await?;
+    Ok(reply(json!({ "members": names })))
 }
 
 async fn room_access(tx: &Transaction<'_>, subject: &str, room: &Room) -> Result<bool, Problem> {

@@ -16,6 +16,20 @@ const newContact = 'New contact'
 const anotherTeacherId = '9b738c61-7ff8-447f-9fee-1a601b91aa17'
 const now = '2026-12-06T14:00:00.000Z'
 const groupTitle = 'Group A'
+const groupMembers = [
+  'Adnan Saleh',
+  'Adnan Saleh',
+  'Alaa Ali',
+  'Basil Ahmad',
+  'Fadi Tawfiq',
+  'Hasan Ali',
+  'Khaled Hamid',
+  'Maher Samir',
+  'Mazen Hassan',
+  'Omar Tariq',
+  'محمود السالم',
+  'يوسف الحسن',
+]
 const learner = 'Synthetic learner'
 const app = '/?page=app'
 const inbox = `${app}&view=messages`
@@ -55,6 +69,7 @@ async function mockMessaging(
   const posts: z.infer<typeof postBody>[] = []
   const directPosts: z.infer<typeof directPost>[] = []
   const pushActions: string[] = []
+  const memberRequests: URLSearchParams[] = []
   const group: ChatMessage[] = [message(1, 'Earlier message'), message(2, 'Recent message')]
   const uploaded = new Map<string, { bytes: Buffer; mimeType: string }>()
   const news = message(7, 'Course news')
@@ -124,7 +139,15 @@ async function mockMessaging(
       const rooms = [
         { ...base, groupId: 'announcements', groupName: null, canPost: false },
         ...(canRead
-          ? [{ ...base, groupId, groupName: groupTitle, canPost: true, activeStudentCount: 12 }]
+          ? [
+              {
+                ...base,
+                groupId,
+                groupName: groupTitle,
+                canPost: true,
+                activeStudentCount: groupMembers.length,
+              },
+            ]
           : []),
         {
           courseId: archivedCourseId,
@@ -145,6 +168,18 @@ async function mockMessaging(
         },
       ]
       return route.fulfill({ json: { rooms } })
+    }
+    if (pathname === '/api/messages/members') {
+      expect(request.method()).toBe('GET')
+      expect(request.headers()['x-user-id']).toBe(userId)
+      memberRequests.push(searchParams)
+      const course = searchParams.get('courseId')
+      const group = searchParams.get('groupId')
+      if (course === archivedCourseId && group === 'unassigned')
+        return route.fulfill({ json: { members: [] } })
+      if (course === courseId && group === groupId && canRead)
+        return route.fulfill({ json: { members: groupMembers } })
+      return route.fulfill({ status: 403, json: { error: 'Forbidden' } })
     }
     if (pathname === '/api/messages/direct/contacts') {
       expect(['teacher', 'administrator']).toContain(role)
@@ -308,6 +343,7 @@ async function mockMessaging(
     posts,
     directPosts,
     pushActions,
+    memberRequests,
     uploaded,
     setDisconnected: (value: boolean) => {
       disconnected = value
@@ -334,9 +370,13 @@ for (const language of ['en', 'ar']) {
 
     const trigger = page.getByRole('button', { name: info, exact: true })
     const dialog = page.getByRole('dialog', { name: info })
+    const members = dialog.getByRole('list', {
+      name: ar ? 'الطلاب النشطون المسجّلون' : 'Active enrolled students',
+    })
     const draft = page.getByRole('textbox', { name: ar ? 'الرسالة' : 'Message', exact: true })
     await draft.fill('Draft before opening group info')
     await expect(trigger).toHaveAttribute('title', info)
+    expect(fixture.memberRequests).toHaveLength(0)
     const target = await page.locator('.chat-heading .chat-heading-icon').boundingBox()
     if (!target) throw new Error('Expected the group icon in the header')
     const x = target.x + target.width / 2
@@ -347,7 +387,17 @@ for (const language of ['en', 'ar']) {
     await expect(dialog.getByText(groupTitle, { exact: true })).toBeVisible()
     await expect(dialog.getByText('Synthetic course', { exact: true })).toBeVisible()
     await expect(dialog.getByText(ar ? 'مفتوحة' : 'Open', { exact: true })).toBeVisible()
-    await expect(dialog.getByText(new Intl.NumberFormat(language).format(12))).toBeVisible()
+    await expect(
+      dialog.getByText(new Intl.NumberFormat(language).format(groupMembers.length)),
+    ).toBeVisible()
+    await expect(members.getByRole('listitem')).toHaveText(groupMembers)
+    expect(fixture.memberRequests[0]?.toString()).toBe(
+      new URLSearchParams({ courseId, groupId }).toString(),
+    )
+    await members.getByRole('listitem').last().scrollIntoViewIfNeeded()
+    expect(await dialog.evaluate((element) => element.scrollWidth)).toBeLessThanOrEqual(
+      await dialog.evaluate((element) => element.clientWidth),
+    )
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
       width,
     )
@@ -366,6 +416,7 @@ for (const language of ['en', 'ar']) {
 
     await trigger.click()
     await expect(dialog).toBeVisible()
+    await expect(members.getByRole('listitem')).toHaveText(groupMembers)
     fixture.withdraw()
     await expect(dialog).toHaveCount(0)
     await expect(trigger).toHaveCount(0)
@@ -379,6 +430,13 @@ for (const language of ['en', 'ar']) {
     await expect(dialog.getByText('Archived course', { exact: true })).toBeVisible()
     await expect(dialog.getByText(ar ? 'مغلقة' : 'Closed', { exact: true })).toBeVisible()
     await expect(dialog.getByText(new Intl.NumberFormat(language).format(0))).toBeVisible()
+    await expect(
+      dialog.getByText(ar ? 'لا يوجد طلاب نشطون مسجّلون.' : 'No active enrolled students.'),
+    ).toBeVisible()
+    await expect(members).toHaveCount(0)
+    expect(fixture.memberRequests.at(-1)?.toString()).toBe(
+      new URLSearchParams({ courseId: archivedCourseId, groupId: 'unassigned' }).toString(),
+    )
   })
 
   test(`inbox orders active courses, direct messages and the closed archive in ${language}`, async ({

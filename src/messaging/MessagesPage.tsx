@@ -36,6 +36,7 @@ import {
   readConversation,
   readDirectContacts,
   readDirectRooms,
+  readGroupMembers,
   readRooms,
   type ChatSession,
 } from './api'
@@ -297,7 +298,7 @@ function ChatStatus({
 }: {
   kind: ChatData<unknown>['kind']
   retry: () => void
-  scope?: 'conversations' | 'direct' | 'contacts'
+  scope?: 'conversations' | 'direct' | 'contacts' | 'members'
   sidebar?: boolean
 }) {
   const { language, t } = useLanguage()
@@ -323,6 +324,11 @@ function ChatStatus({
         ? 'قائمة المعلّمين غير متاحة لحسابك.'
         : 'Teachers are unavailable for your account.',
     },
+    members: {
+      loading: ar ? 'جارٍ تحميل أعضاء المجموعة…' : 'Loading group members…',
+      failed: ar ? 'تعذّر تحميل أعضاء المجموعة.' : 'Could not load group members.',
+      denied: ar ? 'أعضاء المجموعة غير متاحين.' : 'Group members are unavailable.',
+    },
   }
   const label = labels[scope][kind]
   if (kind === 'failed')
@@ -335,6 +341,110 @@ function ChatStatus({
       </div>
     )
   return <p role={kind === 'loading' || sidebar ? 'status' : 'alert'}>{label}</p>
+}
+
+function GroupMembers({ userId, room }: { userId: string; room: MessageRoom }) {
+  const { language } = useLanguage()
+  const ar = language === 'ar'
+  const labelId = useId()
+  const { courseId, groupId, activeStudentCount } = room
+  const load = useCallback(
+    (session: ChatSession) => readGroupMembers(session, { courseId, groupId }),
+    [courseId, groupId],
+  )
+  const { data: members, refresh } = useChatData(userId, load)
+  const count = members.kind === 'ready' ? members.value.length : activeStudentCount
+
+  return (
+    <div>
+      <dt id={labelId}>{ar ? 'الطلاب النشطون المسجّلون' : 'Active enrolled students'}</dt>
+      <dd>
+        {count != null && members.kind !== 'denied' && (
+          <p>{new Intl.NumberFormat(language).format(count)}</p>
+        )}
+        {members.kind === 'ready' ? (
+          members.value.length > 0 ? (
+            <ul className="chat-group-members" aria-labelledby={labelId}>
+              {members.value.map((name, index) => (
+                <li key={index}>
+                  <bdi>{name}</bdi>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p role="status">
+              {ar ? 'لا يوجد طلاب نشطون مسجّلون.' : 'No active enrolled students.'}
+            </p>
+          )
+        ) : (
+          <ChatStatus kind={members.kind} retry={refresh} scope="members" />
+        )}
+      </dd>
+    </div>
+  )
+}
+
+function GroupInfo({ userId, room, title }: { userId: string; room: MessageRoom; title: string }) {
+  const { language } = useLanguage()
+  const ar = language === 'ar'
+  const groupDialog = useRef<HTMLDialogElement>(null)
+  const groupDialogTitle = useId()
+  const groupInfoLabel = ar ? 'معلومات المجموعة' : 'Group info'
+  const [open, setOpen] = useState(false)
+
+  return (
+    <>
+      <ChevronRight className="icon-directional chat-group-chevron" size={18} aria-hidden="true" />
+      <button
+        type="button"
+        className="chat-group-trigger"
+        aria-label={groupInfoLabel}
+        aria-haspopup="dialog"
+        title={groupInfoLabel}
+        onClick={() => {
+          groupDialog.current?.showModal()
+          setOpen(true)
+        }}
+      />
+      <dialog
+        ref={groupDialog}
+        className="chat-group-info"
+        aria-labelledby={groupDialogTitle}
+        onClose={() => setOpen(false)}
+      >
+        <form className="chat-composer-heading" method="dialog">
+          <h2 id={groupDialogTitle}>{groupInfoLabel}</h2>
+          <button
+            type="submit"
+            className="chat-icon"
+            aria-label={ar ? 'إغلاق' : 'Close'}
+            title={ar ? 'إغلاق' : 'Close'}
+          >
+            <X size={20} aria-hidden="true" />
+          </button>
+        </form>
+        <dl className="chat-group-details">
+          <div>
+            <dt>{ar ? 'المجموعة' : 'Group'}</dt>
+            <dd>
+              <bdi>{title}</bdi>
+            </dd>
+          </div>
+          <div>
+            <dt>{ar ? 'الدورة' : 'Course'}</dt>
+            <dd>
+              <bdi>{room.courseName}</bdi>
+            </dd>
+          </div>
+          <div>
+            <dt>{ar ? 'حالة الدورة' : 'Course status'}</dt>
+            <dd>{room.courseOpen ? (ar ? 'مفتوحة' : 'Open') : ar ? 'مغلقة' : 'Closed'}</dd>
+          </div>
+          {open && <GroupMembers userId={userId} room={room} />}
+        </dl>
+      </dialog>
+    </>
+  )
 }
 
 function LiveConversation({
@@ -358,9 +468,6 @@ function LiveConversation({
 }) {
   const { language } = useLanguage()
   const ar = language === 'ar'
-  const groupDialog = useRef<HTMLDialogElement>(null)
-  const groupDialogTitle = useId()
-  const groupInfoLabel = ar ? 'معلومات المجموعة' : 'Group info'
   const direct = 'peerId' in selection
   const load = useCallback(
     (session: ChatSession) => readConversation(session, selection),
@@ -434,64 +541,9 @@ function LiveConversation({
               </p>
             )}
           </div>
-          {group && (
-            <>
-              <ChevronRight
-                className="icon-directional chat-group-chevron"
-                size={18}
-                aria-hidden="true"
-              />
-              <button
-                type="button"
-                className="chat-group-trigger"
-                aria-label={groupInfoLabel}
-                aria-haspopup="dialog"
-                title={groupInfoLabel}
-                onClick={() => groupDialog.current?.showModal()}
-              />
-            </>
-          )}
+          {group && <GroupInfo userId={userId} room={group} title={title} />}
         </div>
       </header>
-      {group && (
-        <dialog ref={groupDialog} className="chat-group-info" aria-labelledby={groupDialogTitle}>
-          <form className="chat-composer-heading" method="dialog">
-            <h2 id={groupDialogTitle}>{groupInfoLabel}</h2>
-            <button
-              type="submit"
-              className="chat-icon"
-              aria-label={ar ? 'إغلاق' : 'Close'}
-              title={ar ? 'إغلاق' : 'Close'}
-            >
-              <X size={20} aria-hidden="true" />
-            </button>
-          </form>
-          <dl className="chat-group-details">
-            <div>
-              <dt>{ar ? 'المجموعة' : 'Group'}</dt>
-              <dd>
-                <bdi>{title}</bdi>
-              </dd>
-            </div>
-            <div>
-              <dt>{ar ? 'الدورة' : 'Course'}</dt>
-              <dd>
-                <bdi>{group.courseName}</bdi>
-              </dd>
-            </div>
-            <div>
-              <dt>{ar ? 'حالة الدورة' : 'Course status'}</dt>
-              <dd>{group.courseOpen ? (ar ? 'مفتوحة' : 'Open') : ar ? 'مغلقة' : 'Closed'}</dd>
-            </div>
-            {group.activeStudentCount != null && (
-              <div>
-                <dt>{ar ? 'الطلاب النشطون المسجّلون' : 'Active enrolled students'}</dt>
-                <dd>{new Intl.NumberFormat(language).format(group.activeStudentCount)}</dd>
-              </div>
-            )}
-          </dl>
-        </dialog>
-      )}
       {room ? (
         <ChatRoom
           room={room}
