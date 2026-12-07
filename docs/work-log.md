@@ -3219,6 +3219,14 @@ Eight focused Playwright cases passed on desktop and emulated phones, covering t
 
 All three browser shards failed because the shared notebook and offline attendance fixtures omitted the new direct-message eligibility request. The shared fixture fell through to a 401, and the offline fixture treated the request as an attendance write. Both fixtures now return the response for an unlinked student. The messaging test still supplies its own linked-student response. All 44 focused desktop and mobile cases passed after the fixture change. The production web image, native checks and core checks passed on the first PR run.
 
+## 2026-12-07 10:45 Asia/Damascus - Make Accounts a searchable directory
+
+The owner asked to use the empty space on wide screens, remove Manage, and add search, filters, grouping and sorting. Settings shows a wide table with name, role, status, sign-in phone and expiry, with a direct edit action. Phones use a chevron accordion. Both layouts support name and phone search, role and status filters and grouping, and column sorting. Copied links retain filters, grouping and sorting. Search terms stay in memory.
+
+All 18 focused Chromium cases passed, covering English and Arabic, 1440px and 320px layouts, search, filters, grouping, sorting, reload and zero browsing writes. The suite also checked keyboard disclosure, invitations, grants, phone confirmation and password reset with synthetic accounts. The delivery PR records full gate and Railway results. Browser emulation does not cover physical devices.
+
+The full browser run caught a missing sign-in phone on the account page linked from grade decision history. Restored that phone display and retained the dedicated editor page.
+
 ## 2026-12-07 10:48 Asia/Damascus - Start a private chat with a teacher
 
 The owner asked for a plus button in Messages to start a direct chat with a teacher. The screenshot showed the administrator workspace. Teachers and writable administrators can now select a teacher from a searchable page, send a private text message and reopen the conversation from Direct messages. Migration 033 adds the new participant combinations to the existing peer check and preserves saved history.
@@ -3227,4 +3235,4 @@ All 30 focused Chromium cases passed, including English and Arabic at desktop an
 
 ## 2026-12-07 11:03 Asia/Damascus - Verify the New chat URL offline
 
-Both browser shards in PR #290 found that the offline test's expected application query keys omitted `messageView`. The fixture now checks that the actual New chat URL opens the cached shell offline, uses the canonical cache entry, and leaves private routes on the network.
+Both browser shards in PR #290 found that the offline test's expected application query keys omitted `messageView`. The fixture now checks that the actual New chat URL opens the cached shell offline, uses the canonical cache entry, and leaves private routes on the network. The full local release suite then passed with 366 browser cases and six skips. The Accounts directory landed on `main` before the merge, so the chat branch merged that update and retained both work log entries.

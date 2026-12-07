@@ -260,6 +260,176 @@ test('student sees only their attendance and loses it after access is denied', a
   )
 })
 
+for (const ar of [false, true]) {
+  test(`accounts can be searched, filtered, grouped and sorted in ${ar ? 'Arabic' : 'English'}`, async ({
+    page,
+  }, testInfo) => {
+    const wide = testInfo.project.name === 'chromium'
+    await page.setViewportSize({ width: wide ? 1440 : 320, height: 900 })
+    await mockAuth(page, adminId)
+    if (ar) await page.addInitScript(() => localStorage.setItem('halaqa-language-preference', 'ar'))
+    const otherTeacher = '10000000-0000-4000-8000-000000000004'
+    const pending = '10000000-0000-4000-8000-000000000005'
+    const anna = 'Anna Synthetic'
+    const maya = 'Maya Synthetic'
+    const zain = 'Zain Synthetic'
+    const phone = '+12025550183'
+    const expiresAt = '2099-05-18T16:00:00.000Z'
+    const administrator = {
+      role: 'administrator',
+      id: adminId,
+      name: 'Synthetic Admin',
+      canRead: true,
+      canWrite: true,
+      expiresAt: null,
+    }
+    const accounts = [
+      { authUserId: adminId, name: administrator.name, role: 'administrator', active: true },
+      { authUserId: otherTeacher, name: zain, role: 'teacher', active: false },
+      { authUserId: studentUserId, name: maya, role: 'student', active: true },
+      {
+        authUserId: teacherId,
+        name: anna,
+        role: 'teacher',
+        active: true,
+        verifiedPhone: phone,
+        expiresAt,
+      },
+      { authUserId: pending, name: 'Pending Synthetic', role: null, active: false },
+    ].map((account) => ({
+      email: '',
+      teacherId: null,
+      studentId: null,
+      expiresAt: null,
+      ...account,
+    }))
+    const writes: string[] = []
+    await page.route(`${api}/**`, async (route) => {
+      const request = route.request()
+      const path = new URL(request.url()).pathname
+      if (path.startsWith('/api/auth/')) return route.fallback()
+      if (request.method() === 'POST') writes.push(path)
+      if (path === '/api/me') return route.fulfill({ json: { account: administrator } })
+      if (path === '/api/device-accounts') return route.fulfill({ json: { accounts: [] } })
+      if (path === '/api/notebook')
+        return route.fulfill({
+          json: { teacher: administrator, students: [], events: [], courses: [], enrollments: [] },
+        })
+      return route.fulfill({ json: { accounts, teachers: [], students: [] } })
+    })
+    await page.goto(`${origin}/?page=app&view=settings`)
+    const title = ar ? 'الحسابات' : 'Accounts'
+    const table = page.getByRole('table', { name: title })
+    const heading = page.getByRole('heading', { name: title, exact: true })
+    await expect(heading).toBeVisible()
+    expect(
+      await heading.evaluate(
+        (element) =>
+          element.getBoundingClientRect().height <=
+          Math.ceil(parseFloat(getComputedStyle(element).lineHeight)),
+      ),
+    ).toBe(true)
+    const name = (value: string) => page.getByText(value, { exact: true }).filter({ visible: true })
+    await expect(name(anna)).toBeVisible()
+    await mkdir('.artifacts/verification', { recursive: true })
+    await page.screenshot({
+      path: `.artifacts/verification/accounts-${wide ? 'desktop' : 'phone'}-${ar ? 'ar' : 'en'}.png`,
+      fullPage: true,
+    })
+    await expect(page.getByText(ar ? 'إدارة' : 'Manage', { exact: true })).toHaveCount(0)
+    if (wide) {
+      const columns = ar
+        ? ['الاسم', 'الدور', 'الحالة', 'هاتف تسجيل الدخول', 'انتهاء الصلاحية', 'الإجراءات']
+        : ['Name', 'Role', 'Status', 'Sign-in phone', 'Expires', 'Actions']
+      await expect(table.getByRole('columnheader')).toHaveText(columns)
+      const teacher = table.getByRole('row', { name: new RegExp(anna) })
+      await expect(teacher).toContainText(phone)
+      await expect(teacher.locator('time')).toHaveAttribute('datetime', expiresAt)
+      await table
+        .getByRole('button', { name: `${ar ? 'ترتيب حسب' : 'Sort by'} ${columns[0]}`, exact: true })
+        .click()
+    } else {
+      await expect(table).toHaveCount(0)
+      const sortName = ar ? 'خيارات الفرز' : 'Sort options'
+      await page.getByRole('button', { name: sortName }).click()
+      await page.getByLabel(ar ? 'إضافة عمود' : 'Add column', { exact: true }).selectOption('name')
+      await page.getByRole('button', { name: sortName }).click()
+    }
+    const rowPosition = (value: string) =>
+      name(value).evaluate((element) => element.getBoundingClientRect().top)
+    expect(await rowPosition(anna)).toBeLessThan(await rowPosition(maya))
+    expect(await rowPosition(maya)).toBeLessThan(await rowPosition(zain))
+
+    const group = page.getByRole('combobox', {
+      name: ar ? 'التجميع حسب' : 'Group by',
+      exact: true,
+    })
+    await group.selectOption('role')
+    expect(await rowPosition(anna)).toBeLessThan(await rowPosition(zain))
+    const positions = [await rowPosition(anna), await rowPosition(maya), await rowPosition(zain)]
+    expect(positions[1] < positions[0] || positions[1] > positions[2]).toBe(true)
+    await group.selectOption('status')
+
+    const filterName = ar ? 'خيارات التصفية' : 'Filter options'
+    await page.getByRole('button', { name: filterName }).click()
+    const filters = page.getByRole('dialog', { name: filterName })
+    const addFilter = filters.getByLabel(ar ? 'إضافة تصفية' : 'Add filter', { exact: true })
+    await addFilter.selectOption('role')
+    await filters
+      .getByLabel(ar ? 'تصفية الدور' : 'Filter Role', { exact: true })
+      .selectOption({ label: ar ? 'معلم' : 'Teacher' })
+    await expect(name(maya)).toHaveCount(0)
+    await expect(name(zain)).toBeVisible()
+    await addFilter.selectOption('status')
+    await filters
+      .getByLabel(ar ? 'تصفية الحالة' : 'Filter Status', { exact: true })
+      .selectOption({ label: ar ? 'نشط' : 'Active' })
+    await page.getByRole('button', { name: filterName }).click()
+    await expect(name(zain)).toHaveCount(0)
+    await expect(name(anna)).toBeVisible()
+    await page.reload()
+    await expect(group).toHaveValue('status')
+    await expect(name(zain)).toHaveCount(0)
+    await expect(name(anna)).toBeVisible()
+    await page.getByRole('button', { name: ar ? 'مسح التصفية' : 'Clear filters' }).click()
+    await expect(name(zain)).toBeVisible()
+
+    const urlBeforeSearch = page.url()
+    const search = page.getByRole('searchbox', {
+      name: ar ? 'البحث في الحسابات' : 'Search accounts',
+    })
+    await search.fill('Maya')
+    await expect(name(maya)).toBeVisible()
+    await expect(name(anna)).toHaveCount(0)
+    await search.fill('(202) 555-0183')
+    await expect(name(anna)).toBeVisible()
+    await expect(name(maya)).toHaveCount(0)
+    expect(page.url()).toBe(urlBeforeSearch)
+    await search.fill('no matching account')
+    await expect(name(anna)).toHaveCount(0)
+    await expect(search).toBeVisible()
+    await page.getByRole('button', { name: ar ? 'مسح التصفية' : 'Clear filters' }).click()
+    await expect(search).toHaveValue('')
+    await expect(name(maya)).toBeVisible()
+    if (!wide) {
+      const summary = page.locator('summary').filter({ hasText: anna })
+      await expect(summary).toBeVisible()
+      expect((await summary.boundingBox())?.height).toBeGreaterThanOrEqual(44)
+      expect(
+        await summary.getByText(phone, { exact: true }).evaluate((element) => {
+          const range = document.createRange()
+          range.selectNodeContents(element)
+          return range.getClientRects().length
+        }),
+      ).toBe(1)
+      await summary.click()
+      await expect(summary.locator('..')).toHaveAttribute('open', '')
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+    expect(writes).toEqual([])
+  })
+}
+
 test('administrator assigns roles and creates an assigned student', async ({ page }, testInfo) => {
   await mockAuth(page, adminId)
   const posts: { path: string; body: unknown }[] = []
@@ -482,7 +652,7 @@ test('administrator assigns roles and creates an assigned student', async ({ pag
   await navigation.getByRole('button', { name: 'Students' }).click()
   await expect(page.getByRole('heading', { name: 'Your students', exact: true })).toBeVisible()
   await page.goto(`${origin}/?page=app&view=settings&account=${teacherId}`)
-  await expect(page.getByText('Phone unavailable')).toBeVisible()
+  await expect(page.getByLabel('Sign-in phone number')).toHaveValue('')
   await expect(page.getByLabel('Role')).toBeVisible()
   await page.reload()
   await expect(page.getByLabel('Role')).toBeVisible()
@@ -520,23 +690,20 @@ test('administrator assigns roles and creates an assigned student', async ({ pag
   await expect(accountsSection).toHaveCSS('border-block-end-color', 'rgb(0, 125, 141)')
   await expectSettingsLayout(settingsSections, false)
   await expect(page.getByText('admin@example.test')).toHaveCount(0)
-  await expect(page.getByLabel('Role').filter({ visible: true })).toHaveCount(0)
+  await expect(page.getByRole('combobox', { name: 'Role', exact: true })).toHaveCount(0)
   await mkdir('.artifacts/verification', { recursive: true })
   await page.screenshot({
     path: `.artifacts/verification/settings-overview-${testInfo.project.name}.png`,
     fullPage: true,
   })
+  await page.setViewportSize({ width: 320, height: 844 })
   const account = page.locator('details').filter({ hasText: 'Synthetic Account' })
   const accountSummary = account.locator('summary')
   await accountSummary.focus()
   await page.keyboard.press('Tab')
   await page.keyboard.press('Shift+Tab')
   await expect(accountSummary).toBeFocused()
-  await expect(accountSummary).toHaveCSS('outline-style', 'none')
-  await expect(accountSummary.locator('.role-manage')).toHaveCSS(
-    'text-decoration-line',
-    'underline',
-  )
+  await expect(accountSummary).not.toContainText('Manage')
   await page.keyboard.press('Enter')
   await expect(account.getByLabel('Role')).toBeVisible()
   await page.keyboard.press('Tab')
@@ -579,17 +746,13 @@ test('administrator assigns roles and creates an assigned student', async ({ pag
   await clickAccountAction(page, 'داكن')
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
   await expect(arabicAccounts).toHaveCSS('border-block-end-color', 'rgb(131, 185, 225)')
-  for (const width of [320, 390, 1440]) {
+  for (const width of [320, 390]) {
     await page.setViewportSize({ width, height: 844 })
     await accountSummary.focus()
     await page.keyboard.press('Tab')
     await page.keyboard.press('Shift+Tab')
     await expect(accountSummary).toBeFocused()
-    await expect(accountSummary).toHaveCSS('outline-style', 'none')
-    await expect(accountSummary.locator('.role-manage')).toHaveCSS(
-      'text-decoration-line',
-      'underline',
-    )
+    await expect(accountSummary).not.toContainText('إدارة')
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(
       true,
     )
@@ -629,9 +792,20 @@ test('administrator assigns roles and creates an assigned student', async ({ pag
     path: '/api/admin/accounts/grant',
     body: { role: 'student', authUserId: studentUserId, studentId, expiresAt: null },
   })
-  const teacher = page.locator('details').filter({ hasText: 'Synthetic Teacher' })
-  await teacher.locator('summary').click()
-  await expect(teacher.locator('summary')).toHaveCSS('outline-style', 'none')
+  if (testInfo.project.name === 'mobile') {
+    await page.locator('summary').filter({ hasText: 'Synthetic Teacher' }).click()
+  } else {
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await page.getByRole('link', { name: 'Edit account: Synthetic Teacher' }).click()
+    await expect(page).toHaveURL(new RegExp(`account=${teacherId}`))
+  }
+  const teacherEditor =
+    testInfo.project.name === 'mobile'
+      ? page
+          .locator('details')
+          .filter({ has: page.locator('summary').filter({ hasText: 'Synthetic Teacher' }) })
+          .locator('.account-editor')
+      : page.locator('.account-editor')
   const verifiedPhone = '+12025550150'
   let verification: unknown
   await page.route('**/api/admin/accounts/verify-phone', async (route) => {
@@ -640,15 +814,15 @@ test('administrator assigns roles and creates an assigned student', async ({ pag
     Object.assign(savedTeacher ?? {}, { verifiedPhone })
     return route.fulfill({ json: board })
   })
-  const verifyPhone = teacher.getByRole('button', { name: 'Confirm phone' })
+  const verifyPhone = teacherEditor.getByRole('button', { name: 'Confirm phone' })
   await expect(verifyPhone).toBeDisabled()
-  const phoneInput = teacher.getByLabel('Sign-in phone number')
+  const phoneInput = teacherEditor.getByLabel('Sign-in phone number')
   await phoneInput.fill(verifiedPhone)
   await phoneInput.press('Enter')
   expect(posts).toHaveLength(1)
   expect(verification).toBeUndefined()
   await verifyPhone.click()
-  await expect(teacher.locator('summary')).toContainText(verifiedPhone)
+  await expect(phoneInput).toHaveValue(verifiedPhone)
   expect(verification).toEqual({
     authUserId: teacherId,
     phone: verifiedPhone,
@@ -671,7 +845,7 @@ test('administrator assigns roles and creates an assigned student', async ({ pag
     await clickAccountAction(page, locale)
     const arabic = locale === 'العربية'
     await clickAccountAction(page, arabic ? 'داكن' : 'Light')
-    const saveTeacher = teacher.getByRole('button', {
+    const saveTeacher = teacherEditor.getByRole('button', {
       name: arabic ? 'حفظ بيانات المعلم' : 'Save teacher',
     })
     for (const width of testInfo.project.name === 'mobile' ? [320, 390] : [1440]) {
@@ -681,13 +855,13 @@ test('administrator assigns roles and creates an assigned student', async ({ pag
         true,
       )
     }
-    await teacher.screenshot({
+    await teacherEditor.screenshot({
       path: `.artifacts/verification/settings-teacher-${testInfo.project.name}-${arabic ? 'ar' : 'en'}.png`,
     })
-    const reset = teacher.getByRole('button', {
+    const reset = teacherEditor.getByRole('button', {
       name: arabic ? 'إعادة تعيين كلمة المرور' : 'Reset password',
     })
-    await expect(teacher.locator('input[type=password]')).toHaveCount(0)
+    await expect(teacherEditor.locator('input[type=password]')).toHaveCount(0)
     await reset.click()
     const dialog = page.getByRole('dialog')
     const message = dialog.getByRole('textbox')
@@ -747,11 +921,11 @@ test('administrator assigns roles and creates an assigned student', async ({ pag
   expect(resetRequests).toEqual([{ authUserId: teacherId }, { authUserId: teacherId }])
   await clickAccountAction(page, 'English')
   await clickAccountAction(page, 'Light')
-  await expect(teacher.getByLabel('Access')).toHaveCount(0)
+  await expect(teacherEditor.getByLabel('Access')).toHaveCount(0)
   const expires = '2099-05-18T16:00'
-  await teacher.getByLabel('Name', { exact: true }).fill('Updated Synthetic Teacher')
-  await teacher.getByLabel('Expires (optional)').fill(expires)
-  await teacher.getByRole('button', { name: 'Save teacher' }).click()
+  await teacherEditor.getByLabel('Name', { exact: true }).fill('Updated Synthetic Teacher')
+  await teacherEditor.getByLabel('Expires (optional)').fill(expires)
+  await teacherEditor.getByRole('button', { name: 'Save teacher' }).click()
   await expect.poll(() => posts.length).toBe(2)
   expect(posts[1]).toEqual({
     path: '/api/admin/accounts/grant',
@@ -762,6 +936,8 @@ test('administrator assigns roles and creates an assigned student', async ({ pag
       expiresAt: await page.evaluate((value) => new Date(value).toISOString(), expires),
     },
   })
+  if (testInfo.project.name !== 'mobile')
+    await page.getByRole('button', { name: 'Back to accounts' }).click()
   await page
     .getByRole('navigation', { name: 'Settings sections' })
     .getByRole('link', { name: 'Students' })
@@ -772,8 +948,10 @@ test('administrator assigns roles and creates an assigned student', async ({ pag
     .getByRole('link', { name: 'Accounts' })
     .click()
   await expect(page.getByRole('heading', { name: 'Accounts' })).toBeVisible()
-  await expect(page.getByRole('table')).toHaveCount(0)
-  await expect(page.getByLabel('Role').filter({ visible: true })).toHaveCount(0)
+  await expect(page.getByRole('table', { name: 'Accounts' })).toHaveCount(
+    testInfo.project.name === 'mobile' ? 0 : 1,
+  )
+  await expect(page.getByRole('combobox', { name: 'Role', exact: true })).toHaveCount(0)
   await page
     .getByRole('navigation', { name: 'Settings sections' })
     .getByRole('link', { name: 'Students' })

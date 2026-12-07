@@ -212,6 +212,7 @@ test('administrator creates one invitation and can safely retry it', async ({
 
 test('administrator registers a teacher without a phone and adds the phone later', async ({
   page,
+  isMobile,
 }) => {
   await mockAuth(page, adminId)
   const teacherName = 'Synthetic Teacher'
@@ -279,7 +280,8 @@ test('administrator registers a teacher without a phone and adds the phone later
   await page.getByLabel('Sign-in phone number').fill('0911223344')
   await page.getByRole('button', { name: 'Confirm phone', exact: true }).click()
   await expect(pending).toHaveCount(0)
-  await page.getByText(teacherName, { exact: true }).click()
+  if (isMobile) await page.locator('summary').filter({ hasText: teacherName }).click()
+  else await page.getByRole('link', { name: `Edit account: ${teacherName}` }).click()
   await expect(page.getByRole('button', { name: 'Create sign-in link' })).toBeEnabled()
 })
 

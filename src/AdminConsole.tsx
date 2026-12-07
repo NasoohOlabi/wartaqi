@@ -1,4 +1,5 @@
 import { InviteAccounts } from './InviteAccounts'
+import { AccountsDirectory } from './AccountsDirectory'
 import { LevelInput } from './level'
 import { formatLevel } from './levelFormat'
 import { PhoneNumber } from './PhoneNumber'
@@ -73,6 +74,7 @@ export function AdminConsole({
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState(false)
   const [inviting, setInviting] = useState(false)
+  const [accountSearch, setAccountSearch] = useState('')
   const [inviteSending, setInviteSending] = useState(false)
   const [editing, setEditing] = useState<Student | null>(null)
   const [creating, setCreating] = useState(initialCreateStudent)
@@ -269,24 +271,6 @@ export function AdminConsole({
           <>
             {selectedSection === 'accounts' && !initialCreateStudent && (
               <section className="panel role-section">
-                {!inviting && !query.account && (
-                  <div className="mb-4 flex items-center justify-between gap-2">
-                    <h2 className="title">{ar ? 'الحسابات' : 'Accounts'}</h2>
-                    <button
-                      type="button"
-                      className="icon-button shrink-0"
-                      aria-label={createAccountsLabel}
-                      title={createAccountsLabel}
-                      disabled={offline}
-                      onClick={() => {
-                        setInviting(true)
-                        window.scrollTo(0, 0)
-                      }}
-                    >
-                      <Plus size={22} aria-hidden="true" />
-                    </button>
-                  </div>
-                )}
                 {inviting ? (
                   <fieldset disabled={offline} hidden={offline}>
                     <InviteAccounts
@@ -321,29 +305,57 @@ export function AdminConsole({
                           </div>
                         )
                       return (
-                        <AccountForm
-                          key={account.authUserId}
-                          account={account}
-                          userId={userId}
-                          students={board.students}
-                          busy={busy || offline}
-                          offline={offline}
-                          save={save}
-                          ar={ar}
-                          expanded
-                        />
+                        <>
+                          <h2 className="title" dir="auto">
+                            {account.name}
+                          </h2>
+                          <p className="muted mt-2">
+                            {account.verifiedPhone ? (
+                              <bdi dir="ltr">{account.verifiedPhone}</bdi>
+                            ) : ar ? (
+                              'رقم الهاتف غير متاح'
+                            ) : (
+                              'Phone unavailable'
+                            )}
+                          </p>
+                          <AccountForm
+                            key={account.authUserId}
+                            account={account}
+                            userId={userId}
+                            students={board.students}
+                            busy={busy || offline}
+                            offline={offline}
+                            save={save}
+                            ar={ar}
+                          />
+                        </>
                       )
                     })()}
                   </>
                 ) : (
                   <>
-                    {board.accounts.filter((account) => account.authUserId !== userId).length ===
-                      0 && <p>{ar ? 'لا توجد حسابات أخرى.' : 'No other accounts.'}</p>}
-                    {board.accounts
-                      .filter((account) => account.authUserId !== userId)
-                      .map((account) => (
+                    <AccountsDirectory
+                      accounts={board.accounts}
+                      userId={userId}
+                      search={accountSearch}
+                      setSearch={setAccountSearch}
+                      createAction={
+                        <button
+                          type="button"
+                          className="icon-button shrink-0"
+                          aria-label={createAccountsLabel}
+                          title={createAccountsLabel}
+                          disabled={offline}
+                          onClick={() => {
+                            setInviting(true)
+                            window.scrollTo(0, 0)
+                          }}
+                        >
+                          <Plus size={22} aria-hidden="true" />
+                        </button>
+                      }
+                      renderEditor={(account) => (
                         <AccountForm
-                          key={account.authUserId}
                           account={account}
                           userId={userId}
                           students={board.students}
@@ -352,9 +364,10 @@ export function AdminConsole({
                           save={save}
                           ar={ar}
                         />
-                      ))}
+                      )}
+                    />
                     {board.pendingTeachers.length > 0 && (
-                      <section className="space-y-2">
+                      <section className="mt-5 space-y-2">
                         <h3 className="font-semibold">
                           {ar ? 'معلمون بدون حسابات' : 'Teachers without accounts'}
                         </h3>
@@ -549,11 +562,10 @@ function PendingTeacherForm({
   return (
     <details className="role-account">
       <summary>
-        <strong dir="auto">{teacher.name}</strong>
-        <span className="role-manage">
-          {ar ? 'إدارة' : 'Manage'}
-          <ChevronDown size={16} aria-hidden="true" />
-        </span>
+        <strong className="account-summary-name" dir="auto">
+          {teacher.name}
+        </strong>
+        <ChevronDown className="account-chevron" size={18} aria-hidden="true" />
       </summary>
       <form
         className="account-editor role-fields"
@@ -605,11 +617,9 @@ function AccountForm({
   offline,
   save,
   ar,
-  expanded = false,
 }: {
   account: Account
   userId: string
-  expanded?: boolean
   students: Student[]
   busy: boolean
   offline: boolean
@@ -677,39 +687,8 @@ function AccountForm({
       setReset({ kind: 'failed' })
     }
   }
-  const editor = (
-    <details className="role-account" open={expanded || undefined}>
-      <summary>
-        <span>
-          <strong dir="auto">{account.name}</strong>
-          <span className="role-account-meta">
-            {account.role === 'administrator'
-              ? ar
-                ? 'مسؤول'
-                : 'Administrator'
-              : account.role === 'teacher'
-                ? ar
-                  ? 'معلم'
-                  : 'Teacher'
-                : account.role === 'student'
-                  ? ar
-                    ? 'طالب'
-                    : 'Student'
-                  : ar
-                    ? 'بانتظار الموافقة'
-                    : 'Pending approval'}
-            {' · '}
-            {account.active ? (ar ? 'نشط' : 'Active') : ar ? 'غير نشط' : 'Inactive'}
-            <bdi dir={account.verifiedPhone ? 'ltr' : 'auto'}>
-              {account.verifiedPhone || (ar ? 'رقم الهاتف غير متاح' : 'Phone unavailable')}
-            </bdi>
-          </span>
-        </span>
-        <span className="role-manage">
-          {ar ? 'إدارة' : 'Manage'}
-          <ChevronDown size={16} aria-hidden="true" />
-        </span>
-      </summary>
+  return (
+    <>
       <div className="account-editor">
         <form
           className="account-details role-fields"
@@ -880,11 +859,6 @@ function AccountForm({
           </p>
         )}
       </div>
-    </details>
-  )
-  return (
-    <>
-      {editor}
       {!offline && signInLink.kind === 'done' && (
         <AccountMessage
           ar={ar}
