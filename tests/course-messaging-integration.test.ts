@@ -18,6 +18,72 @@ const roomList = z.object({
 })
 
 integration(
+  'uses the saved profile name for existing messages, new messages and retries',
+  async () => {
+    if (!databaseUrl) throw new Error('Disposable database required')
+    const fixture = await messagingFixture(databaseUrl)
+    try {
+      const { origin, pool } = fixture
+      const [admin, student] = await Promise.all([
+        fixture.staff('Administrator', 'administrator'),
+        fixture.student('Messaging learner'),
+      ])
+      const courseId = await fixture.course('Profile name fixture')
+      await fixture.enroll(courseId, student.id, null)
+      const room = { courseId, groupId: 'unassigned' }
+      const history = `history?${new URLSearchParams(room)}`
+      const first = { ...room, id: randomUUID(), body: 'Sent before the profile update' }
+      const send = async (input: typeof first) => {
+        const response = await messagingRequest(origin, admin, 'send', input)
+        expect(response.status).toBe(200)
+        return sendResponse.parse(await response.json()).message
+      }
+      const read = async () => {
+        const response = await messagingRequest(origin, student, history)
+        expect(response.status).toBe(200)
+        return messagePage.parse(await response.json()).messages
+      }
+
+      const original = await send(first)
+      expect(original.senderName).toBe('Administrator')
+      const name = 'Updated profile name'
+      const update = await fetch(`${origin}/api/auth/update-user`, {
+        method: 'POST',
+        headers: {
+          origin,
+          cookie: admin.cookie,
+          'x-user-id': admin.subject,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ name }),
+        signal: AbortSignal.timeout(10_000),
+      })
+      expect(update.status).toBe(200)
+      expect(await update.json()).toEqual({ status: true })
+
+      const renamed = { ...original, senderName: name }
+      expect(await read()).toEqual([{ ...renamed, mine: false }])
+      expect(await send(first)).toEqual(renamed)
+      const second = await send({ ...first, id: randomUUID(), body: 'Sent after the update' })
+      expect(second.senderName).toBe(name)
+      expect(await read()).toEqual([
+        { ...renamed, mine: false },
+        { ...second, mine: false },
+      ])
+
+      await pool.query('DELETE FROM neon_auth."user" WHERE id = $1', [admin.subject])
+      expect(await read()).toEqual([
+        { ...original, mine: false },
+        { ...second, mine: false },
+      ])
+    } finally {
+      await fixture.close()
+    }
+  },
+  30_000,
+)
+
+integration(
   'isolates course messaging, preserves retry identity and wakes between web instances',
   async () => {
     if (!databaseUrl) throw new Error('Disposable database required')

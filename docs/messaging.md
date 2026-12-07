@@ -2,7 +2,7 @@
 
 Open **Messages** from the app navigation. Each available course has an **Announcements** room and one or more teacher-group chats. Students can read announcements for their active enrollments and post to the group assigned on each enrollment. Students without an assigned teacher use **Unassigned**. Teachers can post announcements for courses with an active group of their own. Administrators can post course-wide announcements and use all groups. Closing a course keeps authorized history available and closes the composer.
 
-Open a room to see the conversation above the composer. Load earlier messages at the top. Group membership and account access are checked on each read and send. Changing a course assignment changes the student's available room. If delivery cannot be confirmed, retry with the same draft to recover the original message.
+Open a room to see the conversation above the composer. Load earlier messages at the top. Messages show the sender's current profile name when loaded, including messages sent before a name change. If the profile is unavailable, the message shows the name saved when it was sent. Group membership and account access are checked on each read and send. Changing a course assignment changes the student's available room. If delivery cannot be confirmed, retry with the same draft to recover the original message.
 
 Use the attachment menu to share a photo, video, or poll. Polls have 2–12 choices and can accept one or several answers. Eligible readers can vote in open courses, including on announcements, and can change or remove their vote. Counts update in the room. Open the vote details to see participant names available to your account.
 
