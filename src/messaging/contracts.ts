@@ -68,6 +68,7 @@ const messageSchema = z.object({
 })
 
 export const roomsSchema = z.object({ rooms: z.array(roomSchema) })
+export const membersSchema = z.strictObject({ members: z.array(z.string().min(1)) })
 export const directRoomsSchema = z.object({ rooms: z.array(directRoomSchema) })
 export const directContactsSchema = z.object({
   rooms: z.array(directRoomSchema.extend({ canPost: z.literal(true) })),

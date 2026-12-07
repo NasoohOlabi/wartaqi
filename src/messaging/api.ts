@@ -6,6 +6,7 @@ import {
   directRoomsSchema,
   directTargetSchema,
   historySchema,
+  membersSchema,
   pollVoteSchema,
   pollVotersSchema,
   roomsSchema,
@@ -48,6 +49,11 @@ export async function messagingRequest<Schema extends z.ZodType>(
 
 export async function readRooms(session: ChatSession) {
   return (await messagingRequest(session, 'rooms', roomsSchema)).rooms
+}
+
+export async function readGroupMembers(session: ChatSession, { courseId, groupId }: RoomKey) {
+  const query = new URLSearchParams({ courseId, groupId })
+  return (await messagingRequest(session, `members?${query}`, membersSchema)).members
 }
 
 export async function readDirectRooms(session: ChatSession) {

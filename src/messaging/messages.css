@@ -293,20 +293,20 @@
   box-shadow: inset 0 0 0 1px var(--chat-accent);
 }
 
-.chat-heading h1,
-.chat-heading p {
+.chat-heading-label h1,
+.chat-heading-label p {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.chat-heading h1 {
+.chat-heading-label h1 {
   font-size: 1.2rem;
   font-weight: 700;
   line-height: 1.35;
 }
 
-.chat-heading p {
+.chat-heading-label p {
   color: var(--chat-muted);
   font-size: 0.875rem;
 }
@@ -840,6 +840,16 @@
   overflow-wrap: anywhere;
 }
 
+.chat-group-info {
+  overflow: auto;
+}
+
+.chat-group-info > form {
+  position: sticky;
+  inset-block-start: 0;
+  background: var(--chat-surface);
+}
+
 .chat-group-details > div + div {
   margin-block-start: 0.55rem;
   padding-block-start: 0.55rem;
@@ -849,6 +859,15 @@
 .chat-group-details dt {
   color: var(--chat-muted);
   font-size: 0.875rem;
+}
+
+.chat-group-members {
+  padding-inline-start: 1.15rem;
+  list-style: disc;
+}
+
+.chat-group-members li {
+  padding-block: 0.25rem;
 }
 
 .chat-voter-list {

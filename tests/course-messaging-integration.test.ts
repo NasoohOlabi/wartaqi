@@ -4,7 +4,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { io, type Socket } from 'socket.io-client'
 import { expect, test, vi } from 'vitest-runner'
 import { z } from 'zod'
-import { sentMessageSchema } from '../src/messaging/contracts'
+import { membersSchema, sentMessageSchema } from '../src/messaging/contracts'
 import { messagePage, messagingFixture, messagingRequest, sendResponse } from './messaging-fixture'
 
 const databaseUrl = process.env.TEST_RAILWAY_DATABASE_URL
@@ -114,12 +114,14 @@ integration(
       const membership = await fixture.enroll(course, student.id, teacher.id)
       await fixture.enroll(course, otherStudent.id, otherTeacher.id)
       await fixture.enroll(unrelated, otherStudent.id, teacher.id)
-      const [groupMate, inactiveLearner, withdrawnLearner] = await Promise.all([
+      const [groupMate, anotherGroupMate, inactiveLearner, withdrawnLearner] = await Promise.all([
+        fixture.student('Group A classmate'),
         fixture.student('Group A classmate'),
         fixture.student('Inactive learner'),
         fixture.student('Withdrawn enrollment'),
       ])
       await fixture.enroll(course, groupMate.id, teacher.id)
+      await fixture.enroll(course, anotherGroupMate.id, teacher.id)
       await fixture.enroll(course, inactiveLearner.id, teacher.id)
       await pool.query('UPDATE students SET active = false WHERE id = $1', [inactiveLearner.id])
       const withdrawn = await fixture.enroll(course, withdrawnLearner.id, teacher.id)
@@ -128,6 +130,8 @@ integration(
         `history?${new URLSearchParams({ courseId, groupId })}`
       const room = endpoint(teacher.id)
       const announcement = endpoint('announcements')
+      const groupMembers = (groupId: string, courseId = course) =>
+        `members?${new URLSearchParams({ courseId, groupId })}`
       const write = (groupId: string, body: string) => ({
         id: randomUUID(),
         courseId: course,
@@ -153,13 +157,26 @@ integration(
           groupId: teacher.id,
           courseOpen: true,
           canPost: true,
-          activeStudentCount: 2,
+          activeStudentCount: 3,
         },
       ])
       expect((await call(outsider, 'rooms')).status).toBe(403)
       expect((await call(otherStudent, room)).status).toBe(403)
       expect((await call(otherTeacher, room)).status).toBe(403)
       expect((await call(student, endpoint('announcements', unrelated))).status).toBe(403)
+      const members = await call(student, groupMembers(teacher.id))
+      expect(members.status).toBe(200)
+      expect(members.headers.get('cache-control')).toContain('no-store')
+      expect(membersSchema.parse(await members.json()).members).toEqual([
+        'Group A classmate',
+        'Group A classmate',
+        'Group A learner',
+      ])
+      expect((await call(otherStudent, groupMembers(teacher.id))).status).toBe(403)
+      expect((await call(otherTeacher, groupMembers(teacher.id))).status).toBe(403)
+      expect((await call(outsider, groupMembers(teacher.id))).status).toBe(403)
+      expect((await call(student, groupMembers(teacher.id, unrelated))).status).toBe(403)
+      expect((await call(admin, groupMembers('announcements'))).status).toBe(403)
       expect((await call(student, 'send', write('announcements', 'Denied'))).status).toBe(403)
       expect((await call(student, 'send', write(otherTeacher.id, 'Denied'))).status).toBe(403)
       const initial = messagePage.parse(await (await call(student, room)).json())
@@ -256,6 +273,12 @@ integration(
       expect((await call(admin, 'send', write(teacher.id, 'After reassignment'))).ok).toBe(true)
       expect((await revoked).status).toBe(403)
       expect((await call(student, endpoint('unassigned'))).status).toBe(200)
+      expect((await call(student, groupMembers(teacher.id))).status).toBe(403)
+      const unassignedMembers = await call(student, groupMembers('unassigned'))
+      expect(unassignedMembers.status).toBe(200)
+      expect(membersSchema.parse(await unassignedMembers.json()).members).toEqual([
+        'Group A learner',
+      ])
       expect(roomList.parse(await (await call(student, 'rooms')).json()).rooms).toContainEqual({
         courseId: course,
         groupId: 'unassigned',
@@ -276,6 +299,9 @@ integration(
         },
       )
       expect((await call(otherStudent, announcement)).status).toBe(200)
+      const archivedMembers = await call(otherStudent, groupMembers(otherTeacher.id))
+      expect(archivedMembers.status).toBe(200)
+      expect(membersSchema.parse(await archivedMembers.json()).members).toEqual(['Group B learner'])
       expect((await call(admin, 'send', write('announcements', 'Closed course'))).status).toBe(403)
     } finally {
       await fixture.close()
