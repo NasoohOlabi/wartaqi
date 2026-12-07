@@ -121,7 +121,7 @@
         "messaging.spec.ts :: inbox orders active courses, direct messages and the closed archive in ar",
         "messaging.spec.ts :: only an eligible student profile offers the direct message icon",
         "messaging.spec.ts :: notification opt-in and opt-out follow the user action",
-        "messaging.spec.ts :: service worker shows a generic notification and validates its conversation link"
+        "messaging.spec.ts :: service worker shows the sender and message preview and validates its conversation link"
       ]
     },
     {
@@ -164,7 +164,7 @@
     },
     {
       "kind": "unasserted",
-      "reason": "These sign-in, invitation, profile, consent, and Telegram cases stay connected. No selected case asserts their screen.",
+      "reason": "These sign-in, invitation, account directory, profile, consent, and Telegram cases stay connected. No selected case asserts their screen.",
       "tests": [
         "account-switching.spec.ts :: account chooser preserves the current session on failed login and cancel",
         "diagnostics.spec.ts :: retired diagnostics bookmark opens Settings without telemetry (ar, 1280)",
@@ -203,6 +203,8 @@
         "profile.spec.ts :: profile menu preserves the attendance mark and dismisses",
         "profile.spec.ts :: student can update their own profile and preferences",
         "profile.spec.ts :: teacher can update their own profile and preferences",
+        "roles.spec.ts :: accounts can be searched, filtered, grouped and sorted in Arabic",
+        "roles.spec.ts :: accounts can be searched, filtered, grouped and sorted in English",
         "roles.spec.ts :: administrator assigns roles and creates an assigned student",
         "telegram-conversations.spec.ts :: Telegram conversations ar 1280",
         "telegram-conversations.spec.ts :: Telegram conversations ar 320",

@@ -15,6 +15,7 @@ export type TableColumn<T> = {
   label: string
   value: (row: T) => Value
   choices?: string[]
+  filterable?: boolean
   filterMode?: 'literal'
   filterText?: (row: T) => string
 }
@@ -29,6 +30,7 @@ export function useDataTable<T>(
   const query = useTableQuery(id)
   const ids = new Set(columns.map((column) => column.id))
   const state = {
+    groupBy: query.groupBy,
     sorting: query.sorting.filter(
       (item, index, items) =>
         ids.has(item.id) && items.findIndex((entry) => entry.id === item.id) === index,
@@ -37,12 +39,14 @@ export function useDataTable<T>(
       const column = columns.find((entry) => entry.id === item.id)
       return (
         column &&
+        column.filterable !== false &&
         (!column.choices || column.choices.some((_, index) => item.value === String(index + 1)))
       )
     }),
   }
   const definitions: ColumnDef<T, Value>[] = columns.map((column) => ({
     id: column.id,
+    enableColumnFilter: column.filterable !== false,
     accessorFn: (row) => {
       const value = column.value(row)
       return value == null || value === '' ? undefined : value
@@ -101,7 +105,7 @@ export function useDataTable<T>(
     rows: table.getRowModel().rows.map((row) => row.original),
     columns,
     filtersEnabled,
-    reset: () => setTableQuery(id, { sorting: [], filters: [] }),
+    reset: () => setTableQuery(id, { sorting: [], filters: [], groupBy: state.groupBy }),
     resetSort: () => setTableQuery(id, { ...state, sorting: [] }),
   }
 }
