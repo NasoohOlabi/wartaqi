@@ -19,9 +19,12 @@ export function useRosterSearch(
 
 const registrationSchema = z.enum(['all', 'recorded', 'unmarked'])
 export type Registration = z.infer<typeof registrationSchema>
-const tabSchema = z.enum(['dashboard', 'attendance', 'roster', 'summary'])
+const tabSchema = z.enum(['dashboard', 'attendance', 'roster', 'summary', 'charts'])
 const settingsSectionSchema = z.enum(['accounts', 'students']).catch('accounts')
 export type Tab = z.infer<typeof tabSchema>
+export function isAttendanceTab(tab: Tab) {
+  return tab === 'attendance' || tab === 'summary' || tab === 'charts'
+}
 export function today() {
   const date = new Date()
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`

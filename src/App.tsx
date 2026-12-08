@@ -60,6 +60,7 @@ function workspaceTitle(query: ReturnType<typeof useQueryState>, ar: boolean) {
       attendance: ar ? 'الحضور' : 'Attendance',
       roster: ar ? 'الطلاب' : 'Students',
       summary: ar ? 'ملخص الدورة' : 'Course summary',
+      charts: ar ? 'المخططات' : 'Charts',
     }[query.tab],
     courses: {
       '': ar ? 'الدورات' : 'Courses',

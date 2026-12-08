@@ -3288,3 +3288,9 @@ The existing teacher messaging journey reproduced the old desktop text button in
 The owner pointed out the wasted header row in the landscape preview. The shared workspace breakpoint puts header buttons on a full grid row at widths up to 1020 px. New Chat keeps its arrow and title together on one row, with the arrow on the leading side in each language. The UI guidance now calls for that placement when both fit.
 
 The teacher messaging journey reproduced the extra row at 800 × 360 in English and Arabic, then passed all four cases across desktop, phone portrait and landscape after the change. Browser checks use synthetic data and emulated phones. The delivery PR records release checks and Railway verification.
+
+## 2026-12-08 08:48 Asia/Damascus - Move attendance charts to a subtab
+
+The owner asked to replace the inline chart export form with an attendance subtab that shows every chart and downloads each image directly. **Attendance → Charts** shows the selected course’s all-date attendance with numbered student labels. Each chart has a PNG download, and the ZIP saves them all. Device sharing is available where supported. The chart link returned by the attendance tool opens the new subtab.
+
+Six focused Playwright cases passed on desktop and emulated phones in English and Arabic. They covered course switching, an empty course, unscoped history, focused administrator reads, URL reload, PNG and ZIP contents, and simulated device sharing. The Rust chart-link test passed on Linux. The delivery PR records release checks and Railway verification. Physical-device sharing was outside this check.

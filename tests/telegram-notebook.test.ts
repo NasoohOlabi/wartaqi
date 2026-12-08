@@ -271,7 +271,7 @@ test('course insights show server follow-up and paginate anonymous chart with sa
           followUp: [{ name: 'Synthetic Student', absences: 2, marks: ['absent'] }],
         }
       return {
-        summaryUrl: 'https://example.test/?page=app&tab=summary',
+        summaryUrl: 'https://example.test/?page=app&tab=charts',
         chart: Array.from({ length: 9 }, (_, i) => ({
           label: `Student ${i + 1}`,
           rate: i ? 0 : 0.5,
