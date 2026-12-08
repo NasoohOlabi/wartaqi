@@ -3320,3 +3320,9 @@ The owner asked to apply the same compact, unlabelled mobile row layout to **Set
 The owner asked to use the empty space beside student names in mobile **Settings → Students**. Each record places the full name, dial link, WhatsApp and Edit on one row, with the level and metadata below. Long names wrap within their space, and the panel uses narrower side padding on phones. Desktop keeps separate sortable name and phone columns.
 
 `npm run verify` and all 10 focused Chromium cases passed. The browser checks measure alignment, overflow and 44 px tap targets at 320 px, 390 px and 430 px in English and Arabic, with a row height below 82 px for an international number at 390 px. The checks use synthetic records. The delivery PR records full release checks and Railway verification. Physical-device rendering and native dial or WhatsApp handoff are unverified.
+
+## 2026-12-08 11:23 Asia/Damascus - Save an Attendance default sort
+
+The owner asked to make a chosen Attendance sort the default. Staff can save or clear it in the Sort popup. It applies across courses for the signed-in account in this browser. Current sort changes and links with their own order override the preference. Reset restores the default while keeping filters, and Copy link captures the displayed order.
+
+Four focused Chromium cases passed on desktop and at 320 px in English and Arabic. They verified actual row order, reload, filter retention, reset, clearing the default, copying the view, account isolation and 44 px controls. The delivery PR records full release checks and Railway verification. The local browser cases use synthetic data, and physical-device rendering remains unverified.

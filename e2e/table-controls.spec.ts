@@ -4,6 +4,130 @@ import { expect, test } from '@playwright/test'
 import { mkdir } from 'node:fs/promises'
 
 for (const language of ['en', 'ar']) {
+  test(`attendance saves and clears the default sort in ${language}`, async ({
+    browser,
+    page,
+    context,
+  }, testInfo) => {
+    const ar = language === 'ar'
+    const names = ['Alpha', 'Zulu', 'Middle']
+    const initialOrder = ['Alpha', 'Middle', 'Zulu']
+    const savedOrder = ['Zulu', 'Alpha', 'Middle']
+    const width = testInfo.project.name === 'mobile' ? 320 : 1280
+    const view = `/?page=app&view=notebook&tab=attendance&course=${courseId}`
+    const sortLabel = ar ? 'خيارات الفرز' : 'Sort options'
+    const rows = page.locator('.attendance-table .student-name-link')
+    const sort = page.getByRole('button', { name: sortLabel, exact: true })
+    const menu = page.getByRole('dialog', { name: sortLabel })
+    const close = menu.getByRole('button', { name: ar ? 'إغلاق' : 'Close', exact: true })
+    const reset = menu.getByRole('button', {
+      name: ar ? 'إعادة ضبط الفرز' : 'Reset sort',
+      exact: true,
+    })
+    const save = menu.getByRole('button', {
+      name: ar ? 'حفظ كفرز افتراضي' : 'Save as default',
+      exact: true,
+    })
+    const clear = menu.getByRole('button', {
+      name: ar ? 'مسح الفرز الافتراضي' : 'Clear default',
+      exact: true,
+    })
+    const direction = menu.getByRole('button', {
+      name: ar ? /^اتجاه الفرز 2:/ : /^Sort direction 2:/,
+    })
+
+    await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+    await page.addInitScript(
+      (value) => localStorage.setItem('halaqa-language-preference', value),
+      language,
+    )
+    await mockSyntheticNotebook(page, { role: 'teacher', names })
+    await page.setViewportSize({ width, height: 800 })
+    await page.goto(view)
+    await expect(rows).toHaveText(initialOrder)
+
+    await sort.click()
+    const add = menu.getByLabel(ar ? 'إضافة عمود' : 'Add column', { exact: true })
+    await add.selectOption('level')
+    await add.selectOption('student')
+    await direction.click()
+    await expect(rows).toHaveText(savedOrder)
+    await save.click()
+    await expect(menu.getByText(ar ? 'تم حفظ الفرز الافتراضي' : 'Default sort saved')).toBeVisible()
+    for (const action of [save, clear]) {
+      const bounds = await action.boundingBox()
+      if (!bounds) throw new Error('Expected a visible default sort action')
+      expect(bounds.width).toBeGreaterThanOrEqual(44)
+      expect(bounds.height).toBeGreaterThanOrEqual(44)
+    }
+    expect(await menu.evaluate((element) => element.scrollWidth)).toBeLessThanOrEqual(
+      await menu.evaluate((element) => element.clientWidth),
+    )
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      width,
+    )
+    await page.screenshot({ path: testInfo.outputPath('attendance-default-sort.png') })
+
+    await page.goto(view)
+    await expect(rows).toHaveText(savedOrder)
+    await page.reload()
+    await expect(rows).toHaveText(savedOrder)
+    const copy = page.getByRole('button', { name: ar ? 'نسخ الرابط' : 'Copy link', exact: true })
+    await copy.click()
+    await expect(copy).toHaveCount(0)
+    const savedLink = await page.evaluate(() => navigator.clipboard.readText())
+    expect(new URL(savedLink).searchParams.has('tables')).toBe(true)
+
+    // Start the other account with the same browser preferences and an independent session.
+    const otherContext = await browser.newContext({ storageState: await context.storageState() })
+    const otherAccount = await otherContext.newPage()
+    await mockSyntheticNotebook(otherAccount, {
+      role: 'teacher',
+      names,
+      userId: '10000000-0000-4000-8000-000000000002',
+    })
+    const otherRows = otherAccount.locator('.attendance-table .student-name-link')
+    await otherAccount.goto(new URL(view, savedLink).href)
+    await expect(otherRows).toHaveText(initialOrder)
+    await otherAccount.goto(savedLink)
+    await expect(otherRows).toHaveText(savedOrder)
+    await otherContext.close()
+
+    await sort.click()
+    await direction.click()
+    await expect(rows).toHaveText(['Alpha', 'Zulu', 'Middle'])
+    await close.click()
+    const filterLabel = ar ? 'خيارات التصفية' : 'Filter options'
+    const filters = page.getByRole('dialog', { name: filterLabel })
+    await page.getByRole('button', { name: filterLabel }).click()
+    await filters.getByLabel(ar ? 'إضافة تصفية' : 'Add filter').selectOption('student')
+    await filters.getByLabel(ar ? 'تصفية الطالب' : 'Filter Student', { exact: true }).fill('Alpha')
+    await filters.getByRole('button', { name: ar ? 'إغلاق' : 'Close', exact: true }).click()
+    await sort.click()
+    await reset.click()
+    await expect(rows).toHaveText(['Alpha'])
+    await close.click()
+    await page
+      .getByRole('button', { name: ar ? 'إزالة التصفية الطالب' : 'Remove filter Student' })
+      .click()
+    await expect(rows).toHaveText(savedOrder)
+    await sort.click()
+    await menu.getByRole('button', { name: ar ? 'إزالة الفرز 2' : 'Remove sort 2' }).click()
+    await menu.getByRole('button', { name: ar ? 'إزالة الفرز 1' : 'Remove sort 1' }).click()
+    await close.click()
+    await page.reload()
+    await expect(rows).toHaveText(initialOrder)
+    await sort.click()
+    await reset.click()
+    await expect(rows).toHaveText(savedOrder)
+    await clear.click()
+    await expect(
+      menu.getByText(ar ? 'تم مسح الفرز الافتراضي' : 'Default sort cleared'),
+    ).toBeVisible()
+    await page.goto(view)
+    await expect(rows).toHaveText(initialOrder)
+  })
+
   test(`attendance shows and removes active filter chips in ${language}`, async ({ page }) => {
     const ar = language === 'ar'
     await page.addInitScript(

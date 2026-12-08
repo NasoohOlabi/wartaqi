@@ -291,6 +291,8 @@
         "summary.spec.ts :: a direct Charts link uses the focused all-date attendance summary",
         "summary.spec.ts :: read-only teacher opens all attendance charts and downloads or shares any image",
         "summary.spec.ts :: summary counts all dates for the selected course and ignores saved filters",
+        "table-controls.spec.ts :: attendance saves and clears the default sort in ar",
+        "table-controls.spec.ts :: attendance saves and clears the default sort in en",
         "table-controls.spec.ts :: attendance shows and removes active filter chips in ar",
         "table-controls.spec.ts :: attendance shows and removes active filter chips in en",
         "table-controls.spec.ts :: table filtering preserves marks on hidden students",

@@ -7,7 +7,7 @@ import { PhoneNumber } from './PhoneNumber'
 import { courseContacts, downloadContacts } from './courseContacts'
 import { downloadRosterCsv, downloadRosterExcel, rosterRows } from './rosterExport'
 import { TableHeader, TableToolbar } from './DataTable'
-import { useDataTable } from './useDataTable'
+import { useDataTable, type TableColumn } from './useDataTable'
 import { createRosterFilter, createTextFilter } from './studentSearch'
 import {
   ArrowLeft,
@@ -40,12 +40,15 @@ import {
   type Student,
 } from '../shared/ledger'
 import {
+  attendanceColumn,
+  attendanceTableId,
   courseListBack,
   isAttendanceTab,
   navigateNotebook,
   openChildView,
   returnToParent,
   setQuery,
+  useAttendanceSortPreference,
   useRosterSearch,
   useCoursePreference,
   useQueryState,
@@ -163,7 +166,7 @@ export default function Workspace({ goHome }: { goHome: () => void }) {
           query.view === 'add-student' && query.courseView === 'students' ? query.course : ''
         const content = (
           <>
-            <CopyViewLink />
+            <CopyViewLink attendanceAccountId={account.role === 'student' ? undefined : userId} />
             {!cached && query.view === 'telegram' && account.role === 'administrator' ? (
               <TelegramConversationsPage
                 key={userId}
@@ -898,6 +901,7 @@ function Notebook({
             {tab === 'attendance' && query.course && !closedCourse && (
               <AttendanceView
                 key={query.course}
+                userId={userId}
                 pendingMarks={sessionMarks[sessionKey] ?? {}}
                 onMark={async (studentId, status) => {
                   const enrollment = activeEnrollments.find(
@@ -1595,6 +1599,7 @@ function enteredNoteTags(value: string) {
 }
 
 function AttendanceView({
+  userId,
   pendingMarks,
   onMark,
   students,
@@ -1609,6 +1614,7 @@ function AttendanceView({
   canCorrect,
   onOpenStudent,
 }: {
+  userId: string
   pendingMarks: AttendanceMarks
   onMark: (studentId: string, status: Status | null) => Promise<boolean>
   canCorrect: boolean
@@ -1626,6 +1632,7 @@ function AttendanceView({
   const { t, language } = useLanguage()
   const ar = language === 'ar'
   const query = useQueryState()
+  const sortPreference = useAttendanceSortPreference(userId)
   const [rowScope, setRowScope] = useState({ date, unmarked: query.unmarked })
   const [retainedRows, setRetainedRows] = useState<
     Partial<Record<string, { status: Status; exiting: boolean }>>
@@ -1656,17 +1663,17 @@ function AttendanceView({
     [candidates],
   )
   const level = (student: Student) => studentLevel(student, courseSelected, enrollments)
-  const attendanceTable = useDataTable('attendance', candidates, [
-    { id: 'student', label: t('Student'), value: (student) => student.name },
-    { id: 'level', label: language === 'ar' ? 'المستوى' : 'Level', value: level },
+  const attendanceColumns: TableColumn<Student>[] = [
+    { id: attendanceColumn.student, label: t('Student'), value: (student) => student.name },
+    { id: attendanceColumn.level, label: language === 'ar' ? 'المستوى' : 'Level', value: level },
     {
-      id: 'teacher',
+      id: attendanceColumn.teacher,
       label: language === 'ar' ? '\u0627\u0644\u0645\u0639\u0644\u0645' : 'Teacher',
       value: (student) =>
         enrollments.find((entry) => entry.studentId === student.studentId)?.teacherName ?? '',
     },
     {
-      id: 'attendance',
+      id: attendanceColumn.mark,
       choices: [t('Not marked'), t('present'), t('absent'), t('excused')],
       label: language === 'ar' ? 'الحضور' : 'Attendance',
       value: (student) => {
@@ -1682,7 +1689,10 @@ function AttendanceView({
           : t('Not marked')
       },
     },
-  ])
+  ]
+  const attendanceTable = useDataTable(attendanceTableId, candidates, attendanceColumns, {
+    sortPreference,
+  })
   function releaseRetainedRow(id: string) {
     const timer = rowHolds.current.get(id)?.timer
     if (timer !== undefined) window.clearTimeout(timer)

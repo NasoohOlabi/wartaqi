@@ -5,7 +5,6 @@ import { today } from '../src/queryState'
 import { clickAccountAction } from './profileActions'
 import { acceptSyntheticSync } from './syntheticSync'
 
-const userId = '10000000-0000-4000-8000-000000000001'
 export const courseId = '40000000-0000-4000-8000-000000000001'
 const course = { id: courseId, name: 'Synthetic course', open: true }
 
@@ -15,10 +14,12 @@ export async function mockSyntheticNotebook(
     names = ['أحمد', 'Omar'],
     role = 'administrator',
     details = [],
+    userId = '10000000-0000-4000-8000-000000000001',
   }: {
     details?: { whatsapp?: string; location?: string }[]
     names?: string[]
     role?: 'administrator' | 'teacher'
+    userId?: string
   } = {},
 ) {
   const teacher = {

@@ -179,8 +179,25 @@ export function viewLinkFrom(url: URL) {
   return `${url.origin}${url.pathname}${search ? `?${search}` : ''}${publicHash(url.hash)}`
 }
 
-export function currentViewLink() {
-  return viewLinkFrom(new URL(window.location.href))
+export function currentViewLink(attendanceAccountId?: string) {
+  const url = new URL(window.location.href)
+  const search = sanitizedSearch(url.search)
+  if (
+    attendanceAccountId &&
+    (search.get('view') ?? 'notebook') === 'notebook' &&
+    search.get('tab') === 'attendance'
+  ) {
+    const tables = readTableStates(url.search)
+    const attendance = tables[attendanceTableId] ?? emptyTableState
+    if (!attendance.sorting.length && !attendance.unsorted) {
+      const sorting = parseSortingPreference(readSortingPreference(attendanceAccountId))
+      if (sorting.length) {
+        tables[attendanceTableId] = { ...attendance, sorting }
+        url.searchParams.set('tables', encodeTableState(JSON.stringify(tables)))
+      }
+    }
+  }
+  return viewLinkFrom(url)
 }
 
 export function queryHref(values: Record<string, string>) {
@@ -319,14 +336,77 @@ export function navigateNotebook(
 }
 
 const accountGroupingSchema = z.enum(['role', 'status'])
+const sortingSchema = z.array(z.object({ id: z.string().max(100), desc: z.boolean() })).max(30)
 const tableStateSchema = z.object({
-  sorting: z.array(z.object({ id: z.string().max(100), desc: z.boolean() })).max(30),
+  sorting: sortingSchema,
   filters: z.array(z.object({ id: z.string().max(100), value: z.string().max(200) })).max(30),
   groupBy: accountGroupingSchema.optional().catch(undefined),
+  unsorted: z.literal(true).optional().catch(undefined),
 })
 type TableState = z.infer<typeof tableStateSchema>
+export const attendanceTableId = 'attendance'
+export const attendanceColumn = {
+  student: 'student',
+  level: 'level',
+  teacher: 'teacher',
+  mark: 'attendance',
+}
+const attendanceSortColumns = new Set(Object.values(attendanceColumn))
 const emptyTableState: TableState = { sorting: [], filters: [] }
 const maxTableStateLength = 10000
+
+const sortingPreferenceKey = (accountId: string) => `halaqa-attendance-sort:${accountId}`
+const sortingPreferenceEvent = 'halaqa-attendance-sort-change'
+
+function readSortingPreference(accountId: string) {
+  try {
+    return localStorage.getItem(sortingPreferenceKey(accountId))
+  } catch {
+    return null
+  }
+}
+
+function validAttendanceSorting(sorting: TableState['sorting']) {
+  return sorting.filter((item) => attendanceSortColumns.has(item.id))
+}
+
+function parseSortingPreference(stored: string | null): TableState['sorting'] {
+  if (!stored || stored.length > maxTableStateLength) return []
+  try {
+    return validAttendanceSorting(sortingSchema.safeParse(JSON.parse(stored)).data ?? [])
+  } catch {
+    return []
+  }
+}
+
+function subscribeSortingPreference(callback: () => void) {
+  window.addEventListener('storage', callback)
+  window.addEventListener(sortingPreferenceEvent, callback)
+  return () => {
+    window.removeEventListener('storage', callback)
+    window.removeEventListener(sortingPreferenceEvent, callback)
+  }
+}
+
+export function useAttendanceSortPreference(accountId: string) {
+  const stored = useSyncExternalStore(subscribeSortingPreference, () =>
+    readSortingPreference(accountId),
+  )
+  return {
+    sorting: parseSortingPreference(stored),
+    write: (sorting: TableState['sorting']) => {
+      const key = sortingPreferenceKey(accountId)
+      try {
+        if (sorting.length) localStorage.setItem(key, JSON.stringify(sorting))
+        else localStorage.removeItem(key)
+      } catch {
+        return false
+      }
+      window.dispatchEvent(new Event(sortingPreferenceEvent))
+      return true
+    },
+  }
+}
 
 function isLegacyTableState(value: string) {
   return value.trimStart().startsWith('{')
@@ -351,7 +431,11 @@ function readTableStates(search: string) {
           ),
         )
     if (json.length > maxTableStateLength) return {}
-    return z.record(z.string().max(100), tableStateSchema).safeParse(JSON.parse(json)).data ?? {}
+    const tables =
+      z.record(z.string().max(100), tableStateSchema).safeParse(JSON.parse(json)).data ?? {}
+    const attendance = tables[attendanceTableId]
+    if (attendance) attendance.sorting = validAttendanceSorting(attendance.sorting)
+    return tables
   } catch {
     return {}
   }
@@ -362,7 +446,8 @@ export function useTableQuery(id: string) {
 }
 export function setTableQuery(id: string, state: TableState) {
   const states = readTableStates(window.location.search)
-  if (!state.sorting.length && !state.filters.length && !state.groupBy) delete states[id]
+  if (!state.sorting.length && !state.filters.length && !state.groupBy && !state.unsorted)
+    delete states[id]
   else states[id] = state
   setQuery({ tables: Object.keys(states).length ? encodeTableState(JSON.stringify(states)) : '' })
 }

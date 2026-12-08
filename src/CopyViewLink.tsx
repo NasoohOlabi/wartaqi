@@ -24,7 +24,7 @@ function writeClipboard(value: string) {
   })
 }
 
-export function CopyViewLink() {
+export function CopyViewLink({ attendanceAccountId }: { attendanceAccountId?: string }) {
   const { t } = useLanguage()
   const [state, setState] = useState<CopyState>({ kind: 'idle' })
   const writing = useRef(false)
@@ -45,7 +45,7 @@ export function CopyViewLink() {
 
   async function copy() {
     if (writing.current) return
-    const href = currentViewLink()
+    const href = currentViewLink(attendanceAccountId)
     writing.current = true
     try {
       await writeClipboard(href)
