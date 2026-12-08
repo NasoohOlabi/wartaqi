@@ -41,8 +41,28 @@ function teacherContacts(...rooms: DirectRoom[]) {
   return rooms.map((room) => ({ ...room, peerRole: 'teacher' }))
 }
 
+async function updateProfileName(
+  origin: string,
+  actor: { subject: string; cookie: string },
+  name: string,
+) {
+  const response = await fetch(`${origin}/api/auth/update-user`, {
+    method: 'POST',
+    headers: {
+      origin,
+      cookie: actor.cookie,
+      'x-user-id': actor.subject,
+      'content-type': 'application/json',
+    },
+    body: JSON.stringify({ name }),
+    signal: AbortSignal.timeout(10_000),
+  })
+  expect(response.status).toBe(200)
+  expect(await response.json()).toEqual({ status: true })
+}
+
 integration(
-  'uses the saved profile name for existing messages, new messages and retries',
+  'uses the saved profile name for existing course messages, new messages and retries',
   async () => {
     if (!databaseUrl) throw new Error('Disposable database required')
     const fixture = await messagingFixture(databaseUrl)
@@ -71,19 +91,7 @@ integration(
       const original = await send(first)
       expect(original.senderName).toBe('Administrator')
       const name = 'Updated profile name'
-      const update = await fetch(`${origin}/api/auth/update-user`, {
-        method: 'POST',
-        headers: {
-          origin,
-          cookie: admin.cookie,
-          'x-user-id': admin.subject,
-          'content-type': 'application/json',
-        },
-        body: JSON.stringify({ name }),
-        signal: AbortSignal.timeout(10_000),
-      })
-      expect(update.status).toBe(200)
-      expect(await update.json()).toEqual({ status: true })
+      await updateProfileName(origin, admin, name)
 
       const renamed = { ...original, senderName: name }
       expect(await read()).toEqual([{ ...renamed, mine: false }])
@@ -96,6 +104,57 @@ integration(
       ])
 
       await pool.query('DELETE FROM neon_auth."user" WHERE id = $1', [admin.subject])
+      expect(await read()).toEqual([
+        { ...original, mine: false },
+        { ...second, mine: false },
+      ])
+    } finally {
+      await fixture.close()
+    }
+  },
+  30_000,
+)
+
+integration(
+  'uses the current profile name for direct message history, sends and retries',
+  async () => {
+    if (!databaseUrl) throw new Error('Disposable database required')
+    const fixture = await messagingFixture(databaseUrl)
+    try {
+      const { origin, pool } = fixture
+      const [admin, student] = await Promise.all([
+        fixture.staff('Administrator', 'administrator'),
+        fixture.student('Messaging learner'),
+      ])
+      const first = { peerId: student.subject, id: randomUUID(), body: 'Sent before the rename' }
+      const send = async (input: typeof first) => {
+        const response = await messagingRequest(origin, admin, 'direct/send', input)
+        expect(response.status).toBe(200)
+        return sendResponse.parse(await response.json()).message
+      }
+      const read = async () => {
+        const history = `direct/history?peerId=${admin.subject}`
+        const response = await messagingRequest(origin, student, history)
+        expect(response.status).toBe(200)
+        return messagePage.parse(await response.json()).messages
+      }
+
+      const original = await send(first)
+      expect(original.senderName).toBe('Administrator')
+      const name = 'أحمد'
+      await updateProfileName(origin, admin, name)
+
+      const renamed = { ...original, senderName: name }
+      expect(await read()).toEqual([{ ...renamed, mine: false }])
+      expect(await send(first)).toEqual(renamed)
+      const second = await send({ ...first, id: randomUUID(), body: 'Sent after the rename' })
+      expect(second.senderName).toBe(name)
+      expect(await read()).toEqual([
+        { ...renamed, mine: false },
+        { ...second, mine: false },
+      ])
+
+      await pool.query(`UPDATE neon_auth."user" SET name = '' WHERE id = $1`, [admin.subject])
       expect(await read()).toEqual([
         { ...original, mine: false },
         { ...second, mine: false },
