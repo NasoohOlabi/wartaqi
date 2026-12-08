@@ -1572,7 +1572,7 @@ function GradePage({
         },
       },
     ],
-    false,
+    { filtersEnabled: false },
   )
   return (
     <>

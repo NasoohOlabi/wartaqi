@@ -976,6 +976,25 @@
   align-items: center;
   gap: 0.3rem;
 }
+.sort-default-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+  margin-block-start: 0.5rem;
+  border-block-start: 1px solid var(--dark-border, #cde1df);
+}
+.sort-default-actions button {
+  padding-inline: 0.5rem;
+  font-weight: 600;
+}
+.sort-default-actions button:disabled {
+  background: transparent;
+  cursor: default;
+  opacity: 0.55;
+}
+.sort-default-status:empty {
+  margin: 0;
+}
 .filter-popup-content {
   display: flex;
   flex-direction: column;

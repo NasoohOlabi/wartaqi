@@ -24,6 +24,8 @@ Select a course in the notebook to mark its enrolled students and see that cours
 
 On **Session**, open **Filter options** and choose **All**, **Recorded** or **Unrecorded** under **Registration status**. Present, Absent and Excused all count as recorded for the selected session date. Registration status combines with student search and any filters added in the menu. **Clear filters** restores **All** and clears the added filters.
 
+In **Attendance → Sort**, choose the columns, directions and priority, then select **Save as default**. Wartaq remembers the order across courses for your signed-in account in this browser. A link with its own sort opens in that order. **Reset sort** returns to your saved order and keeps your filters. **Clear default** removes the saved order.
+
 **Summary** shows all recorded dates for the selected course and every student available in that course's authorized history, including inactive memberships. Course selection is its only filter; saved date ranges, student search, group and student filters from other pages do not narrow these totals. Student note counts cover all dates and remain student-scoped. **Previous / no course** summarizes unscoped attendance. Open the student profile to add or read notes across dates, or use History & corrections to review original records.
 
 **Absences by session** ranks all recorded course dates by the number of explicit absences, newest first when tied. Each date shows recorded and excused counts for context. Expand a date to see each recorded student and mark. Five dates appear initially, with the rest available below. The table retains each student's exact totals.

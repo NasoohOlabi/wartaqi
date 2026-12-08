@@ -26,6 +26,7 @@ export function TableControls<T>({
         resetSort={model.resetSort}
         ar={ar}
         filtersEnabled={model.filtersEnabled}
+        sortPreference={model.sortPreference}
       />
       {model.filtersEnabled && <TableFilters model={model} ar={ar} registration={registration} />}
     </>

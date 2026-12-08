@@ -6,7 +6,7 @@ import {
   type DragEndEvent,
 } from '@dnd-kit/dom'
 import { isSortable } from '@dnd-kit/react/sortable'
-import { useId } from 'react'
+import { useId, useState } from 'react'
 import { useSortable } from '@dnd-kit/react/sortable'
 import { move } from '@dnd-kit/helpers'
 import {
@@ -88,6 +88,7 @@ export function SortPills({
   resetSort,
   ar,
   filtersEnabled,
+  sortPreference,
 }: {
   columns: Column[]
   sorting: SortingState
@@ -96,10 +97,19 @@ export function SortPills({
   resetSort: () => void
   ar: boolean
   filtersEnabled: boolean
+  sortPreference?: { saved: boolean; save: () => boolean; clear: () => boolean }
 }) {
   const helpId = useId()
   const popupId = useId()
+  const [feedback, setFeedback] = useState<'saved' | 'cleared' | 'error'>()
   const available = columns.filter((column) => !sorting.some((item) => item.id === column.id))
+  const clearSortAndFilters = sortPreference?.saved
+    ? ar
+      ? 'إعادة ضبط الفرز ومسح التصفية'
+      : 'Reset sort and clear filters'
+    : ar
+      ? 'مسح الفرز والتصفية'
+      : 'Clear sort and filters'
   return (
     <div className="sort-toolbar">
       <button
@@ -118,6 +128,10 @@ export function SortPills({
         role="dialog"
         className="table-control-popup"
         aria-label={ar ? 'خيارات الفرز' : 'Sort options'}
+        onToggle={(event) => {
+          if (event.target === event.currentTarget && event.newState === 'closed')
+            setFeedback(undefined)
+        }}
       >
         <div className="table-popup-header">
           <strong>{ar ? 'الفرز' : 'Sort'}</strong>
@@ -220,8 +234,8 @@ export function SortPills({
             <button
               className="sort-tool"
               type="button"
-              aria-label={ar ? 'مسح الفرز والتصفية' : 'Clear sort and filters'}
-              title={ar ? 'مسح الفرز والتصفية' : 'Clear sort and filters'}
+              aria-label={clearSortAndFilters}
+              title={clearSortAndFilters}
               onClick={reset}
             >
               <FilterX size={16} aria-hidden="true" />
@@ -246,6 +260,36 @@ export function SortPills({
                 : ' Filters combine (AND). Text matches part of a value; choices match exactly.')}
           </div>
         </div>
+        {sortPreference && (
+          <>
+            <div className="sort-default-actions">
+              <button
+                type="button"
+                disabled={!sorting.length}
+                onClick={() => setFeedback(sortPreference.save() ? 'saved' : 'error')}
+              >
+                {ar ? 'حفظ كفرز افتراضي' : 'Save as default'}
+              </button>
+              <button
+                type="button"
+                disabled={!sortPreference.saved}
+                onClick={() => setFeedback(sortPreference.clear() ? 'cleared' : 'error')}
+              >
+                {ar ? 'مسح الفرز الافتراضي' : 'Clear default'}
+              </button>
+            </div>
+            <p role="status" className="sort-default-status">
+              {feedback &&
+                {
+                  saved: ar ? 'تم حفظ الفرز الافتراضي' : 'Default sort saved',
+                  cleared: ar ? 'تم مسح الفرز الافتراضي' : 'Default sort cleared',
+                  error: ar
+                    ? 'تعذّر تغيير الفرز الافتراضي في هذا المتصفح'
+                    : 'Could not change the default sort in this browser',
+                }[feedback]}
+            </p>
+          </>
+        )}
       </div>
     </div>
   )

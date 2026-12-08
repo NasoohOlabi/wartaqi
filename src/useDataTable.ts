@@ -4,6 +4,7 @@ import {
   getSortedRowModel,
   useReactTable,
   type ColumnDef,
+  type SortingState,
 } from '@tanstack/react-table'
 import { matchesText } from './studentSearch'
 import { useLanguage } from './useLanguage'
@@ -24,14 +25,22 @@ export function useDataTable<T>(
   id: string,
   data: T[],
   columns: TableColumn<T>[],
-  filtersEnabled = true,
+  {
+    filtersEnabled = true,
+    sortPreference,
+  }: {
+    filtersEnabled?: boolean
+    sortPreference?: { sorting: SortingState; write: (sorting: SortingState) => boolean }
+  } = {},
 ) {
   const { language } = useLanguage()
   const query = useTableQuery(id)
   const ids = new Set(columns.map((column) => column.id))
+  const hasSortOverride = query.sorting.length > 0 || query.unsorted
+  const effectiveSorting = hasSortOverride ? query.sorting : (sortPreference?.sorting ?? [])
   const state = {
     groupBy: query.groupBy,
-    sorting: query.sorting.filter(
+    sorting: effectiveSorting.filter(
       (item, index, items) =>
         ids.has(item.id) && items.findIndex((entry) => entry.id === item.id) === index,
     ),
@@ -79,15 +88,20 @@ export function useDataTable<T>(
     data: [...data],
     columns: definitions,
     state: { sorting: state.sorting, columnFilters: state.filters },
-    onSortingChange: (updater) =>
+    onSortingChange: (updater) => {
+      const sorting = typeof updater === 'function' ? updater(state.sorting) : updater
       setTableQuery(id, {
         ...state,
-        sorting: typeof updater === 'function' ? updater(state.sorting) : updater,
-      }),
+        sorting,
+        unsorted: !sorting.length && sortPreference?.sorting.length ? true : undefined,
+      })
+    },
     onColumnFiltersChange: (updater) => {
       const filters = typeof updater === 'function' ? updater(state.filters) : updater
       setTableQuery(id, {
         ...state,
+        sorting: hasSortOverride ? state.sorting : [],
+        unsorted: query.unsorted,
         filters: filters.flatMap((item) =>
           typeof item.value === 'string' ? [{ id: item.id, value: item.value }] : [],
         ),
@@ -100,12 +114,22 @@ export function useDataTable<T>(
     sortDescFirst: false,
     autoResetPageIndex: false,
   })
+  const resetSort = () => setTableQuery(id, { ...state, sorting: [] })
   return {
     table,
     rows: table.getRowModel().rows.map((row) => row.original),
     columns,
     filtersEnabled,
     reset: () => setTableQuery(id, { sorting: [], filters: [], groupBy: state.groupBy }),
-    resetSort: () => setTableQuery(id, { ...state, sorting: [] }),
+    resetSort,
+    sortPreference: sortPreference && {
+      saved: sortPreference.sorting.length > 0,
+      save: () => {
+        if (!sortPreference.write(state.sorting)) return false
+        resetSort()
+        return true
+      },
+      clear: () => sortPreference.write([]),
+    },
   }
 }
