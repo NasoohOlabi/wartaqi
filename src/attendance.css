@@ -1,9 +1,11 @@
 .attendance-siblings {
   display: flex;
+  flex-wrap: wrap;
   gap: 1rem;
   margin-bottom: 0.75rem;
 }
 .attendance-siblings button {
+  min-width: 44px;
   min-height: 44px;
   padding: 0 0.25rem;
   border-bottom: 3px solid transparent;

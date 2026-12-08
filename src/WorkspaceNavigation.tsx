@@ -3,17 +3,17 @@ import { ProfileMenu, type Profile } from './ProfileMenu'
 import { ArrowLeft, BookOpen, House, MessagesSquare, Settings, UserRound } from 'lucide-react'
 import { useLanguage, type TranslationKey } from './useLanguage'
 import {
+  isAttendanceTab,
   messagesInbox,
   navigateNotebook,
   openChildView,
   queryHref,
   setQuery,
   useQueryState,
-  type Tab,
 } from './queryState'
 import { WartaqIcon, WartaqLogo } from './brand/components'
 
-const tabs: { id: Exclude<Tab, 'dashboard'>; label: TranslationKey }[] = [
+const tabs: { id: 'attendance' | 'roster'; label: TranslationKey }[] = [
   { id: 'attendance', label: 'Attendance' },
   { id: 'roster', label: 'Students' },
 ]
@@ -322,7 +322,7 @@ export function WorkspaceNavigation({
             {tabs.map((tab) => {
               const active =
                 notebookActive &&
-                (query.tab === tab.id || (tab.id === 'attendance' && query.tab === 'summary'))
+                (query.tab === tab.id || (tab.id === 'attendance' && isAttendanceTab(query.tab)))
               return (
                 <button
                   key={tab.id}

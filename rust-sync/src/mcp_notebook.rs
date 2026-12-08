@@ -363,7 +363,7 @@ pub(crate) fn attendance_view(
     let mut summary_url = url::Url::parse(origin).map_err(|_| "Invalid origin")?;
     summary_url.query_pairs_mut().extend_pairs([
         ("page", "app"),
-        ("tab", "summary"),
+        ("tab", if view == "chart" { "charts" } else { "summary" }),
         ("course", course_id),
     ]);
     let enrollments: HashMap<_, _> = array(snapshot, "enrollments")?
@@ -558,10 +558,21 @@ mod tests {
         let filter =
             json!({"courseId":"course","date":"2026-11-27","view":"overview","language":"en"});
         let result = attendance_view(&snapshot, &filter, "https://wartaq.example").unwrap();
+        assert_eq!(
+            result["summaryUrl"],
+            "https://wartaq.example/?page=app&tab=summary&course=course"
+        );
         assert_eq!(result["session"][0]["status"], "unmarked");
         assert_eq!(result["session"][0]["eventId"], "cleared");
         assert_eq!(result["session"][0]["level"], "");
         assert_eq!(result["totals"][0]["present"], 0);
+        let mut filter = filter;
+        filter["view"] = json!("chart");
+        let chart = attendance_view(&snapshot, &filter, "https://wartaq.example").unwrap();
+        assert_eq!(
+            chart["summaryUrl"],
+            "https://wartaq.example/?page=app&tab=charts&course=course"
+        );
         let query =
             json!({"courseId":"course","query":"ابرا","status":"all","offset":0,"limit":20});
         let students = find_students(&snapshot, &query).unwrap();

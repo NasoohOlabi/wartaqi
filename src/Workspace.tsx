@@ -41,6 +41,7 @@ import {
 } from '../shared/ledger'
 import {
   courseListBack,
+  isAttendanceTab,
   navigateNotebook,
   openChildView,
   returnToParent,
@@ -49,7 +50,7 @@ import {
   useCoursePreference,
   useQueryState,
 } from './queryState'
-import { AttendanceChartExport } from './AttendanceChartExport'
+import { AttendanceCharts } from './AttendanceCharts'
 import { SummaryInsights } from './SummaryInsights'
 import type { NotebookSummary } from './notebookSummary'
 import { CourseReadiness } from './CourseReadiness'
@@ -100,7 +101,7 @@ function administratorNotebookFocus(
       : { kind: 'catalog' }
   }
   if (query.view !== 'notebook') return
-  if (query.tab === 'summary' || (query.tab === 'roster' && query.course))
+  if (query.tab === 'summary' || query.tab === 'charts' || (query.tab === 'roster' && query.course))
     return { kind: 'summary', course: query.course }
   if (query.tab === 'roster') return { kind: 'register' }
   return { kind: 'session', date: query.date, course: query.course }
@@ -261,7 +262,7 @@ function Notebook({
   const courseHistory = query.view === 'courses' && query.courseView === 'history' && administrator
   const history = settingsHistory || courseHistory
   const tab = history ? 'history' : query.tab
-  const attendancePage = tab === 'attendance' || tab === 'summary'
+  const attendancePage = !history && isAttendanceTab(query.tab)
   const rosterPage = query.view === 'notebook' && tab === 'roster'
   const showingUnmarkedAttendance =
     tab === 'attendance' && query.view === 'notebook' && query.unmarked
@@ -320,6 +321,7 @@ function Notebook({
           language === 'ar'
             ? '\u0627\u0644\u0639\u0648\u062f\u0629 \u0625\u0644\u0649 \u0627\u0644\u0645\u0644\u062e\u0635'
             : 'Back to summary',
+        charts: language === 'ar' ? 'العودة إلى المخططات' : 'Back to charts',
       }[studentParentTab]
 
   const returnToList = () => {
@@ -402,6 +404,15 @@ function Notebook({
     )
   }, [includeInactive, ledger.roster, query.course, selectedEnrollments, tab])
   const projected = { ...scopedProjection, students: courseStudents }
+  const summary = ledger.focus?.kind === 'summary' ? ledger.focus.summary : undefined
+  const showSummaryRecords = query.view === 'notebook' && (tab === 'summary' || tab === 'charts')
+  const summaryRecords = useMemo(
+    () =>
+      showSummaryRecords
+        ? attendanceOverviewRecords(scopedProjection, courseStudents, summary)
+        : [],
+    [showSummaryRecords, scopedProjection, courseStudents, summary],
+  )
   const groups = [
     ...new Set(projected.students.map((student) => student.group).filter(Boolean)),
   ].sort()
@@ -632,8 +643,7 @@ function Notebook({
           className="workspace-student-filters mb-6 flex flex-wrap items-end gap-3"
           hidden={
             tab === 'dashboard' ||
-            tab === 'attendance' ||
-            tab === 'summary' ||
+            attendancePage ||
             (query.view === 'courses' && (!courseHistory || !selectedCourse)) ||
             query.view === 'student'
           }
@@ -850,6 +860,13 @@ function Notebook({
                     ? '\u0645\u0644\u062e\u0635 \u0627\u0644\u062f\u0648\u0631\u0629'
                     : 'Course summary'}
                 </button>
+                <button
+                  type="button"
+                  aria-current={tab === 'charts' ? 'page' : undefined}
+                  onClick={() => setQuery({ tab: 'charts' }, true)}
+                >
+                  {t('Charts')}
+                </button>
               </nav>
             )}
             {tab === 'attendance' && (!query.course || closedCourse) && (
@@ -962,8 +979,16 @@ function Notebook({
               <Summary
                 key={query.course}
                 students={projected.students}
-                projected={projected}
-                summary={ledger.focus?.kind === 'summary' ? ledger.focus.summary : undefined}
+                notes={projected.notes}
+                noteCounts={summary?.noteCounts}
+                records={summaryRecords}
+              />
+            )}
+            {tab === 'charts' && query.view === 'notebook' && (
+              <AttendanceCharts
+                key={query.course}
+                students={projected.students}
+                attendance={summaryRecords}
                 scope={
                   selectedCourse?.name ||
                   (language === 'ar' ? 'السجل السابق / بلا دورة' : 'Previous / no course')
@@ -2392,21 +2417,11 @@ function TeacherStudentForm({
   )
 }
 
-function Summary({
-  students,
-  projected,
-  summary,
-  scope,
-}: {
-  students: Student[]
-  projected: Projection
-  summary?: NotebookSummary
-  scope: string
-}) {
-  const { t, language } = useLanguage()
-  const totals = new Map(
-    students.map((student) => [student.studentId, { present: 0, absent: 0, excused: 0, notes: 0 }]),
-  )
+function attendanceOverviewRecords(
+  projected: Projection,
+  students: Student[],
+  summary?: NotebookSummary,
+) {
   const attendance = summary
     ? new Map(summary.attendance.map((record) => [attendanceScopeKey(record.value), record]))
     : undefined
@@ -2416,20 +2431,36 @@ function Summary({
       else attendance.delete(key)
     }
   }
-  const records = (attendance ? [...attendance.values()] : projected.attendance).filter(
-    ({ value }) => totals.has(value.studentId),
+  const studentIds = new Set(students.map((student) => student.studentId))
+  return (attendance ? [...attendance.values()] : projected.attendance).filter(({ value }) =>
+    studentIds.has(value.studentId),
+  )
+}
+
+function Summary({
+  students,
+  records,
+  notes,
+  noteCounts,
+}: {
+  students: Student[]
+  records: NotebookSummary['attendance']
+  notes: Projection['notes']
+  noteCounts?: NotebookSummary['noteCounts']
+}) {
+  const { t, language } = useLanguage()
+  const totals = new Map(
+    students.map((student) => [student.studentId, { present: 0, absent: 0, excused: 0, notes: 0 }]),
   )
   for (const { value } of records) {
     const counts = totals.get(value.studentId)
     if (counts) counts[value.status]++
   }
-  if (summary) {
-    for (const [studentId, count] of summary.noteCounts) {
-      const counts = totals.get(studentId)
-      if (counts) counts.notes = count
-    }
+  for (const [studentId, count] of noteCounts ?? []) {
+    const counts = totals.get(studentId)
+    if (counts) counts.notes = count
   }
-  for (const { value } of projected.notes) {
+  for (const { value } of notes) {
     const counts = totals.get(value.studentId)
     if (counts) counts.notes++
   }
@@ -2453,10 +2484,7 @@ function Summary({
       </TableToolbar>
 
       <div className="@min-[72rem]/overview:grid @min-[72rem]/overview:grid-cols-[28rem_minmax(0,1fr)] @min-[72rem]/overview:items-start @min-[72rem]/overview:gap-6">
-        <div className="min-w-0">
-          <AttendanceChartExport students={students} attendance={records} scope={scope} />
-          <SummaryInsights students={students} records={records} />
-        </div>
+        <SummaryInsights students={students} records={records} />
         <div
           className="overflow-x-auto"
           role="region"

@@ -14,6 +14,7 @@ const arabic = {
   Notes: 'الملاحظات',
   Students: 'الطلاب',
   Summary: 'الملخص',
+  Charts: 'المخططات',
   'History & corrections': 'السجل والتصحيحات',
   'Find a student': 'ابحث عن طالب',
   'Name / اسم الطالب': 'اسم الطالب',

@@ -50,7 +50,11 @@ export function registerNotebookWorkflows(
             a.name.localeCompare(b.name, language) || a.studentId.localeCompare(b.studentId),
         )
       const url = new URL('/', origin)
-      url.search = new URLSearchParams({ page: 'app', tab: 'summary', course: courseId }).toString()
+      url.search = new URLSearchParams({
+        page: 'app',
+        tab: view === 'chart' ? 'charts' : 'summary',
+        course: courseId,
+      }).toString()
       if (view === 'chart') {
         const chart = labelChartRows(
           attendanceChartRows(students, attendance),
