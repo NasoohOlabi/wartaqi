@@ -41,7 +41,7 @@ import {
   type ChatSession,
 } from './api'
 import { ChatRoom } from './ChatRoom'
-import type { ConversationKey, DirectRoom, MessageRoom } from './contracts'
+import type { ConversationKey, DirectContact, DirectRoom, MessageRoom } from './contracts'
 import type { Draft } from './draft'
 import { PushPreferences } from './PushPreferences'
 import './messages.css'
@@ -318,11 +318,9 @@ function ChatStatus({
         : 'Direct messages are unavailable for your account.',
     },
     contacts: {
-      loading: ar ? 'جارٍ تحميل المعلّمين…' : 'Loading teachers…',
-      failed: ar ? 'تعذّر تحميل قائمة المعلّمين.' : 'Could not load teachers.',
-      denied: ar
-        ? 'قائمة المعلّمين غير متاحة لحسابك.'
-        : 'Teachers are unavailable for your account.',
+      loading: ar ? 'جارٍ تحميل جهات الاتصال…' : 'Loading contacts…',
+      failed: ar ? 'تعذّر تحميل جهات الاتصال.' : 'Could not load contacts.',
+      denied: ar ? 'جهات الاتصال غير متاحة لحسابك.' : 'Contacts are unavailable for your account.',
     },
     members: {
       loading: ar ? 'جارٍ تحميل أعضاء المجموعة…' : 'Loading group members…',
@@ -657,10 +655,10 @@ function NewChat({
         }
       />
       {data.kind === 'ready' ? (
-        <section className="panel grid min-w-0 gap-3" aria-label={ar ? 'المعلّمون' : 'Teachers'}>
+        <section className="panel grid min-w-0 gap-3" aria-label={ar ? 'جهات الاتصال' : 'Contacts'}>
           {data.value.length > 0 && (
             <label className="w-full max-w-sm">
-              {ar ? 'البحث عن معلّم' : 'Find a teacher'}
+              {ar ? 'البحث بالاسم' : 'Search by name'}
               <input
                 type="search"
                 value={search}
@@ -674,11 +672,11 @@ function NewChat({
             emptyMessage={
               data.value.length > 0
                 ? ar
-                  ? 'لا يوجد معلّمون مطابقون للبحث.'
-                  : 'No teachers match your search.'
+                  ? 'لا توجد جهات اتصال مطابقة للبحث.'
+                  : 'No contacts match your search.'
                 : ar
-                  ? 'لا يوجد معلّمون متاحون.'
-                  : 'No teachers are available.'
+                  ? 'لا توجد جهات اتصال متاحة.'
+                  : 'No contacts are available.'
             }
           />
         </section>
@@ -694,10 +692,15 @@ function DirectRooms({
   emptyMessage,
   current,
 }: {
-  rooms: DirectRoom[]
+  rooms: (DirectRoom | DirectContact)[]
   emptyMessage: string
   current?: ConversationKey
 }) {
+  const { language } = useLanguage()
+  const roles =
+    language === 'ar'
+      ? { teacher: 'معلّم', student: 'طالب' }
+      : { teacher: 'Teacher', student: 'Student' }
   if (!rooms.length)
     return (
       <p className="muted" role="status">
@@ -711,6 +714,7 @@ function DirectRooms({
           <ConversationButton
             icon={MessageCircle}
             name={room.peerName}
+            detail={'peerRole' in room ? roles[room.peerRole] : undefined}
             selection={room}
             current={current}
           />
@@ -764,11 +768,13 @@ function CourseRooms({
 function ConversationButton({
   icon: Icon,
   name,
+  detail,
   selection,
   current,
 }: {
   icon: typeof MessageCircle
   name: string
+  detail?: string
   selection: ConversationKey
   current?: ConversationKey
 }) {
@@ -798,7 +804,10 @@ function ConversationButton({
       onClick={open}
     >
       <Icon size={20} aria-hidden="true" />
-      <bdi>{name}</bdi>
+      <span>
+        <bdi>{name}</bdi>
+        {detail && <small className="muted block">{detail}</small>}
+      </span>
       <ChevronRight className="icon-directional" size={18} aria-hidden="true" />
     </button>
   )

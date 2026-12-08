@@ -3288,3 +3288,9 @@ The existing teacher messaging journey reproduced the old desktop text button in
 The owner pointed out the wasted header row in the landscape preview. The shared workspace breakpoint puts header buttons on a full grid row at widths up to 1020 px. New Chat keeps its arrow and title together on one row, with the arrow on the leading side in each language. The UI guidance now calls for that placement when both fit.
 
 The teacher messaging journey reproduced the extra row at 800 × 360 in English and Arabic, then passed all four cases across desktop, phone portrait and landscape after the change. Browser checks use synthetic data and emulated phones. The delivery PR records release checks and Railway verification.
+
+## 2026-12-08 08:48 Asia/Damascus - Find students in New chat
+
+The owner asked why **Messages → +** searched only for teachers and whether they could message a student directly. The picker now searches teachers and eligible students by name and shows each contact's role in English and Arabic. The server uses the same eligibility rules as direct messaging. Teachers see eligible students on their current roster, and writable administrators see eligible students across the roster.
+
+`npm run verify` passed. Fourteen focused Chromium cases passed across desktop and emulated phones in English and Arabic. Six native messaging integration tests passed against disposable PostgreSQL, including roster reassignment, ineligible accounts, and existing teacher and student chats. The release PR records the full release gate and Railway verification. Physical devices were untested.

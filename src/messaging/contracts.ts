@@ -70,8 +70,12 @@ const messageSchema = z.object({
 export const roomsSchema = z.object({ rooms: z.array(roomSchema) })
 export const membersSchema = z.strictObject({ members: z.array(z.string().min(1)) })
 export const directRoomsSchema = z.object({ rooms: z.array(directRoomSchema) })
+const directContactSchema = directRoomSchema.extend({
+  canPost: z.literal(true),
+  peerRole: z.enum(['teacher', 'student']),
+})
 export const directContactsSchema = z.object({
-  rooms: z.array(directRoomSchema.extend({ canPost: z.literal(true) })),
+  rooms: z.array(directContactSchema),
 })
 export const directConversationSchema = z.object({ room: directRoomSchema })
 export const directTargetSchema = z.object({ room: directRoomSchema.nullable() })
@@ -95,6 +99,7 @@ export const pollVotersSchema = z.object({
 export type MessageRoom = z.infer<typeof roomSchema>
 export type RoomKey = Pick<MessageRoom, 'courseId' | 'groupId'>
 export type DirectRoom = z.infer<typeof directRoomSchema>
+export type DirectContact = z.infer<typeof directContactSchema>
 export type Conversation = MessageRoom | DirectRoom
 export type ConversationKey = RoomKey | Pick<DirectRoom, 'peerId'>
 export type ChatMessage = z.infer<typeof messageSchema>

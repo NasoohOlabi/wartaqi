@@ -12,6 +12,7 @@ const courseId = 'af1099d5-0a6e-4be6-8976-cf18875763f2'
 const groupId = 'ee01b079-f81b-4c8d-b55d-346591bd450b'
 const archivedCourseId = '2ff9012b-6e8f-422b-9cf5-d3131b64d541'
 const peerId = '334f0dbc-6edf-48bd-88e8-bf1ce629a82c'
+const studentPeerId = 'c0e0e9ca-6a45-4aba-8e61-505b7b755874'
 const newPeerId = 'ed3dbaf6-80dc-4da7-a0fe-20de2140f80c'
 const newContact = 'New contact'
 const anotherTeacherId = '9b738c61-7ff8-447f-9fee-1a601b91aa17'
@@ -81,10 +82,12 @@ async function mockMessaging(
     canPost: true,
   }
   const newDirectRoom = { peerId: newPeerId, peerName: newContact, canPost: true }
-  const directRooms = [directRoom, newDirectRoom]
+  const studentDirectRoom = { peerId: studentPeerId, peerName: directRoom.peerName, canPost: true }
+  const directRooms = [directRoom, newDirectRoom, studentDirectRoom]
   const directHistory = new Map<string, ChatMessage[]>([
     [peerId, role === 'teacher' ? [] : [message(8, 'Private check-in')]],
     [newPeerId, []],
+    [studentPeerId, []],
   ])
   let listedDirect = role === 'teacher' ? [] : [directRoom]
   let canRead = true
@@ -188,7 +191,16 @@ async function mockMessaging(
       expect(request.headers()['x-user-id']).toBe(userId)
       return route.fulfill({
         json: {
-          rooms: [directRoom, { peerId: anotherTeacherId, peerName: 'Lina Faris', canPost: true }],
+          rooms: [
+            { ...directRoom, peerRole: 'teacher' },
+            { ...studentDirectRoom, peerRole: 'student' },
+            {
+              peerId: anotherTeacherId,
+              peerName: 'Lina Faris',
+              peerRole: 'teacher',
+              canPost: true,
+            },
+          ],
         },
       })
     }
@@ -650,7 +662,7 @@ for (const language of ['en', 'ar']) {
     }
   })
 
-  test(`teacher starts a direct chat and reopens it from the inbox in ${language}`, async ({
+  test(`teacher searches for and messages teachers and students in ${language}`, async ({
     page,
     hasTouch,
   }) => {
@@ -692,17 +704,28 @@ for (const language of ['en', 'ar']) {
     const pickerHeading = page.getByRole('heading', { name: label, exact: true })
     await expect(pickerHeading).toBeVisible()
     await expect(start).toHaveCount(0)
-    const search = page.getByRole('searchbox', { name: ar ? 'البحث عن معلّم' : 'Find a teacher' })
-    const peer = page.getByRole('button', { name: 'أحمد السالم', exact: true })
-    const anotherTeacher = page.getByRole('button', { name: 'Lina Faris', exact: true })
+    const search = page.getByRole('searchbox', { name: ar ? 'البحث بالاسم' : 'Search by name' })
+    const teacherContact = page.getByRole('button', {
+      name: ar ? 'أحمد السالم معلّم' : 'أحمد السالم Teacher',
+      exact: true,
+    })
+    const studentContact = page.getByRole('button', {
+      name: ar ? 'أحمد السالم طالب' : 'أحمد السالم Student',
+      exact: true,
+    })
+    const anotherTeacher = page.getByRole('button', {
+      name: ar ? 'Lina Faris معلّم' : 'Lina Faris Teacher',
+      exact: true,
+    })
     await expect(anotherTeacher).toBeVisible()
     await search.fill('zzzz')
     await expect(
-      page.getByText(ar ? 'لا يوجد معلّمون مطابقون للبحث.' : 'No teachers match your search.'),
+      page.getByText(ar ? 'لا توجد جهات اتصال مطابقة للبحث.' : 'No contacts match your search.'),
     ).toBeVisible()
     await search.fill('احمد السالم')
     await expect(anotherTeacher).toHaveCount(0)
-    await expect(peer).toBeVisible()
+    await expect(teacherContact).toBeVisible()
+    await expect(studentContact).toBeVisible()
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
       width,
     )
@@ -737,7 +760,7 @@ for (const language of ['en', 'ar']) {
 
     const body = page.getByRole('textbox', { name: ar ? 'الرسالة' : 'Message', exact: true })
     const text = 'Private message to a teacher'
-    await peer.click()
+    await teacherContact.click()
     await expect(page).toHaveURL(new RegExp(`messagePeer=${peerId}$`))
     await expect(page.getByRole('heading', { name: 'أحمد السالم', exact: true })).toBeVisible()
     await body.fill(text)
@@ -754,27 +777,41 @@ for (const language of ['en', 'ar']) {
     await back.click()
     await expect(page).toHaveURL(inbox)
     await expect(heading).toBeVisible()
-    await peer.click()
+    await page.getByRole('button', { name: 'أحمد السالم', exact: true }).click()
     await expect(page.getByText(text, { exact: true })).toBeVisible()
     await page.reload()
     await expect(page.getByText(text, { exact: true })).toBeVisible()
+
+    await page.goto(inbox)
+    await start.click()
+    await search.fill('احمد السالم')
+    await studentContact.click()
+    await expect(page).toHaveURL(new RegExp(`messagePeer=${studentPeerId}$`))
+    await body.fill('Private message to a student')
+    await page.getByRole('button', { name: ar ? 'إرسال' : 'Send', exact: true }).click()
+    await expect(page.getByText('Private message to a student', { exact: true })).toBeVisible()
+    expect(fixture.directPosts).toMatchObject([
+      { peerId, body: text },
+      { peerId: studentPeerId, body: 'Private message to a student' },
+    ])
   })
 }
 
-test('administrator can open the same teacher picker from the inbox', async ({ page }) => {
+test('administrator can find teachers and students in the contact picker', async ({ page }) => {
   await mockMessaging(page, { role: 'administrator' })
   await page.goto(inbox)
   await page.getByRole('button', { name: 'New chat', exact: true }).click()
   await expect(page).toHaveURL(newChat)
   await expect(page.getByRole('heading', { name: 'New chat', exact: true })).toBeVisible()
-  const teachers = page.getByRole('region', { name: 'Teachers', exact: true })
-  await expect(
-    teachers.getByRole('button', { name: 'Synthetic teacher', exact: true }),
-  ).toBeVisible()
-  await expect(teachers.getByRole('button', { name: 'Lina Faris', exact: true })).toBeVisible()
+  const contacts = page.getByRole('region', { name: 'Contacts', exact: true })
+  await expect(contacts.getByRole('button', { name: 'Synthetic teacher Teacher' })).toBeVisible()
+  await expect(contacts.getByRole('button', { name: 'Synthetic teacher Student' })).toBeVisible()
+  await page.getByRole('searchbox', { name: 'Search by name' }).fill('Lina Frais')
+  await expect(contacts.getByRole('button')).toHaveCount(1)
+  await expect(contacts.getByRole('button', { name: 'Lina Faris Teacher' })).toBeVisible()
 })
 
-test('teacher picker reports loading, allows retry, and shows an empty directory', async ({
+test('contact picker reports loading, allows retry, and shows an empty directory', async ({
   page,
 }) => {
   await mockMessaging(page, { role: 'teacher' })
@@ -789,12 +826,12 @@ test('teacher picker reports loading, allows retry, and shows an empty directory
     return route.fulfill({ status: 503 })
   })
   await page.goto(newChat)
-  await expect(page.getByText('Loading teachers…')).toBeVisible()
+  await expect(page.getByText('Loading contacts…')).toBeVisible()
   releaseFailure()
-  await expect(page.getByRole('alert')).toHaveText('Could not load teachers.')
+  await expect(page.getByRole('alert')).toHaveText('Could not load contacts.')
   retry = true
   await page.getByRole('button', { name: 'Try again', exact: true }).click()
-  await expect(page.getByText('No teachers are available.')).toBeVisible()
+  await expect(page.getByText('No contacts are available.')).toBeVisible()
 })
 
 test('only an eligible student profile offers the direct message icon', async ({

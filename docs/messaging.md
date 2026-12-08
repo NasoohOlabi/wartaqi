@@ -4,9 +4,9 @@ Open **Messages** from the app navigation. Each available course has an **Announ
 
 Active course groups appear first, with **Direct messages** underneath. Expand **Closed course archive** at the bottom to read past course conversations.
 
-On wide screens, **Conversations** stays beside the open chat so you can switch rooms directly. A private conversation opened from a student profile or teacher picker appears in the sidebar before its first message. On phones, use the chat's return button to leave the room.
+On wide screens, **Conversations** stays beside the open chat so you can switch rooms directly. A private conversation opened from a student profile or the contact picker appears in the sidebar before its first message. On phones, use the chat's return button to leave the room.
 
-Teachers and administrators with write access can select **+** in the **Messages** header, then search for and select a teacher. Send a message to add the private conversation to both participants' **Direct messages** lists. Access follows both participants' current account permissions.
+Teachers and administrators with write access can select **+** in the **Messages** header and use **Search by name** to find teachers and students. Each result shows the contact's role. Teachers see eligible students on their current roster, and writable administrators see eligible students across the roster. Students can reply in existing conversations from **Direct messages**. Send a message to add the private conversation to both participants' **Direct messages** lists. Access follows both participants' current account permissions.
 
 Active teachers can receive private staff messages while their account setup is pending. An administrator can send the message first, then share a one-time sign-in link from the teacher's account details. Opening the link signs the teacher in so they can open **Direct messages** and reply before setting a password.
 
