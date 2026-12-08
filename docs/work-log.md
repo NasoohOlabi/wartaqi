@@ -3302,3 +3302,9 @@ The owner asked why **Messages → +** searched only for teachers and whether th
 `npm run verify` passed. Fourteen focused Chromium cases passed across desktop and emulated phones in English and Arabic. Six native messaging integration tests passed against disposable PostgreSQL, including roster reassignment, ineligible accounts, and existing teacher and student chats. The release PR records the full release gate and Railway verification. Physical devices were untested.
 
 At 09:11 Asia/Damascus, merged the attendance charts change from `main` and retained both work log entries. `npm run verify` and the offline inventory check passed on the combined tree. All 16 focused messaging and attendance chart browser cases passed across desktop and emulated phones.
+
+## 2026-12-08 09:42 Asia/Damascus - Compact mobile Accounts rows
+
+The owner asked to make the mobile Accounts rows in **Settings → Accounts** more compact and remove the field labels. Mobile account disclosures now show the account name above a single compact unlabelled metadata line grouping role and status with a middle dot, keeping verified sign-in phones on one line and showing expiry only when present. Missing phone and expiry values are omitted, and names use `<bdi>` so mixed-direction names stay aligned with the active layout while preserving 44 px minimum disclosure targets. Desktop table columns and headers are unchanged.
+
+`npm run verify` passed. Eight focused `e2e/roles.spec.ts` browser cases passed across desktop and emulated phones in English and Arabic at 320 px and 390 px, including unlabelled summaries, omitted blanks, single-line phones, dark mode and zero horizontal overflow. Synthetic browser checks do not prove live provider behavior or physical-device rendering; the delivery PR records CI and Railway verification.
