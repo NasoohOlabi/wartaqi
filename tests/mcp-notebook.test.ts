@@ -124,6 +124,7 @@ test('course attendance view projects corrections and includes unmarked students
     arguments: { courseId, date: '2026-01-01', view: 'chart' },
   })
   expect(JSON.stringify(chart.content)).toContain('Student 1')
+  expect(JSON.stringify(chart.content)).toContain(`tab=charts&course=${courseId}`)
   expect(JSON.stringify(chart.content)).not.toContain(studentId)
   expect(JSON.stringify(chart.content)).not.toContain('sessionCounts')
   const history = await client.callTool({
