@@ -476,63 +476,109 @@ export function AdminConsole({
                     <table className="mobile-record-table role-table role-students-table">
                       <TableHeader model={studentTable} actions />
                       <tbody>
-                        {studentTable.rows.map((student) => (
-                          <tr key={student.studentId}>
-                            <td dir="auto" data-label={ar ? 'الاسم الأول' : 'First name'}>
-                              {student.firstName}
-                            </td>
-                            <td dir="auto" data-label={ar ? 'اسم العائلة' : 'Last name'}>
-                              {student.lastName || '—'}
-                            </td>
-                            <td data-label={ar ? 'المستوى' : 'Level'}>
-                              <bdi>{formatLevel(student.group)}</bdi>
-                            </td>
-                            <td
-                              className="roster-student-phone"
-                              data-label={ar ? 'واتساب' : 'WhatsApp'}
-                            >
-                              {student.whatsapp ? <PhoneNumber value={student.whatsapp} /> : '—'}
-                            </td>
-                            <td dir="auto" data-label={ar ? 'المنطقة' : 'Location'}>
-                              {student.location || '—'}
-                            </td>
-                            <td data-label={ar ? 'سنة الميلاد' : 'Birth year'}>
-                              {student.birthYear ?? '—'}
-                            </td>
-                            <td dir="auto" data-label={ar ? 'المعلم' : 'Teacher'}>
-                              {board.teachers.find(
-                                (teacher) => teacher.teacherId === student.teacherId,
-                              )?.name ?? (ar ? 'غير معين' : 'Unassigned')}
-                            </td>
-                            <td data-label={ar ? 'الحالة' : 'Active'}>
-                              {student.active
-                                ? ar
-                                  ? 'نشط'
-                                  : 'Active'
-                                : ar
-                                  ? 'غير نشط'
-                                  : 'Inactive'}
-                            </td>
-                            <td
-                              className="role-student-edit"
-                              data-label={ar ? 'الإجراءات' : 'Actions'}
-                            >
-                              <button
-                                type="button"
-                                className="icon-button"
-                                aria-label={editLabel}
-                                title={editLabel}
-                                onClick={() => {
-                                  setCreating(false)
-                                  setEditing(student)
-                                  window.scrollTo(0, 0)
-                                }}
+                        {studentTable.rows.map((student) => {
+                          const level = formatLevel(student.group)
+                          return (
+                            <tr key={student.studentId}>
+                              <td
+                                className="role-student-first"
+                                data-label={ar ? 'الاسم الأول' : 'First name'}
                               >
-                                <Pencil size={18} aria-hidden="true" />
-                              </button>
-                            </td>
-                          </tr>
-                        ))}
+                                <bdi>{student.firstName}</bdi>
+                              </td>
+                              <td
+                                className={
+                                  student.lastName
+                                    ? 'role-student-last'
+                                    : 'role-student-last role-student-empty'
+                                }
+                                data-label={ar ? 'اسم العائلة' : 'Last name'}
+                              >
+                                <bdi>{student.lastName || '—'}</bdi>
+                              </td>
+                              <td
+                                className={
+                                  level
+                                    ? 'role-student-level'
+                                    : 'role-student-level role-student-empty'
+                                }
+                                data-label={ar ? 'المستوى' : 'Level'}
+                              >
+                                <bdi>{level}</bdi>
+                              </td>
+                              <td
+                                className={
+                                  student.whatsapp
+                                    ? 'roster-student-phone'
+                                    : 'roster-student-phone role-student-empty'
+                                }
+                                data-label={ar ? 'واتساب' : 'WhatsApp'}
+                              >
+                                {student.whatsapp ? <PhoneNumber value={student.whatsapp} /> : '—'}
+                              </td>
+                              <td
+                                className={
+                                  student.location
+                                    ? 'role-student-meta'
+                                    : 'role-student-meta role-student-empty'
+                                }
+                                data-label={ar ? 'المنطقة' : 'Location'}
+                              >
+                                <bdi>{student.location || '—'}</bdi>
+                              </td>
+                              <td
+                                className={
+                                  student.birthYear == null
+                                    ? 'role-student-meta role-student-empty'
+                                    : 'role-student-meta'
+                                }
+                                data-label={ar ? 'سنة الميلاد' : 'Birth year'}
+                              >
+                                {student.birthYear ?? '—'}
+                              </td>
+                              <td
+                                className="role-student-meta"
+                                data-label={ar ? 'المعلم' : 'Teacher'}
+                              >
+                                <bdi>
+                                  {board.teachers.find(
+                                    (teacher) => teacher.teacherId === student.teacherId,
+                                  )?.name ?? (ar ? 'غير معين' : 'Unassigned')}
+                                </bdi>
+                              </td>
+                              <td
+                                className="role-student-meta"
+                                data-label={ar ? 'الحالة' : 'Active'}
+                              >
+                                {student.active
+                                  ? ar
+                                    ? 'نشط'
+                                    : 'Active'
+                                  : ar
+                                    ? 'غير نشط'
+                                    : 'Inactive'}
+                              </td>
+                              <td
+                                className="role-student-edit"
+                                data-label={ar ? 'الإجراءات' : 'Actions'}
+                              >
+                                <button
+                                  type="button"
+                                  className="icon-button"
+                                  aria-label={editLabel}
+                                  title={editLabel}
+                                  onClick={() => {
+                                    setCreating(false)
+                                    setEditing(student)
+                                    window.scrollTo(0, 0)
+                                  }}
+                                >
+                                  <Pencil size={18} aria-hidden="true" />
+                                </button>
+                              </td>
+                            </tr>
+                          )
+                        })}
                       </tbody>
                     </table>
                   </div>

@@ -1101,11 +1101,54 @@ test('administrator assigns roles and creates an assigned student', async ({ pag
   await clickAccountAction(page, 'English')
   await page.getByRole('button', { name: 'Cancel', exact: true }).click()
   await page.setViewportSize({ width: 320, height: 844 })
-  for (const width of [320, 390, 430]) {
-    await page.setViewportSize({ width, height: 844 })
-    expect(await list.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true)
-    await expect(rows.nth(0).getByRole('button', { name: 'Edit' })).toBeVisible()
+  async function checkStudentWidths(arabic: boolean) {
+    const register = page.getByRole('region', { name: arabic ? 'قائمة الطلاب' : 'Student list' })
+    const studentRows = register.locator('tbody tr')
+    for (const width of [320, 390, 430]) {
+      await page.setViewportSize({ width, height: 844 })
+      expect(await register.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(
+        true,
+      )
+      const compactRow = studentRows.nth(0)
+      const edit = compactRow.getByRole('button', { name: arabic ? 'تعديل' : 'Edit' })
+      await expect(edit).toBeVisible()
+      if (testInfo.project.name !== 'mobile') continue
+
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+        true,
+      )
+      const cells = register.locator('tbody td')
+      expect(
+        await cells.evaluateAll((elements) =>
+          elements.every((cell) => getComputedStyle(cell, '::before').display === 'none'),
+        ),
+      ).toBe(true)
+      await expect(compactRow.locator('.role-student-empty')).toHaveCount(4)
+      expect(
+        await compactRow
+          .locator('td')
+          .evaluateAll((elements) =>
+            elements.map((cell) => getComputedStyle(cell).display !== 'none'),
+          ),
+      ).toEqual([true, false, true, false, false, false, true, true, true])
+      const editedCells = studentRows.nth(1).locator('td')
+      expect(
+        await editedCells.evaluateAll((elements) =>
+          elements.map((cell) => getComputedStyle(cell).display !== 'none'),
+        ),
+      ).toEqual(Array(9).fill(true))
+
+      const rowBox = await compactRow.boundingBox()
+      const editBox = await edit.boundingBox()
+      const nameBox = await compactRow.locator('.role-student-first').boundingBox()
+      if (!rowBox || !editBox || !nameBox) throw new Error('A compact student row is hidden')
+      expect(rowBox.height).toBeLessThan(85)
+      expect(editBox.width).toBeGreaterThanOrEqual(44)
+      expect(editBox.height).toBeGreaterThanOrEqual(44)
+      expect(editBox.y).toBeLessThan(nameBox.y + nameBox.height)
+    }
   }
+  await checkStudentWidths(false)
   await clickAccountAction(page, 'العربية')
   await expect(
     page.locator('thead th > button.table-sort, thead th:not(:has(button.table-sort))'),
@@ -1120,6 +1163,7 @@ test('administrator assigns roles and creates an assigned student', async ({ pag
     'الحالة',
     'الإجراءات',
   ])
+  if (testInfo.project.name === 'mobile') await checkStudentWidths(true)
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(
     true,
   )
