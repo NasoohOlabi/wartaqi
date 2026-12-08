@@ -149,19 +149,37 @@ test('staff phone links remain usable in both languages', async ({ page }) => {
       ])
       if (!phone || !whatsapp || !title || !create || !name || !pencil)
         throw new Error('A Settings roster field or action is hidden')
-      for (const target of [whatsapp, create, pencil]) {
+      for (const target of [phone, whatsapp, create, pencil]) {
         expect(target.width).toBeGreaterThanOrEqual(44)
         expect(target.height).toBeGreaterThanOrEqual(44)
       }
       expect(Math.abs(phone.y + phone.height / 2 - whatsapp.y - whatsapp.height / 2)).toBeLessThan(
         1,
       )
+      expect(Math.abs(phone.y + phone.height / 2 - name.y - name.height / 2)).toBeLessThan(1)
+      expect(Math.abs(pencil.y + pencil.height / 2 - name.y - name.height / 2)).toBeLessThan(1)
+      if (ar) {
+        expect(phone.x + phone.width).toBeLessThan(name.x)
+        expect(pencil.x + pencil.width).toBeLessThan(whatsapp.x)
+      } else {
+        expect(name.x + name.width).toBeLessThan(phone.x)
+        expect(whatsapp.x + whatsapp.width).toBeLessThan(pencil.x)
+      }
       expect(title.height).toBeLessThan(40)
       expect(create.y).toBeLessThan(title.y + title.height)
-      expect(pencil.y).toBeLessThan(name.y + name.height)
       expect(await register.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(
         true,
       )
+      if (width === 390) {
+        const rowBox = await row.boundingBox()
+        if (!rowBox) throw new Error('The student row is hidden')
+        expect(rowBox.height).toBeLessThan(82)
+        if (test.info().project.name === 'mobile') {
+          await register.screenshot({
+            path: `.artifacts/verification/settings-phone-row-${ar ? 'ar' : 'en'}.png`,
+          })
+        }
+      }
     }
     await edit.click()
     await expect(page.locator('form.role-editor')).toBeVisible()

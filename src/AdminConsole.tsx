@@ -484,7 +484,14 @@ export function AdminConsole({
                                 className="role-student-first"
                                 data-label={ar ? 'الاسم الأول' : 'First name'}
                               >
-                                <bdi>{student.firstName}</bdi>
+                                <bdi>
+                                  {student.firstName}
+                                  {student.lastName && (
+                                    <span className="role-student-mobile-family">
+                                      {` ${student.lastName}`}
+                                    </span>
+                                  )}
+                                </bdi>
                               </td>
                               <td
                                 className={

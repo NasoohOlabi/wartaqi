@@ -1017,17 +1017,20 @@ test('administrator assigns roles and creates an assigned student', async ({ pag
     'Active',
     '',
   ])
-  await expect(rows.nth(1).locator('td')).toHaveText([
-    'أحمد محمد',
-    'علي',
-    'المستوى الثاني',
-    '—',
-    '—',
-    '—',
-    'Synthetic Teacher',
-    'Inactive',
-    '',
-  ])
+  await expect(rows.nth(1).locator('td')).toHaveText(
+    [
+      testInfo.project.name === 'mobile' ? 'أحمد محمد علي' : 'أحمد محمد',
+      'علي',
+      'المستوى الثاني',
+      '—',
+      '—',
+      '—',
+      'Synthetic Teacher',
+      'Inactive',
+      '',
+    ],
+    { useInnerText: true },
+  )
   await expect(rows.nth(2).locator('td')).toHaveText([
     'Mononym',
     '—',
@@ -1136,7 +1139,8 @@ test('administrator assigns roles and creates an assigned student', async ({ pag
         await editedCells.evaluateAll((elements) =>
           elements.map((cell) => getComputedStyle(cell).display !== 'none'),
         ),
-      ).toEqual(Array(9).fill(true))
+      ).toEqual([true, false, true, true, true, true, true, true, true])
+      await expect(studentRows.nth(1).locator('.role-student-first')).toHaveText('أحمد محمد خالد')
 
       const rowBox = await compactRow.boundingBox()
       const editBox = await edit.boundingBox()
