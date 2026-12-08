@@ -544,23 +544,32 @@ test('compact roster opens by student name and sorts from its toolbar', async ({
       await page.setViewportSize({ width, height: 844 })
       const heading = await title.boundingBox()
       const name = await open.boundingBox()
-      const attendance = await first.locator('td[data-label]').nth(3).boundingBox()
-      const phone = await first.locator('td').nth(2).boundingBox()
-      const level = await first.locator('td').nth(4).boundingBox()
-      const year = await first.locator('td').nth(5).boundingBox()
-      const courses = await first.locator('td').nth(6).boundingBox()
+      const attendance = await first.locator('.roster-attendance-rate').boundingBox()
+      const dial = await first
+        .getByRole('link', { name: '0912 345 678', exact: true })
+        .boundingBox()
+      const phone = await first.locator('.roster-student-phone').boundingBox()
+      const level = await first.locator('.roster-level').boundingBox()
+      const year = await first.locator('.roster-birth-year').boundingBox()
+      const courses = await first.locator('.roster-courses-mobile summary').boundingBox()
+      const row = await first.boundingBox()
+      if (!heading || !name || !attendance || !dial || !row)
+        throw new Error('Roster title or student fields are hidden')
       if (!phone || !level || !year || !courses) throw new Error('Roster fields are hidden')
-      expect(phone.y).toBe(attendance?.y)
-      expect(level.y).toBe(year.y)
-      expect(year.y).toBe(courses.y)
+      expect(name.y + name.height / 2).toBeCloseTo(dial.y + dial.height / 2, 0)
+      if (ar) expect(phone.x + phone.width).toBeLessThan(name.x)
+      else expect(name.x + name.width).toBeLessThan(phone.x)
+      expect(level.y + level.height / 2).toBeCloseTo(year.y + year.height / 2, 0)
+      expect(year.y + year.height / 2).toBeCloseTo(courses.y + courses.height / 2, 0)
+      expect(courses.height).toBeGreaterThanOrEqual(44)
+      expect(courses.width).toBeGreaterThanOrEqual(44)
+      if (width === 390) expect(row.height).toBeLessThan(108)
       await expect(first.locator('td').nth(5)).toHaveText('2000')
-      await expect(rows.filter({ hasText: 'Echo' }).locator('td').nth(5)).toHaveText('—')
+      await expect(rows.filter({ hasText: 'Echo' }).locator('td').nth(5)).toBeHidden()
       await expect(first.locator('td').nth(5)).toHaveAttribute(
         'data-label',
         ar ? 'سنة الميلاد' : 'Birth year',
       )
-      if (!heading || !name || !attendance)
-        throw new Error('Roster title or student fields are hidden')
       expect(name.height).toBeGreaterThanOrEqual(44)
       expect(name.y + name.height).toBeLessThanOrEqual(attendance.y)
       for (const control of [sort, filter]) {
@@ -575,6 +584,12 @@ test('compact roster opens by student name and sorts from its toolbar', async ({
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
         width,
       )
+      if (width === 390) {
+        await first.screenshot({
+          path: `.artifacts/verification/notebook-student-row-${ar ? 'ar' : 'en'}.png`,
+          scale: 'css',
+        })
+      }
     }
     if (ar) {
       await page.setViewportSize({ width: 390, height: 844 })

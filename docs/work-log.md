@@ -3326,3 +3326,9 @@ The owner asked to use the empty space beside student names in mobile **Settings
 The owner asked to make a chosen Attendance sort the default. Staff can save or clear it in the Sort popup. It applies across courses for the signed-in account in this browser. Current sort changes and links with their own order override the preference. Reset restores the default while keeping filters, and Copy link captures the displayed order.
 
 Four focused Chromium cases passed on desktop and at 320 px in English and Arabic. They verified actual row order, reload, filter retention, reset, clearing the default, copying the view, account isolation and 44 px controls. The delivery PR records full release checks and Railway verification. The local browser cases use synthetic data, and physical-device rendering remains unverified.
+
+## 2026-12-08 12:36 Asia/Damascus - Compact the mobile notebook Students list
+
+The owner asked to apply the compact student layout to the notebook Students screen. The full name and status sit beside the dial link and WhatsApp. Attendance, recorded session count, level, birth year and expandable courses fit below without repeated field labels. Blank fields take no space and longer values can wrap. The name still opens Student information, and desktop keeps its sortable columns.
+
+`npm run verify` and eleven focused Chromium cases passed, covering Arabic and English layout at 320, 390 and 430 px, phone links, course expansion, search, enrollment levels and profile navigation. The delivery PR records full release checks and Railway verification. The browser checks use synthetic records. Physical-device rendering and native phone handoff remain unverified.

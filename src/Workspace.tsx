@@ -11,6 +11,7 @@ import { useDataTable, type TableColumn } from './useDataTable'
 import { createRosterFilter, createTextFilter } from './studentSearch'
 import {
   ArrowLeft,
+  BookOpen,
   Cake,
   ChevronRight,
   CircleCheck,
@@ -2163,79 +2164,104 @@ function RosterView({
           </colgroup>
           <TableHeader model={rosterTable} actions />
           <tbody>
-            {rosterTable.rows.map((student) => (
-              <tr key={student.studentId} data-student-id={student.studentId}>
-                <td className="roster-student-name" data-label={ar ? 'الاسم الأول' : 'First name'}>
-                  <button
-                    type="button"
-                    className="roster-first-name student-name-link"
-                    onClick={(event) => onOpenStudent(student.studentId, event.currentTarget)}
+            {rosterTable.rows.map((student) => {
+              const count = attendanceCounts.get(student.studentId)
+              const level = studentLevel(student, courseSelected, enrollments)
+              const names = courses.filter((course) =>
+                allEnrollments.some(
+                  (entry) =>
+                    entry.studentId === student.studentId &&
+                    entry.courseId === course.id &&
+                    entry.active,
+                ),
+              )
+              return (
+                <tr key={student.studentId} data-student-id={student.studentId}>
+                  <td
+                    className="roster-student-name"
+                    data-label={ar ? 'الاسم الأول' : 'First name'}
                   >
-                    <bdi>{student.firstName ?? student.name}</bdi>
-                  </button>
-                  <RosterStudentStatus active={student.active} ar={ar} compact />
-                  <button
-                    type="button"
-                    className="icon-button roster-mobile-open"
-                    aria-label={`${t('Open student')}: ${student.name}`}
-                    title={t('Open student')}
-                    onClick={(event) => onOpenStudent(student.studentId, event.currentTarget)}
+                    <button
+                      type="button"
+                      className="roster-first-name student-name-link"
+                      onClick={(event) => onOpenStudent(student.studentId, event.currentTarget)}
+                    >
+                      <bdi>{student.firstName ?? student.name}</bdi>
+                    </button>
+                    <RosterStudentStatus active={student.active} ar={ar} compact />
+                    <button
+                      type="button"
+                      className="icon-button roster-mobile-open"
+                      aria-label={`${t('Open student')}: ${student.name}`}
+                      title={t('Open student')}
+                      onClick={(event) => onOpenStudent(student.studentId, event.currentTarget)}
+                    >
+                      <bdi>{student.name}</bdi>
+                      <ChevronRight
+                        className="icon-directional shrink-0"
+                        size={20}
+                        aria-hidden="true"
+                      />
+                    </button>
+                  </td>
+                  <td className="roster-last-name" data-label={ar ? 'اسم العائلة' : 'Last name'}>
+                    <bdi>{student.lastName || '—'}</bdi>
+                  </td>
+                  <td
+                    className="roster-student-phone"
+                    data-label={ar ? 'رقم الهاتف' : 'Phone'}
+                    data-empty={!student.whatsapp || undefined}
                   >
-                    <bdi>{student.name}</bdi>
-                    <ChevronRight
-                      className="icon-directional shrink-0"
-                      size={20}
-                      aria-hidden="true"
-                    />
-                  </button>
-                </td>
-                <td className="roster-last-name" data-label={ar ? 'اسم العائلة' : 'Last name'}>
-                  <bdi>{student.lastName || '—'}</bdi>
-                </td>
-                <td className="roster-student-phone" data-label={ar ? 'رقم الهاتف' : 'Phone'}>
-                  {student.whatsapp ? (
-                    <PhoneNumber value={student.whatsapp} />
-                  ) : ar ? (
-                    'غير متوفر'
-                  ) : (
-                    'Not provided'
-                  )}
-                </td>
-                <td data-label={ar ? 'الحضور' : 'Attendance'}>
-                  {(() => {
-                    const records = attendance.filter(
-                      ({ value }) => value.studentId === student.studentId,
-                    )
-                    if (!records.length) return ar ? 'غير مسجل' : 'Not recorded'
-                    const present = records.filter(({ value }) => value.status === 'present').length
-                    return (
+                    {student.whatsapp ? (
+                      <PhoneNumber value={student.whatsapp} />
+                    ) : ar ? (
+                      'غير متوفر'
+                    ) : (
+                      'Not provided'
+                    )}
+                  </td>
+                  <td className="roster-attendance-rate" data-label={ar ? 'الحضور' : 'Attendance'}>
+                    {count ? (
                       <>
-                        <strong>{((present / records.length) * 100).toFixed(1)}%</strong>
+                        <strong>
+                          <bdi>{((count.present / count.total) * 100).toFixed(1)}%</bdi>
+                        </strong>
                         <br />
-                        <small>
-                          {ar ? 'الجلسات المسجلة' : 'Recorded sessions'}: {records.length}
+                        <small
+                          className="roster-session-count"
+                          title={ar ? 'الجلسات المسجلة' : 'Recorded sessions'}
+                        >
+                          <span>{ar ? 'الجلسات المسجلة' : 'Recorded sessions'}: </span>
+                          {count.total}
                         </small>
                       </>
-                    )
-                  })()}
-                </td>
-                <td data-label={ar ? 'المستوى' : 'Level'}>
-                  <bdi>{studentLevel(student, courseSelected, enrollments) || '—'}</bdi>
-                </td>
-                <td data-label={ar ? 'سنة الميلاد' : 'Birth year'}>
-                  <bdi>{student.birthYear ?? '—'}</bdi>
-                </td>
-                <td data-label={ar ? 'الدورات' : 'Courses'}>
-                  {(() => {
-                    const names = courses.filter((course) =>
-                      allEnrollments.some(
-                        (entry) =>
-                          entry.studentId === student.studentId &&
-                          entry.courseId === course.id &&
-                          entry.active,
-                      ),
-                    )
-                    return names.length ? (
+                    ) : ar ? (
+                      'غير مسجل'
+                    ) : (
+                      'Not recorded'
+                    )}
+                  </td>
+                  <td
+                    className="roster-level"
+                    data-label={ar ? 'المستوى' : 'Level'}
+                    data-empty={!level || undefined}
+                  >
+                    <bdi title={ar ? 'المستوى' : 'Level'}>{level || '—'}</bdi>
+                  </td>
+                  <td
+                    className="roster-birth-year"
+                    data-label={ar ? 'سنة الميلاد' : 'Birth year'}
+                    data-empty={student.birthYear == null || undefined}
+                  >
+                    <Cake className="roster-mobile-detail-icon" size={16} aria-hidden="true" />
+                    <bdi>{student.birthYear ?? '—'}</bdi>
+                  </td>
+                  <td
+                    className="roster-courses"
+                    data-label={ar ? 'الدورات' : 'Courses'}
+                    data-empty={!names.length || undefined}
+                  >
+                    {names.length ? (
                       <>
                         <div className="roster-courses-desktop">
                           {names.map((course) => (
@@ -2250,6 +2276,7 @@ function RosterView({
                               ar ? `الدورات (${names.length})` : `Courses (${names.length})`
                             }
                           >
+                            <BookOpen className="roster-course-icon" size={16} aria-hidden="true" />
                             {names.length}
                           </summary>
                           <div>
@@ -2265,25 +2292,25 @@ function RosterView({
                       'لا يوجد'
                     ) : (
                       'None'
-                    )
-                  })()}
-                </td>
-                <td className="roster-student-status" data-label={ar ? 'الحالة' : 'Active'}>
-                  <RosterStudentStatus active={student.active} ar={ar} />
-                </td>
-                <td className="roster-desktop-action" data-label={ar ? 'الإجراءات' : 'Actions'}>
-                  <button
-                    type="button"
-                    className="icon-button"
-                    aria-label={t('Open student')}
-                    title={t('Open student')}
-                    onClick={(event) => onOpenStudent(student.studentId, event.currentTarget)}
-                  >
-                    <UserRound size={20} strokeWidth={1.6} aria-hidden="true" focusable="false" />
-                  </button>
-                </td>
-              </tr>
-            ))}
+                    )}
+                  </td>
+                  <td className="roster-student-status" data-label={ar ? 'الحالة' : 'Active'}>
+                    <RosterStudentStatus active={student.active} ar={ar} />
+                  </td>
+                  <td className="roster-desktop-action" data-label={ar ? 'الإجراءات' : 'Actions'}>
+                    <button
+                      type="button"
+                      className="icon-button"
+                      aria-label={t('Open student')}
+                      title={t('Open student')}
+                      onClick={(event) => onOpenStudent(student.studentId, event.currentTarget)}
+                    >
+                      <UserRound size={20} strokeWidth={1.6} aria-hidden="true" focusable="false" />
+                    </button>
+                  </td>
+                </tr>
+              )
+            })}
           </tbody>
         </table>
       </div>

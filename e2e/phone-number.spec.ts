@@ -104,7 +104,7 @@ test('staff phone links remain usable in both languages', async ({ page }) => {
   )
   await expect(list.getByRole('link', { name: '1234567' })).toHaveAttribute('href', 'tel:1234567')
   await expect(list.getByText('invalid 123')).toBeVisible()
-  await expect(list.getByText('Not provided')).toBeVisible()
+  await expect(list.getByText('Not provided')).toBeHidden()
   await clickAccountAction(page, 'العربية')
   await check()
   await clickAccountAction(page, 'English')
