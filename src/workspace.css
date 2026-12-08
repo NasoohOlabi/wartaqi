@@ -549,7 +549,7 @@
   background: #e2eef0;
   overflow-wrap: anywhere;
 }
-@media (max-width: 700px) {
+@media (max-width: 64rem) {
   .roster-courses-column {
     width: 8rem;
   }
@@ -561,6 +561,9 @@
   }
   .roster-courses-mobile summary {
     cursor: pointer;
+    min-width: 44px;
+    min-height: 44px;
+    align-content: center;
   }
 }
 .roster-active-column {
