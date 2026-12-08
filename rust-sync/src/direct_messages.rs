@@ -13,8 +13,10 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio_postgres::{IsolationLevel, Row, Transaction};
 
-const MESSAGE_COLUMNS: &str = "id::text, sequence, author_subject::text, sender_name, body,
+const MESSAGE_COLUMNS: &str = "id::text, sequence, author_subject::text, body,
   to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS created_at";
+const CURRENT_SENDER_NAME: &str = r#"COALESCE((SELECT NULLIF(u.name, '') FROM neon_auth."user" u
+  WHERE u.id = direct_messages.author_subject), sender_name) AS sender_name"#;
 
 pub(super) fn routes() -> Router<App> {
     Router::new()
@@ -264,7 +266,7 @@ async fn read_page(
     let (boundary, sort, sequence) = cursor.query();
     let [first, second] = pair.subjects();
     let query = format!(
-        "SELECT {MESSAGE_COLUMNS} FROM public.direct_messages
+        "SELECT {MESSAGE_COLUMNS}, {CURRENT_SENDER_NAME} FROM public.direct_messages
          WHERE staff_subject = $1::text::uuid AND student_subject = $2::text::uuid
          AND {boundary} ORDER BY sequence {sort} LIMIT $4"
     );
@@ -355,9 +357,10 @@ async fn send(State(app): State<App>, request: Request) -> Result<Response, Prob
         .pair;
     let [first, second] = pair.subjects();
     let insert = format!(
-        "INSERT INTO public.direct_messages (id, staff_subject, student_subject, author_subject, sender_name, body)
-         VALUES ($1::text::uuid, $2::text::uuid, $3::text::uuid, $4::text::uuid, $5, $6)
-         ON CONFLICT (id) DO NOTHING RETURNING {MESSAGE_COLUMNS}"
+        r#"INSERT INTO public.direct_messages (id, staff_subject, student_subject, author_subject, sender_name, body)
+         VALUES ($1::text::uuid, $2::text::uuid, $3::text::uuid, $4::text::uuid,
+           COALESCE((SELECT NULLIF(name, '') FROM neon_auth."user" WHERE id = $4::text::uuid), $5), $6)
+         ON CONFLICT (id) DO NOTHING RETURNING {MESSAGE_COLUMNS}, sender_name"#
     );
     let row = tx
         .query_opt(
@@ -369,7 +372,8 @@ async fn send(State(app): State<App>, request: Request) -> Result<Response, Prob
         Some(row) => row,
         None => {
             let retry = format!(
-                "SELECT {MESSAGE_COLUMNS} FROM public.direct_messages WHERE id = $1::text::uuid
+                "SELECT {MESSAGE_COLUMNS}, {CURRENT_SENDER_NAME} FROM public.direct_messages
+                 WHERE id = $1::text::uuid
                  AND staff_subject = $2::text::uuid AND student_subject = $3::text::uuid
                  AND author_subject = $4::text::uuid AND body = $5"
             );

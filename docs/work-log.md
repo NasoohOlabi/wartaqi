@@ -3332,3 +3332,9 @@ Four focused Chromium cases passed on desktop and at 320 px in English and Arabi
 The owner asked to apply the compact student layout to the notebook Students screen. The full name and status sit beside the dial link and WhatsApp. Attendance, recorded session count, level, birth year and expandable courses fit below without repeated field labels. Blank fields take no space and longer values can wrap. The name still opens Student information, and desktop keeps its sortable columns.
 
 `npm run verify` and eleven focused Chromium cases passed, covering Arabic and English layout at 320, 390 and 430 px, phone links, course expansion, search, enrollment levels and profile navigation. The delivery PR records full release checks and Railway verification. The browser checks use synthetic records. Physical-device rendering and native phone handoff remain unverified.
+
+## 2026-12-08 15:33 Asia/Damascus - Use profile names in direct messages
+
+The owner asked to show their display name in direct messages that were labeled Administrator. Sending, loading history and retrying an exact send now use the sender's current profile name. Messages keep a saved name for when the profile name is unavailable.
+
+The previous native web build reproduced the stale label after a profile rename. All seven messaging integration tests passed on the updated Docker-built binary with disposable PostgreSQL, including both participants' views, retry identity, and the saved-name fallback. `npm run verify` passed. The delivery PR records the release gate and live Railway verification.
