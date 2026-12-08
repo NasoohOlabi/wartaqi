@@ -3314,3 +3314,9 @@ The owner asked to make the mobile Accounts rows in **Settings → Accounts** mo
 The owner asked to apply the same compact, unlabelled mobile row layout to **Settings → Students** (`.role-students-table`). On phone widths, field labels (`::before`) and blank `—` placeholders are hidden, the student's bold name and 44 px Edit icon share the top line, the level badge and populated metadata (teacher, status, location, birth year) sit compactly below, and populated WhatsApp/dial controls sit cleanly on their own compact line while preserving 44 px tap targets. Desktop keeps all nine columns unchanged, and `<bdi>` replaces cell-level `dir="auto"` for consistent RTL/LTR alignment.
 
 `npm run verify` passed, along with focused desktop and mobile Chromium checks across `e2e/roles.spec.ts` and `e2e/phone-number.spec.ts` at 320 px, 390 px and 430 px in English and Arabic with zero horizontal overflow. Synthetic browser checks do not prove physical-device rendering or live provider sessions; the delivery PR records CI and Railway verification.
+
+## 2026-12-08 10:52 Asia/Damascus - Put student phone beside the name
+
+The owner asked to use the empty space beside student names in mobile **Settings → Students**. Each record places the full name, dial link, WhatsApp and Edit on one row, with the level and metadata below. Long names wrap within their space, and the panel uses narrower side padding on phones. Desktop keeps separate sortable name and phone columns.
+
+`npm run verify` and all 10 focused Chromium cases passed. The browser checks measure alignment, overflow and 44 px tap targets at 320 px, 390 px and 430 px in English and Arabic, with a row height below 82 px for an international number at 390 px. The checks use synthetic records. The delivery PR records full release checks and Railway verification. Physical-device rendering and native dial or WhatsApp handoff are unverified.
