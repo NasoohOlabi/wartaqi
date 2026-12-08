@@ -28,11 +28,11 @@ function Expiry({ row, formatter }: { row: AccountRow; formatter: Intl.DateTimeF
 
 function AccountDisclosure({
   row,
-  fields,
+  expiryFormatter,
   renderEditor,
 }: {
   row: AccountRow
-  fields: { label: string; value: ReactNode }[]
+  expiryFormatter: Intl.DateTimeFormat
   renderEditor: (account: Account) => ReactNode
 }) {
   const [editorOpened, setEditorOpened] = useState(false)
@@ -45,16 +45,17 @@ function AccountDisclosure({
     >
       <summary>
         <span className="account-disclosure-summary">
-          <strong className="account-summary-name" dir="auto">
-            {row.name}
+          <strong className="account-summary-name">
+            <bdi>{row.name}</bdi>
           </strong>
-          <span className="account-summary-fields">
-            {fields.map(({ label, value }) => (
-              <span className="account-summary-field" key={label}>
-                <span className="muted">{label}</span>
-                <span>{value}</span>
-              </span>
-            ))}
+          <span className="account-summary-metadata">
+            <span className="account-summary-role-status">
+              {row.role} <span aria-hidden="true">·</span> {row.status}
+            </span>
+            {row.phone && <bdi dir="ltr">{row.phone}</bdi>}
+            {row.expiry !== null && row.account.expiresAt && (
+              <time dateTime={row.account.expiresAt}>{expiryFormatter.format(row.expiry)}</time>
+            )}
           </span>
         </span>
         <ChevronDown className="account-chevron" size={18} aria-hidden="true" />
@@ -256,15 +257,7 @@ export function AccountsDirectory({
                   <AccountDisclosure
                     key={row.account.authUserId}
                     row={row}
-                    fields={[
-                      { label: roleLabel, value: row.role },
-                      { label: statusLabel, value: row.status },
-                      { label: phoneLabel, value: <bdi dir="ltr">{row.phone || '—'}</bdi> },
-                      {
-                        label: expiryLabel,
-                        value: <Expiry row={row} formatter={expiryFormatter} />,
-                      },
-                    ]}
+                    expiryFormatter={expiryFormatter}
                     renderEditor={renderEditor}
                   />
                 ))}

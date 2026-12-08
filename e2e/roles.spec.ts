@@ -412,16 +412,44 @@ for (const ar of [false, true]) {
     await expect(search).toHaveValue('')
     await expect(name(maya)).toBeVisible()
     if (!wide) {
-      const summary = page.locator('summary').filter({ hasText: anna })
+      const summaries = page.locator('.accounts-disclosures summary')
+      const summary = summaries.filter({ hasText: anna })
+      const studentSummary = summaries.filter({ hasText: maya })
       await expect(summary).toBeVisible()
-      expect((await summary.boundingBox())?.height).toBeGreaterThanOrEqual(44)
-      expect(
-        await summary.getByText(phone, { exact: true }).evaluate((element) => {
-          const range = document.createRange()
-          range.selectNodeContents(element)
-          return range.getClientRects().length
-        }),
-      ).toBe(1)
+      await expect(summary).toContainText(ar ? 'معلم · نشط' : 'Teacher · Active')
+      await expect(summary.locator('time')).toHaveAttribute('datetime', expiresAt)
+      for (const label of [
+        'Role',
+        'الدور',
+        'Status',
+        'الحالة',
+        'Sign-in phone',
+        'هاتف تسجيل الدخول',
+        'Expires',
+        'انتهاء الصلاحية',
+      ]) {
+        await expect(summaries.getByText(label, { exact: true })).toHaveCount(0)
+      }
+      await expect(summaries.getByText('—', { exact: true })).toHaveCount(0)
+      await expect(
+        studentSummary.locator('.account-summary-metadata').locator('bdi, time'),
+      ).toHaveCount(0)
+      const phoneValue = summary.locator('bdi[dir="ltr"]')
+      await expect(phoneValue).toHaveText(phone)
+      for (const width of [320, 390]) {
+        await page.setViewportSize({ width, height: 900 })
+        expect((await summary.boundingBox())?.height).toBeGreaterThanOrEqual(44)
+        expect((await studentSummary.boundingBox())?.height).toBeGreaterThanOrEqual(44)
+        expect((await studentSummary.locator('..').boundingBox())?.height).toBeLessThan(72)
+        expect(
+          await phoneValue.evaluate((element) => {
+            const range = document.createRange()
+            range.selectNodeContents(element)
+            return range.getClientRects().length
+          }),
+        ).toBe(1)
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width)
+      }
       await summary.click()
       await expect(summary.locator('..')).toHaveAttribute('open', '')
     }
