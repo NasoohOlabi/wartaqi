@@ -137,18 +137,25 @@ async fn contacts(State(app): State<App>, headers: HeaderMap) -> Result<Response
     }
     let rows = tx
         .query(
-            "SELECT p.peer_id::text, p.peer_name, p.staff_subject::text, p.student_subject::text
+            "SELECT p.peer_id::text, p.peer_name, peer.role
              FROM public.wartaq_direct_message_peers($1) p
              JOIN public.app_accounts peer ON peer.auth_user_id = p.peer_id::text
-             WHERE peer.role = 'teacher'
+             WHERE peer.role IN ('teacher', 'student')
              ORDER BY p.peer_name, p.peer_id",
             &[&auth.subject],
         )
         .await?;
     tx.commit().await?;
     let rooms = rows
-        .into_iter()
-        .map(|row| Peer::from_row(row).view())
+        .iter()
+        .map(|row| {
+            json!({
+                "peerId": row.get::<_, &str>(0),
+                "peerName": row.get::<_, &str>(1),
+                "peerRole": row.get::<_, &str>(2),
+                "canPost": true
+            })
+        })
         .collect::<Vec<_>>();
     Ok(reply(json!({ "rooms": rooms })))
 }

@@ -3294,3 +3294,11 @@ The teacher messaging journey reproduced the extra row at 800 × 360 in English 
 The owner asked to replace the inline chart export form with an attendance subtab that shows every chart and downloads each image directly. **Attendance → Charts** shows the selected course’s all-date attendance with numbered student labels. Each chart has a PNG download, and the ZIP saves them all. Device sharing is available where supported. The chart link returned by the attendance tool opens the new subtab.
 
 Six focused Playwright cases passed on desktop and emulated phones in English and Arabic. They covered course switching, an empty course, unscoped history, focused administrator reads, URL reload, PNG and ZIP contents, and simulated device sharing. The Rust chart-link test passed on Linux. The delivery PR records release checks and Railway verification. Physical-device sharing was outside this check.
+
+## 2026-12-08 08:48 Asia/Damascus - Find students in New chat
+
+The owner asked why **Messages → +** searched only for teachers and whether they could message a student directly. The picker now searches teachers and eligible students by name and shows each contact's role in English and Arabic. The server uses the same eligibility rules as direct messaging. Teachers see eligible students on their current roster, and writable administrators see eligible students across the roster.
+
+`npm run verify` passed. Fourteen focused Chromium cases passed across desktop and emulated phones in English and Arabic. Six native messaging integration tests passed against disposable PostgreSQL, including roster reassignment, ineligible accounts, and existing teacher and student chats. The release PR records the full release gate and Railway verification. Physical devices were untested.
+
+At 09:11 Asia/Damascus, merged the attendance charts change from `main` and retained both work log entries. `npm run verify` and the offline inventory check passed on the combined tree. All 16 focused messaging and attendance chart browser cases passed across desktop and emulated phones.
