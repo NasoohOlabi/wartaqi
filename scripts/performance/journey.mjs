@@ -180,7 +180,11 @@ async function checkSessionRecovery(page, learner, statuses) {
       classRow(page).getByRole('button', { name: 'absent', exact: true }),
     ).toHaveAttribute('aria-pressed', 'true')
     expect(await getGrant(), 'The outage preserves the teacher grant').toBe(grant)
-    await classRow(page).getByRole('button', { name: 'excused', exact: true }).click()
+    await page.getByRole('button', { name, exact: true }).click()
+    await page
+      .getByRole('region', { name: 'Attendance', exact: true })
+      .getByRole('button', { name: 'excused', exact: true })
+      .click()
     await checking(pending).toBeVisible()
     await checking(retry).toBeEnabled()
     delivery = page.waitForResponse(

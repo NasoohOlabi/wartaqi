@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
+import { clickAccountAction } from './profileActions'
 import { mockSyntheticNotebook } from './syntheticNotebook'
 
 async function paint(page: Page) {
@@ -138,14 +139,14 @@ test('attendance sync sends another edit while a post-save read is slow', async 
     await first.getByRole('button', { name: 'absent' }).click()
     await read.promise
     const secondSave = page.waitForResponse('**/api/attendance/sync', { timeout: 3_000 })
-    await second.getByRole('button', { name: 'excused' }).click()
+    await second.getByRole('button', { name: 'present' }).click()
     expect((await secondSave).ok()).toBe(true)
     expect(writes).toBe(2)
     await expect(first.getByRole('button', { name: 'absent' })).toHaveAttribute(
       'aria-pressed',
       'true',
     )
-    await expect(second.getByRole('button', { name: 'excused' })).toHaveAttribute(
+    await expect(second.getByRole('button', { name: 'present' })).toHaveAttribute(
       'aria-pressed',
       'true',
     )
@@ -169,7 +170,7 @@ test('attendance sync sends another edit while a post-save read is slow', async 
       'aria-pressed',
       'true',
     )
-    await expect(second.getByRole('button', { name: 'excused' })).toHaveAttribute(
+    await expect(second.getByRole('button', { name: 'present' })).toHaveAttribute(
       'aria-pressed',
       'true',
     )
@@ -205,31 +206,53 @@ test('administrator reconnects and syncs attendance from Settings', async ({ con
   await context.setOffline(true)
   await expect(page.getByText('Offline', { exact: true })).toBeVisible()
   await attendance.getByRole('button', { name: 'absent', exact: true }).click()
-  await expect(
-    page.getByText('Saved on this device. Waiting to sync.', { exact: true }),
-  ).toBeVisible()
+  await expect(page.getByText('Offline · 1 pending changes', { exact: true })).toBeVisible()
   await page
     .getByRole('navigation', { name: 'Main navigation' })
     .getByRole('button', { name: 'Settings', exact: true })
     .click()
   const settings = page.getByRole('heading', { name: 'Settings', exact: true })
   await expect(settings).toBeVisible()
-  const waiting = page.getByText('Changes saved on this device are waiting to sync.')
-  await expect(waiting).toBeVisible()
-  await page.getByRole('button', { name: 'My changes', exact: true }).click()
+  const waiting = page.locator('[data-slot="toast"]').filter({
+    hasText: 'Saved on this device. Waiting to sync.',
+  })
+  await expect(waiting).toHaveCount(0)
+  await clickAccountAction(page, 'My changes')
   await expect(page.getByRole('heading', { name: 'My changes', exact: true })).toBeVisible()
   await expect(page.getByText('Omar', { exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'Back', exact: true }).click()
   await expect(settings).toBeVisible()
-  await expect(waiting).toBeVisible()
-
+  const delivery = Promise.withResolvers<void>()
+  const attempted = Promise.withResolvers<void>()
+  await page.route('**/api/attendance/sync', async (route) => {
+    attempted.resolve()
+    await delivery.promise
+    await route.fallback()
+  })
   const synced = page.waitForResponse(
     (response) => response.url().endsWith('/api/attendance/sync') && response.ok(),
   )
-  connected = true
-  await context.setOffline(false)
+  const success = page.locator('[data-slot="toast"]').filter({ hasText: 'Changes saved.' })
+  try {
+    connected = true
+    await context.setOffline(false)
+    await attempted.promise
+    await expect(waiting).toHaveCount(0)
+    await expect(waiting).toHaveCount(1)
+    await expect(success).toHaveCount(0)
+    await expect(
+      page.locator('main').getByText('Saved on this device. Waiting to sync.'),
+    ).toHaveCount(0)
+    await waiting.getByRole('button', { name: 'My changes', exact: true }).click()
+    await expect(page.getByRole('heading', { name: 'My changes', exact: true })).toBeVisible()
+    await expect(waiting).toBeHidden()
+    await page.getByRole('button', { name: 'Back', exact: true }).click()
+  } finally {
+    delivery.resolve()
+  }
   await synced
-  await expect(waiting).toHaveCount(0)
+  await expect(waiting).toBeHidden()
+  await expect(success).toBeVisible()
   await expect(settings).toBeVisible()
   await page
     .getByRole('navigation', { name: 'Main navigation' })
@@ -239,6 +262,61 @@ test('administrator reconnects and syncs attendance from Settings', async ({ con
     'aria-pressed',
     'true',
   )
+})
+
+test('notebook feedback groups accepted saves and shows a blocked change immediately', async ({
+  page,
+}) => {
+  await page.clock.install()
+  await mockSyntheticNotebook(page, { names: ['First student', 'Second student'] })
+  await page.goto('/?page=app&tab=attendance')
+  const first = page.getByRole('group', { name: 'Attendance for First student' })
+  const second = page.getByRole('group', { name: 'Attendance for Second student' })
+  const toasts = page.locator('[data-slot="toast"]:not([data-ending-style])')
+  const success = toasts.filter({ hasText: 'Changes saved.' })
+  const waiting = toasts.filter({ hasText: 'Saved on this device. Waiting to sync.' })
+  const review = toasts.filter({ hasText: 'Some changes need your review.' })
+  await expect(first).toBeVisible()
+  await page.clock.pauseAt(new Date(Date.now() + 1000))
+
+  const followupRead = () =>
+    page.waitForRequest((request) => new URL(request.url()).pathname === '/api/notebook')
+  const mark = (student: typeof first, name: string) =>
+    student
+      .getByRole('button', { name, exact: true })
+      .evaluate((button) => (button as HTMLButtonElement).click())
+
+  const firstRead = followupRead()
+  await mark(first, 'absent')
+  await firstRead
+  await page.clock.runFor(450)
+  await expect(success).toHaveCount(0)
+  await expect(waiting).toHaveCount(0)
+
+  const secondRead = followupRead()
+  await mark(second, 'present')
+  await secondRead
+  await page.clock.runFor(450)
+  await expect(success).toHaveCount(0)
+  await expect(waiting).toHaveCount(0)
+  await page.clock.runFor(200)
+  await expect(success).toHaveCount(1)
+  await success.getByRole('button', { name: 'Dismiss notification' }).press('Enter')
+  await expect(success).toHaveCount(0)
+
+  await page.route('**/api/attendance/sync', (route) => {
+    const body = route.request().postDataJSON() as { records: { event: { id: string } }[] }
+    return route.fulfill({
+      json: { outcomes: [{ id: body.records[0].event.id, kind: 'forbidden', current: null }] },
+    })
+  })
+  await mark(first, 'present')
+  await expect(review).toHaveCount(1)
+  await expect(waiting).toHaveCount(0)
+  await expect(success).toHaveCount(0)
+  await review.getByRole('button', { name: 'Review changes', exact: true }).press('Enter')
+  await expect(page.getByRole('heading', { name: 'My changes', exact: true })).toBeVisible()
+  await expect(review).toHaveCount(0)
 })
 
 test('a held notebook read does not block attendance delivery or clear the mark', async ({
@@ -526,14 +604,14 @@ test('a saved mark stays on a focused view while another row is queued under a s
     await first.getByRole('button', { name: 'absent', exact: true }).click()
     const receipt = (await (await posted).json()) as { outcomes: { id: string; kind: string }[] }
     expect(receipt.outcomes).toEqual([expect.objectContaining({ id: savedId, kind: 'saved' })])
-    await second.getByRole('button', { name: 'excused', exact: true }).click()
+    await second.getByRole('button', { name: 'present', exact: true }).click()
     await secondSeen
     await paint(page)
     await expect(first.getByRole('button', { name: 'absent', exact: true })).toHaveAttribute(
       'aria-pressed',
       'true',
     )
-    await expect(second.getByRole('button', { name: 'excused', exact: true })).toHaveAttribute(
+    await expect(second.getByRole('button', { name: 'present', exact: true })).toHaveAttribute(
       'aria-pressed',
       'true',
     )
@@ -559,7 +637,7 @@ test('a saved mark stays on a focused view while another row is queued under a s
       'aria-pressed',
       'true',
     )
-    await expect(second.getByRole('button', { name: 'excused', exact: true })).toHaveAttribute(
+    await expect(second.getByRole('button', { name: 'present', exact: true })).toHaveAttribute(
       'aria-pressed',
       'true',
     )
@@ -657,7 +735,7 @@ test('a roster replace queued during outcome setup keeps the saved mark', async 
     const conflicted = page.waitForResponse((response) =>
       response.url().includes('/api/attendance/sync'),
     )
-    await second.getByRole('button', { name: 'excused', exact: true }).click()
+    await second.getByRole('button', { name: 'absent', exact: true }).click()
     expect((await conflicted).ok()).toBe(true)
     await expect
       .poll(() =>
@@ -680,7 +758,7 @@ test('a roster replace queued during outcome setup keeps the saved mark', async 
       'aria-pressed',
       'true',
     )
-    await expect(second.getByRole('button', { name: 'excused', exact: true })).toHaveAttribute(
+    await expect(second.getByRole('button', { name: 'absent', exact: true })).toHaveAttribute(
       'aria-pressed',
       'true',
     )

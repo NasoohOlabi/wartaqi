@@ -4,6 +4,35 @@ import { expect, test } from '@playwright/test'
 import { mkdir } from 'node:fs/promises'
 
 for (const language of ['en', 'ar']) {
+  test(`attendance finds Arabic names typed on an English keyboard in ${language}`, async ({
+    page,
+  }) => {
+    await page.addInitScript(
+      (value) => localStorage.setItem('halaqa-language-preference', value),
+      language,
+    )
+    await mockSyntheticNotebook(page, { role: 'teacher', names: ['جمعة', 'Omar', 'Slim'] })
+    const view = `/?page=app&tab=attendance&course=${courseId}`
+    await page.goto(view)
+
+    const search = page.getByRole('searchbox', {
+      name: language === 'ar' ? 'ابحث عن طالب' : 'Find a student',
+    })
+    const names = page.locator('.attendance-table .student-name-link')
+    await search.fill('[lum')
+    await expect(names).toHaveText(['جمعة'])
+    await expect(search).toHaveValue('[lum')
+    expect(new URL(page.url()).searchParams.get('q')).toBe('[lum')
+
+    await search.fill('[lim')
+    await expect(names).toHaveText(['Slim'])
+    await search.fill('جمعة')
+    await expect(names).toHaveText(['جمعة'])
+    await page.goto(`${view}&registration=recorded&q=%5Blim`)
+    await expect(search).toHaveValue('[lim')
+    await expect(names).toHaveText(['جمعة'])
+  })
+
   test(`attendance saves and clears the default sort in ${language}`, async ({
     browser,
     page,

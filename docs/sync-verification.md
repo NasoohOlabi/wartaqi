@@ -20,6 +20,8 @@ Use synthetic identities and independent browser contexts. Test through the same
 
 The slow post-write read scenarios hold the notebook snapshot after an accepted attendance tap or course teacher assignment. A second edit reaches the server before the read returns. Both marks survive reload. Two edits to the same assignment reach the server in submission order and the last one survives reload.
 
+Hold a recorded edit across Attendance and Settings. A delayed toast offers **My changes** for a pending sync. If the change needs attention, the toast immediately offers **Review changes**. Release a successful save and check that rapid confirmations produce one toast. Compare attendance controls before and during the wait to verify the toast leaves the layout in place. The Profile menu continues to offer **My changes** while the queue has records.
+
 For rollback preserve existing receipt and ledger filters, IndexedDB pending IDs and all user work. Database notification triggers are additive. An old application simply ignores notifications. Avoid clearing client storage to resolve delivery problems.
 
 ## Reproducing the checks

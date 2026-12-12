@@ -31,7 +31,6 @@ import { SettingsNavigation } from './SettingsNavigation'
 import { NeonRequestError, request } from './neon'
 import type { CachedAccess } from './offlineAccess'
 import { useAdminBoardReplica } from './useRoleReplica'
-import { StaffPendingNotice } from './StaffReplica'
 import { openStaffChanges, useStaffReplica } from './staffReplicaContext'
 import { returnToParent, setQuery, useQueryState } from './queryState'
 
@@ -253,7 +252,6 @@ export function AdminConsole({
           )}
         </WorkspacePageHeader>
         {cached?.offline && <p role="status">{connectionRequired}</p>}
-        {hasChanges && <StaffPendingNotice needsReview={ledger.offlineNeedsReview} />}
         {(error || boardError || courseError) && (
           <p role="alert">
             {error === studentConflict

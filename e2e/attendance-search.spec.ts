@@ -105,6 +105,7 @@ test('session search composes with attendance controls', async ({ page }, testIn
   const add = menu.getByLabel(ar ? 'إضافة تصفية' : 'Add filter')
   const attendance = (name: string) =>
     page.getByLabel(`${ar ? 'الحضور للطالب' : 'Attendance for'} ${name}`)
+  const firstResult = page.locator('.attendance-table tbody tr').first()
   const target = ar ? 'إبراهيم' : 'Omar'
   const absent = ar ? 'غائب' : 'absent'
   await expect(
@@ -136,6 +137,20 @@ test('session search composes with attendance controls', async ({ page }, testIn
   await date.fill('2026-11-20')
   await expect(page).toHaveURL(/date=2026-11-20/)
   await date.fill(originalDate)
+  await search.fill('Practice studen')
+  await expect(firstResult).toBeInViewport({ ratio: 1 })
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
+  await expect(firstResult).not.toBeInViewport()
+  await page.keyboard.type('t')
+  await expect(search).toHaveValue('Practice student')
+  await expect(search).toBeFocused()
+  await expect(firstResult).toBeInViewport({ ratio: 1 })
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
+  await page.keyboard.press('Control+a')
+  await page.keyboard.press('Backspace')
+  await expect(search).toHaveValue('')
+  await expect(search).toBeFocused()
+  await expect(firstResult).toBeInViewport({ ratio: 1 })
   await search.fill(target)
   const markAbsent = attendance(target).getByRole('button', { name: absent, exact: true })
   if (ar) await markAbsent.tap()
@@ -272,15 +287,31 @@ test('session summary follows marks and date across roster filters', async ({ pa
     name: ar ? 'غائب' : 'absent',
     exact: true,
   })
-  const excused = attendance('Samira').getByRole('button', {
+  const samira = page.getByRole('button', { name: 'Samira', exact: true })
+  const samiraRow = page.getByRole('row').filter({ has: samira })
+  const studentAttendance = page.getByRole('region', {
+    name: ar ? 'الحضور' : 'Attendance',
+    exact: true,
+  })
+  const excused = studentAttendance.getByRole('button', {
     name: ar ? 'معذور' : 'excused',
     exact: true,
   })
+  const cue = samiraRow.getByText(ar ? 'معذور' : 'excused', { exact: true })
+  const date = page.getByLabel(ar ? 'تاريخ الجلسة' : 'Session date')
+  const sessionDate = await date.inputValue()
 
   await expect(metric(ar ? 'الطلاب' : 'Students')).toHaveText('3')
   await expectCounts({ marked: 1, present: 1, absent: 0, excused: 0 })
   await absent.click()
+  await samira.click()
+  await expect(studentAttendance.getByText('Synthetic course', { exact: true })).toBeVisible()
+  await expect(studentAttendance.locator(`time[datetime="${sessionDate}"]`).first()).toBeVisible()
   await excused.click()
+  await expect(excused).toHaveAttribute('aria-pressed', 'true')
+  await page.goBack()
+  await expect(attendance('Samira').getByRole('button', { pressed: true })).toHaveCount(0)
+  await expect(cue).toBeVisible()
   await expectCounts({ marked: 3, present: 1, absent: 1, excused: 1 })
 
   const search = page.getByRole('searchbox', { name: ar ? 'ابحث عن طالب' : 'Find a student' })
@@ -303,12 +334,24 @@ test('session summary follows marks and date across roster filters', async ({ pa
   await expect(attendance('Samira')).toHaveCount(0)
   await expectCounts({ marked: 2, present: 1, absent: 0, excused: 1 })
 
-  const date = page.getByLabel(ar ? 'تاريخ الجلسة' : 'Session date')
-  const sessionDate = await date.inputValue()
   await date.fill('2001-01-01')
   await expectCounts({ marked: 0, present: 0, absent: 0, excused: 0 })
   await date.fill(sessionDate)
   await expectCounts({ marked: 2, present: 1, absent: 0, excused: 1 })
+  await page.getByRole('button', { name: filter }).click()
+  await page
+    .getByRole('dialog', { name: filter })
+    .getByRole('button', { name: ar ? 'تم التسجيل' : 'Recorded', exact: true })
+    .click()
+  await page.keyboard.press('Escape')
+  await expect(cue).toBeVisible()
+  await samira.click()
+  await expect(excused).toHaveAttribute('aria-pressed', 'true')
+  await excused.click()
+  await expect(excused).toHaveAttribute('aria-pressed', 'false')
+  await page.goBack()
+  await expect(attendance('Samira')).toHaveCount(0)
+  await expectCounts({ marked: 1, present: 1, absent: 0, excused: 0 })
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
     ar ? 320 : 1280,
   )

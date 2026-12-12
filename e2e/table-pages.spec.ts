@@ -898,7 +898,7 @@ test('compact attendance shows teachers on badges and inline when space allows',
         if (ar) expect(bounds.x + bounds.width).toBeLessThanOrEqual(titleBox.x)
         else expect(bounds.x).toBeGreaterThanOrEqual(titleBox.x + titleBox.width)
       }
-      await expect(segments).toHaveCount(3)
+      await expect(segments).toHaveCount(2)
       for (const control of await segments.all()) {
         const bounds = await control.boundingBox()
         if (!bounds) throw new Error('Attendance row control is hidden')

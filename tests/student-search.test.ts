@@ -2,6 +2,7 @@ import Fuse from 'fuse.js'
 import { expect, test } from 'vitest-runner'
 import {
   createRosterFilter,
+  createStudentNameFilter,
   createStudentSearch,
   createTextFilter,
   matchesRosterStudent,
@@ -166,6 +167,33 @@ test('text filters keep the caller order for the same inclusion', () => {
   expect(filter('zeph', [outsider])).toEqual(
     [outsider].filter((person) => previousMatchesText(person.name, 'zeph')),
   )
+})
+
+test('attendance name search retries English keyboard positions in Arabic', () => {
+  const first = { name: 'طالب جمعة' }
+  const second = { name: 'جُمْعَة' }
+  const bilal = { name: 'بلال' }
+  const roster = [first, second, bilal, { name: 'ظافر' }]
+  const search = createStudentNameFilter(roster)
+
+  expect(search('[lum')).toEqual([first, second])
+  expect(search(' [LU ', [second, first])).toEqual([second, first])
+  expect(search('جمعة')).toEqual([first, second])
+  expect(search('fbg')).toEqual([bilal])
+  expect(search('  ', [second, first])).toEqual([second, first])
+  expect(search('123')).toEqual([])
+  expect(search('/')).toEqual([])
+  expect(createRosterFilter(roster)('[lum')).toEqual([])
+})
+
+test('attendance name search gives typed matches priority in the visible rows', () => {
+  const arabic = { name: 'جمعة' }
+  const latin = { name: 'Slim' }
+  const search = createStudentNameFilter([arabic, latin])
+
+  expect(search('[lim')).toEqual([latin])
+  expect(search('[lim', [arabic])).toEqual([arabic])
+  expect(search('[lim')).toEqual([latin])
 })
 
 type RosterPerson = { name: string; location?: string | null; whatsapp?: string | null }

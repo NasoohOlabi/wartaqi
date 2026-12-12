@@ -2,9 +2,9 @@ import { DirectionProvider } from '@base-ui/react/direction-provider'
 import { Popover } from '@base-ui/react/popover'
 import { Toggle } from '@base-ui/react/toggle'
 import { ToggleGroup } from '@base-ui/react/toggle-group'
-import { Check, X, CircleMinus, Pencil } from 'lucide-react'
+import { Check, X, Pencil } from 'lucide-react'
 import { useLayoutEffect, useRef, type ReactNode } from 'react'
-import { statuses, type Status } from '../shared/ledger'
+import type { Status } from '../shared/ledger'
 import { useLanguage } from './useLanguage'
 
 export const attendanceExitDuration = 260
@@ -129,6 +129,7 @@ export function AttendanceRows({
             {rows.map((row) => {
               const teacherName =
                 row.teacherName || (row.teacherId ? teacherLabel : unassignedLabel)
+              const status = row.draft ?? row.saved
               return (
                 <AttendanceRow key={row.id} id={row.id} exiting={exitingRows?.has(row.id) ?? false}>
                   <td className="record-title" data-label={t('Student')}>
@@ -141,6 +142,9 @@ export function AttendanceRows({
                         >
                           <bdi>{row.name}</bdi>
                         </button>
+                        {status === 'excused' && (
+                          <span className="attendance-excused-cue">{t('excused')}</span>
+                        )}
                       </div>
                       <span className="attendance-mobile-badge">
                         <Popover.Root>
@@ -208,13 +212,12 @@ export function AttendanceRows({
                           <ToggleGroup
                             className="attendance-segments"
                             aria-label={`${t('Attendance for')} ${row.name}`}
-                            value={[row.draft ?? row.saved ?? ''].filter(Boolean)}
+                            value={status === 'present' || status === 'absent' ? [status] : []}
                             disabled={disabled}
                             onValueChange={(value) => onMark(row.id, value)}
                           >
-                            {statuses.map((status) => {
-                              const Icon =
-                                status === 'present' ? Check : status === 'absent' ? X : CircleMinus
+                            {(['present', 'absent'] as const).map((status) => {
+                              const Icon = status === 'present' ? Check : X
                               return (
                                 <Toggle
                                   key={status}

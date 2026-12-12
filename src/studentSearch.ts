@@ -7,6 +7,54 @@ export {
 
 import { createTextFilter, matchesText } from '../shared/studentSearch'
 
+// Arabic (101) letters at the corresponding US QWERTY key positions.
+const arabicKeys: Partial<Record<string, string>> = {
+  '`': 'ذ',
+  q: 'ض',
+  w: 'ص',
+  e: 'ث',
+  r: 'ق',
+  t: 'ف',
+  y: 'غ',
+  u: 'ع',
+  i: 'ه',
+  o: 'خ',
+  p: 'ح',
+  '[': 'ج',
+  ']': 'د',
+  a: 'ش',
+  s: 'س',
+  d: 'ي',
+  f: 'ب',
+  g: 'ل',
+  h: 'ا',
+  j: 'ت',
+  k: 'ن',
+  l: 'م',
+  ';': 'ك',
+  "'": 'ط',
+  z: 'ئ',
+  x: 'ء',
+  c: 'ؤ',
+  v: 'ر',
+  b: 'لا',
+  n: 'ى',
+  m: 'ة',
+  ',': 'و',
+  '.': 'ز',
+  '/': 'ظ',
+}
+
+export function createStudentNameFilter<T extends { name: string }>(students: T[]) {
+  const matchNames = createTextFilter(students, (student) => student.name)
+  return (query: string, rows: readonly T[] = students) => {
+    const matches = matchNames(query, rows)
+    if (matches.length || !/[a-z]/i.test(query)) return matches
+    const arabicQuery = query.toLowerCase().replace(/./gu, (key) => arabicKeys[key] ?? key)
+    return matchNames(arabicQuery, rows)
+  }
+}
+
 const phones = new Map<string, string>()
 const phoneQuery = /^[\s+().\-0-9\u0660-\u0669\u06f0-\u06f9]+$/
 

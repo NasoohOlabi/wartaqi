@@ -179,12 +179,16 @@ export function useLedger(
   const locked = useRef(false)
   const [error, setError] = useState('')
   const [readError, setReadError] = useState('')
-  const { add: addToast } = Toast.useToastManager()
+  const { add: addToast, close: closeToast } = Toast.useToastManager()
+  const savedToastTimer = useRef<number | undefined>(undefined)
+  const languageRef = useRef(language)
   const [offline, setOffline] = useState(startOffline)
   const [offlineExpired, setOfflineExpired] = useState(false)
   const [offlinePrepared, setOfflinePrepared] = useState(false)
   const [offlinePendingCount, setOfflinePendingCount] = useState(0)
   const [offlineNeedsReview, setOfflineNeedsReview] = useState(false)
+  // Delivery can resume before an online read has replaced the offline snapshot.
+  const [delivering, setDelivering] = useState(false)
   const confirmed = useRef<NotebookView | undefined>(undefined)
   const confirmedGeneration = useRef(0)
   const persisted = useRef<NeonSnapshot | undefined>(undefined)
@@ -202,6 +206,7 @@ export function useLedger(
   }>()
   useLayoutEffect(() => {
     requestedFocus.current = { key: focusKey, value: focus }
+    languageRef.current = language
   })
   const visibleScope = useRef<string | null>(null)
   const syncWriting = useRef(false)
@@ -219,6 +224,19 @@ export function useLedger(
   const offlineRef = useRef(startOffline)
   const [invalidSnapshot, setInvalidSnapshot] = useState(false)
   const invalid = 0
+
+  function announceSaved(isCurrent: () => boolean) {
+    window.clearTimeout(savedToastTimer.current)
+    savedToastTimer.current = window.setTimeout(() => {
+      if (!isCurrent()) return
+      addToast({
+        id: 'ledger-saved',
+        type: 'success',
+        title: languageRef.current === 'ar' ? 'تم حفظ التغييرات.' : 'Changes saved.',
+      })
+    }, 600)
+  }
+
   const stopCompleteRead = useCallback(() => {
     if (!completeRead.current) return
     window.clearTimeout(completeRead.current.timer)
@@ -655,6 +673,7 @@ export function useLedger(
         return readNotebook()
       }
       syncWriting.current = true
+      setDelivering(true)
       readEpoch.current += 1
       sent = true
       try {
@@ -682,14 +701,7 @@ export function useLedger(
             !remainingMarks.length &&
             !remainingStudents.length
           )
-            addToast({
-              id: 'ledger-saved',
-              type: 'success',
-              title:
-                language === 'ar'
-                  ? '\u0642\u0628\u0644\u062a \u0648\u0627\u0631\u062a\u0642\u0650 \u0627\u0644\u062a\u063a\u064a\u064a\u0631\u0627\u062a.'
-                  : 'Changes accepted by Wartaq.',
-            })
+            announceSaved(isCurrent)
         }
         denied = outcomes.some(
           (result) =>
@@ -702,6 +714,7 @@ export function useLedger(
         if (sent) {
           readEpoch.current += 1
           syncWriting.current = false
+          if (active.current === session) setDelivering(false)
           if (isCurrent()) {
             const follow = refreshSnapshot()
             box.readAfter = follow
@@ -819,6 +832,7 @@ export function useLedger(
     connected.current = false
     offlineRef.current = true
     setOffline(true)
+    setDelivering(false)
     void loadOffline().catch(() => {})
   })
   const checkOfflineAccess = useEffectEvent(() => {
@@ -862,8 +876,10 @@ export function useLedger(
       window.removeEventListener('offline', onDisconnect)
       window.removeEventListener('storage', checkOfflineAccess)
       window.clearInterval(accessTimer)
+      window.clearTimeout(savedToastTimer.current)
+      closeToast('ledger-saved')
     }
-  }, [neonUserId, noteConfirmed])
+  }, [closeToast, neonUserId, noteConfirmed])
   useEffect(() => {
     if (!enabled) return
     const unsubscribe = subscribeWorkspaceChanges(neonUserId, onProbe)
@@ -880,6 +896,7 @@ export function useLedger(
     const cacheKey = snapshotKey(neonUserId)
     const isCurrent = () => active.current === session && snapshotKey(neonUserId) === cacheKey
     if (!session) return false
+    window.clearTimeout(savedToastTimer.current)
     locked.current = true
     readEpoch.current += 1
     setBusy(true)
@@ -984,17 +1001,10 @@ export function useLedger(
         localStorage.removeItem(key)
         return true
       })
-      if (!saved) return false
+      if (!saved || !isCurrent()) return false
       setPending([])
       if (readbackNeeded || confirmed.current?.focus) queueMicrotask(() => void refreshAfterWrite())
-      addToast({
-        id: 'ledger-saved',
-        type: 'success',
-        title:
-          language === 'ar'
-            ? `تم حفظ ${batch.length} من السجلات.`
-            : `${batch.length} record${batch.length === 1 ? '' : 's'} saved.`,
-      })
+      announceSaved(isCurrent)
       return true
     } catch (cause) {
       if (!isCurrent()) return false
@@ -1075,7 +1085,7 @@ export function useLedger(
       })
       if (!isCurrent()) return true
       writeEpoch.current += 1
-      notifyOfflineSave()
+      window.clearTimeout(savedToastTimer.current)
       await loadOffline().catch(() => false)
       void drain()
       return true
@@ -1156,7 +1166,7 @@ export function useLedger(
       if (!isCurrent()) return true
       writeEpoch.current += 1
       setError('')
-      notifyOfflineSave()
+      window.clearTimeout(savedToastTimer.current)
       await loadOffline().catch(() => false)
       void drain()
       return true
@@ -1164,18 +1174,6 @@ export function useLedger(
       if (isCurrent()) setError(errorText(cause))
       return false
     }
-  }
-
-  function notifyOfflineSave() {
-    if (offlineRef.current)
-      addToast({
-        id: 'ledger-saved',
-        type: 'info',
-        title:
-          language === 'ar'
-            ? 'حُفظت على هذا الجهاز. بانتظار المزامنة.'
-            : 'Saved on this device. Waiting to sync.',
-      })
   }
 
   const historyPage = focused?.value.kind === 'history'
@@ -1202,6 +1200,7 @@ export function useLedger(
     offlinePrepared,
     offlinePendingCount,
     offlineNeedsReview,
+    delivering,
     saveStudentProfile,
     refresh,
     refreshAfterWrite,
