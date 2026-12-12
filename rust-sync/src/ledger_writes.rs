@@ -308,12 +308,32 @@ pub(crate) async fn apply(
     {
         return Err(Error::Forbidden);
     }
-    tx.execute(
-        "SELECT pg_advisory_xact_lock(hashtextextended('attendance-ledger', 0))",
-        &[],
-    )
-    .await?;
     if sync {
+        // Corrections and legacy writers still take the exclusive ledger lock.
+        // Concurrent syncs serialize only overlapping marks or duplicate event IDs.
+        tx.execute(
+            "SELECT pg_advisory_xact_lock_shared(hashtextextended('attendance-ledger', 0))",
+            &[],
+        )
+        .await?;
+        let mut keys = Vec::with_capacity(parsed.len() * 2);
+        for event in &parsed {
+            let p = &event["payload"];
+            keys.push(format!(
+                "event:{}",
+                event["id"].as_str().unwrap().to_ascii_lowercase()
+            ));
+            keys.push(format!(
+                "mark:{}:{}",
+                p["enrollmentId"].as_str().unwrap().to_ascii_lowercase(),
+                p["date"].as_str().unwrap()
+            ));
+        }
+        // Acquire the actual lock IDs in a common order, even for reversed batches.
+        tx.query(
+            "SELECT pg_advisory_xact_lock(lock_id) FROM (SELECT DISTINCT hashtextextended(k, 1) AS lock_id FROM unnest($1::text[]) AS keys(k) ORDER BY lock_id) ordered",
+            &[&keys],
+        ).await?;
         let scope = sync_scope(tx, grant, &parsed).await?;
         let mut outcomes = Vec::new();
         for (event, record) in parsed.iter().zip(records) {
@@ -362,6 +382,11 @@ pub(crate) async fn apply(
         }
         return Ok(json!({"outcomes":outcomes}));
     }
+    tx.execute(
+        "SELECT pg_advisory_xact_lock(hashtextextended('attendance-ledger', 0))",
+        &[],
+    )
+    .await?;
     let snap = crate::staff_reads::snapshot(tx, grant, false)
         .await
         .map_err(Error::Other)?;

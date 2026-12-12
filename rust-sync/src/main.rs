@@ -34,6 +34,7 @@ mod oauth_client;
 mod oauth_dpop;
 mod oauth_grant;
 mod oauth_private_jwt;
+mod operation_receipts;
 mod production_db;
 mod roster_accounts;
 mod roster_admin;

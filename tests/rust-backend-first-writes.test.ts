@@ -269,6 +269,33 @@ parity(
             },
           )
         }
+        if (runtime === 'Rust') {
+          // Simulate another sync holding a different mark while we retry the batch.
+          const peer = await pool.connect()
+          try {
+            await peer.query('BEGIN')
+            await peer.query(
+              "SELECT pg_advisory_xact_lock_shared(hashtextextended('attendance-ledger', 0))",
+            )
+            await peer.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 1))', [
+              `mark:${randomUUID()}:2026-11-18`,
+            ])
+            await expectWrite(
+              '/api/attendance/sync',
+              {
+                accountId,
+                records: [
+                  { event: present, expectedEventId: null },
+                  { event: clear, expectedEventId: present.id },
+                ],
+              },
+              200,
+            )
+          } finally {
+            await peer.query('ROLLBACK')
+            peer.release()
+          }
+        }
         const noteResponse = await expectWrite('/api/events', { events: [note] }, 200)
         expect(
           neonSnapshotSchema.parse(await noteResponse.json()).events.map(({ id }) => id),

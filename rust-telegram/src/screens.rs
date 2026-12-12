@@ -277,7 +277,7 @@ pub(crate) async fn render(
             )),
         };
     }
-    let mcp = Mcp::new(&auth.http, &auth.origin, access);
+    let mcp = Mcp::new(&auth.http, &auth.origin, access).with_write_receipt(&auth.store);
     let tools = mcp.tools().await?;
     match action.route.as_str() {
         "home" if tools.contains("get_account") => {
@@ -596,7 +596,7 @@ async fn profile(
                     back_row(),
                 ));
             }
-            mcp.call(
+            mcp.mutate(
                 "update_profile",
                 json!({ "input": { "name": action.value("name") } }),
             )
@@ -1027,10 +1027,12 @@ async fn roll(
         };
         let current = marks.get(&(entry.student_id.as_str(), Some(entry.id.as_str()), date));
         let id = action.value("eventId");
+        let already_saved =
+            current.is_some_and(|(current_id, value)| *current_id == id && *value == status);
         if !id_shape(id)
             || chrono::DateTime::parse_from_rfc3339(action.value("time")).is_err()
             || parse_date(action.value("date")).is_none()
-            || current.map_or("", |(id, _)| *id) != expected
+            || (!already_saved && current.map_or("", |(id, _)| *id) != expected)
         {
             return Ok(recovery(lang.text(
                 "Attendance changed. Search again to review.",

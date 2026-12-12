@@ -4,8 +4,7 @@ use tokio_postgres::Transaction;
 
 use crate::{
     access::{self, Grant},
-    admin_accounts, auth_invitation_profile, auth_profile, catalog, catalog_legacy, ledger,
-    ledger_writes,
+    admin_accounts, auth_invitation_profile, auth_profile, catalog, ledger, ledger_writes,
     mcp_tools::{Access, EditVersion, Operation, ResponseMapping, Role, map_failure, map_success},
     oauth, roster_admin, staff_reads, student_writes, telegram_teacher,
     writes::Error,
@@ -203,6 +202,10 @@ async fn execute(
     if let Some(edit) = &operation.edit {
         apply_edit_version(&tx, edit).await?;
     }
+    let edit = operation
+        .edit
+        .as_ref()
+        .map(|edit| (edit.time.as_str(), edit.id.as_str()));
     let result = match (operation.method, path) {
         ("GET", "/api/me") if identity.telegram() => {
             json!({"account":grant.view(), "teacher":grant.view()})
@@ -289,11 +292,8 @@ async fn execute(
             }
             roster_admin::apply(&tx, path, body.clone()).await?
         }
-        ("POST", "/api/admin/enrollments/decision" | "/api/admin/courses/status") if admin => {
-            catalog_legacy::apply(&tx, path, subject, input()?.clone()).await?
-        }
         ("POST", path) if admin && path.starts_with("/api/admin/") => {
-            catalog::apply(&tx, path, subject, input()?.clone()).await?
+            catalog::save(&tx, path, subject, input()?.clone(), edit).await?
         }
         _ => return Err(Error::Forbidden),
     };

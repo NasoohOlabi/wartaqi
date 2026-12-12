@@ -16,6 +16,8 @@ Teacher choices save immediately for students with an enrollment. The enrollment
 
 Successful saves on Courses, Manage students and Grades show a brief confirmation in the lower corner, above the navigation on phones. Save errors appear in the page.
 
+For timestamped course and enrollment saves, including group changes, Wartaq records a private receipt in the same transaction. If the response is lost, retrying with the same account, operation ID, timestamp and input confirms the original save and keeps any later changes. A delayed edit that never committed still conflicts with a newer version. Reusing the operation ID with different input also conflicts. Receipts cover saves made after this behavior is enabled.
+
 In **Add student**, choose any open courses the student should join. Each selected course shows its own Teacher field, which may be left unassigned. Leaving all courses unchecked creates a roster entry only. The **+** icon beside course student search preselects that course and returns to its student list after saving. The form records the initial **Level** on the roster and in each new enrollment. Saving creates the roster entry and all selected enrollments in one transaction. Cancel leaves the roster and courses as they were. Stable IDs make a retry safe if a response is lost. Administrators can manage roster access separately in **Edit student**.
 
 Enter practical (عملي) and theory (نظري) scores later on **Grades**, not during enrollment or student creation. Scores are optional numbers from 0 through 100, including zero. Saving grades changes only scores; it preserves membership and level. A student can belong to several courses with one stable enrollment per student/course pair.

@@ -333,7 +333,7 @@ pub(super) async fn accounts(
                 return Ok(unavailable(lang));
             }
             let result: InvitationResult = serde_json::from_value(
-                mcp.call("invite_accounts", json!({"input": payload}))
+                mcp.mutate("invite_accounts", json!({"input": payload}))
                     .await?,
             )?;
             if result.request_id != payload.request_id
@@ -446,7 +446,7 @@ pub(super) async fn add_student(
     } else {
         return Ok(unavailable(lang));
     };
-    mcp.call(tool, json!({"input":input})).await?;
+    mcp.mutate(tool, json!({"input":input})).await?;
     Ok(Screen::new(
         lang.text("Student saved.", "تم حفظ الطالب."),
         rows(),
@@ -566,7 +566,7 @@ pub(super) async fn edit_student(
     payload[field] = next;
     payload["studentId"] = json!(student.student_id);
     payload["expected"] = serde_json::to_value(previous)?;
-    mcp.call("update_student", payload).await?;
+    mcp.mutate("update_student", payload).await?;
     Ok(Screen::new(
         lang.text("Student updated.", "تم تحديث الطالب."),
         back_rows(),

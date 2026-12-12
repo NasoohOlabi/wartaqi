@@ -1,9 +1,17 @@
 use crate::{
+    catalog_legacy,
     ledger::{js_trim, valid_uuid},
+    oauth::hex_bytes,
+    operation_receipts,
     writes::Error,
 };
+use ring::digest::{SHA256, digest};
 use serde_json::{Value, json};
 use tokio_postgres::Transaction;
+
+#[cfg(test)]
+#[path = "catalog_replay_tests.rs"]
+mod replay_tests;
 
 fn id(body: &Value) -> Result<&str, Error> {
     body.get("id")
@@ -32,11 +40,44 @@ fn grade(body: &Value, key: &str) -> Result<Option<f64>, Error> {
     }
 }
 
+pub(crate) async fn save(
+    tx: &Transaction<'_>,
+    path: &str,
+    subject: &str,
+    body: Value,
+    edit: Option<(&str, &str)>,
+) -> Result<Value, Error> {
+    let receipt = if let Some((time, request)) = edit {
+        let input = json!(["catalog-edit-v1", subject, path, time, body]).to_string();
+        let fingerprint = hex_bytes(digest(&SHA256, input.as_bytes()).as_ref().iter().copied());
+        if let Some(saved) = operation_receipts::lock_and_find(tx, request).await? {
+            return if saved == fingerprint {
+                Ok(json!({"saved": true}))
+            } else {
+                Err(Error::Conflict)
+            };
+        }
+        Some((request, fingerprint))
+    } else {
+        None
+    };
+    let response = match path {
+        "/api/admin/enrollments"
+        | "/api/admin/enrollments/decision"
+        | "/api/admin/courses/status" => catalog_legacy::apply(tx, path, subject, body).await?,
+        _ => apply(tx, path, body, edit.is_some()).await?,
+    };
+    if let Some((request, fingerprint)) = receipt {
+        operation_receipts::insert(tx, request, &fingerprint).await?;
+    }
+    Ok(response)
+}
+
 pub(crate) async fn apply(
     tx: &Transaction<'_>,
     path: &str,
-    _subject: &str,
     body: Value,
+    versioned: bool,
 ) -> Result<Value, Error> {
     let id = if path == "/api/admin/enrollments/assignment"
         && body.get("kind").and_then(Value::as_str) == Some("group")
@@ -215,10 +256,10 @@ pub(crate) async fn apply(
                     .ok_or(Error::Conflict)?;
                 let saved: &str = row.get(0);
                 let saved = js_trim(saved);
-                if saved == level {
+                if saved == level && !versioned {
                     return Ok(json!({"saved": true}));
                 }
-                if saved != original {
+                if saved != level && saved != original {
                     return Err(Error::Conflict);
                 }
                 tx.execute(

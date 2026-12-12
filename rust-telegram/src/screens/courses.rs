@@ -150,7 +150,7 @@ impl CourseScreen<'_> {
                 vec![self.navigation(target)],
             ));
         }
-        mcp.call(tool, json!({"input":payload})).await?;
+        mcp.mutate(tool, json!({"input":payload})).await?;
         Ok(Screen::new(
             self.t("Saved successfully.", "تم الحفظ بنجاح."),
             vec![self.navigation(target)],

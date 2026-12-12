@@ -6,7 +6,7 @@
     },
     {
       "id": "offline-attendance.spec.ts :: the full roster, attendance, notes and profile edits survive a cold offline restart and reconcile",
-      "evidence": "Disconnects after a prepared teacher grant and queues Present, Excused from Student information, notes, and profile edits. Both marks survive an offline reload. It keeps the same retry ID after a lost reply. A student removed by the authorized snapshot stays off the roster while Offline."
+      "evidence": "Disconnects after a prepared teacher grant and queues Present, Excused from Student information, notes, and profile edits. Both marks survive an offline reload. It batches two independent marks and retries only the forbidden mark with its original ID after a lost reply. A student removed by the authorized snapshot stays off the roster while Offline."
     },
     {
       "id": "workspace-sync.spec.ts :: offline teacher edits reach a second signed-in student over live sync",
@@ -96,6 +96,13 @@
   ],
   "excluded": [
     {
+      "kind": "online-hold",
+      "reason": "The browser holds an authenticated roster refresh while a new grant replaces the prior local generation. A disconnect cannot release authorized rows.",
+      "tests": [
+        "offline-queue-access.spec.ts :: my changes hides a superseded grant and recovers only revalidated queue rows"
+      ]
+    },
+    {
       "kind": "online-fault",
       "reason": "The first roster save loses its response while connected. The test retries the same student ID, then exercises connected sign-in and password setup.",
       "tests": [
@@ -152,13 +159,13 @@
       "reason": "The browser stays online. The test blocks storage, a lock, or a restored batch. Disconnecting would not reproduce that failure.",
       "tests": [
         "courses.spec.ts :: a browser without Web Locks reports grade delivery unavailable and keeps the draft",
-        "neon.spec.ts :: a foreign batch appearing after load blocks a new save",
+        "neon.spec.ts :: a foreign batch appearing after load permits a new save",
         "neon.spec.ts :: a legacy account lock prevents a new client from sending",
         "neon.spec.ts :: a stale retry cannot recreate a batch cleared in another tab",
         "neon.spec.ts :: corrupted pending storage blocks authenticated writes",
-        "neon.spec.ts :: foreign pending storage also blocks retry of a restored batch",
+        "neon.spec.ts :: foreign pending storage allows retry of a restored batch",
         "neon.spec.ts :: malformed notebook snapshots block saving",
-        "neon.spec.ts :: old pending batches block authenticated writes",
+        "neon.spec.ts :: old pending batches stay untouched during authenticated writes",
         "neon.spec.ts :: storage write failure prevents authenticated writes"
       ]
     },

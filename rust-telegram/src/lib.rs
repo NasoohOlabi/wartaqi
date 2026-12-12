@@ -17,7 +17,7 @@ use teloxide_core::{
     requests::{JsonRequest, Payload, Request, Requester},
     types::{
         AllowedUpdate, InputFile, LinkPreviewOptions, MessageId, MessageKind, MessageOrigin,
-        ParseMode, Recipient, ReplyMarkup, Update, UpdateKind,
+        ParseMode, Recipient, ReplyMarkup, Update, UpdateId, UpdateKind,
     },
 };
 
@@ -37,9 +37,18 @@ impl Payload for GetUpdates {
     }
 }
 
-fn decode_update(value: Value) -> Option<Update> {
+fn update_id(value: &Value) -> Option<i32> {
+    let id = i32::try_from(value.get("update_id")?.as_u64()?).ok()?;
+    id.checked_add(1)?;
+    Some(id)
+}
+
+fn decode_update(id: i32, value: &Value) -> Update {
     // Decode entries separately, passing JSON text so teloxide can borrow the update-kind key.
-    let mut update = serde_json::from_str::<Update>(&value.to_string()).ok()?;
+    let mut update = serde_json::from_str::<Update>(&value.to_string()).unwrap_or(Update {
+        id: UpdateId(id as u32),
+        kind: UpdateKind::Error(Value::Null),
+    });
     if value["message"]["forward_date"].is_number()
         && let UpdateKind::Message(message) = &mut update.kind
         && let MessageKind::Common(common) = &mut message.kind
@@ -51,7 +60,7 @@ fn decode_update(value: Value) -> Option<Update> {
             sender_user_name: "Forwarded".into(),
         });
     }
-    Some(update)
+    update
 }
 
 /// Telegram transport for the worker. The caller controls update processing and durable offsets.
@@ -76,17 +85,25 @@ impl Telegram {
     }
 
     pub async fn updates(&self, offset: i32, ready: bool) -> Result<Vec<Update>, RequestError> {
+        Ok(self
+            .raw_updates(offset, ready)
+            .await?
+            .iter()
+            .filter_map(|value| Some(decode_update(update_id(value)?, value)))
+            .collect())
+    }
+
+    pub(crate) async fn raw_updates(
+        &self,
+        offset: i32,
+        ready: bool,
+    ) -> Result<Vec<Value>, RequestError> {
         let payload = GetUpdates {
             offset,
             timeout: if ready { 30 } else { 1 },
             allowed_updates: [AllowedUpdate::Message, AllowedUpdate::CallbackQuery],
         };
-        Ok(JsonRequest::new(self.polling.clone(), payload)
-            .send()
-            .await?
-            .into_iter()
-            .filter_map(decode_update)
-            .collect())
+        JsonRequest::new(self.polling.clone(), payload).send().await
     }
 
     pub async fn send_message(

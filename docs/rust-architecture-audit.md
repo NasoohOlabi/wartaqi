@@ -27,7 +27,7 @@ The native column refers to the committed local `local/wartaq-performance` branc
 
   **Verify that** required CI runs the locked web tests on a migrated disposable database, including the DB-gated cases, and reports their result separately from image/browser tests. Run the Telegram and shared crate tests where applicable. Cover both shipped Cargo lockfiles with dependency advisory review and updates. Dependabot currently tracks Bun and GitHub Actions, and the release advisory check invokes Bun.
 
-- [ ] **5. Exercise the native Telegram worker and web server together (native).** The web integration uses TypeScript worker components, while Rust worker tests use test doubles for the application API. In `rust-telegram/src/polling.rs::poll_once` a valid update's offset is durable before the handler runs. A crash in between can skip the action. An undecodable final update can recur because its failure path leaves the offset unchanged.
+- [ ] **5. Exercise the native Telegram worker and web server together (native).** The web integration uses TypeScript worker components, while Rust worker tests use test doubles for the application API. The worker now [journals active updates](telegram-polling.md) and resumes after restart. The end-to-end integration remains open.
 
   **Verify that** a fake Telegram provider drives the two real executables and disposable Postgres/SQLite through teacher linking, marking, student readback and revocation. Restart before the write and after commit but before reply. Specify how the user recognizes and recovers an uncertain action, demonstrate one ledger effect, and show the poller progresses past an unsupported update.
 
@@ -39,7 +39,7 @@ The native column refers to the committed local `local/wartaq-performance` branc
 
 ## Repair user-visible behavior on either runtime
 
-- [ ] **7. Resolve a committed course edit after a lost acknowledgement.** `src/Courses.tsx::submit` retries an uncertain write with the original edit ID/time. The trigger in `neon/021-edit-versions.sql` permits an equal pair only within the original transaction. On disposable Postgres, a direct update committed once and the identical second transaction returned `W0001`. The course UI can therefore keep offering Retry for a change already saved.
+- [x] **7. Resolve a committed course edit after a lost acknowledgement.** The Rust catalog checks transactionally stored operation receipts before applying versioned edits. See [courses](courses.md) and the HTTP regression in `rust-sync/src/catalog_replay_tests.rs`.
 
   **Verify that** dropping the response after a membership or course-group change and retrying from the UI converges to its saved state. Preserve the newer value after a competing edit and reject reuse of the same identity for different input.
 
@@ -47,7 +47,7 @@ The native column refers to the committed local `local/wartaq-performance` branc
 
   **Verify that** a transient lookup failure yields a retryable service error and the same user resumes after recovery with pending work intact. Keep expired, withdrawn and mismatched identities denied. Cover both browser and MCP responses without exposing credentials.
 
-- [ ] **9. Scope pending local work to current access.** `src/offlineAttendanceStore.ts` keys attendance and student queues by user. Cached snapshots have a grant generation. `src/OfflineAttendance.tsx` can display saved conflict values for a student missing from the refreshed roster, and the sync loop selects pending work by user ID. Server authorization still applies to writes.
+- [x] **9. Scope pending local work to current access.** The offline store checks the writing generation and revalidates retained edits against a complete authenticated notebook before recovery. See `e2e/offline-queue-access.spec.ts`.
 
   **Verify that** a teacher with a reassigned student or a new grant cannot view out-of-scope conflict details or automatically submit old work. Preserve recoverable in-scope edits, including legacy queues. Check actual IndexedDB contents across reload and account switch. Prune superseded private snapshots separately from unsent work.
 

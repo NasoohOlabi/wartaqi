@@ -188,8 +188,8 @@ pub(crate) async fn apply(tx: &Transaction<'_>, path: &str, body: Value) -> Resu
         crate::catalog::apply(
             tx,
             "/api/admin/enrollments/membership",
-            "",
             membership.clone(),
+            false,
         )
         .await?;
     }

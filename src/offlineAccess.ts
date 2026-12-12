@@ -87,22 +87,80 @@ const schema = z.object({
   actor: z.string(),
   expires: z.number().finite().max(8.64e15).nullable(),
   teacher: neonTeacherSchema.omit({ invitationProfile: true }).optional(),
+  generation: z.uuid().optional(),
+  grantGeneration: z.uuid().optional(),
 })
 export function offlineAccess() {
   try {
     const value = schema.parse(JSON.parse(localStorage.getItem(key) ?? 'null'))
+    const grant = readGrant()
+    if (grant) {
+      if (
+        !localGrant(value.userId) ||
+        (value.grantGeneration && value.grantGeneration !== grant.generation)
+      )
+        return null
+    } else if (value.grantGeneration) return null
     return value.expires === null || value.expires > Date.now() ? value : null
   } catch {
     return null
   }
 }
+
+export function offlineWriteScope(userId: string) {
+  const grant = localGrant(userId)
+  if (grant) {
+    const { id, role, canWrite } = grant.account
+    return role !== 'student' && canWrite ? { generation: grant.generation, id, role } : null
+  }
+  const lease = offlineAccess()
+  if (lease?.userId !== userId || !lease.teacher?.canWrite || !lease.teacher.canRead) return null
+  const { id, role } = lease.teacher
+  const generation = lease.generation ?? JSON.stringify(['legacy', id, role, lease.expires])
+  return { generation, id, role }
+}
+
+export function subscribeOfflineAccess(refresh: () => void) {
+  const onStorage = (event: StorageEvent) => {
+    if (event.key === null || event.key === grantStorageKey || event.key === key) refresh()
+  }
+  const timer = window.setInterval(refresh, 1000)
+  window.addEventListener(grantChangeEvent, refresh)
+  window.addEventListener('storage', onStorage)
+  return () => {
+    window.clearInterval(timer)
+    window.removeEventListener(grantChangeEvent, refresh)
+    window.removeEventListener('storage', onStorage)
+  }
+}
+
 export function allowOfflineAccess(
   userId: string,
   actor: string,
   expires: number | null,
   teacher?: NeonTeacher,
 ) {
-  localStorage.setItem(key, JSON.stringify(schema.parse({ userId, actor, expires, teacher })))
+  const grant = localGrant(userId)
+  const previous = offlineAccess()
+  const sameLease =
+    previous?.userId === userId &&
+    previous.expires === expires &&
+    previous.teacher?.id === teacher?.id &&
+    previous.teacher?.role === teacher?.role &&
+    previous.teacher?.canWrite === teacher?.canWrite
+  localStorage.setItem(
+    key,
+    JSON.stringify(
+      schema.parse({
+        userId,
+        actor,
+        expires,
+        teacher,
+        generation: grant ? undefined : (sameLease && previous.generation) || crypto.randomUUID(),
+        grantGeneration: grant?.generation,
+      }),
+    ),
+  )
 }
 export function clearOfflineAccess() {
   clearLegacyOfflineAccess()

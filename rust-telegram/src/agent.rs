@@ -412,7 +412,6 @@ impl Agent {
             let Some(pending) = matching_pending(auth, chat, action)? else {
                 return receipt_reply(auth, chat, action.value("approval"), lang, binding);
             };
-            auth.store.delete(&key("pending", chat))?;
             pending
         };
         self.submit(auth, chat, pending, binding).await
@@ -465,7 +464,6 @@ impl Agent {
                 diagnostic("cancelled");
                 return Ok(screen(pending.lang.text("Cancelled.", "تم الإلغاء.")));
             }
-            auth.store.delete(&key)?;
             Pending {
                 handle: handle.into(),
                 grant: pending.grant,
@@ -498,43 +496,57 @@ impl Agent {
             )
         };
         let lang = pending.lang;
-        let target = async {
-            let access = auth.current_access(chat)?.ok_or("agent access missing")?;
-            if matches!(access, Access::Student(_)) {
-                return Err("student cannot confirm agent writes".into());
-            }
-            check()?;
-            let mcp = Mcp::new(&auth.http, &auth.origin, &access);
-            let catalog = mcp.catalog().await?;
-            let tool = catalog
-                .into_iter()
-                .filter_map(Allowed::from_tool)
-                .find(|tool| tool.name == pending.draft.name && tool.name.write())
-                .ok_or("agent tool no longer available")?;
-            tool.validate(&pending.draft.args)?;
-            Result::Ok((access, tool.name))
-        }
-        .await;
-        let Ok((access, name)) = target else {
+        let unavailable = || {
             diagnostic("approval_unavailable");
-            return Ok(screen(lang.text(
+            screen(lang.text(
                 "This request is no longer available. Use /menu.",
                 "لم يعد الطلب متاحاً. افتح القائمة.",
-            )));
+            ))
         };
+        let Some(access) = auth.current_access(chat)? else {
+            return Ok(unavailable());
+        };
+        if matches!(access, Access::Student(_)) || check().is_err() {
+            return Ok(unavailable());
+        }
+        let mcp = Mcp::new(&auth.http, &auth.origin, &access);
+        let Some(tool) = mcp
+            .catalog()
+            .await?
+            .into_iter()
+            .filter_map(Allowed::from_tool)
+            .find(|tool| tool.name == pending.draft.name && tool.name.write())
+        else {
+            return Ok(unavailable());
+        };
+        if tool.validate(&pending.draft.args).is_err() {
+            return Ok(unavailable());
+        }
+        let name = tool.name;
         {
             let _guard = STATE.lock().map_err(|_| "agent state lock failed")?;
             check()?;
-            auth.store.set(
-                &receipt,
-                &binding.receipt(&pending.handle),
-                now()? + APPROVAL_TTL,
+            let pending_key = binding.key("pending", chat);
+            let identity = binding.receipt(&pending.handle);
+            let saved = auth.store.get(&pending_key)?;
+            let same_approval = saved.as_ref().is_some_and(|saved| match binding {
+                ApprovalBinding::Native => saved["handle"] == identity,
+                ApprovalBinding::Legacy { .. } => {
+                    saved["handle"] == identity["handle"]
+                        && saved["user"] == identity["user"]
+                        && saved["message"] == identity["message"]
+                }
+            });
+            if !same_approval || auth.store.get(&receipt)? == Some(identity.clone()) {
+                return receipt_reply(auth, chat, &pending.handle, lang, binding);
+            }
+            auth.store.replace(
+                &[&pending_key],
+                &[(&receipt, &identity, now()? + APPROVAL_TTL)],
             )?;
         }
         diagnostic("dispatched");
-        let result = Mcp::new(&auth.http, &auth.origin, &access)
-            .call(name.wire(), pending.draft.args.clone())
-            .await;
+        let result = mcp.call(name.wire(), pending.draft.args.clone()).await;
         if check().is_err() {
             return Ok(screen(denied(lang)));
         }
