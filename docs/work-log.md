@@ -3346,3 +3346,9 @@ The owner asked to apply Ashbal's attendance and sync UX. Attendance gives Prese
 Attendance and Settings use a delayed toast for ongoing sync and an immediate review toast when a change needs attention. Rapid accepted saves share one confirmation. Profile still links to My changes while work is pending.
 
 `npm run verify`, focused Chromium checks and all 36 synthetic cases in the isolated offline suite passed. Desktop and emulated phones covered English and Arabic search and layout, Excused save, clear and correction, cold-offline recovery, and delayed sync and review. Two offline cases requiring a disposable PostgreSQL connection were skipped. The delivery PR tracks the release gate and Railway deployment. Physical devices were untested.
+
+## 2026-12-12 06:15 Asia/Damascus - Keep six dashboard dates on one row
+
+Both Linux browser shards in PR #309 found that six Arabic date cards needed about 588 px in a 572 px row at a 662 px viewport. Reduced horizontal padding and gaps, and fixed the browser fixture to the two-digit dates that reproduced the wrap.
+
+All eight focused Dashboard cases passed on Linux and Windows Chromium across desktop and phone projects. They kept every date on one line, fit the six Arabic cards at 662 px, and still wrapped the cards at 320 px.

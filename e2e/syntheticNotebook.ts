@@ -14,11 +14,13 @@ export async function mockSyntheticNotebook(
     names = ['أحمد', 'Omar'],
     role = 'administrator',
     details = [],
+    sessionDate = today(),
     userId = '10000000-0000-4000-8000-000000000001',
   }: {
     details?: { whatsapp?: string; location?: string }[]
     names?: string[]
     role?: 'administrator' | 'teacher'
+    sessionDate?: string
     userId?: string
   } = {},
 ) {
@@ -56,13 +58,13 @@ export async function mockSyntheticNotebook(
         kind: 'attendance',
         studentId: students[0].studentId,
         enrollmentId: enrollments[0].id,
-        date: today(),
+        date: sessionDate,
         status: 'present',
       }),
       makeEvent(teacher.name, {
         kind: 'note',
         studentId: students[0].studentId,
-        date: today(),
+        date: sessionDate,
         tags: ['revision', 'follow-up'],
         text: 'Review the last two pages together next session.',
       }),
