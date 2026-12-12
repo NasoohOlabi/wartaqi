@@ -196,7 +196,7 @@ test('the full roster, attendance, notes and profile edits survive a cold offlin
         return {
           id: event.id,
           kind: 'conflict',
-          current: { eventId: conflictingId, status: 'excused' },
+          current: { eventId: conflictingId, status: 'absent' },
         }
       accepted.set(event.id, { ...event, receivedAt: now })
       if (event.payload.studentId === studentIds[0] && !lostReply) {
@@ -298,10 +298,25 @@ test('the full roster, attendance, notes and profile edits survive a cold offlin
   await expect(offlinePage.getByText('Offline', { exact: true })).toBeVisible()
   const firstRow = offlinePage.getByRole('group', { name: `Attendance for ${names[0]}` })
   const secondRow = offlinePage.getByRole('group', { name: `Attendance for ${names[1]}` })
+  const secondStudent = offlinePage.getByRole('button', { name: names[1], exact: true })
+  const excusedCue = offlinePage
+    .getByRole('row')
+    .filter({ has: secondStudent })
+    .getByText('excused', { exact: true })
   await firstRow.getByRole('button', { name: /present/i }).click()
   await expect(offlinePage.getByText(/1 pending changes/)).toBeVisible()
-  await secondRow.getByRole('button', { name: /absent/i }).click()
+  await secondStudent.click()
+  const studentAttendance = offlinePage.getByRole('region', { name: 'Attendance', exact: true })
+  const excused = studentAttendance.getByRole('button', { name: 'excused', exact: true })
+  await expect(studentAttendance.getByText('Offline Test Course', { exact: true })).toBeVisible()
+  await expect(studentAttendance.locator(`time[datetime="${date}"]`).first()).toBeVisible()
+  await excused.click()
+  await expect(excused).toHaveAttribute('aria-pressed', 'true')
   await expect(offlinePage.getByText(/2 pending changes/)).toBeVisible()
+  await offlinePage.reload()
+  await expect(excused).toHaveAttribute('aria-pressed', 'true')
+  await offlinePage.goto(courseUrl)
+  await expect(excusedCue).toBeVisible()
 
   const rosterUrl = '/?page=app&tab=roster&course=all'
   const openUnenrolledStudent = async () => {
@@ -320,6 +335,7 @@ test('the full roster, attendance, notes and profile edits survive a cold offlin
   await expect(offlinePage.getByText('Connect to Wartaq to open this page.')).toBeVisible()
   await expect(offlinePage).toHaveURL(/view=profile/)
   await openUnenrolledStudent()
+  await expect(excused).toHaveCount(0)
   const profile = offlinePage.getByRole('button', { name: 'Profile', exact: true })
   await profile.click()
   await expect(offlinePage.getByRole('button', { name: 'Profile settings' })).toBeDisabled()
@@ -365,10 +381,8 @@ test('the full roster, attendance, notes and profile edits survive a cold offlin
     'aria-pressed',
     'true',
   )
-  await expect(secondRow.getByRole('button', { name: /absent/i })).toHaveAttribute(
-    'aria-pressed',
-    'true',
-  )
+  await expect(secondRow.getByRole('button', { pressed: true })).toHaveCount(0)
+  await expect(excusedCue).toBeVisible()
   expect(attempts).toEqual([])
   expect(studentAttempts).toEqual([])
 
@@ -423,7 +437,10 @@ test('the full roster, attendance, notes and profile edits survive a cold offlin
   await expect(offlinePage.getByText('1 pending sync')).toBeVisible()
   await offlinePage.getByRole('button', { name: 'Keep saved location' }).click()
   await expect(offlinePage.getByText('No changes waiting to sync.')).toBeVisible()
-  expect([...accepted.values()].map(({ payload }) => payload.status)).toEqual(['present', 'absent'])
+  expect([...accepted.values()].map(({ payload }) => payload.status)).toEqual([
+    'present',
+    'excused',
+  ])
   expect(serverProfile).toEqual({
     firstName: 'Updated',
     lastName: 'Student',

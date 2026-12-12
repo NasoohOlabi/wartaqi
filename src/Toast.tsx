@@ -41,6 +41,7 @@ function ToastViewport() {
                 >
                   <X size={18} aria-hidden="true" />
                 </Toast.Close>
+                {toast.actionProps && <Toast.Action className="toast-action" />}
               </Toast.Content>
             </Toast.Root>
           )

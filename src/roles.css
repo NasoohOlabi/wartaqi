@@ -364,6 +364,15 @@
   gap: 0.5rem;
   padding-inline-start: 1rem;
 }
+.toast-content:has(.toast-action) {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  row-gap: 0;
+  padding-block-end: 0.5rem;
+}
+.toast-content:has(.toast-action) .toast-title {
+  padding-block: 0.5rem;
+}
 .toast-title {
   flex: 1;
   min-width: 0;
@@ -386,7 +395,24 @@
   background: transparent;
   cursor: pointer;
 }
-.toast-close:focus-visible {
+.toast-action {
+  grid-column: 2 / -1;
+  justify-self: start;
+  min-width: 44px;
+  min-height: 44px;
+  max-width: 100%;
+  padding-inline: 0.75rem;
+  border: 1px solid currentColor;
+  border-radius: 0.5rem;
+  color: var(--toast-accent);
+  background: transparent;
+  font-size: 0.875rem;
+  font-weight: 600;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.toast-close:focus-visible,
+.toast-action:focus-visible {
   outline: 2px solid currentColor;
   outline-offset: -4px;
 }

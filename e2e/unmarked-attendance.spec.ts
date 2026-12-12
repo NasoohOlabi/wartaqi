@@ -170,7 +170,7 @@ test('Show unmarked confirms the mark and removes rows without a scroll jump', a
   expect(bottom.at(-1)).toBeLessThan(bottom[0])
   expect(bottom.slice(1).every((scroll, index) => Math.abs(scroll - bottom[index]) < 94)).toBe(true)
 
-  const another = attendance(11).getByRole('button', { name: ar ? 'معذور' : 'excused' })
+  const another = attendance(11).getByRole('button', { name: ar ? 'حاضر' : 'present' })
   await another.click()
   await expect(another).toHaveAttribute('aria-pressed', 'true')
   const cleared = page.waitForResponse((response) => {

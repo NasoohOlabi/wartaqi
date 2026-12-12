@@ -6,7 +6,7 @@
     },
     {
       "id": "offline-attendance.spec.ts :: the full roster, attendance, notes and profile edits survive a cold offline restart and reconcile",
-      "evidence": "Disconnects after a prepared teacher grant, reopens the roster, and queues Present, Absent, notes, and profile edits. It keeps the same retry id after a lost reply. A student removed by the authorized snapshot stays off the roster while Offline."
+      "evidence": "Disconnects after a prepared teacher grant and queues Present, Excused from Student information, notes, and profile edits. Both marks survive an offline reload. It keeps the same retry ID after a lost reply. A student removed by the authorized snapshot stays off the roster while Offline."
     },
     {
       "id": "workspace-sync.spec.ts :: offline teacher edits reach a second signed-in student over live sync",
@@ -22,11 +22,11 @@
     },
     {
       "id": "staff-settings-sync.spec.ts :: administrator reconnects and syncs attendance from Settings",
-      "evidence": "Disconnects, records Absent, and keeps that mark after reconnecting from Settings. Settings does not read the notebook until Attendance is opened."
+      "evidence": "Disconnects, records Absent, and opens My changes from Profile. Reconnects in Settings with delivery held and opens My changes from the delayed toast. Releasing delivery confirms the save and keeps the mark when Attendance reopens."
     },
     {
       "id": "staff-settings-sync.spec.ts :: a saved mark stays on a focused view while another row is queued under a stale read",
-      "evidence": "A saved Absent stays on the focused session while a stale read is held and another row queues Excused. An offline reload keeps both marks."
+      "evidence": "A saved Absent stays on the focused session while a stale read is held and another row queues Present. An offline reload keeps both marks."
     },
     {
       "id": "staff-settings-sync.spec.ts :: a roster replace queued during outcome setup keeps the saved mark",
@@ -138,6 +138,13 @@
       "reason": "The chat picker stays connected while its contacts request is delayed, fails and succeeds after a retry.",
       "tests": [
         "messaging.spec.ts :: contact picker reports loading, allows retry, and shows an empty directory"
+      ]
+    },
+    {
+      "kind": "online-fault",
+      "reason": "The connected notebook groups accepted saves and shows immediate review when an attendance response declines the write.",
+      "tests": [
+        "staff-settings-sync.spec.ts :: notebook feedback groups accepted saves and shows a blocked change immediately"
       ]
     },
     {
@@ -291,6 +298,8 @@
         "summary.spec.ts :: a direct Charts link uses the focused all-date attendance summary",
         "summary.spec.ts :: read-only teacher opens all attendance charts and downloads or shares any image",
         "summary.spec.ts :: summary counts all dates for the selected course and ignores saved filters",
+        "table-controls.spec.ts :: attendance finds Arabic names typed on an English keyboard in ar",
+        "table-controls.spec.ts :: attendance finds Arabic names typed on an English keyboard in en",
         "table-controls.spec.ts :: attendance saves and clears the default sort in ar",
         "table-controls.spec.ts :: attendance saves and clears the default sort in en",
         "table-controls.spec.ts :: attendance shows and removes active filter chips in ar",

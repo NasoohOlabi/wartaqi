@@ -3338,3 +3338,17 @@ The owner asked to apply the compact student layout to the notebook Students scr
 The owner asked to show their display name in direct messages that were labeled Administrator. Sending, loading history and retrying an exact send now use the sender's current profile name. Messages keep a saved name for when the profile name is unavailable.
 
 The previous native web build reproduced the stale label after a profile rename. All seven messaging integration tests passed on the updated Docker-built binary with disposable PostgreSQL, including both participants' views, retry identity, and the saved-name fallback. `npm run verify` passed. The delivery PR records the release gate and live Railway verification.
+
+## 2026-12-12 05:49 Asia/Damascus - Bring Ashbal attendance and sync patterns to Wartaq
+
+The owner asked to apply Ashbal's attendance and sync UX. Attendance gives Present and Absent the quick actions and shows Excused beside the student name when recorded. Staff save or clear Excused in Student information for the selected course and date. Search keeps the first result in view and can find Arabic names typed at the corresponding English keyboard positions.
+
+Attendance and Settings use a delayed toast for ongoing sync and an immediate review toast when a change needs attention. Rapid accepted saves share one confirmation. Profile still links to My changes while work is pending.
+
+`npm run verify`, focused Chromium checks and all 36 synthetic cases in the isolated offline suite passed. Desktop and emulated phones covered English and Arabic search and layout, Excused save, clear and correction, cold-offline recovery, and delayed sync and review. Two offline cases requiring a disposable PostgreSQL connection were skipped. The delivery PR tracks the release gate and Railway deployment. Physical devices were untested.
+
+## 2026-12-12 06:15 Asia/Damascus - Keep six dashboard dates on one row
+
+Both Linux browser shards in PR #309 found that six Arabic date cards needed about 588 px in a 572 px row at a 662 px viewport. Reduced horizontal padding and gaps, and fixed the browser fixture to the two-digit dates that reproduced the wrap.
+
+All eight focused Dashboard cases passed on Linux and Windows Chromium across desktop and phone projects. They kept every date on one line, fit the six Arabic cards at 662 px, and still wrapped the cards at 320 px.

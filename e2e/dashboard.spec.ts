@@ -159,8 +159,8 @@ test('dashboard charts and alphabetic attendance reflect immediate marks', async
   ).toHaveText(['Student', 'Level', 'Teacher', 'Attendance'])
   const mark = page.getByRole('group', { name: 'Attendance for Omar' })
   const absent = mark.getByRole('button', { name: 'absent', exact: true })
-  await expect(mark.getByRole('button')).toHaveCount(3)
-  for (const name of ['present', 'absent', 'excused']) {
+  await expect(mark.getByRole('button')).toHaveCount(2)
+  for (const name of ['present', 'absent']) {
     await expect(mark.getByRole('button', { name, exact: true })).toBeVisible()
   }
   await expect(mark.getByRole('button', { pressed: true })).toHaveCount(0)
@@ -191,7 +191,7 @@ test('dashboard charts and alphabetic attendance reflect immediate marks', async
   }
   await absent.press('Space')
   await expect(mark).toHaveCount(0)
-  await expect(page.getByText('Changes accepted by Wartaq.')).toBeVisible()
+  await expect(page.getByText('Changes saved.')).toBeVisible()
   await page.getByRole('button', { name: 'Dashboard', exact: true }).click()
   await expect(page.getByRole('button', { name: 'Omar', exact: true })).toBeVisible()
   await expect(page.getByText('2 marked, 0 unmarked')).toBeVisible()
@@ -218,14 +218,10 @@ test('dashboard charts and alphabetic attendance reflect immediate marks', async
 })
 
 test('follow-up uses recorded absences through the selected date', async ({ page }) => {
-  await mockSyntheticNotebook(page, { role: 'teacher' })
-  await page.goto('/?page=app')
-  const dateInput = page.getByLabel('Session date')
-  const firstDate = await dateInput.inputValue()
-  const nextDate = new Date(`${firstDate}T00:00:00Z`)
-  const daysUntilWednesday = (3 - nextDate.getUTCDay() + 7) % 7 || 7
-  nextDate.setUTCDate(nextDate.getUTCDate() + daysUntilWednesday)
-  const secondDate = nextDate.toISOString().slice(0, 10)
+  const firstDate = '2026-12-12'
+  const secondDate = '2026-12-16'
+  await mockSyntheticNotebook(page, { role: 'teacher', sessionDate: firstDate })
+  await page.goto(`/?page=app&date=${firstDate}`)
 
   await page.getByRole('button', { name: /Continue attendance/i }).click()
   await page
@@ -233,11 +229,13 @@ test('follow-up uses recorded absences through the selected date', async ({ page
     .getByRole('button', { name: 'absent', exact: true })
     .click()
   await page.getByLabel('Session date').fill(secondDate)
+  await page.getByRole('button', { name: 'Omar', exact: true }).click()
   await page
-    .getByLabel('Attendance for Omar')
+    .getByRole('region', { name: 'Attendance', exact: true })
     .getByRole('button', { name: 'excused', exact: true })
     .click()
-  const followingDate = new Date(nextDate)
+  await page.goBack()
+  const followingDate = new Date(`${secondDate}T00:00:00Z`)
   for (let index = 0; index < 4; index += 1) {
     followingDate.setUTCDate(followingDate.getUTCDate() + 1)
     await page.getByLabel('Session date').fill(followingDate.toISOString().slice(0, 10))
@@ -263,9 +261,7 @@ test('follow-up uses recorded absences through the selected date', async ({ page
   await expect(page.getByText('1 absence', { exact: true })).toBeVisible()
 
   const dateLabel = page.locator(`.dashboard-strip time[datetime="${secondDate}"]`)
-  const day = nextDate.getUTCDate()
-  const month = nextDate.getUTCMonth() + 1
-  await expect(dateLabel).toHaveText(new RegExp(`^Wednesday,? 0?${day}/0?${month}$`))
+  await expect(dateLabel).toHaveText(/^Wednesday,? 16\/12$/)
   await expect(page.locator('.toast-viewport [data-slot="toast"]')).toHaveCount(0, {
     timeout: 8000,
   })

@@ -1,5 +1,5 @@
-import { Toast } from '@base-ui/react/toast'
 import { DirectionProvider } from '@base-ui/react/direction-provider'
+import { Toggle } from '@base-ui/react/toggle'
 import { RowActions } from './RowActions'
 import { LevelInput } from './level'
 import { formatLevel } from './levelFormat'
@@ -8,7 +8,7 @@ import { courseContacts, downloadContacts } from './courseContacts'
 import { downloadRosterCsv, downloadRosterExcel, rosterRows } from './rosterExport'
 import { TableHeader, TableToolbar } from './DataTable'
 import { useDataTable, type TableColumn } from './useDataTable'
-import { createRosterFilter, createTextFilter } from './studentSearch'
+import { createRosterFilter, createStudentNameFilter, createTextFilter } from './studentSearch'
 import {
   ArrowLeft,
   BookOpen,
@@ -25,7 +25,7 @@ import {
   UserRound,
 } from 'lucide-react'
 import { useLanguage, type TranslationKey } from './useLanguage'
-import { lazy, Suspense, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { attendanceExitDuration, AttendanceRows } from './AttendanceRows'
 import {
   attendanceScopeKey,
@@ -64,7 +64,7 @@ import { WorkspaceNavigation } from './WorkspaceNavigation'
 import { CopyViewLink } from './CopyViewLink'
 import { SettingsNavigation } from './SettingsNavigation'
 import type { SaveStudentProfile } from './useLedger'
-import { StaffPendingNotice, StaffReplicaProvider } from './StaffReplica'
+import { StaffReplicaProvider } from './StaffReplica'
 import { openStaffChanges, useStaffReplica } from './staffReplicaContext'
 import type { CachedAccess } from './offlineAccess'
 import { AdminReplicaProvider } from './useRoleReplica'
@@ -268,8 +268,6 @@ function Notebook({
   const tab = history ? 'history' : query.tab
   const attendancePage = !history && isAttendanceTab(query.tab)
   const rosterPage = query.view === 'notebook' && tab === 'roster'
-  const showingUnmarkedAttendance =
-    tab === 'attendance' && query.view === 'notebook' && query.unmarked
   useEffect(() => {
     if (query.view === 'history') {
       if (!administrator) setQuery({ view: 'notebook', tab: '' })
@@ -336,26 +334,6 @@ function Notebook({
     })
   }
   const ledger = useStaffReplica()
-  const { add: addToast } = Toast.useToastManager()
-  const ledgerErrorMessage = errorMessage(ledger.error)
-  useEffect(() => {
-    if (
-      ledger.loaded &&
-      ledger.error &&
-      !ledger.pending.length &&
-      !ledger.storageBlocked &&
-      !ledger.invalidSnapshot
-    )
-      addToast({ id: 'ledger-error', title: ledgerErrorMessage, type: 'warning' })
-  }, [
-    addToast,
-    ledgerErrorMessage,
-    ledger.error,
-    ledger.loaded,
-    ledger.pending.length,
-    ledger.storageBlocked,
-    ledger.invalidSnapshot,
-  ])
   const userId = neon.userId
   const access = ledger.snapshotTeacher ?? neon.teacher
   const canCacheOffline = Boolean(access?.canRead && access.canWrite)
@@ -470,6 +448,49 @@ function Notebook({
     ledger.invalidSnapshot ||
     ledger.offlineExpired ||
     (ledger.offline && !ledger.offlinePrepared)
+  async function markAttendance(studentId: string, status: Status | null) {
+    const enrollment = activeEnrollments.find((entry) => entry.studentId === studentId)
+    if (
+      disabled ||
+      !selectedCourse?.open ||
+      !enrollment ||
+      !ledger.roster.some((student) => student.studentId === studentId && student.active)
+    )
+      return false
+    const date = query.date
+    const mark = { status }
+    const observed = sessionMarks[sessionKey]?.[studentId]
+      ? undefined
+      : (scopedProjection.attendanceVersions.get(
+          attendanceScopeKey({ studentId, enrollmentId: enrollment.id, date }),
+        )?.event.id ?? null)
+    setSessionMarks((previous) => ({
+      ...previous,
+      [sessionKey]: { ...previous[sessionKey], [studentId]: mark },
+    }))
+    // Keep local commits in tap order, including taps across sessions.
+    const save = attendanceSaves.current.then(async () => {
+      try {
+        return await ledger.save(
+          [{ kind: 'attendance', studentId, enrollmentId: enrollment.id, date, status }],
+          observed,
+        )
+      } finally {
+        setSessionMarks((previous) => {
+          const marks = previous[sessionKey]
+          if (marks?.[studentId] !== mark) return previous
+          const remaining = { ...marks }
+          delete remaining[studentId]
+          return { ...previous, [sessionKey]: remaining }
+        })
+      }
+    })
+    attendanceSaves.current = save.then(
+      () => undefined,
+      () => undefined,
+    )
+    return save
+  }
   if (!ledger.loaded || !preference.ready)
     return ledger.offlineExpired || ledger.error ? (
       <main id="main-content" tabIndex={-1} className="workspace-auth panel space-y-3">
@@ -602,11 +623,6 @@ function Notebook({
       {navigation}
       <main id="main-content" tabIndex={-1} className="workspace-main">
         {offlineNotice}
-        {!ledger.offline &&
-          ledger.offlinePendingCount > 0 &&
-          (!showingUnmarkedAttendance || ledger.offlineNeedsReview) && (
-            <StaffPendingNotice needsReview={ledger.offlineNeedsReview} />
-          )}
         {settingsHistory && (
           <WorkspacePageHeader
             title={
@@ -786,6 +802,8 @@ function Notebook({
             save={ledger.save}
             saveStudentProfile={ledger.saveStudentProfile}
             date={query.date}
+            pendingMark={sessionMarks[sessionKey]?.[query.student]}
+            onMarkAttendance={access.canWrite ? markAttendance : undefined}
             administrator={administrator}
             userId={userId}
             onBack={returnToList}
@@ -904,48 +922,7 @@ function Notebook({
                 key={query.course}
                 userId={userId}
                 pendingMarks={sessionMarks[sessionKey] ?? {}}
-                onMark={async (studentId, status) => {
-                  const enrollment = activeEnrollments.find(
-                    (entry) => entry.studentId === studentId,
-                  )
-                  if (!enrollment) return false
-                  const date = query.date
-                  const mark = { status }
-                  const observed = sessionMarks[sessionKey]?.[studentId]
-                    ? undefined
-                    : (scopedProjection.attendanceVersions.get(
-                        attendanceScopeKey({ studentId, enrollmentId: enrollment.id, date }),
-                      )?.event.id ?? null)
-                  setSessionMarks((previous) => ({
-                    ...previous,
-                    [sessionKey]: { ...previous[sessionKey], [studentId]: mark },
-                  }))
-                  // Keep local commits in tap order, including taps across sessions.
-                  const save = attendanceSaves.current.then(async () => {
-                    const saved = await ledger.save(
-                      [
-                        {
-                          kind: 'attendance',
-                          studentId,
-                          enrollmentId: enrollment.id,
-                          date,
-                          status,
-                        },
-                      ],
-                      observed,
-                    )
-                    setSessionMarks((previous) => {
-                      const marks = previous[sessionKey]
-                      if (marks?.[studentId] !== mark) return previous
-                      const remaining = { ...marks }
-                      delete remaining[studentId]
-                      return { ...previous, [sessionKey]: remaining }
-                    })
-                    return saved
-                  })
-                  attendanceSaves.current = save.then(() => undefined)
-                  return save
-                }}
+                onMark={markAttendance}
                 enrollments={activeEnrollments}
                 courseSelected={!!query.course}
                 courseName={selectedCourse?.name}
@@ -1055,6 +1032,8 @@ function StudentDetails({
   save,
   saveStudentProfile,
   date,
+  pendingMark,
+  onMarkAttendance,
   administrator,
   userId,
   onBack,
@@ -1077,6 +1056,8 @@ function StudentDetails({
   save: Save
   saveStudentProfile: SaveStudentProfile
   date: string
+  pendingMark?: { status: Status | null }
+  onMarkAttendance?: (studentId: string, status: Status | null) => Promise<boolean>
   administrator: boolean
 }) {
   const { t, language } = useLanguage()
@@ -1143,6 +1124,7 @@ function StudentDetails({
   const eligible =
     student.active &&
     (!courseId ? !memberships.length : courseMembership?.active && selectedCourse?.open)
+  const sessionStatus = pendingMark ? pendingMark.status : sessionRecords[0]?.value.status
   const editInSettings = administrator && !offline
   const editLabel = ar ? 'تعديل الطالب' : 'Edit student'
   const historyLabel = ar ? 'سجل الحضور' : 'Attendance history'
@@ -1327,24 +1309,40 @@ function StudentDetails({
               </button>
             )}
           </header>
-          <p className="muted mt-2">
-            {t('Session date')} (<time dateTime={date}>{date}</time>):{' '}
-            {sessionRecords.length ? (
-              sessionRecords.map(({ event, value }, index) => (
-                <span key={event.id}>
-                  {index > 0 && ' · '}
-                  {sessionRecords.length > 1 && (
-                    <>
-                      <bdi>{attendanceCourseName(value.enrollmentId)}</bdi> ·{' '}
-                    </>
-                  )}
-                  <strong className="capitalize">{t(value.status)}</strong>
-                </span>
-              ))
-            ) : (
-              <strong>{t('Not marked')}</strong>
+          <div className="student-attendance-session">
+            <p className="muted">
+              {selectedCourse && (
+                <>
+                  <bdi>{selectedCourse.name}</bdi> ·{' '}
+                </>
+              )}
+              {t('Session date')} (<time dateTime={date}>{date}</time>):{' '}
+              {!selectedCourse && sessionRecords.length > 1 ? (
+                sessionRecords.map(({ event, value }, index) => (
+                  <span key={event.id}>
+                    {index > 0 && ' · '}
+                    <bdi>{attendanceCourseName(value.enrollmentId)}</bdi> ·{' '}
+                    <strong className="capitalize">{t(value.status)}</strong>
+                  </span>
+                ))
+              ) : (
+                <strong className="capitalize">{t(sessionStatus ?? 'Not marked')}</strong>
+              )}
+            </p>
+            {onMarkAttendance && selectedCourse && eligible && (
+              <Toggle
+                className="secondary student-excused-toggle"
+                disabled={!canWrite}
+                pressed={sessionStatus === 'excused'}
+                onPressedChange={(pressed) =>
+                  void onMarkAttendance(student.studentId, pressed ? 'excused' : null)
+                }
+              >
+                <CircleMinus size={18} aria-hidden="true" />
+                {t('excused')}
+              </Toggle>
             )}
-          </p>
+          </div>
           {administrator && memberships.length > 0 && (
             <div className="student-course-results">
               <h3>{ar ? 'نتائج الدورات' : 'Course results'}</h3>
@@ -1642,6 +1640,14 @@ function AttendanceView({
   const [correction, setCorrection] = useState<{ id: string; name: string } | null>(null)
   const [reason, setReason] = useState('')
   const correctionDialog = useRef<HTMLDialogElement>(null)
+  const searchInput = useRef<HTMLInputElement>(null)
+  const previousSearch = useRef(query.q)
+  useLayoutEffect(() => {
+    if (previousSearch.current === query.q) return
+    previousSearch.current = query.q
+    if (query.view === 'notebook')
+      searchInput.current?.scrollIntoView({ block: 'start', behavior: 'instant' })
+  }, [query.q, query.view])
   if (rowScope.date !== date || rowScope.unmarked !== query.unmarked) {
     setRowScope({ date, unmarked: query.unmarked })
     setRetainedRows({})
@@ -1659,10 +1665,7 @@ function AttendanceView({
     () => [...students].sort((a, b) => a.name.localeCompare(b.name, language)),
     [language, students],
   )
-  const matchAttendanceName = useMemo(
-    () => createTextFilter(candidates, (student) => student.name),
-    [candidates],
-  )
+  const matchAttendanceName = useMemo(() => createStudentNameFilter(candidates), [candidates])
   const level = (student: Student) => studentLevel(student, courseSelected, enrollments)
   const attendanceColumns: TableColumn<Student>[] = [
     { id: attendanceColumn.student, label: t('Student'), value: (student) => student.name },
@@ -1737,8 +1740,7 @@ function AttendanceView({
     }
   }, [date, query.unmarked])
   const exitingRows = new Set(Object.keys(retainedRows).filter((id) => retainedRows[id]?.exiting))
-  const searchedRows = matchAttendanceName(query.q, attendanceTable.rows)
-  const visible = searchedRows.filter((student) => {
+  const eligibleRows = attendanceTable.rows.filter((student) => {
     const pending = pendingMarks[student.studentId]
     const recorded = pending ? pending.status !== null : current.has(student.studentId)
     return (
@@ -1746,6 +1748,7 @@ function AttendanceView({
       (query.unmarked ? !recorded || !!retainedRows[student.studentId] : recorded)
     )
   })
+  const visible = matchAttendanceName(query.q, eligibleRows)
   const searching = !!query.q.trim()
   const completed =
     !searching && query.unmarked && attendanceTable.table.getState().columnFilters.length === 0
@@ -1844,6 +1847,7 @@ function AttendanceView({
       </TableToolbar>
       <div className="mt-2 mb-2 grid grid-cols-[minmax(0,2fr)_minmax(0,1fr)] gap-2">
         <input
+          ref={searchInput}
           className="w-full scroll-mt-2"
           aria-label={t('Find a student')}
           type="search"

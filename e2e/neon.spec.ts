@@ -264,8 +264,7 @@ test('sign in, reload and switch teacher without mixing notebook data', async ({
     .getByLabel('Attendance for Alpha Student')
     .getByRole('button', { name: 'present', exact: true })
     .click()
-  await expect(page.getByText('Changes saved on this device are waiting to sync.')).toBeVisible()
-  await expect(page.getByText('Changes accepted by Wartaq.')).toBeVisible()
+  await expect(page.getByText('Changes saved.', { exact: true })).toBeVisible()
   expect(events[users[0].id]).toHaveLength(1)
   expect(attempts.get(events[users[0].id][0].id)).toBe(2)
   const sessionDate = '2026-11-18'
@@ -277,7 +276,7 @@ test('sign in, reload and switch teacher without mixing notebook data', async ({
   await notes.getByRole('textbox', { name: 'Note', exact: true }).fill('Synthetic attendance note')
   await notes.getByRole('button', { name: 'Save note' }).click()
   await expect(notes.getByRole('textbox', { name: 'Note', exact: true })).toHaveCount(0)
-  await expect(page.getByText('Changes accepted by Wartaq.')).toBeVisible()
+  await expect(page.getByText('Changes saved.', { exact: true })).toBeVisible()
   expect(events[users[0].id]).toHaveLength(2)
   expect(attempts.get(events[users[0].id][1].id)).toBe(2)
   expect(events[users[0].id].map(({ payload }) => payload).slice(1)).toEqual([
@@ -787,10 +786,16 @@ test('successive marks queue individually while the first delivery is held', asy
     await expect.poll(() => requests.length).toBe(1)
     await saveAttendance(page, 'absent')
     await saveAttendance(page, 'absent')
-    await saveAttendance(page, 'excused')
-    await expect(
-      page.getByLabel('Attendance for Alpha Student').getByRole('button', { pressed: true }),
-    ).toHaveAccessibleName('excused')
+    const student = page.getByRole('button', { name: 'Alpha Student', exact: true })
+    const row = page.getByRole('row').filter({ has: student })
+    await student.click()
+    const excused = page
+      .getByRole('region', { name: 'Attendance', exact: true })
+      .getByRole('button', { name: 'excused', exact: true })
+    await excused.click()
+    await expect(excused).toHaveAttribute('aria-pressed', 'true')
+    await page.goBack()
+    await expect(row.getByText('excused', { exact: true })).toBeVisible()
     await expect(page.getByRole('button', { name: 'My changes', exact: true })).toBeVisible()
     expect(requests).toHaveLength(1)
     release()
@@ -809,11 +814,9 @@ test('successive marks queue individually while the first delivery is held', asy
       records[1].event.id,
       records[2].event.id,
     ])
-    await expect(page.getByText('Changes accepted by Wartaq.')).toBeVisible()
+    await expect(page.getByText('Changes saved.')).toBeVisible()
     await page.reload()
-    await expect(
-      page.getByLabel('Attendance for Alpha Student').getByRole('button', { pressed: true }),
-    ).toHaveAccessibleName('excused')
+    await expect(row.getByText('excused', { exact: true })).toBeVisible()
   } finally {
     release()
   }
@@ -840,7 +843,7 @@ test('a second tab can queue locally while the first tab holds network delivery'
     await expect.poll(() => posts).toBe(1)
     await saveAttendance(second, 'absent')
     await expect(
-      second.getByText('Changes saved on this device are waiting to sync.'),
+      second.getByText('Saved on this device. Waiting to sync.', { exact: true }),
     ).toBeVisible()
     expect(posts).toBe(1)
     release()
