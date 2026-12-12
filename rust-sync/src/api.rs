@@ -20,9 +20,9 @@ use tokio_postgres::NoTls;
 
 use crate::{
     access, admin_accounts, auth_browser, auth_get_session, auth_invitation_profile, auth_profile,
-    catalog, catalog_legacy, grade_sync, ledger, ledger_writes, notebook_focus, notebook_history,
-    notebook_student, notebook_summary, roster_accounts, roster_admin, session_identity,
-    staff_reads, student_writes, telegram_conversations, telegram_student, writes::Error,
+    catalog, grade_sync, ledger, ledger_writes, notebook_focus, notebook_history, notebook_student,
+    notebook_summary, roster_accounts, roster_admin, session_identity, staff_reads, student_writes,
+    telegram_conversations, telegram_student, writes::Error,
 };
 
 const WRITE_PATHS: &[&str] = &[
@@ -609,7 +609,7 @@ async fn authorized(
     {
         return Ok(error(StatusCode::UNAUTHORIZED, "Unauthorized"));
     }
-    if headers.contains_key("x-edit-time") || headers.contains_key("x-edit-id") {
+    let edit = if headers.contains_key("x-edit-time") || headers.contains_key("x-edit-id") {
         let field = |name| {
             headers
                 .get(name)
@@ -632,7 +632,10 @@ async fn authorized(
             return Err(Error::Conflict);
         }
         tx.query_one("SELECT set_config('wartaq.edit_time', $1, true), set_config('wartaq.edit_id', $2, true)", &[&time, &id]).await?;
-    }
+        Some((time, id))
+    } else {
+        None
+    };
     let Some(grant) = access::load_with_lock(&tx, &subject, !conditional_read).await? else {
         return Ok(error(StatusCode::FORBIDDEN, "Forbidden"));
     };
@@ -755,21 +758,14 @@ async fn authorized(
                 "/api/admin/teachers/create" | "/api/admin/teachers/phone"
             ) {
                 roster_accounts::apply_teacher(&tx, path, input).await?
-            } else if matches!(
-                path,
-                "/api/admin/enrollments"
-                    | "/api/admin/enrollments/decision"
-                    | "/api/admin/courses/status"
-            ) {
-                catalog_legacy::apply(&tx, path, &subject, input).await?
             } else if path == "/api/admin/enrollments/grades" {
                 if let Some(response) = grade_sync::apply(&tx, &subject, &grant, &input).await? {
                     response
                 } else {
-                    catalog::apply(&tx, path, &subject, input).await?
+                    catalog::save(&tx, path, &subject, input, edit).await?
                 }
             } else {
-                catalog::apply(&tx, path, &subject, input).await?
+                catalog::save(&tx, path, &subject, input, edit).await?
             }
         }
         Route::Write

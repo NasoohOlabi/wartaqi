@@ -3352,3 +3352,9 @@ Attendance and Settings use a delayed toast for ongoing sync and an immediate re
 Both Linux browser shards in PR #309 found that six Arabic date cards needed about 588 px in a 572 px row at a 662 px viewport. Reduced horizontal padding and gaps, and fixed the browser fixture to the two-digit dates that reproduced the wrap.
 
 All eight focused Dashboard cases passed on Linux and Windows Chromium across desktop and phone projects. They kept every date on one line, fit the six Arabic cards at 662 px, and still wrapped the cards at 320 px.
+
+## 2026-12-12 08:15 Asia/Damascus - Keep device time and recover catalog writes
+
+The owner chose device edit time for offline attendance UX, accepting skew and using append-only corrections. Recorded that decision without changing the ordering rule. To recover lost course and enrollment acknowledgements, the Rust catalog shares the existing transaction receipt store with grades. Retries match the original subject, path, time and input even after later edits. No migration is needed.
+
+Five focused Rust checks passed on disposable PostgreSQL 17, including the HTTP retry regression. The optimized Rust web binary passed the five independent first-write, parity and sync transport checks. The parity fixture now takes edit times from its database because the Docker clock and Windows clock differed. No live provider was used.

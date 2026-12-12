@@ -419,10 +419,17 @@ parity(
       const gradePath = '/api/admin/enrollments/grades'
       const firstReceipt = uuid()
       receipts.push(firstReceipt)
+      // Match the database clock used by adjacent unversioned writes, even on Docker hosts.
+      async function editTimestamp() {
+        const { rows } = await pool.query<{ edit: Date }>(
+          "SELECT clock_timestamp() + interval '1 millisecond' AS edit",
+        )
+        return rows[0].edit.toISOString()
+      }
       const grade = {
         kind: 'grade-edit',
         requestId: firstReceipt,
-        editTime: new Date().toISOString(),
+        editTime: await editTimestamp(),
         id: enrollmentIds[0],
         grant: { id: adminId, expiresAt: null },
         fields: {
@@ -530,7 +537,7 @@ parity(
         expect((await fetch(path, post(admin, { ...edit, courseId: courseIds[1] }))).status).toBe(
           409,
         )
-        const headers = { ...admin, 'X-Edit-Time': new Date().toISOString(), 'X-Edit-Id': uuid() }
+        const headers = { ...admin, 'X-Edit-Time': await editTimestamp(), 'X-Edit-Id': uuid() }
         expect((await fetch(path, post(headers, edit))).status).toBe(200)
         expect((await fetch(path, post(headers, edit))).status).toBe(200)
         expect((await fetch(path, post(admin, { ...edit, level: 'Stale' }))).status).toBe(409)

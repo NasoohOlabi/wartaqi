@@ -1,5 +1,7 @@
 # Rejecting stale edits
 
+**Owner decision, 2026-12-12.** Keep device edit time for attendance conflict resolution. Teachers can mark attendance immediately while disconnected and sync later without a prompt for every overlapping change. We accept the clock skew trade-off described below. Staff can review accepted marks in history and append a correction or a new mark. Rejected edits are available for review in the pending queue. Database sequence remains authoritative for projecting accepted events.
+
 Previously, direct saves could replace a newer edit whenever an older request reached PostgreSQL last. Some offline queues also checked whether the server still held the original value, so a newer edit could require manual conflict resolution after an older one synced first.
 
 Timestamp-aware saves compare the time the user made the edit with the last applied edit on the same record. The comparison and write run in one transaction. An older edit leaves the stored values intact. Equal timestamps are ordered by operation ID, with the larger UUID winning. The comparison uses the whole record, so a delayed edit can be rejected even if it touches a different field.

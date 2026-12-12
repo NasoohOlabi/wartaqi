@@ -1,8 +1,5 @@
-use crate::{access::Grant, writes::Error};
+use crate::{access::Grant, operation_receipts, writes::Error};
 use serde_json::{Value, json};
-
-const RECEIPT_LOCK: &str =
-    "SELECT pg_advisory_xact_lock(hashtextextended('grade-sync:' || ($1::text::uuid)::text, 0))";
 
 fn keys(v: &Value, names: &[&str]) -> bool {
     v.as_object()
@@ -132,15 +129,7 @@ pub(crate) async fn apply(
         )
         .await?
         .get(0);
-    tx.query_one(RECEIPT_LOCK, &[&request]).await?;
-    if let Some(row) = tx
-        .query_opt(
-            "SELECT fingerprint FROM grade_sync_receipts WHERE request_id = $1::text::uuid",
-            &[&request],
-        )
-        .await?
-    {
-        let existing: String = row.get(0);
+    if let Some(existing) = operation_receipts::lock_and_find(tx, request).await? {
         return Ok(Some(
             json!({"status": if existing == fingerprint { "accepted" } else { "blocked" }}),
         ));
@@ -184,11 +173,7 @@ pub(crate) async fn apply(
         let n = next["notes"].as_str().unwrap();
         tx.execute("UPDATE course_enrollments SET practical = $2::text::numeric, theory = $3::text::numeric, notes = $4 WHERE id = $1::text::uuid", &[&id, &p, &t, &n]).await?;
     }
-    tx.execute(
-        "INSERT INTO grade_sync_receipts (request_id, fingerprint) VALUES ($1::text::uuid, $2)",
-        &[&request, &fingerprint],
-    )
-    .await?;
+    operation_receipts::insert(tx, request, &fingerprint).await?;
     Ok(Some(json!({"status":"accepted"})))
 }
 
@@ -213,7 +198,10 @@ mod tests {
         let second = second.transaction().await.unwrap();
         let lower = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
         let upper = "AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA";
-        first.query_one(RECEIPT_LOCK, &[&lower]).await.unwrap();
+        first
+            .query_one(operation_receipts::LOCK, &[&lower])
+            .await
+            .unwrap();
         let try_lock = "SELECT pg_try_advisory_xact_lock(hashtextextended('grade-sync:' || ($1::text::uuid)::text, 0))";
         assert!(
             !second
