@@ -78,6 +78,7 @@ test('the full roster, attendance, notes and profile edits survive a cold offlin
     },
   }
   const attempts: string[] = []
+  const attendanceBatches: string[][] = []
   const accepted = new Map<string, z.infer<typeof offlineAttendanceRecordSchema>['event']>()
   const notes = new Map<string, LedgerEvent>()
   const contactReceipts = new Set<string>()
@@ -181,6 +182,7 @@ test('the full roster, attendance, notes and profile edits survive a cold offlin
     expect(path).toBe('/api/attendance/sync')
     const body = offlineAttendanceSyncSchema.parse(route.request().postDataJSON())
     expect(body.accountId).toBe(accountId)
+    attendanceBatches.push(body.records.map(({ event }) => event.id))
     let drop = false
     const outcomes = body.records.map(({ event, expectedEventId }) => {
       attempts.push(event.id)
@@ -432,6 +434,10 @@ test('the full roster, attendance, notes and profile edits survive a cold offlin
   }
   await expect(offlinePage.getByText('2 pending sync')).toBeVisible()
   expect(accepted.size).toBe(1)
+  // Both marks share the first request. Only the forbidden mark retries after access returns.
+  expect(attendanceBatches[0]).toHaveLength(2)
+  expect(attendanceBatches[1]).toEqual([attendanceBatches[0][0]])
+  expect(attendanceBatches[2]).toEqual(attendanceBatches[1])
   expect(attempts.filter((id) => id === [...accepted.keys()][0]).length).toBeGreaterThanOrEqual(2)
   await offlinePage.getByRole('button', { name: 'Use my mark' }).click()
   await expect(offlinePage.getByText('1 pending sync')).toBeVisible()

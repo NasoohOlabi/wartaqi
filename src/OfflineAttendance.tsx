@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { useLanguage } from './useLanguage'
 import type { ProfileField } from '../shared/offlineStudent'
 import {
@@ -16,7 +16,7 @@ import {
   type OfflineSnapshot,
 } from './offlineAttendanceStore'
 import type { WorkspaceBack } from './WorkspaceNavigation'
-import { localGrant, offlineAccess } from './offlineAccess'
+import { offlineWriteScope, subscribeOfflineAccess } from './offlineAccess'
 
 const profileFieldLabels: Record<ProfileField, [string, string]> = {
   firstName: ['first name', 'الاسم الأول'],
@@ -26,26 +26,49 @@ const profileFieldLabels: Record<ProfileField, [string, string]> = {
   birthYear: ['birth year', 'سنة الميلاد'],
 }
 
-function mayReview(userId: string) {
-  const grant = localGrant(userId)
-  return grant
-    ? grant.account.role !== 'student' && grant.account.canWrite
-    : offlineAccess()?.userId === userId
-}
-
-export function OfflineAttendance({
-  userId,
-  back,
-  syncChanges,
-  syncing,
-  offline,
-}: {
+type OfflineAttendanceProps = {
   userId: string
   back: WorkspaceBack
   syncChanges: (retryBlocked?: boolean) => Promise<boolean>
   syncing: boolean
   offline: boolean
-}) {
+}
+
+export function OfflineAttendance(props: OfflineAttendanceProps) {
+  const { userId, back } = props
+  const { language } = useLanguage()
+  const getGeneration = useCallback(() => offlineWriteScope(userId)?.generation ?? null, [userId])
+  const generation = useSyncExternalStore(subscribeOfflineAccess, getGeneration)
+  if (!generation)
+    return (
+      <section className="max-w-4xl space-y-4">
+        <p role="alert">
+          {language === 'ar'
+            ? '\u0627\u0646\u062a\u0647\u062a \u0635\u0644\u0627\u062d\u064a\u0629 \u0627\u0644\u0648\u0635\u0648\u0644'
+            : 'Offline access expired. Connect and sign in again.'}
+        </p>
+        <button className="secondary workspace-page-back" onClick={back.onClick}>
+          {back.label}
+        </button>
+      </section>
+    )
+  return (
+    <OfflineAttendanceReview
+      key={JSON.stringify([userId, generation])}
+      {...props}
+      generation={generation}
+    />
+  )
+}
+
+function OfflineAttendanceReview({
+  userId,
+  back,
+  syncChanges,
+  syncing,
+  offline,
+  generation,
+}: OfflineAttendanceProps & { generation: string }) {
   const { language, t } = useLanguage()
   const ar = language === 'ar'
   const conflictError = ar ? 'تعذّر حل التعارض.' : 'Could not resolve conflict.'
@@ -54,31 +77,24 @@ export function OfflineAttendance({
   const [studentPending, setStudentPending] = useState<PendingStudent[]>([])
   const [error, setError] = useState('')
   const reviewHeading = useRef<HTMLHeadingElement>(null)
-  const [leaseExpired, setLeaseExpired] = useState(false)
   const [loaded, setLoaded] = useState(false)
   const revision = useRef(0)
+  const cacheKey = snapshotKey(userId)
   const refresh = useCallback(async () => {
-    if (!mayReview(userId)) {
-      setLeaseExpired(true)
-      return
-    }
+    if (offlineWriteScope(userId)?.generation !== generation) return
     const current = ++revision.current
-    const key = snapshotKey(userId)
     const [snapshot, marks, students] = await Promise.all([
-      getOfflineSnapshot(userId, key),
-      listPendingAttendance(userId),
-      listPendingStudent(userId),
+      getOfflineSnapshot(userId, cacheKey),
+      listPendingAttendance(userId, cacheKey),
+      listPendingStudent(userId, cacheKey),
     ])
     if (current !== revision.current) return
-    if (!mayReview(userId) || snapshotKey(userId) !== key) {
-      setLeaseExpired(true)
-      return
-    }
+    if (offlineWriteScope(userId)?.generation !== generation) return
     setSnapshot(snapshot)
     setPending(marks)
     setStudentPending(students)
     setLoaded(true)
-  }, [userId])
+  }, [cacheKey, generation, userId])
   useEffect(() => {
     const readQueue = () =>
       void refresh().catch(() =>
@@ -86,20 +102,16 @@ export function OfflineAttendance({
       )
     queueMicrotask(readQueue)
     const unsubscribe = subscribeOfflineQueue(readQueue)
-    const timer = window.setInterval(() => {
-      if (!mayReview(userId)) setLeaseExpired(true)
-    }, 1000)
     return () => {
       revision.current += 1
       unsubscribe()
-      window.clearInterval(timer)
     }
-  }, [ar, refresh, userId])
+  }, [ar, refresh])
   useEffect(() => {
     reviewHeading.current?.focus({ preventScroll: true })
   }, [])
   const sync = async (retryBlocked = false) => {
-    if (offline || syncing) return
+    if (offline || syncing || offlineWriteScope(userId)?.generation !== generation) return
     const connected = await syncChanges(retryBlocked)
     if (connected) {
       await refresh()
@@ -109,19 +121,6 @@ export function OfflineAttendance({
     }
   }
   const pendingCount = pending.length + studentPending.length
-  if (leaseExpired)
-    return (
-      <section className="max-w-4xl space-y-4">
-        <p role="alert">
-          {ar
-            ? '\u0627\u0646\u062a\u0647\u062a \u0635\u0644\u0627\u062d\u064a\u0629 \u0627\u0644\u0648\u0635\u0648\u0644'
-            : 'Offline access expired. Connect and sign in again.'}
-        </p>
-        <button className="secondary workspace-page-back" onClick={back.onClick}>
-          {back.label}
-        </button>
-      </section>
-    )
   const changeStatus = (
     kind?: 'conflict' | 'id_conflict' | 'forbidden' | 'saved' | 'unchanged',
   ) => {
@@ -211,7 +210,7 @@ export function OfflineAttendance({
                   <button
                     className="secondary"
                     onClick={() =>
-                      void resolveAttendanceConflict(userId, item.event.id, 'server')
+                      void resolveAttendanceConflict(userId, item.event.id, 'server', cacheKey)
                         .then(refresh)
                         .catch(() => setError(conflictError))
                     }
@@ -223,7 +222,7 @@ export function OfflineAttendance({
                   <button
                     className="secondary"
                     onClick={() =>
-                      void resolveAttendanceConflict(userId, item.event.id, 'local')
+                      void resolveAttendanceConflict(userId, item.event.id, 'local', cacheKey)
                         .then(async () => {
                           await refresh()
                           await sync()
@@ -285,7 +284,7 @@ export function OfflineAttendance({
                         <button
                           className="secondary"
                           onClick={() =>
-                            void resolveStudentConflict(userId, id, 'server', field)
+                            void resolveStudentConflict(userId, id, 'server', field, cacheKey)
                               .then(async () => {
                                 await refresh()
                                 await sync()
@@ -298,7 +297,7 @@ export function OfflineAttendance({
                         <button
                           className="secondary"
                           onClick={() =>
-                            void resolveStudentConflict(userId, id, 'local', field)
+                            void resolveStudentConflict(userId, id, 'local', field, cacheKey)
                               .then(async () => {
                                 await refresh()
                                 await sync()
@@ -326,7 +325,7 @@ export function OfflineAttendance({
                     <button
                       className="secondary"
                       onClick={() =>
-                        void resolveStudentConflict(userId, id, 'server')
+                        void resolveStudentConflict(userId, id, 'server', undefined, cacheKey)
                           .then(refresh)
                           .catch(() => setError(conflictError))
                       }
@@ -336,7 +335,7 @@ export function OfflineAttendance({
                     <button
                       className="secondary"
                       onClick={() =>
-                        void resolveStudentConflict(userId, id, 'local')
+                        void resolveStudentConflict(userId, id, 'local', undefined, cacheKey)
                           .then(async () => {
                             await refresh()
                             await sync()

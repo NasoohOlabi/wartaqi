@@ -3364,3 +3364,9 @@ Five focused Rust checks passed on disposable PostgreSQL 17, including the HTTP 
 The audit identified an offset advancing before the action ran. Journal the active update on encrypted storage, resume it before polling, preserve ledger retry identity and atomically clear receipts with offset advancement. Uncertain non-ledger writes require checking the record. Five failed handler attempts trigger a notification attempt and release the queue.
 
 All 22 Rust Telegram tests passed locally, including crash recovery and shutdown. Live Telegram delivery, persistent Railway volume recovery and the combined live worker/web path remain unverified.
+
+## 2026-12-12 08:19 Asia/Damascus - Separate pending work and batch attendance
+
+The owner requested the remaining audit fixes. Keep legacy batches isolated by account and leave foreign data untouched. Bind queued edits and conflict details to the current access generation. Retain prior work for revalidation by a complete authenticated notebook. Batch up to 100 independent marks and serialize repeated edits. Rust sync takes shared ledger and sorted mark/event locks so unrelated syncs can proceed together while corrections remain exclusive.
+
+All 69 Rust web tests passed against disposable PostgreSQL 17. The independent database test confirmed retry progress with another shared ledger holder. The grant-change, offline restart, shared browser and repeated-mark checks passed in focused or release browser runs. The first offline suite found an incorrect retry assertion and a mobile timeout. Adjusted the assertion to match the server outcomes and reran against the verification build. Older open tabs must reload to use the new queue rules. No live identities, real rosters, physical devices or performance benchmarks were used.

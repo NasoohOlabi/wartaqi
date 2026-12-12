@@ -713,24 +713,18 @@ test('storage write failure prevents authenticated writes', async ({ page }) => 
   expect(posts).toBe(0)
 })
 
-test('old pending batches block authenticated writes', async ({ page }) => {
+test('old pending batches stay untouched during authenticated writes', async ({ page }) => {
   let posts = 0
   await page.addInitScript(() => localStorage.setItem('halaqa-pending-v1:old', 'pending'))
   await mockTeacher(page, async () => {
     posts++
   })
-  await expect(page.getByRole('alert').first()).toContainText(
-    'Copy the pending batch from browser storage',
-  )
-  await expect(
-    page
-      .getByLabel('Attendance for Alpha Student')
-      .getByRole('button', { name: 'present', exact: true }),
-  ).toBeDisabled()
-  expect(posts).toBe(0)
+  await saveAttendance(page)
+  await expect.poll(() => posts).toBe(1)
+  expect(await page.evaluate(() => localStorage.getItem('halaqa-pending-v1:old'))).toBe('pending')
 })
 
-test('foreign pending storage also blocks retry of a restored batch', async ({ page }) => {
+test('foreign pending storage allows retry of a restored batch', async ({ page }) => {
   let posts = 0
   await installLegacyBatch(page)
   await mockTeacher(page, async () => {})
@@ -739,22 +733,30 @@ test('foreign pending storage also blocks retry of a restored batch', async ({ p
     return route.fulfill({ status: 503, json: { error: 'Synthetic response loss' } })
   })
   await expect(page.getByText('1 records awaiting confirmation')).toBeVisible()
-  await page.evaluate(() => localStorage.setItem('halaqa-pending-v1:old', 'pending'))
+  await page.evaluate(() =>
+    localStorage.setItem(`halaqa-pending-neon:${location.origin}:other`, 'pending'),
+  )
   await page.reload()
-  await expect(page.getByRole('alert').first()).toContainText('Copy the pending batch')
-  await expect(page.getByRole('button', { name: 'Retry pending batch' })).toBeDisabled()
-  expect(posts).toBe(0)
+  await page.getByRole('button', { name: 'Retry pending batch' }).click()
+  await expect.poll(() => posts).toBeGreaterThan(0)
+  expect(
+    await page.evaluate(() => localStorage.getItem(`halaqa-pending-neon:${location.origin}:other`)),
+  ).toBe('pending')
 })
 
-test('a foreign batch appearing after load blocks a new save', async ({ page }) => {
+test('a foreign batch appearing after load permits a new save', async ({ page }) => {
   let posts = 0
   await mockTeacher(page, async () => {
     posts++
   })
-  await page.evaluate(() => localStorage.setItem('halaqa-pending-v1:old', 'pending'))
+  await page.evaluate(() =>
+    localStorage.setItem(`halaqa-pending-neon:${location.origin}:other`, 'pending'),
+  )
   await saveAttendance(page)
-  await expect(page.getByRole('alert').first()).toContainText('Copy the pending batch')
-  expect(posts).toBe(0)
+  await expect.poll(() => posts).toBeGreaterThan(0)
+  expect(
+    await page.evaluate(() => localStorage.getItem(`halaqa-pending-neon:${location.origin}:other`)),
+  ).toBe('pending')
 })
 
 test('corrupted pending storage blocks authenticated writes', async ({ page }) => {

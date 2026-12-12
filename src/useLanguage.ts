@@ -108,8 +108,8 @@ const arabic = {
   'Your account has read-only access.': 'حسابك للقراءة فقط.',
   'This browser cannot safely coordinate saves between tabs. Use a current browser with Web Locks support.':
     'لا يمكن لهذا المتصفح تنسيق الحفظ بأمان بين علامات التبويب. استخدم متصفحاً حديثاً يدعم Web Locks.',
-  'A pending batch belongs to another account or an old link. Copy the pending batch from browser storage and contact your administrator to reconcile it before saving.':
-    'توجد دفعة معلّقة لحساب آخر أو لرابط قديم. انسخ الدفعة من تخزين المتصفح وتواصل مع المسؤول لتسويتها قبل الحفظ.',
+  'Resolve the pending online batch before saving offline.':
+    'عالج الدفعة المعلّقة على الإنترنت قبل الحفظ دون اتصال.',
   'Pending storage is unavailable or a saved batch is corrupted. Keep a copy of browser storage and ask the manager for help before saving.':
     'التخزين المعلّق غير متاح أو أن دفعة محفوظة تالفة. احتفظ بنسخة من تخزين المتصفح واطلب المساعدة من المسؤول قبل الحفظ.',
   'Another tab is saving this account. Wait and try again.':

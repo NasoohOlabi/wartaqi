@@ -14,12 +14,39 @@ import {
   offlineAttendanceRecordSchema,
   offlineAttendanceResponseSchema,
 } from '../shared/offlineAttendance'
-import { localGrant } from './offlineAccess'
+import { localGrant, offlineAccess, offlineWriteScope } from './offlineAccess'
 import { applyStudentProfile } from './offlineNotebookData'
 
 export function snapshotKey(userId: string) {
   const grant = localGrant(userId)
   return grant ? JSON.stringify([userId, grant.generation]) : userId
+}
+
+const scopedSnapshotKeySchema = z.tuple([z.string(), z.uuid()])
+
+function scopedSnapshotKey(key: string) {
+  try {
+    return scopedSnapshotKeySchema.safeParse(JSON.parse(key)).data
+  } catch {
+    return undefined
+  }
+}
+
+function canReadSnapshot(userId: string, key: string) {
+  const grant = localGrant(userId)
+  if (grant) {
+    if (grant.account.role === 'student') return false
+    if (JSON.stringify([userId, grant.generation]) === key) return true
+    const lease = offlineAccess()
+    return (
+      key === userId &&
+      lease?.userId === userId &&
+      lease.teacher?.id === grant.account.id &&
+      lease.teacher.role === grant.account.role &&
+      lease.teacher.canWrite === grant.account.canWrite
+    )
+  }
+  return key === userId && offlineAccess()?.userId === userId
 }
 
 const revisionSchema = z.discriminatedUnion('kind', [
@@ -53,6 +80,19 @@ const pendingSchema = offlineAttendanceRecordSchema.extend({
   outcome: offlineAttendanceOutcomeSchema.nullable(),
 })
 export type PendingAttendance = z.infer<typeof pendingSchema>
+
+const queueScopeSchema = z.object({
+  generation: z.string(),
+  id: z.uuid(),
+  role: z.enum(['teacher', 'administrator']),
+})
+const queueMetadata = {
+  scope: queueScopeSchema.optional(),
+  quarantined: z.literal(true).optional(),
+}
+const attendanceQueueSchema = z.array(pendingSchema.extend(queueMetadata))
+type QueueScope = z.infer<typeof queueScopeSchema>
+type QueueMetadata = { scope?: QueueScope; quarantined?: true }
 
 function openDatabase(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -95,8 +135,38 @@ async function transaction<T>(
   }
 }
 
-function queueKey(userId: string) {
-  return userId
+function activeQueueScope(userId: string, key: string) {
+  return snapshotKey(userId) === key ? offlineWriteScope(userId) : null
+}
+
+function isQueueScopeCurrent(userId: string, key: string, scope: QueueScope) {
+  const active = activeQueueScope(userId, key)
+  return (
+    active?.generation === scope.generation && active.id === scope.id && active.role === scope.role
+  )
+}
+
+function requireQueueScope(userId: string, key: string) {
+  const scope = activeQueueScope(userId, key)
+  if (!scope) throw new Error('Offline access has expired or been withdrawn.')
+  return scope
+}
+
+function belongsToQueue(item: QueueMetadata, scope: QueueScope) {
+  return (
+    !item.quarantined &&
+    item.scope?.generation === scope.generation &&
+    item.scope.id === scope.id &&
+    item.scope.role === scope.role
+  )
+}
+
+function acceptsOutcome(item: QueueMetadata, userId: string, key: string) {
+  return (
+    item.scope &&
+    (JSON.stringify([userId, item.scope.generation]) === key ||
+      (key === userId && activeQueueScope(userId, key)?.generation === item.scope.generation))
+  )
 }
 
 const queueChangeEvent = 'halaqa-offline-queue-change'
@@ -122,11 +192,23 @@ export function subscribeOfflineQueue(refresh: () => void) {
   }
 }
 
-export async function listPendingAttendance(userId: string): Promise<PendingAttendance[]> {
-  return transaction('pending', 'readonly', (store, done) => {
-    const request = store.get(queueKey(userId))
-    request.onsuccess = () => done(z.array(pendingSchema).parse(request.result ?? []))
-  })
+export async function listPendingAttendance(
+  userId: string,
+  key = snapshotKey(userId),
+): Promise<PendingAttendance[]> {
+  const scope = activeQueueScope(userId, key)
+  if (!scope) return []
+  const queue = await transaction<z.infer<typeof attendanceQueueSchema>>(
+    'pending',
+    'readonly',
+    (store, done) => {
+      const request = store.get(userId)
+      request.onsuccess = () => done(attendanceQueueSchema.parse(request.result ?? []))
+    },
+  )
+  return isQueueScopeCurrent(userId, key, scope)
+    ? queue.filter((item) => belongsToQueue(item, scope)).map((item) => pendingSchema.parse(item))
+    : []
 }
 export function attendanceKey(item: PendingAttendance) {
   const payload = item.event.payload
@@ -142,30 +224,37 @@ export async function recordAttendanceOutcome(
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction(['pending', 'rosters', 'snapshots'], 'readwrite')
       const pending = tx.objectStore('pending')
-      const request = pending.get(queueKey(userId))
+      const request = pending.get(userId)
       request.onsuccess = () => {
-        const queue = z.array(pendingSchema).parse(request.result ?? [])
-        const item = queue.find((entry) => entry.event.id === outcome.id)
+        const queue = attendanceQueueSchema.parse(request.result ?? [])
+        const item = queue.find(
+          (entry) => entry.event.id === outcome.id && acceptsOutcome(entry, userId, cacheKey),
+        )
         if (!item) return
+        const scope = activeQueueScope(userId, cacheKey)
+        const current = scope && belongsToQueue(item, scope)
+        const settled = outcome.kind === 'saved' || outcome.kind === 'unchanged'
+        if (!settled && !current) return
         pending.put(
           queue.flatMap((entry) =>
-            entry.event.id !== outcome.id
+            entry !== item
               ? [
                   outcome.kind === 'unchanged' &&
+                  entry.scope?.generation === item.scope?.generation &&
                   attendanceKey(entry) === attendanceKey(item) &&
                   entry.expectedEventId === outcome.id
                     ? { ...entry, expectedEventId: outcome.current?.eventId ?? null }
                     : entry,
                 ]
-              : outcome.kind === 'saved' || outcome.kind === 'unchanged'
+              : settled
                 ? []
                 : [{ ...entry, outcome }],
           ),
-          queueKey(userId),
+          userId,
         )
-        if (outcome.kind === 'saved' || outcome.kind === 'unchanged') {
+        if (settled && current) {
           if (outcome.kind === 'saved' || outcome.current?.eventId === item.event.id)
-            holdCommittedAttendance(userId, item)
+            holdCommittedAttendance(cacheKey, scope.generation, item)
           else advanceSnapshotGeneration()
           updateOfflineSnapshot(tx.objectStore('snapshots'), cacheKey, (snapshot) => {
             const payload = item.event.payload
@@ -197,6 +286,7 @@ export async function recordAttendanceOutcome(
           cursorRequest.onsuccess = () => {
             const cursor = cursorRequest.result
             if (!cursor) return
+            if (!isQueueScopeCurrent(userId, cacheKey, scope)) return
             if (typeof cursor.key === 'string') {
               const key: unknown = JSON.parse(cursor.key)
               const roster = preparedRosterSchema.parse(cursor.value)
@@ -241,11 +331,13 @@ export async function resolveAttendanceConflict(
   userId: string,
   id: string,
   choice: 'server' | 'local',
+  cacheKey = snapshotKey(userId),
 ) {
   if (!navigator.locks)
     throw new Error('This browser cannot safely coordinate offline sync between tabs.')
+  const scope = requireQueueScope(userId, cacheKey)
   return navigator.locks.request(`halaqa-offline-sync:${userId}`, async () => {
-    const queue = await listPendingAttendance(userId)
+    const queue = await listPendingAttendance(userId, cacheKey)
     const conflict = queue.find((item) => item.event.id === id && item.outcome?.kind === 'conflict')
     if (!conflict || !conflict.outcome) throw new Error('This conflict is no longer available.')
     const key = attendanceKey(conflict)
@@ -258,11 +350,17 @@ export async function resolveAttendanceConflict(
       await new Promise<void>((resolve, reject) => {
         const tx = db.transaction(['pending', 'rosters', 'snapshots'], 'readwrite')
         const pending = tx.objectStore('pending')
-        const get = pending.get(queueKey(userId))
+        const get = pending.get(userId)
         get.onsuccess = () => {
-          const fresh = z.array(pendingSchema).parse(get.result ?? [])
-          const freshChain = fresh.filter((item) => attendanceKey(item) === key)
-          if (JSON.stringify(freshChain) !== JSON.stringify(chain)) {
+          const fresh = attendanceQueueSchema.parse(get.result ?? [])
+          const freshChain = fresh.filter(
+            (item) => belongsToQueue(item, scope) && attendanceKey(item) === key,
+          )
+          if (
+            !isQueueScopeCurrent(userId, cacheKey, scope) ||
+            JSON.stringify(freshChain.map((item) => pendingSchema.parse(item))) !==
+              JSON.stringify(chain)
+          ) {
             tx.abort()
             return
           }
@@ -277,14 +375,14 @@ export async function resolveAttendanceConflict(
                   expectedEventId: current?.eventId ?? null,
                   expectedRevision: undefined,
                   outcome: null,
+                  scope,
                 },
               ]
             : []
           pending.put(
-            [...fresh.filter((item) => attendanceKey(item) !== key), ...replacement],
-            queueKey(userId),
+            [...fresh.filter((item) => !freshChain.includes(item)), ...replacement],
+            userId,
           )
-          const cacheKey = snapshotKey(userId)
           const snapshotRequest = tx.objectStore('snapshots').get(cacheKey)
           snapshotRequest.onsuccess = () => {
             if (snapshotRequest.result === undefined) return
@@ -407,10 +505,16 @@ export async function getOfflineSnapshot(
   userId: string,
   key = snapshotKey(userId),
 ): Promise<OfflineSnapshot | null> {
-  return transaction('snapshots', 'readonly', (store, done) => {
-    const request = store.get(key)
-    request.onsuccess = () => done(offlineSnapshotSchema.safeParse(request.result).data ?? null)
-  })
+  if (!canReadSnapshot(userId, key)) return null
+  const snapshot = await transaction<OfflineSnapshot | null>(
+    'snapshots',
+    'readonly',
+    (store, done) => {
+      const request = store.get(key)
+      request.onsuccess = () => done(offlineSnapshotSchema.safeParse(request.result).data ?? null)
+    },
+  )
+  return canReadSnapshot(userId, key) ? snapshot : null
 }
 
 const snapshotRevisionSchema = z.object({
@@ -460,7 +564,12 @@ function deleteUserRosters(tx: IDBTransaction, userId: string) {
   }
 }
 
-function snapshotForReplace(snapshot: OfflineSnapshot, userId: string, sinceGeneration: number) {
+function snapshotForReplace(
+  snapshot: OfflineSnapshot,
+  userId: string,
+  key: string,
+  sinceGeneration: number,
+) {
   const next: OfflineSnapshot = {
     ...snapshot,
     attendance: snapshot.attendance.map((entry) => ({ ...entry })),
@@ -478,14 +587,28 @@ function snapshotForReplace(snapshot: OfflineSnapshot, userId: string, sinceGene
         }
       : undefined,
   }
-  applyCommittedOverlay(next, userId, sinceGeneration)
+  applyCommittedOverlay(next, userId, key, sinceGeneration)
   return next
 }
 
-function applyCommittedOverlay(snapshot: OfflineSnapshot, userId: string, sinceGeneration: number) {
-  const committed = committedOverlay(userId, sinceGeneration)
+function applyCommittedOverlay(
+  snapshot: OfflineSnapshot,
+  userId: string,
+  key: string,
+  sinceGeneration: number,
+) {
+  const committed = committedOverlay(userId, sinceGeneration, key)
   for (const item of committed.attendance) {
     const payload = item.event.payload
+    if (
+      !snapshot.students.some(({ id }) => id === payload.studentId) ||
+      !snapshot.courses.some(({ enrollments }) =>
+        enrollments.some(
+          ({ id, studentId }) => id === payload.enrollmentId && studentId === payload.studentId,
+        ),
+      )
+    )
+      continue
     const status = payload.status
     if (status && !snapshot.attendance.some((entry) => entry.eventId === item.event.id))
       snapshot.attendance.push({
@@ -500,13 +623,18 @@ function applyCommittedOverlay(snapshot: OfflineSnapshot, userId: string, sinceG
   }
   for (const item of committed.students) {
     const operation = item.operation
+    if (
+      !snapshot.students.some(
+        ({ id }) =>
+          id ===
+          (operation.kind === 'note' ? operation.event.payload.studentId : operation.studentId),
+      )
+    )
+      continue
     switch (operation.kind) {
       case 'note': {
         const payload = operation.event.payload
-        if (
-          !snapshot.notes.some((note) => note.id === operation.event.id) &&
-          snapshot.students.some((student) => student.id === payload.studentId)
-        ) {
+        if (!snapshot.notes.some((note) => note.id === operation.event.id)) {
           snapshot.notes.push({ ...payload, id: operation.event.id })
           if (
             snapshot.notebook &&
@@ -552,23 +680,34 @@ function replaceSnapshotIfCurrent(
 ) {
   return new Promise<boolean>((resolve, reject) => {
     const tx = db.transaction(['snapshots', 'rosters'], 'readwrite')
-    const request = tx.objectStore('snapshots').get(key)
+    const snapshots = tx.objectStore('snapshots')
+    const request = snapshots.get(key)
     let replaced = false
     request.onsuccess = () => {
       const stored = revisionOf(request.result)
       const matches = observed.key === key ? stored === observed.revision : stored === 0
-      if (!matches) return
-      const snapshots = tx.objectStore('snapshots')
-      const next = snapshotForReplace(snapshot, userId, sinceGeneration)
+      if (!matches || snapshotKey(userId) !== key) return
+      const next = snapshotForReplace(snapshot, userId, key, sinceGeneration)
       snapshots.put({ ...next, revision: stored + 1 }, key)
-      if (key !== userId) snapshots.delete(userId)
+      const obsolete = snapshots.openKeyCursor()
+      obsolete.onsuccess = () => {
+        const cursor = obsolete.result
+        if (!cursor || snapshotKey(userId) !== key) return
+        if (typeof cursor.key === 'string' && cursor.key !== key) {
+          const scopedKey = scopedSnapshotKey(cursor.key)
+          if (cursor.key === userId || scopedKey?.[0] === userId) snapshots.delete(cursor.key)
+        }
+        cursor.continue()
+      }
       deleteUserRosters(tx, userId)
       replaced = true
     }
     tx.oncomplete = () => {
-      if (replaced) {
-        heldCommits = heldCommits.filter(
-          (commit) => commit.userId !== userId || commit.generation > sinceGeneration,
+      if (replaced && snapshotKey(userId) === key) {
+        heldCommits = heldCommits.filter((commit) =>
+          commit.key === key
+            ? commit.generation > sinceGeneration
+            : commit.key !== userId && scopedSnapshotKey(commit.key)?.[0] !== userId,
         )
       }
       resolve(replaced)
@@ -720,6 +859,7 @@ const pendingStudentSchema = z.object({
   operation: offlineStudentOperationSchema,
   outcome: offlineStudentOutcomeSchema.nullable(),
 })
+const studentQueueSchema = z.array(pendingStudentSchema.extend(queueMetadata))
 export type PendingStudent = z.infer<typeof pendingStudentSchema>
 export type StudentOperation = z.infer<typeof offlineStudentOperationSchema>
 export type StudentOutcome = z.infer<typeof offlineStudentOutcomeSchema>
@@ -727,11 +867,103 @@ export function studentOperationId(operation: StudentOperation) {
   return operation.kind === 'note' ? operation.event.id : operation.id
 }
 
+function revalidatedQueue<T extends QueueMetadata & { outcome: unknown }>(
+  queue: T[],
+  scope: QueueScope,
+  eligible: (item: T) => boolean,
+) {
+  let changed = false
+  const items = queue.map((item) => {
+    const current = belongsToQueue(item, scope)
+    if (item.scope && (item.scope.id !== scope.id || item.scope.role !== scope.role)) return item
+    if (!eligible(item)) {
+      if (!current) return item
+      changed = true
+      return { ...item, quarantined: true }
+    }
+    if (current) return item
+    changed = true
+    return { ...item, scope, outcome: null, quarantined: undefined }
+  })
+  return { changed, items }
+}
+
+// Only a complete, authenticated notebook response establishes eligibility for an older edit.
+export async function revalidateOfflineQueue(
+  userId: string,
+  snapshot: NeonSnapshot & { focus?: unknown },
+  cacheKey = snapshotKey(userId),
+) {
+  const grant = localGrant(userId)
+  const scope = activeQueueScope(userId, cacheKey)
+  if (
+    snapshot.focus ||
+    !scope ||
+    grant?.generation !== scope.generation ||
+    scope.id !== snapshot.teacher.id ||
+    scope.role !== snapshot.teacher.role ||
+    grant.account.expiresAt !== snapshot.teacher.expiresAt ||
+    !snapshot.teacher.canRead ||
+    !snapshot.teacher.canWrite
+  )
+    return false
+
+  const students = new Set(
+    snapshot.students.filter((student) => student.active).map(({ studentId }) => studentId),
+  )
+  const courses = new Set(snapshot.courses.filter((course) => course.open).map(({ id }) => id))
+  const enrollments = new Map(
+    snapshot.enrollments
+      .filter(({ active, courseId }) => active && courses.has(courseId))
+      .map(({ id, studentId }) => [id, studentId]),
+  )
+  const db = await openDatabase()
+  try {
+    const changed = await new Promise<boolean>((resolve, reject) => {
+      const tx = db.transaction(['pending', 'studentPending'], 'readwrite')
+      const marks = tx.objectStore('pending')
+      const operations = tx.objectStore('studentPending')
+      const savedMarks = marks.get(userId)
+      const savedOperations = operations.get(userId)
+      let changed = false
+      savedOperations.onsuccess = () => {
+        if (!isQueueScopeCurrent(userId, cacheKey, scope)) return
+        const attendance = revalidatedQueue(
+          attendanceQueueSchema.parse(savedMarks.result ?? []),
+          scope,
+          ({ event }) => {
+            const { enrollmentId, studentId } = event.payload
+            return students.has(studentId) && enrollments.get(enrollmentId) === studentId
+          },
+        )
+        const edits = revalidatedQueue(
+          studentQueueSchema.parse(savedOperations.result ?? []),
+          scope,
+          ({ operation }) =>
+            students.has(
+              operation.kind === 'note' ? operation.event.payload.studentId : operation.studentId,
+            ),
+        )
+        if (attendance.changed) marks.put(attendance.items, userId)
+        if (edits.changed) operations.put(edits.items, userId)
+        changed = attendance.changed || edits.changed
+      }
+      tx.oncomplete = () => resolve(changed)
+      tx.onerror = () => reject(tx.error)
+      tx.onabort = () => reject(tx.error ?? new Error('Offline storage transaction aborted.'))
+    })
+    if (changed) notifyQueueChanged()
+    return changed && isQueueScopeCurrent(userId, cacheKey, scope)
+  } finally {
+    db.close()
+  }
+}
+
 // Screen overlay only. IndexedDB replaces compare the stored snapshot revision.
 let snapshotGeneration = 0
 type HeldCommit =
-  | { userId: string; generation: number; attendance: PendingAttendance }
-  | { userId: string; generation: number; student: PendingStudent }
+  | { key: string; scope: string; generation: number; attendance: PendingAttendance }
+  | { key: string; scope: string; generation: number; student: PendingStudent }
 let heldCommits: HeldCommit[] = []
 
 export function snapshotGenerationNow() {
@@ -743,27 +975,31 @@ function advanceSnapshotGeneration() {
   return snapshotGeneration
 }
 
-function holdCommittedAttendance(userId: string, item: PendingAttendance) {
+function holdCommittedAttendance(key: string, scope: string, item: PendingAttendance) {
   heldCommits.push({
-    userId,
+    key,
+    scope,
     generation: advanceSnapshotGeneration(),
     attendance: { ...item, outcome: null },
   })
 }
 
-function holdCommittedStudent(userId: string, item: PendingStudent) {
+function holdCommittedStudent(key: string, scope: string, item: PendingStudent) {
   heldCommits.push({
-    userId,
+    key,
+    scope,
     generation: advanceSnapshotGeneration(),
     student: { ...item, outcome: null },
   })
 }
 
-export function committedOverlay(userId: string, generation: number) {
+export function committedOverlay(userId: string, generation: number, key = snapshotKey(userId)) {
   const attendance: PendingAttendance[] = []
   const students: PendingStudent[] = []
+  const scope = activeQueueScope(userId, key)
   for (const commit of heldCommits) {
-    if (commit.userId !== userId || commit.generation <= generation) continue
+    if (commit.key !== key || commit.scope !== scope?.generation || commit.generation <= generation)
+      continue
     if ('attendance' in commit) attendance.push(commit.attendance)
     else students.push(commit.student)
   }
@@ -792,30 +1028,55 @@ function updateSavedStudent(
       : student,
   )
 }
-export async function listPendingStudent(userId: string): Promise<PendingStudent[]> {
-  return transaction('studentPending', 'readonly', (store, done) => {
-    const request = store.get(userId)
-    request.onsuccess = () => done(z.array(pendingStudentSchema).parse(request.result ?? []))
-  })
+export async function listPendingStudent(
+  userId: string,
+  key = snapshotKey(userId),
+): Promise<PendingStudent[]> {
+  const scope = activeQueueScope(userId, key)
+  if (!scope) return []
+  const queue = await transaction<z.infer<typeof studentQueueSchema>>(
+    'studentPending',
+    'readonly',
+    (store, done) => {
+      const request = store.get(userId)
+      request.onsuccess = () => done(studentQueueSchema.parse(request.result ?? []))
+    },
+  )
+  return isQueueScopeCurrent(userId, key, scope)
+    ? queue
+        .filter((item) => belongsToQueue(item, scope))
+        .map((item) => pendingStudentSchema.parse(item))
+    : []
 }
-export async function queueStudentOperation(userId: string, operation: StudentOperation) {
+export async function queueStudentOperation(
+  userId: string,
+  operation: StudentOperation,
+  cacheKey = snapshotKey(userId),
+) {
+  const scope = requireQueueScope(userId, cacheKey)
   const value = pendingStudentSchema.parse({ operation, outcome: null })
   await transaction<void>('studentPending', 'readwrite', (store, done) => {
     const request = store.get(userId)
     request.onsuccess = () => {
-      const queue = z.array(pendingStudentSchema).parse(request.result ?? [])
+      if (!isQueueScopeCurrent(userId, cacheKey, scope)) {
+        store.transaction.abort()
+        return
+      }
+      const queue = studentQueueSchema.parse(request.result ?? [])
       const studentId = value.operation.kind === 'contact' ? value.operation.studentId : null
       const previous = studentId
         ? queue.findLast(
             (entry) =>
-              entry.operation.kind === 'contact' && entry.operation.studentId === studentId,
+              belongsToQueue(entry, scope) &&
+              entry.operation.kind === 'contact' &&
+              entry.operation.studentId === studentId,
           )
         : undefined
       const operation =
         value.operation.kind === 'contact' && previous?.operation.kind === 'contact'
           ? { ...value.operation, expectedWhatsapp: previous.operation.whatsapp }
           : value.operation
-      store.put([...queue, { ...value, operation }], userId)
+      store.put([...queue, { ...value, operation, scope }], userId)
       done()
     }
   })
@@ -833,21 +1094,24 @@ export async function recordStudentOutcome(
       const pending = tx.objectStore('studentPending')
       const request = pending.get(userId)
       request.onsuccess = () => {
-        const queue = z.array(pendingStudentSchema).parse(request.result ?? [])
-        const item = queue.find((entry) => studentOperationId(entry.operation) === outcome.id)
+        const queue = studentQueueSchema.parse(request.result ?? [])
+        const item = queue.find(
+          (entry) =>
+            studentOperationId(entry.operation) === outcome.id &&
+            acceptsOutcome(entry, userId, cacheKey),
+        )
         if (!item) return
+        const scope = activeQueueScope(userId, cacheKey)
+        const current = scope && belongsToQueue(item, scope)
+        if (outcome.kind !== 'saved' && !current) return
         pending.put(
           queue.flatMap((entry) =>
-            studentOperationId(entry.operation) !== outcome.id
-              ? [entry]
-              : outcome.kind === 'saved'
-                ? []
-                : [{ ...entry, outcome }],
+            entry !== item ? [entry] : outcome.kind === 'saved' ? [] : [{ ...entry, outcome }],
           ),
           userId,
         )
-        if (outcome.kind !== 'saved') return
-        holdCommittedStudent(userId, item)
+        if (outcome.kind !== 'saved' || !current) return
+        holdCommittedStudent(cacheKey, scope.generation, item)
         updateOfflineSnapshot(tx.objectStore('snapshots'), cacheKey, (snapshot) => {
           const operation = item.operation
           if (operation.kind === 'contact') {
@@ -884,12 +1148,13 @@ export async function resolveStudentConflict(
   id: string,
   choice: 'server' | 'local',
   field?: ProfileField,
+  cacheKey = snapshotKey(userId),
 ) {
   if (!navigator.locks)
     throw new Error('This browser cannot safely coordinate offline sync between tabs.')
-  const cacheKey = snapshotKey(userId)
+  const scope = requireQueueScope(userId, cacheKey)
   return navigator.locks.request(`halaqa-offline-student-sync:${userId}`, async () => {
-    if (snapshotKey(userId) !== cacheKey) throw new Error('Your access changed.')
+    if (!isQueueScopeCurrent(userId, cacheKey, scope)) throw new Error('Your access changed.')
     const db = await openDatabase()
     try {
       await new Promise<void>((resolve, reject) => {
@@ -897,10 +1162,16 @@ export async function resolveStudentConflict(
         const pending = tx.objectStore('studentPending')
         const request = pending.get(userId)
         request.onsuccess = () => {
-          const queue = z.array(pendingStudentSchema).parse(request.result ?? [])
+          if (!isQueueScopeCurrent(userId, cacheKey, scope)) {
+            tx.abort()
+            return
+          }
+          const queue = studentQueueSchema.parse(request.result ?? [])
           const item = queue.find(
             (entry) =>
-              studentOperationId(entry.operation) === id && entry.outcome?.kind === 'conflict',
+              belongsToQueue(entry, scope) &&
+              studentOperationId(entry.operation) === id &&
+              entry.outcome?.kind === 'conflict',
           )
           if (!item || item.operation.kind === 'note' || !item.outcome) {
             tx.abort()
@@ -945,6 +1216,7 @@ export async function resolveStudentConflict(
                     outcome: remainingConflicts.length
                       ? { ...item.outcome, id: replacementId, profileConflicts: remainingConflicts }
                       : null,
+                    scope,
                   },
                 ]
               : []
@@ -957,7 +1229,9 @@ export async function resolveStudentConflict(
           }
           const chain = queue.filter(
             (entry) =>
-              entry.operation.kind === 'contact' && entry.operation.studentId === studentId,
+              belongsToQueue(entry, scope) &&
+              entry.operation.kind === 'contact' &&
+              entry.operation.studentId === studentId,
           )
           const latest = chain.at(-1)?.operation
           if (!latest || latest.kind !== 'contact') {
@@ -976,19 +1250,11 @@ export async function resolveStudentConflict(
                       expectedWhatsapp: current,
                     },
                     outcome: null,
+                    scope,
                   },
                 ]
               : []
-          pending.put(
-            [
-              ...queue.filter(
-                (entry) =>
-                  !(entry.operation.kind === 'contact' && entry.operation.studentId === studentId),
-              ),
-              ...replacement,
-            ],
-            userId,
-          )
+          pending.put([...queue.filter((entry) => !chain.includes(entry)), ...replacement], userId)
           saveCurrent({ whatsapp: current })
         }
         tx.oncomplete = () => {
@@ -1010,7 +1276,9 @@ export async function queueNotebookOperations(
   attendance: Omit<PendingAttendance, 'outcome'>[],
   students: StudentOperation[],
   previousTapSnapshotKey?: string,
+  cacheKey = snapshotKey(userId),
 ) {
+  const queueScope = requireQueueScope(userId, cacheKey)
   const marks = attendance.map((entry) => pendingSchema.parse({ ...entry, outcome: null }))
   const operations = students.map((operation) =>
     pendingStudentSchema.parse({ operation, outcome: null }),
@@ -1022,18 +1290,25 @@ export async function queueNotebookOperations(
       const markStore = tx.objectStore('pending')
       // An earlier tap can move from pending to the saved snapshot before this write.
       const snapshotRequest =
-        marks.length && previousTapSnapshotKey
+        marks.length && previousTapSnapshotKey === cacheKey
           ? tx.objectStore('snapshots').get(previousTapSnapshotKey)
           : null
       const queueMarks = (snapshot: OfflineSnapshot | null) => {
         const markRequest = markStore.get(userId)
         markRequest.onsuccess = () => {
-          const queue = z.array(pendingSchema).parse(markRequest.result ?? [])
+          if (!isQueueScopeCurrent(userId, cacheKey, queueScope)) {
+            tx.abort()
+            return
+          }
+          const queue = attendanceQueueSchema.parse(markRequest.result ?? [])
           const versions = snapshot?.notebook
             ? projectEvents(snapshot.notebook.events).attendanceVersions
             : undefined
           for (const item of marks) {
-            const previous = queue.findLast((entry) => attendanceKey(entry) === attendanceKey(item))
+            const previous = queue.findLast(
+              (entry) =>
+                belongsToQueue(entry, queueScope) && attendanceKey(entry) === attendanceKey(item),
+            )
             const payload = item.event.payload
             const scope = attendanceScopeKey(payload)
             const currentId = versions
@@ -1044,6 +1319,7 @@ export async function queueNotebookOperations(
               expectedEventId:
                 previous?.event.id ?? (snapshot ? (currentId ?? null) : item.expectedEventId),
               ...(previous ? { expectedRevision: undefined } : {}),
+              scope: queueScope,
             })
           }
           markStore.put(queue, userId)
@@ -1056,8 +1332,12 @@ export async function queueNotebookOperations(
       const studentStore = tx.objectStore('studentPending')
       const studentRequest = studentStore.get(userId)
       studentRequest.onsuccess = () => {
-        const queue = z.array(pendingStudentSchema).parse(studentRequest.result ?? [])
-        queue.push(...operations)
+        if (!isQueueScopeCurrent(userId, cacheKey, queueScope)) {
+          tx.abort()
+          return
+        }
+        const queue = studentQueueSchema.parse(studentRequest.result ?? [])
+        queue.push(...operations.map((operation) => ({ ...operation, scope: queueScope })))
         studentStore.put(queue, userId)
       }
       tx.oncomplete = () => resolve()

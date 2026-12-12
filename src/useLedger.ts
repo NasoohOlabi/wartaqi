@@ -52,6 +52,7 @@ import {
   queueStudentOperation,
   subscribeOfflineQueue,
   snapshotKey,
+  revalidateOfflineQueue,
   type PendingAttendance,
   type PendingStudent,
 } from './offlineAttendanceStore'
@@ -77,27 +78,13 @@ export type SaveStudentProfile = (
   input: z.infer<typeof teacherStudentUpdateSchema>,
 ) => Promise<boolean>
 
-const foreignPendingMessage =
-  'A pending batch belongs to another account or an old link. Copy the pending batch from browser storage and contact your administrator to reconcile it before saving.'
-const pendingLock = 'halaqa-pending'
 const locksUnavailableMessage =
   'This browser cannot safely coordinate saves between tabs. Use a current browser with Web Locks support.'
 
-function hasForeignPending(key: string) {
-  return Object.keys(localStorage).some(
-    (item) =>
-      (item.startsWith('halaqa-pending-v1:') || item.startsWith('halaqa-pending-neon:')) &&
-      item !== key,
-  )
-}
-
-async function withPendingLocks<T>(key: string, run: () => Promise<T> | T): Promise<T> {
-  return navigator.locks.request(pendingLock, { ifAvailable: true }, async (globalLock) => {
-    if (!globalLock) throw new Error('Another tab is saving this account. Wait and try again.')
-    return navigator.locks.request(key, { ifAvailable: true }, async (accountLock) => {
-      if (!accountLock) throw new Error('Another tab is saving this account. Wait and try again.')
-      return run()
-    })
+async function withPendingLock<T>(key: string, run: () => Promise<T> | T): Promise<T> {
+  return navigator.locks.request(key, { ifAvailable: true }, async (lock) => {
+    if (!lock) throw new Error('Another tab is saving this account. Wait and try again.')
+    return run()
   })
 }
 
@@ -253,14 +240,11 @@ export function useLedger(
   }, [])
   useEffect(() => {
     try {
-      const otherKey = hasForeignPending(key)
       const stored = localStorage.getItem(key)
       // Restore the external pending batch when this access session mounts.
       // oxlint-disable-next-line react/set-state-in-effect
       setPending(stored === null ? [] : z.array(eventSchema).min(1).parse(JSON.parse(stored)))
-      setStorageBlocked(
-        otherKey ? foreignPendingMessage : navigator.locks ? '' : locksUnavailableMessage,
-      )
+      setStorageBlocked(navigator.locks ? '' : locksUnavailableMessage)
     } catch {
       setStorageBlocked(
         'Pending storage is unavailable or a saved batch is corrupted. Keep a copy of browser storage and ask the manager for help before saving.',
@@ -292,8 +276,8 @@ export function useLedger(
                   : null),
             )
           : Promise.resolve(null),
-        listPendingAttendance(neonUserId),
-        listPendingStudent(neonUserId),
+        listPendingAttendance(neonUserId, key),
+        listPendingStudent(neonUserId, key),
       ])
       if (!session || active.current !== session || epoch !== pendingEpoch.current) return false
       if (
@@ -377,23 +361,6 @@ export function useLedger(
     const publishable = () =>
       isCurrent() && !syncWriting.current && !startedDuringDelivery && epoch === readEpoch.current
     if (!isCurrent()) return 'stale'
-    let attendance: PendingAttendance[] = []
-    let students: PendingStudent[] = []
-    let overlay: 'current' | 'raw' | 'skip' = 'skip'
-    try {
-      const pendingAt = pendingEpoch.current
-      const pending = await Promise.all([
-        listPendingAttendance(neonUserId),
-        listPendingStudent(neonUserId),
-      ])
-      attendance = pending[0]
-      students = pending[1]
-      if (!publishable()) return 'stale'
-      overlay = pendingAt === pendingEpoch.current ? 'current' : 'skip'
-    } catch {
-      if (!publishable()) return 'stale'
-      overlay = 'raw'
-    }
     if (
       !snapshot.teacher.canRead ||
       (snapshot.teacher.expiresAt && Date.parse(snapshot.teacher.expiresAt) <= Date.now())
@@ -418,6 +385,27 @@ export function useLedger(
       cacheKey = snapshotKey(neonUserId)
     }
     if (!publishable()) return 'stale'
+    let attendance: PendingAttendance[] = []
+    let students: PendingStudent[] = []
+    let queueChanged = false
+    let overlay: 'current' | 'raw' | 'skip' = 'skip'
+    try {
+      if (!snapshot.focus)
+        queueChanged = await revalidateOfflineQueue(neonUserId, snapshot, cacheKey)
+      if (!publishable()) return 'stale'
+      const pendingAt = pendingEpoch.current
+      const pending = await Promise.all([
+        listPendingAttendance(neonUserId, cacheKey),
+        listPendingStudent(neonUserId, cacheKey),
+      ])
+      attendance = pending[0]
+      students = pending[1]
+      if (!publishable()) return 'stale'
+      overlay = pendingAt === pendingEpoch.current ? 'current' : 'skip'
+    } catch {
+      if (!publishable()) return 'stale'
+      overlay = 'raw'
+    }
     const committed = committedOverlay(neonUserId, sinceGeneration)
     visibleScope.current = cacheKey
     setInvalidSnapshot(false)
@@ -438,6 +426,8 @@ export function useLedger(
         applySnapshot(overlayNotebook(snapshot, paintedAttendance, paintedStudents))
       else applySnapshot(overlayNotebook(snapshot, committed.attendance, committed.students))
     }
+    // An early drain may already have seen the empty queue before revalidation.
+    if (queueChanged && (attendance.length || students.length)) void drain()
     if (snapshot.focus || !observed) return 'accepted'
     try {
       const replaced = await cacheOfflineRoster(
@@ -657,10 +647,10 @@ export function useLedger(
     let sent = false
     let denied = false
     const task = (async () => {
-      if (hasForeignPending(key) || localStorage.getItem(key)) return false
+      if (localStorage.getItem(key)) return false
       const [attendance, students] = await Promise.all([
-        listPendingAttendance(neonUserId),
-        listPendingStudent(neonUserId),
+        listPendingAttendance(neonUserId, cacheKey),
+        listPendingStudent(neonUserId, cacheKey),
       ])
       if (!canAttemptDelivery(isCurrent)) return false
       if (!attendanceWillSend(attendance, retryBlocked) && !studentWillSend(students, retryBlocked))
@@ -692,8 +682,8 @@ export function useLedger(
         if (uploaded) {
           const savedWriteEpoch = writeEpoch.current
           const [remainingMarks, remainingStudents] = await Promise.all([
-            listPendingAttendance(neonUserId),
-            listPendingStudent(neonUserId),
+            listPendingAttendance(neonUserId, cacheKey),
+            listPendingStudent(neonUserId, cacheKey),
           ])
           if (
             isCurrent() &&
@@ -910,12 +900,10 @@ export function useLedger(
         )
         return false
       }
-      const saved = await withPendingLocks(key, async () => {
+      const saved = await withPendingLock(key, async () => {
         if (!isCurrent()) return false
-        let foreign: boolean
         let existing: string | null
         try {
-          foreign = hasForeignPending(key)
           existing = localStorage.getItem(key)
         } catch {
           const reason =
@@ -923,14 +911,10 @@ export function useLedger(
           setStorageBlocked(reason)
           throw new Error(reason)
         }
-        if (foreign) {
-          setStorageBlocked(foreignPendingMessage)
-          throw new Error(foreignPendingMessage)
-        }
         if (
           !retry &&
-          ((await listPendingAttendance(neonUserId)).length ||
-            (await listPendingStudent(neonUserId)).length)
+          ((await listPendingAttendance(neonUserId, cacheKey)).length ||
+            (await listPendingStudent(neonUserId, cacheKey)).length)
         )
           throw new Error('Review pending offline changes before saving online.')
         const serialized = JSON.stringify(batch)
@@ -1061,13 +1045,9 @@ export function useLedger(
         }
       }
       setError('')
-      await withPendingLocks(key, async () => {
+      await withPendingLock(key, async () => {
         if (!isCurrent() || (!localGrant(neonUserId) && offlineAccess()?.userId !== neonUserId))
           throw new Error('Offline access has expired or been withdrawn.')
-        if (hasForeignPending(key)) {
-          setStorageBlocked(foreignPendingMessage)
-          throw new Error(foreignPendingMessage)
-        }
         if (localStorage.getItem(key))
           throw new Error('Resolve the pending online batch before saving offline.')
         try {
@@ -1076,6 +1056,7 @@ export function useLedger(
             marks,
             notes,
             observedMark === undefined && !confirmed.current?.focus ? cacheKey : undefined,
+            cacheKey,
           )
         } catch {
           throw new Error(
@@ -1110,7 +1091,7 @@ export function useLedger(
       return
     }
     try {
-      await withPendingLocks(key, () => {
+      await withPendingLock(key, () => {
         if (localStorage.getItem(key) !== JSON.stringify(pending))
           throw new Error('The pending batch changed in another tab. Reload before discarding.')
         localStorage.removeItem(key)
@@ -1156,12 +1137,12 @@ export function useLedger(
         throw new Error(
           'Connect to Wartaq once to prepare this student profile for offline editing.',
         )
-      await withPendingLocks(key, async () => {
+      await withPendingLock(key, async () => {
         if (!isCurrent() || (!localGrant(neonUserId) && offlineAccess()?.userId !== neonUserId))
           throw new Error('Offline access has expired or been withdrawn.')
-        if (hasForeignPending(key) || localStorage.getItem(key))
-          throw new Error(foreignPendingMessage)
-        await queueStudentOperation(neonUserId, operation)
+        if (localStorage.getItem(key))
+          throw new Error('Resolve the pending online batch before saving offline.')
+        await queueStudentOperation(neonUserId, operation, cacheKey)
       })
       if (!isCurrent()) return true
       writeEpoch.current += 1
