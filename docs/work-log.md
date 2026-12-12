@@ -3358,3 +3358,9 @@ All eight focused Dashboard cases passed on Linux and Windows Chromium across de
 The owner chose device edit time for offline attendance UX, accepting skew and using append-only corrections. Recorded that decision without changing the ordering rule. To recover lost course and enrollment acknowledgements, the Rust catalog shares the existing transaction receipt store with grades. Retries match the original subject, path, time and input even after later edits. No migration is needed.
 
 Five focused Rust checks passed on disposable PostgreSQL 17, including the HTTP retry regression. The optimized Rust web binary passed the five independent first-write, parity and sync transport checks. The parity fixture now takes edit times from its database because the Docker clock and Windows clock differed. No live provider was used.
+
+## 2026-12-12 08:17 Asia/Damascus - Recover interrupted Telegram updates
+
+The audit identified an offset advancing before the action ran. Journal the active update on encrypted storage, resume it before polling, preserve ledger retry identity and atomically clear receipts with offset advancement. Uncertain non-ledger writes require checking the record. Five failed handler attempts trigger a notification attempt and release the queue.
+
+All 22 Rust Telegram tests passed locally, including crash recovery and shutdown. Live Telegram delivery, persistent Railway volume recovery and the combined live worker/web path remain unverified.

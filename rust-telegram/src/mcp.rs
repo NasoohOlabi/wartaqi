@@ -5,7 +5,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use url::Url;
 
-use crate::auth::{Access, Result, nonce, response};
+use crate::{
+    auth::{Access, Result, nonce, response},
+    polling::WRITE_RECEIPT,
+    storage::Storage,
+};
 
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -46,6 +50,7 @@ pub(crate) struct Mcp<'a> {
     http: &'a Client,
     origin: &'a Url,
     access: &'a Access,
+    store: Option<&'a Storage>,
 }
 
 impl<'a> Mcp<'a> {
@@ -54,7 +59,21 @@ impl<'a> Mcp<'a> {
             http,
             origin,
             access,
+            store: None,
         }
+    }
+
+    pub(crate) fn with_write_receipt(mut self, store: &'a Storage) -> Self {
+        self.store = Some(store);
+        self
+    }
+
+    /// Marks writes without a ledger retry identity before dispatch.
+    pub(crate) async fn mutate(&self, name: &str, args: Value) -> Result<Value> {
+        if let Some(store) = self.store {
+            store.set(WRITE_RECEIPT, &json!(true), 0)?;
+        }
+        self.call(name, args).await
     }
 
     async fn request(&self, method: &str, params: Value) -> Result<Value> {

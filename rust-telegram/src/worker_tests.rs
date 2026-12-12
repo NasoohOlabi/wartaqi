@@ -17,6 +17,9 @@ struct Fixtures {
     course_name: Mutex<Option<String>>,
     fail_poll: AtomicBool,
     stall_callback_ack: AtomicBool,
+    stall_notebook: AtomicBool,
+    stall_edit: AtomicBool,
+    stall_save_course: AtomicBool,
     agent_catalog: AtomicBool,
 }
 
@@ -59,6 +62,9 @@ async fn telegram(
     Json(body): Json<Value>,
 ) -> Response {
     mock.record(&method, body.clone());
+    if method == "EditMessageText" && mock.stall_edit.swap(false, Ordering::Relaxed) {
+        std::future::pending::<()>().await;
+    }
     let result = match method.as_str() {
         "GetUpdates" => {
             if mock.fail_poll.load(Ordering::Relaxed) {
@@ -139,6 +145,9 @@ async fn mcp(
             let name = body["params"]["name"].as_str().unwrap();
             let args = &body["params"]["arguments"];
             mock.record(name, args.clone());
+            if name == "get_notebook" && mock.stall_notebook.swap(false, Ordering::Relaxed) {
+                std::future::pending::<()>().await;
+            }
             let result = match name {
                 "get_account" => json!({"account":{"name":"Synthetic Teacher"}}),
                 "get_notebook" => json!({
@@ -152,6 +161,9 @@ async fn mcp(
                     assert_eq!(args["input"]["id"], COURSE);
                     *mock.course_name.lock().unwrap() =
                         Some(args["input"]["name"].as_str().unwrap().to_owned());
+                    if mock.stall_save_course.swap(false, Ordering::Relaxed) {
+                        std::future::pending::<()>().await;
+                    }
                     json!({"ok": true})
                 }
                 "list_courses" => json!([{"id":COURSE,"name":"Synthetic Course","open":true}]),
@@ -239,6 +251,77 @@ async fn poll(worker: &Worker, poller: &mut Poller<'_>) -> Result<()> {
             &mut |update| worker.notify_failure(update),
         )
         .await
+}
+
+#[tokio::test]
+async fn attendance_recovers_before_dispatch_and_after_commit() -> Result<()> {
+    for after_commit in [false, true] {
+        let mock = Arc::new(Fixtures::default());
+        let server = Router::new()
+            .route("/bottest/{method}", post(telegram))
+            .route("/api/telegram/teacher-mcp", post(mcp));
+        let (url, task) = spawn(server.with_state(mock.clone())).await?;
+        let worker = test_worker(&url, &url)?;
+        worker
+            .auth
+            .store
+            .set("teacher:9", &json!("synthetic-teacher"), 0)?;
+        worker
+            .show(
+                PrivateChat {
+                    id: ChatId(9),
+                    user: 9,
+                },
+                Action::new("nb.roll")
+                    .arg("courseId", COURSE)
+                    .arg("date", "2026-11-23"),
+                Some("Synthetic Student"),
+                None,
+            )
+            .await?;
+        let choice = handle(
+            mock.last("SendMessage"),
+            "Synthetic Student \u{0645}\u{062d}\u{0645}\u{062f}",
+        );
+        mock.update(press(42, 9, 1, &choice));
+        let mut poller = Poller::new(&worker.telegram, &worker.auth.store);
+        let (stall, method) = if after_commit {
+            (&mock.stall_edit, "EditMessageText")
+        } else {
+            (&mock.stall_notebook, "get_notebook")
+        };
+        stall.store(true, Ordering::Relaxed);
+        let calls = mock.count(method) + 1;
+        tokio::select! {
+            result = poll(&worker, &mut poller) => panic!("update finished before simulated crash: {result:?}"),
+            result = wait_for_calls(&mock, method, calls) => result?,
+        }
+        assert_eq!(worker.auth.store.get("offset")?, None);
+        assert_eq!(mock.count("sync_attendance"), usize::from(after_commit));
+        assert!(
+            worker
+                .auth
+                .store
+                .get(&format!("button:{choice}"))?
+                .is_none()
+        );
+        assert!(worker.auth.store.get(ACTION_RECEIPT)?.is_some());
+
+        let mut restarted = Poller::new(&worker.telegram, &worker.auth.store);
+        poll(&worker, &mut restarted).await?;
+        assert_eq!(mock.count("GetUpdates"), 1);
+        assert_eq!(mock.count("sync_attendance"), 1);
+        assert!(
+            mock.last("EditMessageText")["text"]
+                .as_str()
+                .unwrap()
+                .contains("Attendance saved")
+        );
+        assert_eq!(worker.auth.store.get("offset")?, Some(json!(43)));
+        assert!(worker.auth.store.get(ACTION_RECEIPT)?.is_none());
+        task.abort();
+    }
+    Ok(())
 }
 
 #[tokio::test]
@@ -599,13 +682,14 @@ async fn course_rename_requires_current_record_and_single_confirmation() -> Resu
     )?;
     let mut poller = Poller::new(&worker.telegram, &worker.auth.store);
     let mut updates = 0;
-    for (name, rename, concurrent) in [
+    for (name, rename, concurrent, crash_after_dispatch) in [
         (
             "Synthetic Course",
             "First Proposed Name",
             Some("Newer Course Name"),
+            false,
         ),
-        ("Newer Course Name", "Confirmed Course Name", None),
+        ("Newer Course Name", "Confirmed Course Name", None, true),
     ] {
         updates += 1;
         mock.update(message(updates, 7, "/menu"));
@@ -636,7 +720,27 @@ async fn course_rename_requires_current_record_and_single_confirmation() -> Resu
         }
         updates += 1;
         mock.update(press(updates, 7, confirm_id, &confirm));
-        poll(&worker, &mut poller).await?;
+        if crash_after_dispatch {
+            mock.stall_save_course.store(true, Ordering::Relaxed);
+            tokio::select! {
+                result = poll(&worker, &mut poller) => panic!("write finished before simulated crash: {result:?}"),
+                result = wait_for_calls(&mock, "save_course", 1) => result?,
+            }
+            assert_eq!(worker.auth.store.get("offset")?, Some(json!(updates)));
+            assert!(worker.auth.store.get(WRITE_RECEIPT)?.is_some());
+            poller = Poller::new(&worker.telegram, &worker.auth.store);
+            poll(&worker, &mut poller).await?;
+            assert!(
+                mock.last("SendMessage")["text"]
+                    .as_str()
+                    .unwrap()
+                    .contains("Check the result")
+            );
+            assert!(worker.auth.store.get(WRITE_RECEIPT)?.is_none());
+            assert_eq!(worker.auth.store.get("offset")?, Some(json!(updates + 1)));
+        } else {
+            poll(&worker, &mut poller).await?;
+        }
         if concurrent.is_some() {
             assert_eq!(mock.count("save_course"), 0);
             assert!(

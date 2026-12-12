@@ -36,7 +36,7 @@ use crate::screens::{Screen, render};
 use crate::{
     Telegram,
     auth::{Access, Auth, PhoneRole, RequestFailure, Result, nonce},
-    polling::Poller,
+    polling::{ACTION_RECEIPT, LANGUAGE_RECEIPT, Poller, WRITE_RECEIPT},
     storage::{Storage, now},
 };
 
@@ -343,13 +343,19 @@ impl Worker {
         let browser_link = action.route == "sys.linkaccount";
         match action.route.as_str() {
             "sys.language" => {
-                lang = match lang {
-                    Language::En => Language::Ar,
-                    Language::Ar => Language::En,
-                };
-                self.auth
-                    .store
-                    .set(&chat.key("lang"), &json!(lang.text("en", "ar")), 0)?;
+                if self.auth.store.get(LANGUAGE_RECEIPT)?.is_none() {
+                    lang = match lang {
+                        Language::En => Language::Ar,
+                        Language::Ar => Language::En,
+                    };
+                    self.auth.store.replace(
+                        &[],
+                        &[
+                            (&chat.key("lang"), &json!(lang.text("en", "ar")), 0),
+                            (LANGUAGE_RECEIPT, &json!(true), 0),
+                        ],
+                    )?;
+                }
                 action = Action::new("home");
             }
             "sys.phone" => return self.request_phone(chat, lang, None).await,
@@ -543,6 +549,11 @@ impl Worker {
     }
 
     async fn handle(&self, update: Update) -> Result<()> {
+        if self.auth.store.get(WRITE_RECEIPT)?.is_some() {
+            self.notify_failure(update).await;
+            return Ok(());
+        }
+        let saved_action: Option<Action> = self.auth.get(ACTION_RECEIPT)?;
         match update.kind {
             UpdateKind::CallbackQuery(callback) => {
                 let _ = tokio::time::timeout(
@@ -556,6 +567,9 @@ impl Worker {
                 let Some(chat) = PrivateChat::new(message.chat(), callback.from.id) else {
                     return Ok(());
                 };
+                if let Some(action) = saved_action {
+                    return self.show(chat, action, None, Some(message.id())).await;
+                }
                 let Some(handle) = callback.data else {
                     return Ok(());
                 };
@@ -605,9 +619,10 @@ impl Worker {
                         .await;
                 }
                 self.invalidate_assistant(chat)?;
-                self.auth
-                    .store
-                    .replace(&[&key, &chat.key("generation"), &chat.key("prompt")], &[])?;
+                self.auth.store.replace(
+                    &[&key, &chat.key("generation"), &chat.key("prompt")],
+                    &[(ACTION_RECEIPT, &serde_json::to_value(&choice.action)?, 0)],
+                )?;
                 self.show(chat, choice.action, None, Some(message.id()))
                     .await
             }
@@ -618,6 +633,11 @@ impl Worker {
                 let Some(chat) = PrivateChat::new(&message.chat, user.id) else {
                     return Ok(());
                 };
+                if let Some(action) = saved_action {
+                    return self
+                        .show(chat, action, message.text().map(str::trim), None)
+                        .await;
+                }
                 if self.auth.store.get(&chat.key("lang"))?.is_none()
                     && user
                         .language_code
@@ -775,8 +795,11 @@ impl Worker {
                     if prompt.user == chat.user
                         && current.as_deref() == Some(prompt.generation.as_str())
                     {
-                        self.clear(chat, &["generation", "prompt"])?;
                         self.invalidate_assistant(chat)?;
+                        self.auth.store.replace(
+                            &[&chat.key("generation"), &chat.key("prompt")],
+                            &[(ACTION_RECEIPT, &serde_json::to_value(&prompt.action)?, 0)],
+                        )?;
                         return self.show(chat, prompt.action, Some(text), None).await;
                     }
                 }
@@ -896,7 +919,7 @@ impl Worker {
                 )
                 .await;
         };
-        let Some(active) = self.active_questions.claim(chat.id.0)? else {
+        let Some(_active) = self.active_questions.claim(chat.id.0)? else {
             return self
                 .say(
                     chat,
@@ -907,41 +930,21 @@ impl Worker {
                 )
                 .await;
         };
-        let agent = agent.clone();
-        let worker = self.clone();
-        tokio::spawn(async move {
-            let _active = active;
-            let chat_name = chat.name();
-            let result = match action {
-                AssistantAction::Bound(action) if action.route == "agent_confirm" => {
-                    agent.confirm(&worker.auth, &chat_name, &action, lang).await
-                }
-                AssistantAction::Bound(action) => {
-                    agent.cancel(&worker.auth, &chat_name, &action, lang).await
-                }
-                AssistantAction::Legacy { data, message } => {
-                    agent
-                        .legacy_callback(
-                            &worker.auth,
-                            &chat_name,
-                            chat.user,
-                            message.0,
-                            &data,
-                            lang,
-                        )
-                        .await
-                }
-            };
-            if let Ok(screen) = result {
-                let _ = worker.deliver(chat, screen, None).await;
-            } else {
-                let _ = worker.say(chat, lang.text(
-                    "The request could not be completed. Check the result before trying again, or use /menu.",
-                    "تعذر إكمال الطلب. تحقق من النتيجة قبل المحاولة مجدداً، أو استخدم /menu."
-                )).await;
+        let chat_name = chat.name();
+        let screen = match action {
+            AssistantAction::Bound(action) if action.route == "agent_confirm" => {
+                agent.confirm(&self.auth, &chat_name, &action, lang).await?
             }
-        });
-        Ok(())
+            AssistantAction::Bound(action) => {
+                agent.cancel(&self.auth, &chat_name, &action, lang).await?
+            }
+            AssistantAction::Legacy { data, message } => {
+                agent
+                    .legacy_callback(&self.auth, &chat_name, chat.user, message.0, &data, lang)
+                    .await?
+            }
+        };
+        self.deliver(chat, screen, None).await
     }
 
     async fn phone_issue(
