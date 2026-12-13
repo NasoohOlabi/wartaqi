@@ -20,7 +20,9 @@ export function useRosterSearch(
 const registrationSchema = z.enum(['all', 'recorded', 'unmarked'])
 export type Registration = z.infer<typeof registrationSchema>
 const tabSchema = z.enum(['dashboard', 'attendance', 'roster', 'summary', 'charts'])
-const settingsSectionSchema = z.enum(['accounts', 'students']).catch('accounts')
+const settingsSectionSchema = z
+  .enum(['accounts', 'students', 'hub', 'courses', 'create-accounts'])
+  .catch('accounts')
 export type Tab = z.infer<typeof tabSchema>
 export function isAttendanceTab(tab: Tab) {
   return tab === 'attendance' || tab === 'summary' || tab === 'charts'
@@ -63,6 +65,8 @@ export function useQueryState() {
     phoneSignIn: query.get('login') === 'phone',
     view: view === 'notebook' && query.get('tab') === 'history' ? 'history' : view,
     settingsSection: settingsSectionSchema.parse(query.get('settingsSection')),
+    settingsHub: isSettingsHub(query),
+    settingsSearch: query.get('settingsSearch') ?? '',
     tab: explicitTab ?? 'dashboard',
     explicitTab,
     date: z.iso.date().safeParse(query.get('date')).data ?? today(),
@@ -150,14 +154,80 @@ function sanitizeMessageNavigation(query: URLSearchParams) {
     query.delete('messageView')
 }
 
+function isSettingsHub(query: URLSearchParams) {
+  return (
+    query.get('view') === 'settings' &&
+    query.get('settingsSection') === 'hub' &&
+    !query.get('account') &&
+    !query.get('student')
+  )
+}
+
+function isSettingsChild(query: URLSearchParams) {
+  const view = query.get('view')
+  const section = query.get('settingsSection')
+  return (
+    (view === 'settings' && !isSettingsHub(query)) ||
+    view === 'history' ||
+    view === 'telegram' ||
+    (['courses', 'add-student', 'edit-student', 'student'].includes(view ?? '') &&
+      (section === 'hub' || section === 'courses'))
+  )
+}
+
+function sanitizeSettingsNavigation(query: URLSearchParams) {
+  if (!isSettingsHub(query)) query.delete('settingsSearch')
+  const view = query.get('view')
+  if (
+    view !== 'settings' &&
+    view !== 'administration' &&
+    !['courses', 'add-student', 'edit-student', 'student'].includes(view ?? '')
+  )
+    query.delete('settingsSection')
+}
+
+const settingsDestinations = {
+  hub: { view: 'settings', settingsSection: 'hub' },
+  groups: { view: 'courses', settingsSection: 'hub', courseView: 'groups' },
+  'manage-students': { view: 'courses', settingsSection: 'hub', courseView: 'students' },
+  grades: { view: 'courses', settingsSection: 'hub', courseView: 'grades' },
+  'edit-course': { view: 'courses', settingsSection: 'hub', courseView: 'edit' },
+  'add-student': { view: 'add-student', settingsSection: 'hub' },
+  'create-accounts': { view: 'settings', settingsSection: 'create-accounts' },
+  'create-course': { view: 'courses', settingsSection: 'hub', courseView: 'create' },
+  students: { view: 'settings', settingsSection: 'students' },
+  accounts: { view: 'settings' },
+  courses: { view: 'courses', settingsSection: 'courses' },
+  history: { view: 'history' },
+  telegram: { view: 'telegram' },
+}
+
+const settingsReset = Object.fromEntries(
+  appViewQueryKeys.filter((key) => key !== 'page' && key !== 'course').map((key) => [key, '']),
+)
+
+export function settingsDestination(
+  destination: keyof typeof settingsDestinations,
+  courseId?: string,
+): Record<string, string> {
+  return {
+    ...settingsReset,
+    inviteMessage: '',
+    ...settingsDestinations[destination],
+    ...(courseId === undefined ? {} : { course: courseId }),
+  }
+}
+
 export function sanitizedSearch(search: string) {
   const query = new URLSearchParams(search)
   for (const key of [...query.keys()]) if (!allowedKeys.has(key)) query.delete(key)
   sanitizeMessageNavigation(query)
   if (query.get('view') === 'diagnostics') {
     query.set('view', 'settings')
+    query.delete('settingsSection')
     query.delete('account')
   }
+  sanitizeSettingsNavigation(query)
   if (!['username', 'phone'].includes(query.get('login') ?? '')) query.delete('login')
   if (query.get('tab') === 'notes') {
     query.set('tab', 'attendance')
@@ -214,6 +284,7 @@ export function queryHref(values: Record<string, string>) {
     else query.delete(key)
   }
   sanitizeMessageNavigation(query)
+  sanitizeSettingsNavigation(query)
   const search = query.toString()
   return window.location.pathname + (search ? `?${search}` : '')
 }
@@ -222,7 +293,26 @@ function writeQuery(values: Record<string, string>, push: boolean, child = false
   const href = queryHref(values)
   const current = window.location.pathname + window.location.search + window.location.hash
   if (href === current) return
-  const state = push ? (child ? { workspaceChild: true } : null) : window.history.state
+  const previous = window.history.state
+  const previousDepth = previous?.settingsHubDepth
+  let settingsHubDepth: number | undefined
+  if (child || previousDepth) {
+    const source = sanitizedSearch(window.location.search)
+    const destination = new URL(href, window.location.href).searchParams
+    // Skip intermediate course tabs when returning to the filtered Settings page.
+    if (isSettingsChild(destination)) {
+      if (push && child && isSettingsHub(source)) settingsHubDepth = 1
+      else if (isSettingsChild(source) && Number.isSafeInteger(previousDepth) && previousDepth > 0)
+        settingsHubDepth = previousDepth + Number(push)
+    }
+  }
+  const state = push
+    ? child || settingsHubDepth
+      ? { workspaceChild: child, settingsHubDepth }
+      : null
+    : previousDepth === settingsHubDepth
+      ? previous
+      : { ...previous, settingsHubDepth }
   window.history[push ? 'pushState' : 'replaceState'](state, '', href)
   window.dispatchEvent(new PopStateEvent('popstate'))
   if (push) window.scrollTo(0, 0)
@@ -241,20 +331,33 @@ export function returnToParent(fallback: Record<string, string>) {
   else setQuery(fallback)
 }
 
+export function backToSettings(ar: boolean) {
+  return {
+    label: ar ? 'العودة إلى الإعدادات' : 'Back to settings',
+    onClick: () => {
+      const depth = window.history.state?.settingsHubDepth
+      if (Number.isSafeInteger(depth) && depth > 0) window.history.go(-depth)
+      else setQuery(settingsDestination('hub'))
+    },
+  }
+}
+
 export function courseListBack(ar: boolean, { clearStudentFilters = false } = {}) {
+  const section = sanitizedSearch(window.location.search).get('settingsSection')
+  if (section === 'hub') return backToSettings(ar)
   return {
     label: ar ? 'كل الدورات' : 'All courses',
-    onClick: () =>
-      setQuery(
-        {
-          view: 'courses',
-          courseView: '',
-          course: '',
-          q: '',
-          ...(clearStudentFilters ? { group: '', student: '' } : {}),
-        },
-        true,
-      ),
+    onClick: () => {
+      const values = {
+        view: 'courses',
+        courseView: '',
+        course: '',
+        q: '',
+        ...(clearStudentFilters ? { group: '', student: '' } : {}),
+      }
+      if (section === 'courses') returnToParent(values)
+      else setQuery(values, true)
+    },
   }
 }
 
@@ -328,6 +431,7 @@ export function navigateNotebook(
     {
       ...values,
       view: 'notebook',
+      settingsSection: '',
       tab,
       course: defaultCourse === undefined ? '' : defaultCourse || 'none',
     },

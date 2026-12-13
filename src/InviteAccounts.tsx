@@ -40,7 +40,7 @@ export function InviteAccounts({
   done: () => void
   openAccount: (userId: string) => void
   onSendingChange: (sending: boolean) => void
-  backLabel: string
+  backLabel?: string
 }) {
   const [firstName, setFirstName] = useState('')
   const [lastName, setLastName] = useState('')
@@ -99,9 +99,11 @@ export function InviteAccounts({
             : 'Send this message privately to the account holder. The password disappears when you leave this page.'}
         </p>
         <CopyableInvitation invitation={state.invitation} ar={ar}>
-          <button type="button" className="secondary workspace-page-back" onClick={done}>
-            {backLabel}
-          </button>
+          {backLabel && (
+            <button type="button" className="secondary workspace-page-back" onClick={done}>
+              {backLabel}
+            </button>
+          )}
         </CopyableInvitation>
       </div>
     )
@@ -130,9 +132,11 @@ export function InviteAccounts({
               : 'Add a unique phone number to create an account.'}
           </p>
         )}
-        <button type="button" className="secondary workspace-page-back" onClick={done}>
-          {backLabel}
-        </button>
+        {backLabel && (
+          <button type="button" className="secondary workspace-page-back" onClick={done}>
+            {backLabel}
+          </button>
+        )}
       </div>
     )
   }
@@ -289,7 +293,7 @@ export function InviteAccounts({
           </button>
         </>
       )}
-      {state.kind !== 'sending' && (
+      {backLabel && state.kind !== 'sending' && (
         <div className="role-actions">
           <button type="button" className="secondary workspace-page-back" onClick={done}>
             {backLabel}

@@ -22,7 +22,7 @@
     },
     {
       "id": "staff-settings-sync.spec.ts :: administrator reconnects and syncs attendance from Settings",
-      "evidence": "Disconnects, records Absent, and opens My changes from Profile. Reconnects in Settings with delivery held and opens My changes from the delayed toast. Releasing delivery confirms the save and keeps the mark when Attendance reopens."
+      "evidence": "Disconnects, records Absent and opens Settings. Course groups stay available while creation shortcuts are hidden. Opens My changes from Profile, reconnects in Settings with delivery held and opens My changes from the delayed toast. Releasing delivery confirms the save, restores Create accounts and keeps the mark when Attendance reopens."
     },
     {
       "id": "staff-settings-sync.spec.ts :: a saved mark stays on a focused view while another row is queued under a stale read",
@@ -58,7 +58,7 @@
     },
     {
       "id": "pwa.spec.ts :: recognized view keys open the cached shell offline and private navigation does not",
-      "evidence": "Disconnects after the worker controls the page. Recognized view keys, including New chat and one joint query, open the cached shell. Invitation, sign-in, token, and unknown-key URLs fail, and those values stay out of the cache."
+      "evidence": "Disconnects after the worker controls the page. Recognized view keys, including Settings search, New chat and one joint query, open the cached shell. Invitation, sign-in, token, and unknown-key URLs fail, and those values stay out of the cache."
     },
     {
       "id": "pwa.spec.ts :: allowlisted HTTP 5xx returns the canonical shell and private failures stay on the network",
@@ -95,6 +95,15 @@
     }
   ],
   "excluded": [
+    {
+      "kind": "unasserted",
+      "reason": "These connected Settings journeys check search, course choice and creation links. Offline coverage checks shell navigation and sync in Settings without exercising these actions.",
+      "tests": [
+        "settings-hub.spec.ts :: Settings searches and opens the selected course and creation forms in en",
+        "settings-hub.spec.ts :: Settings searches and opens the selected course and creation forms in ar",
+        "settings-hub.spec.ts :: Settings keeps the directory and creation links usable with no courses"
+      ]
+    },
     {
       "kind": "online-hold",
       "reason": "The browser holds an authenticated roster refresh while a new grant replaces the prior local generation. A disconnect cannot release authorized rows.",

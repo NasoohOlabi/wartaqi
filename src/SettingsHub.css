@@ -1,0 +1,385 @@
+.settings-hub {
+  --settings-line: var(--dark-border, #d9e8ea);
+  --settings-control-line: var(--dark-control-border, #789ea5);
+  --settings-ink: var(--dark-text, #133f46);
+  --settings-muted: var(--dark-muted, #496a71);
+  --settings-tint: var(--dark-raised, #eaf5f6);
+  --settings-accent: var(--dark-accent, #006d79);
+  --settings-course-ink: #f5fafc;
+  --settings-course-accent: #a6e2e5;
+  --settings-course-start: #004d57;
+  --settings-course-end: #136572;
+  --settings-course-select: #064650;
+  --settings-course-line: #b6e4e843;
+  inline-size: 100%;
+  max-inline-size: 80rem;
+  container: settings-hub / inline-size;
+  color: var(--settings-ink);
+}
+
+:root[data-theme='dark'] .settings-hub {
+  --settings-course-start: #173238;
+  --settings-course-end: #20454d;
+  --settings-course-select: #182b30;
+}
+
+.settings-hub .workspace-page-title {
+  gap: 0.75rem;
+}
+
+.settings-hub .workspace-page-actions {
+  flex: 0 1 23rem;
+  min-inline-size: 0;
+}
+
+.settings-hub-search {
+  position: relative;
+  inline-size: 100%;
+  color: var(--settings-muted);
+}
+
+.settings-hub-search > svg {
+  position: absolute;
+  inset-inline-start: 0.875rem;
+  inset-block-start: 50%;
+  translate: 0 -50%;
+  pointer-events: none;
+}
+
+.settings-hub .settings-hub-search input {
+  inline-size: 100%;
+  min-block-size: 44px;
+  padding-block: 0.5rem;
+  padding-inline: 2.625rem 0.875rem;
+  border-color: var(--settings-control-line);
+  border-radius: 0.75rem;
+  color: var(--settings-ink);
+}
+
+.settings-hub .settings-hub-search:has(> button) input {
+  padding-inline-end: 2.875rem;
+}
+
+.settings-hub-search input::placeholder {
+  color: var(--settings-muted);
+  opacity: 1;
+}
+
+.settings-hub-search input::-webkit-search-cancel-button {
+  appearance: none;
+}
+
+.settings-hub-search .icon-button {
+  position: absolute;
+  inset-inline-end: 0;
+  inset-block-start: 50%;
+  translate: 0 -50%;
+  color: var(--settings-muted);
+}
+
+.settings-hub-search .icon-button:hover {
+  background: var(--settings-tint);
+  color: var(--settings-ink);
+}
+
+.settings-hub-primary,
+.settings-hub-directory-grid,
+.settings-hub-results-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: clamp(0.75rem, 2cqi, 1.5rem);
+}
+
+.settings-hub h2 {
+  margin: 0;
+  font-size: 1.25rem;
+  font-weight: 650;
+  line-height: 1.3;
+}
+
+.settings-hub .settings-hub-course {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: 0.75rem;
+  overflow: hidden;
+  padding: clamp(0.875rem, 2.5cqi, 1.625rem);
+  border: 1px solid var(--settings-course-line);
+  border-radius: var(--wartaq-radius-large, 18px);
+  background: linear-gradient(115deg, var(--settings-course-start), var(--settings-course-end));
+  color: var(--settings-course-ink);
+}
+
+.settings-hub-course::before {
+  position: absolute;
+  z-index: -1;
+  inset-block-start: -10rem;
+  inset-inline-end: -4rem;
+  inline-size: 18rem;
+  aspect-ratio: 1;
+  border: 1px solid #cceaf237;
+  border-radius: 50%;
+  box-shadow:
+    0 0 0 1.75rem #cceaf211,
+    0 0 0 3.5rem #cceaf20b,
+    0 0 0 5.25rem #cceaf208;
+  content: '';
+  pointer-events: none;
+}
+
+.settings-hub-course-heading {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-inline-size: 0;
+}
+
+.settings-hub-course-heading > svg {
+  flex: none;
+  color: var(--settings-course-accent);
+}
+
+.settings-hub-course-select {
+  position: relative;
+  min-inline-size: 0;
+  inline-size: min(100%, 27rem);
+}
+
+.settings-hub .settings-hub-course .settings-hub-course-select select {
+  inline-size: 100%;
+  min-block-size: 44px;
+  appearance: none;
+  padding-block: 0.5rem;
+  padding-inline: 0.75rem 2.5rem;
+  border-color: #b6e4e896;
+  border-radius: 0.625rem;
+  background: var(--settings-course-select);
+  color: var(--settings-course-ink);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  color-scheme: dark;
+}
+
+.settings-hub-course-select > svg {
+  position: absolute;
+  inset-inline-end: 0.75rem;
+  inset-block-start: 50%;
+  translate: 0 -50%;
+  color: var(--settings-course-accent);
+  pointer-events: none;
+}
+
+.settings-hub-course-status {
+  margin: 0;
+  color: var(--settings-course-accent);
+}
+
+.settings-hub-course-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.5rem;
+}
+
+.settings-hub-link {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.625rem;
+  min-block-size: 44px;
+  padding: 0.375rem 0.5rem;
+  border-radius: 0.625rem;
+  color: var(--settings-ink);
+  text-decoration: none;
+}
+
+.settings-hub-link:hover {
+  background: var(--settings-tint);
+}
+
+.settings-hub :is(a, button, input, select):focus-visible {
+  outline: 3px solid var(--settings-accent);
+  outline-offset: 2px;
+}
+
+.settings-hub .settings-hub-course :is(a, select):focus-visible {
+  outline-color: var(--settings-course-accent);
+}
+
+.settings-hub-link-icon {
+  display: grid;
+  place-items: center;
+  inline-size: 2rem;
+  block-size: 2rem;
+  border-radius: 0.5rem;
+  background: var(--settings-tint);
+  color: var(--settings-accent);
+}
+
+.settings-hub-link-copy {
+  display: grid;
+  gap: 0.125rem;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.settings-hub-link-copy strong {
+  font-size: 0.9375rem;
+  font-weight: 650;
+}
+
+.settings-hub-link-copy > span {
+  color: var(--settings-muted);
+  font-size: 0.875rem;
+}
+
+.settings-hub-link-arrow {
+  color: var(--settings-muted);
+}
+
+.settings-hub-course-actions .settings-hub-link {
+  border: 1px solid var(--settings-course-line);
+  background: #f5fafc0d;
+  color: inherit;
+}
+
+.settings-hub-course-actions .settings-hub-link:hover {
+  background: #f5fafc20;
+}
+
+.settings-hub-course .settings-hub-link-icon {
+  inline-size: 1.25rem;
+  block-size: 1.25rem;
+  background: transparent;
+  color: var(--settings-course-accent);
+}
+
+.settings-hub-course .settings-hub-link-arrow {
+  color: var(--settings-course-accent);
+}
+
+.settings-hub .settings-hub-quick,
+.settings-hub .settings-hub-category,
+.settings-hub .settings-hub-results-grid,
+.settings-hub .settings-hub-no-results {
+  padding: clamp(0.75rem, 2cqi, 1.25rem);
+}
+
+.settings-hub-quick h2,
+.settings-hub-category h3 {
+  margin: 0 0 0.375rem;
+  padding: 0 0.5rem 0.625rem;
+  border-block-end: 1px solid var(--settings-line);
+}
+
+.settings-hub-category h3 {
+  color: var(--settings-accent);
+  font-size: 0.9375rem;
+  font-weight: 650;
+}
+
+.settings-hub-category .settings-hub-link {
+  min-block-size: 3.5rem;
+}
+
+.settings-hub-directory {
+  margin-block-start: clamp(1rem, 3cqi, 1.75rem);
+}
+
+.settings-hub-directory > h2 {
+  margin-block-end: 0.75rem;
+}
+
+.settings-hub-results {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.settings-hub .settings-hub-results-grid {
+  gap: 0.5rem;
+}
+
+.settings-hub .settings-hub-no-results {
+  margin: 0;
+  color: var(--settings-muted);
+}
+
+@container settings-hub (min-width: 36rem) {
+  .settings-hub-primary:has(> .settings-hub-quick) {
+    grid-template-columns: minmax(0, 5fr) minmax(0, 3fr);
+  }
+
+  .settings-hub-directory-grid,
+  .settings-hub-results-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@container settings-hub (max-width: 48rem) {
+  .settings-hub-course-actions .settings-hub-link {
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 0.375rem;
+  }
+
+  .settings-hub-course-actions .settings-hub-link-arrow {
+    display: none;
+  }
+}
+
+@container settings-hub (max-width: 26rem) {
+  .settings-hub .workspace-page-title {
+    flex-wrap: wrap;
+  }
+
+  .settings-hub .workspace-page-actions {
+    flex: 1 0 100%;
+  }
+}
+
+@media (orientation: landscape) and (max-height: 500px) {
+  .settings-hub .workspace-page-header,
+  .settings-hub-directory > h2 {
+    margin-block-end: 0.625rem;
+  }
+
+  .settings-hub-directory {
+    margin-block-start: 0.75rem;
+  }
+
+  @container settings-hub (min-width: 30rem) {
+    .settings-hub-primary:has(> .settings-hub-quick) {
+      grid-template-columns: minmax(0, 5fr) minmax(0, 3fr);
+    }
+
+    .settings-hub .settings-hub-course {
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+      align-items: center;
+      gap: 0.5rem;
+      padding: 0.75rem;
+    }
+
+    .settings-hub-course-actions {
+      grid-column: 1 / -1;
+    }
+
+    .settings-hub-course-heading h2,
+    .settings-hub-quick h2 {
+      font-size: 1rem;
+    }
+
+    .settings-hub-course-actions .settings-hub-link-copy strong {
+      font-size: 0.875rem;
+    }
+
+    .settings-hub .settings-hub-quick {
+      padding: 0.625rem;
+    }
+
+    .settings-hub-quick h2 {
+      margin: 0;
+      padding-block-end: 0.25rem;
+    }
+  }
+}

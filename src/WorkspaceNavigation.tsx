@@ -9,6 +9,7 @@ import {
   openChildView,
   queryHref,
   setQuery,
+  settingsDestination,
   useQueryState,
 } from './queryState'
 import { WartaqIcon, WartaqLogo } from './brand/components'
@@ -62,14 +63,17 @@ export function WorkspaceNavigation({
       : defaultCourse
   const roster = query.view === 'notebook' && query.tab === 'roster'
   const studentSubview = ['student', 'add-student', 'edit-student'].includes(query.view)
-  const coursesActive = query.view === 'courses' || (studentSubview && !!query.courseView)
-  const settingsActive = [
-    'settings',
-    'administration',
-    'history',
-    'telegram',
-    'invitation-message',
-  ].includes(query.view)
+  const settingsCourse =
+    (query.settingsSection === 'hub' || query.settingsSection === 'courses') &&
+    (query.view === 'courses' || (studentSubview && !!query.courseView))
+  const settingsAddStudent =
+    query.view === 'add-student' && !query.courseView && query.settingsSection === 'hub'
+  const coursesActive =
+    !settingsCourse && (query.view === 'courses' || (studentSubview && !!query.courseView))
+  const settingsActive =
+    settingsCourse ||
+    settingsAddStudent ||
+    ['settings', 'administration', 'history', 'telegram', 'invitation-message'].includes(query.view)
   const messagesActive = query.view === 'messages'
   const messagesButton = (
     <a
@@ -87,7 +91,8 @@ export function WorkspaceNavigation({
       <span>{language === 'ar' ? 'الرسائل' : 'Messages'}</span>
     </a>
   )
-  const notebookActive = query.view === 'notebook' || (studentSubview && !query.courseView)
+  const notebookActive =
+    query.view === 'notebook' || (studentSubview && !query.courseView && !settingsAddStudent)
   const courseNumber = courseName?.match(/^وارتق\s+([0-9\u0660-\u0669\u06f0-\u06f9]+)$/u)?.[1]
   const switcher = useRef<HTMLDetailsElement>(null)
   useEffect(() => {
@@ -305,6 +310,7 @@ export function WorkspaceNavigation({
                   setQuery(
                     {
                       view: 'courses',
+                      settingsSection: '',
                       courseView: '',
                       course: '',
                       q: '',
@@ -358,18 +364,7 @@ export function WorkspaceNavigation({
               <button
                 className={settingsActive ? 'active' : ''}
                 aria-current={settingsActive ? 'page' : undefined}
-                onClick={() =>
-                  setQuery(
-                    {
-                      view: 'settings',
-                      student: '',
-                      settingsSection: '',
-                      courseView: '',
-                      account: '',
-                    },
-                    true,
-                  )
-                }
+                onClick={() => setQuery(settingsDestination('hub'), true)}
               >
                 <Settings size={20} strokeWidth={1.6} aria-hidden="true" />
                 <span>{language === 'ar' ? 'الإعدادات' : 'Settings'}</span>

@@ -3370,3 +3370,17 @@ All 22 Rust Telegram tests passed locally, including crash recovery and shutdown
 The owner requested the remaining audit fixes. Keep legacy batches isolated by account and leave foreign data untouched. Bind queued edits and conflict details to the current access generation. Retain prior work for revalidation by a complete authenticated notebook. Batch up to 100 independent marks and serialize repeated edits. Rust sync takes shared ledger and sorted mark/event locks so unrelated syncs can proceed together while corrections remain exclusive.
 
 All 69 Rust web tests passed against disposable PostgreSQL 17. The independent database test confirmed retry progress with another shared ledger holder. The grant-change, offline restart, shared browser and repeated-mark checks passed in focused or release browser runs. The first offline suite found an incorrect retry assertion and a mobile timeout. Adjusted the assertion to match the server outcomes and reran against the verification build. Older open tabs must reload to use the new queue rules. No live identities, real rosters, physical devices or performance benchmarks were used.
+
+## 2026-12-13 11:27 Asia/Damascus - Simplify administrator Settings
+
+The owner wanted the same shorter path to course work as in Ashbal. Replaced the section tabs with an English and Arabic directory, search and direct links to groups, membership, grades and editing for the selected course. Quick access opens Add student, Create accounts and Create course. The Settings picker leaves the notebook default unchanged. Back restores the course and search, including after reload. Existing account and roster bookmarks still open their saved destinations.
+
+Checked both themes, keyboard and touch, 320px and landscape phones, and desktop in Chromium. Kept unscoped history accessible, fitted the student toolbar and all six phone navigation labels, and updated the invitation return and cached URL checks. The offline suite passed 36 cases with two skips. Ran the cross-account sync case separately on desktop with disposable PostgreSQL 17 and verified delivery to the student after reconnecting. The database-enabled test run passed 183 cases with 11 skips. Removed the test container. All records were synthetic. Live sign-in, physical devices and performance benchmarks were outside the local checks.
+
+The final `npm run verify:release` passed, including the production build, artifact checks, 169 tests with 25 skips, 398 browser checks with 10 skips, secret scans and the dependency audit. Type checking also passed. Railway verification follows the merge.
+
+## 2026-12-13 11:43 Asia/Damascus - Keep the Settings student heading on one line
+
+PR #311 failed the 320px phone layout check on Linux. Reproduced the 48px double-line heading in the matching Playwright Linux image. The general table toolbar rule took 8px of space between the title and controls, leaving 72px for a 73.4px label. Made the compact student toolbar selector specific enough to apply its intended 2px gap. The heading now measures 24px in English and Arabic with the original 44px controls.
+
+The unchanged phone-link and administrator role journeys passed on desktop and mobile in Linux Chromium with synthetic accounts. The disposable browser containers were removed. The full `npm run verify:release` passed with 398 browser checks and 10 skips, including passes for both phone-link cases. Physical phones were not exercised.

@@ -43,6 +43,7 @@ import {
 import {
   attendanceColumn,
   attendanceTableId,
+  backToSettings,
   courseListBack,
   isAttendanceTab,
   navigateNotebook,
@@ -62,7 +63,7 @@ import { courseAttendance, effectiveGradeResult } from '../shared/courseGrading'
 import { NotebookDashboard, SessionDateStepper } from './NotebookDashboard'
 import { WorkspaceNavigation } from './WorkspaceNavigation'
 import { CopyViewLink } from './CopyViewLink'
-import { SettingsNavigation } from './SettingsNavigation'
+import { SettingsHub } from './SettingsHub'
 import type { SaveStudentProfile } from './useLedger'
 import { StaffReplicaProvider } from './StaffReplica'
 import { openStaffChanges, useStaffReplica } from './staffReplicaContext'
@@ -77,6 +78,7 @@ import { InvitationMessageViewer } from './InvitationMessageViewer'
 import { StudentAttendance } from './StudentAttendance'
 import { CoursePageHeader, Courses } from './Courses'
 import { WorkspacePageHeader } from './WorkspacePageHeader'
+import { WorkspaceBackButton } from './WorkspaceBackButton'
 import type { Profile } from './ProfileMenu'
 import { ProfileSettings } from './ProfileSettings'
 import { teacherStudentUpdateSchema, type NeonTeacher } from '../shared/neon'
@@ -97,7 +99,7 @@ function administratorNotebookFocus(
   if (query.view === 'history' || (query.view === 'courses' && query.courseView === 'history'))
     return { kind: 'history', course: query.course, student: query.student, before: query.before }
   if (query.view === 'student' && query.student) return { kind: 'student', student: query.student }
-  if (query.view === 'changes' || (query.view === 'add-student' && query.courseView === 'students'))
+  if (['settings', 'administration', 'add-student', 'edit-student', 'changes'].includes(query.view))
     return { kind: 'catalog' }
   if (query.view === 'courses') {
     return query.courseView === 'grades' && query.course
@@ -146,8 +148,12 @@ export default function Workspace({ goHome }: { goHome: () => void }) {
                 offline
                 profile={profile}
                 leave={signOut}
+                back={query.view === 'telegram' ? backToSettings(language === 'ar') : undefined}
               />
               <main id="main-content" tabIndex={-1} className="workspace-main">
+                {query.view === 'telegram' && (
+                  <WorkspaceBackButton {...backToSettings(language === 'ar')} />
+                )}
                 <p role="status">
                   {language === 'ar'
                     ? 'اتصل بوارتق لفتح هذه الصفحة.'
@@ -163,6 +169,7 @@ export default function Workspace({ goHome }: { goHome: () => void }) {
         const administratorSettings =
           administrator &&
           ['settings', 'administration', 'add-student', 'edit-student'].includes(query.view)
+        const settingsHub = administrator && query.settingsHub
         const newStudentCourse =
           query.view === 'add-student' && query.courseView === 'students' ? query.course : ''
         const content = (
@@ -201,11 +208,20 @@ export default function Workspace({ goHome }: { goHome: () => void }) {
                 profile={profile}
                 cached={cached}
               />
+            ) : settingsHub ? (
+              <AdministratorSettingsHub
+                userId={userId}
+                canWrite={account.canWrite}
+                signOut={signOut}
+                profile={profile}
+                cached={cached}
+              />
             ) : administratorSettings ? (
               <AdminConsole
                 cached={cached}
-                key={`${userId}:${account.id}:${query.view === 'add-student'}`}
+                key={`${userId}:${account.id}:${query.view}:${query.settingsSection}`}
                 userId={userId}
+                canWrite={account.canWrite}
                 signOut={signOut}
                 profile={profile}
                 initialCreateStudent={query.view === 'add-student'}
@@ -228,14 +244,23 @@ export default function Workspace({ goHome }: { goHome: () => void }) {
             key={`${userId}:${account.role}:${account.id}`}
             neon={{ userId, teacher: account }}
             cached={cached}
-            notebookView={!administratorSettings || Boolean(newStudentCourse)}
+            notebookView={
+              !administratorSettings ||
+              settingsHub ||
+              Boolean(newStudentCourse) ||
+              (query.view === 'add-student' && query.settingsSection === 'hub')
+            }
             focus={administrator ? administratorNotebookFocus(query) : undefined}
           >
             {content}
           </StaffReplicaProvider>
         )
         return administrator ? (
-          <AdminReplicaProvider key={`${userId}:${account.id}`} userId={userId}>
+          <AdminReplicaProvider
+            key={`${userId}:${account.id}`}
+            userId={userId}
+            enabled={!settingsHub}
+          >
             <GradeSyncNotice userId={userId} confirmed={!cached} />
             {staff}
           </AdminReplicaProvider>
@@ -244,6 +269,67 @@ export default function Workspace({ goHome }: { goHome: () => void }) {
         )
       }}
     </NeonAuth>
+  )
+}
+
+function AdministratorSettingsHub({
+  userId,
+  canWrite,
+  signOut,
+  profile,
+  cached,
+}: {
+  userId: string
+  canWrite: boolean
+  signOut: () => void
+  profile: Profile
+  cached?: CachedAccess
+}) {
+  const { t, errorMessage } = useLanguage()
+  const { course } = useQueryState()
+  const ledger = useStaffReplica()
+  const offline = Boolean(cached) || ledger.offline
+  const preference = useCoursePreference(userId, ledger.loaded, ledger.courses)
+  const selectedCourse =
+    ledger.courses.find((item) => item.id === course) ??
+    ledger.courses.find((item) => item.id === preference.defaultCourse) ??
+    ledger.courses.find((item) => item.open) ??
+    ledger.courses[0]
+  const coursesLoaded = ledger.loaded && preference.ready
+
+  return (
+    <div className="workspace">
+      <WorkspaceNavigation
+        administrator
+        defaultCourse={preference.defaultCourse}
+        offline={offline}
+        profile={
+          ledger.offlinePendingCount > 0 ? { ...profile, openChanges: openStaffChanges } : profile
+        }
+        leave={signOut}
+      />
+      <main id="main-content" className="workspace-main" tabIndex={-1}>
+        <SettingsHub
+          courses={ledger.courses}
+          selectedCourseId={selectedCourse?.id ?? ''}
+          onSelectCourse={(id) => setQuery({ course: id })}
+          canWrite={canWrite && !offline}
+          coursesLoaded={coursesLoaded}
+        />
+        {ledger.error && (
+          <div className="space-y-2">
+            <p role="alert">{errorMessage(ledger.error)}</p>
+            <button
+              className="secondary"
+              disabled={ledger.busy}
+              onClick={() => void ledger.refresh()}
+            >
+              {t('Try again')}
+            </button>
+          </div>
+        )}
+      </main>
+    </div>
   )
 }
 
@@ -512,6 +598,12 @@ function Notebook({
     label: language === 'ar' ? 'رجوع' : 'Back',
     onClick: () => returnToParent({ view: 'notebook' }),
   }
+  const settingsBack = backToSettings(language === 'ar')
+  const settingsCourses =
+    administrator &&
+    query.view === 'courses' &&
+    !query.courseView &&
+    query.settingsSection === 'courses'
   const back =
     query.view === 'student'
       ? { label: studentBackLabel, onClick: returnToList }
@@ -522,7 +614,9 @@ function Notebook({
               clearStudentFilters:
                 !selectedCourse || query.courseView === 'create' || query.courseView === 'edit',
             })
-          : undefined
+          : settingsHistory || settingsCourses
+            ? settingsBack
+            : undefined
   const navigation = (
     <WorkspaceNavigation
       back={back}
@@ -625,14 +719,9 @@ function Notebook({
         {offlineNotice}
         {settingsHistory && (
           <WorkspacePageHeader
-            title={
-              language === 'ar'
-                ? '\u0627\u0644\u0625\u0639\u062f\u0627\u062f\u0627\u062a'
-                : 'Settings'
-            }
-          >
-            <SettingsNavigation current="history" />
-          </WorkspacePageHeader>
+            title={t('History & corrections')}
+            parent={<WorkspaceBackButton {...settingsBack} />}
+          />
         )}
         {courseHistory && selectedCourse && (
           <CoursePageHeader course={selectedCourse} ar={language === 'ar'} current="history" />
@@ -983,7 +1072,7 @@ function Notebook({
                 projected={projected}
                 students={students}
                 save={ledger.save}
-                inSettings={administrator}
+                showHeading={!settingsHistory}
                 page={historyPage}
               />
             )}
@@ -2568,13 +2657,13 @@ function History({
   projected,
   students,
   save,
-  inSettings,
+  showHeading,
   page,
 }: {
   projected: Projection
   students: Student[]
   save: Save
-  inSettings: boolean
+  showHeading: boolean
   page?: { nextBefore: string | null }
 }) {
   const { t, language } = useLanguage()
@@ -2604,10 +2693,9 @@ function History({
       ids.has(payload.studentId)
     )
   })
-  const Heading = inSettings ? 'h2' : 'h1'
   return (
     <section className="panel">
-      <Heading className="title">{t('History & corrections')}</Heading>
+      {showHeading && <h2 className="title">{t('History & corrections')}</h2>}
       {page && (query.q || query.group || query.student) && (
         <label className="block max-w-md mt-3">
           {language === 'ar' ? 'ابحث في السجل الكامل باسم الطالب' : 'Search all history by student'}

@@ -357,10 +357,10 @@ test('every staff table column sorts and filters without writes', async ({ page 
     await expect(page.locator('table tbody tr')).toHaveCount(2)
     await expect(page.locator('thead th[aria-sort="none"]')).toHaveCount(2)
   }
-  await page.goto('/?page=app&view=settings')
+  await page.goto('/?page=app&view=settings&settingsSection=hub')
   await page
-    .getByRole('navigation', { name: 'Settings sections' })
-    .getByRole('link', { name: 'Students' })
+    .getByRole('navigation', { name: 'Settings directory' })
+    .getByRole('link', { name: 'Students', exact: true })
     .click()
   const table = page.locator('table')
   await everyColumn(table, 8, true)

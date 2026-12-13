@@ -213,6 +213,10 @@ test('administrator reconnects and syncs attendance from Settings', async ({ con
     .click()
   const settings = page.getByRole('heading', { name: 'Settings', exact: true })
   await expect(settings).toBeVisible()
+  await expect(page).toHaveURL(/settingsSection=hub/)
+  const quickAccess = page.getByRole('navigation', { name: 'Quick access' })
+  await expect(quickAccess).toHaveCount(0)
+  await expect(page.getByRole('link', { name: 'Manage groups' })).toBeVisible()
   const waiting = page.locator('[data-slot="toast"]').filter({
     hasText: 'Saved on this device. Waiting to sync.',
   })
@@ -254,6 +258,7 @@ test('administrator reconnects and syncs attendance from Settings', async ({ con
   await expect(waiting).toBeHidden()
   await expect(success).toBeVisible()
   await expect(settings).toBeVisible()
+  await expect(quickAccess.getByRole('link', { name: 'Create accounts' })).toBeVisible()
   await page
     .getByRole('navigation', { name: 'Main navigation' })
     .getByRole('button', { name: 'Attendance', exact: true })

@@ -4,6 +4,7 @@ export const appViewQueryKeys = [
   'tab',
   'view',
   'settingsSection',
+  'settingsSearch',
   'date',
   'from',
   'to',

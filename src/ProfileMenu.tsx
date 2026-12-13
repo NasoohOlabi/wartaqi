@@ -4,7 +4,7 @@ import type { z } from 'zod'
 import type { invitationProfileInputSchema } from '../shared/invitations'
 import { ThemeChoices } from './i18n'
 import { useLanguage } from './useLanguage'
-import { openChildView, setQuery } from './queryState'
+import { openChildView, setQuery, settingsDestination } from './queryState'
 import type { InvitationProfile } from './neon'
 import { AccountChoices } from './AccountChoices'
 
@@ -152,16 +152,7 @@ export function ProfileMenu({
               disabled={offline}
               onClick={() => {
                 setOpen(false)
-                setQuery(
-                  {
-                    view: 'settings',
-                    student: '',
-                    settingsSection: '',
-                    courseView: '',
-                    account: '',
-                  },
-                  true,
-                )
+                setQuery(settingsDestination('hub'), true)
               }}
             >
               <Settings size={18} aria-hidden="true" />{' '}

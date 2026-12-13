@@ -8,10 +8,11 @@ import {
 } from '../shared/telegram-conversations'
 import { request } from './neon'
 import type { Profile } from './ProfileMenu'
-import { SettingsNavigation } from './SettingsNavigation'
+import { backToSettings } from './queryState'
 import { useLanguage } from './useLanguage'
 import { WorkspaceNavigation } from './WorkspaceNavigation'
 import { WorkspacePageHeader } from './WorkspacePageHeader'
+import { WorkspaceBackButton } from './WorkspaceBackButton'
 
 type Conversations = z.infer<typeof telegramConversationsSchema>
 type Turns = z.infer<typeof telegramConversationTurnsSchema>
@@ -126,6 +127,7 @@ export function TelegramConversationsPage({
       setError(false)
     },
   }
+  const settingsBack = backToSettings(ar)
 
   return (
     <div className="workspace">
@@ -133,12 +135,13 @@ export function TelegramConversationsPage({
         administrator
         profile={profile}
         leave={signOut}
-        back={selected ? back : undefined}
+        back={selected ? back : settingsBack}
       />
       <main id="main-content" className="workspace-main" tabIndex={-1}>
-        <WorkspacePageHeader title={ar ? 'محادثات تيليغرام' : 'Telegram conversations'}>
-          <SettingsNavigation current="telegram" />
-        </WorkspacePageHeader>
+        <WorkspacePageHeader
+          title={ar ? 'محادثات تيليغرام' : 'Telegram conversations'}
+          parent={!selected && <WorkspaceBackButton {...settingsBack} />}
+        />
         <section className="panel space-y-4" aria-busy={loading}>
           {selected ? (
             <>

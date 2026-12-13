@@ -26,7 +26,12 @@ function roleProjectionReader<T>(definition: RoleReplica<T>) {
   })
 }
 
-export function useRoleReplica<T>(definition: RoleReplica<T>, userId: string, accountId?: string) {
+export function useRoleReplica<T>(
+  definition: RoleReplica<T>,
+  userId: string,
+  accountId?: string,
+  enabled = true,
+) {
   const generation = replicaScope(definition, userId)?.generation
   const [snapshot, setSnapshot] = useState<{
     userId: string
@@ -39,6 +44,7 @@ export function useRoleReplica<T>(definition: RoleReplica<T>, userId: string, ac
   const refresh = useCallback(() => activeRefresh.current?.(), [])
 
   useEffect(() => {
+    if (!enabled) return
     let disposed = false
     let confirmed = false
     let current: { data: T } | undefined
@@ -109,7 +115,7 @@ export function useRoleReplica<T>(definition: RoleReplica<T>, userId: string, ac
       activeRefresh.current = null
       unsubscribe()
     }
-  }, [accountId, definition, generation, userId])
+  }, [accountId, definition, enabled, generation, userId])
 
   const data =
     snapshot?.userId === userId && snapshot.generation === generation ? snapshot.data : null
@@ -123,12 +129,14 @@ const AdminReplicaContext = createContext<AdminBoardReplica | null>(null)
 
 export function AdminReplicaProvider({
   userId,
+  enabled = true,
   children,
 }: {
   userId: string
+  enabled?: boolean
   children: ReactNode
 }) {
-  const board = useRoleReplica(adminBoardReplica, userId)
+  const board = useRoleReplica(adminBoardReplica, userId, undefined, enabled)
   return createElement(AdminReplicaContext.Provider, { value: board }, children)
 }
 

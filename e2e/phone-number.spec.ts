@@ -118,7 +118,7 @@ test('staff phone links remain usable in both languages', async ({ page }) => {
   await clickAccountAction(page, 'English')
   await clickAccountAction(page, 'Settings')
   await page
-    .getByRole('navigation', { name: 'Settings sections' })
+    .getByRole('navigation', { name: 'Settings directory' })
     .getByRole('link', { name: 'Students', exact: true })
     .click()
   for (const ar of [false, true]) {

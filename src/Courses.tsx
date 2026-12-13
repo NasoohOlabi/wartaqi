@@ -1,5 +1,7 @@
 import { Toast } from '@base-ui/react/toast'
 import './course-sections.css'
+import { WorkspaceBackButton } from './WorkspaceBackButton'
+import type { WorkspaceBack } from './WorkspaceNavigation'
 import { WorkspacePageHeader } from './WorkspacePageHeader'
 import { RowActions } from './RowActions'
 import { formatLevel } from './levelFormat'
@@ -49,7 +51,13 @@ import { CourseExportDialog } from './CourseExportDialog'
 import { newEditVersion } from './accountRequest'
 import { request } from './neon'
 import { useLanguage } from './useLanguage'
-import { courseListBack, openChildView, setQuery, useQueryState } from './queryState'
+import {
+  backToSettings,
+  courseListBack,
+  openChildView,
+  setQuery,
+  useQueryState,
+} from './queryState'
 import { createStudentSearch } from './studentSearch'
 
 type Board = ReturnType<typeof neonAdminBoardSchema.parse>
@@ -427,6 +435,7 @@ function CourseSections({
   ar: boolean
   current: 'students' | 'groups' | 'grades' | 'history'
 }) {
+  const { settingsSection } = useQueryState()
   const sections = [
     {
       id: 'students',
@@ -482,7 +491,15 @@ function CourseSections({
             )
           }}
           aria-current={current === id ? 'page' : undefined}
-          href={`?${new URLSearchParams({ page: 'app', view: 'courses', course: courseId, courseView: id })}`}
+          href={`?${new URLSearchParams({
+            page: 'app',
+            view: 'courses',
+            course: courseId,
+            courseView: id,
+            ...((settingsSection === 'hub' || settingsSection === 'courses') && {
+              settingsSection,
+            }),
+          })}`}
         >
           {label}
         </a>
@@ -502,6 +519,7 @@ export function CoursePageHeader({
   current: 'students' | 'groups' | 'grades' | 'history'
   actions?: React.ReactNode
 }) {
+  const { settingsSection } = useQueryState()
   const section = {
     students: ar
       ? '\u0625\u062f\u0627\u0631\u0629 \u0627\u0644\u0637\u0644\u0627\u0628'
@@ -515,11 +533,7 @@ export function CoursePageHeader({
   const back = courseListBack(ar)
   return (
     <WorkspacePageHeader
-      parent={
-        <button className="secondary workspace-page-back" onClick={back.onClick}>
-          {back.label}
-        </button>
-      }
+      parent={<CourseBackButton back={back} iconOnly={settingsSection === 'hub'} />}
       title={
         <>
           <bdi>{course.name}</bdi>
@@ -531,6 +545,16 @@ export function CoursePageHeader({
     >
       <CourseSections courseId={course.id} ar={ar} current={current} />
     </WorkspacePageHeader>
+  )
+}
+
+function CourseBackButton({ back, iconOnly }: { back: WorkspaceBack; iconOnly: boolean }) {
+  return iconOnly ? (
+    <WorkspaceBackButton {...back} />
+  ) : (
+    <button className="secondary workspace-page-back" onClick={back.onClick}>
+      {back.label}
+    </button>
   )
 }
 
@@ -647,8 +671,20 @@ export function Courses({
     readbackQueue.current = operation.then(() => undefined)
     return operation
   }
-  const go = (courseView: string, courseId = query.course) =>
-    setQuery({ courseView, course: courseId, q: '', group: '', student: '' }, true)
+  const settingsCourseList = query.settingsSection === 'courses'
+  const settingsShortcut = query.settingsSection === 'hub'
+  const go = (courseView: string, courseId = query.course) => {
+    const values = {
+      courseView,
+      course: courseId,
+      q: '',
+      group: '',
+      student: '',
+      ...(settingsShortcut && !courseView ? { settingsSection: 'courses' } : {}),
+    }
+    if (settingsCourseList && !query.courseView && courseView) openChildView(values)
+    else setQuery(values, true)
+  }
   const back = courseListBack(ar, { clearStudentFilters: true })
   const courseEntries = enrollments.filter((item) => item.courseId === query.course)
   const boardStudents = board?.students
@@ -738,7 +774,10 @@ export function Courses({
     <section className="panel space-y-5">
       {!query.courseView && (
         <TableToolbar model={courses.length ? courseTable : undefined}>
-          <h1 className="title">{ar ? 'الدورات' : 'Courses'}</h1>
+          <div className="flex min-w-0 items-center gap-2">
+            {settingsCourseList && <WorkspaceBackButton {...backToSettings(ar)} />}
+            <h1 className="title">{ar ? 'الدورات' : 'Courses'}</h1>
+          </div>
         </TableToolbar>
       )}
       {cached?.offline && (
@@ -887,11 +926,7 @@ export function Courses({
       {(query.courseView === 'create' || (query.courseView === 'edit' && course)) && (
         <>
           <WorkspacePageHeader
-            parent={
-              <button className="secondary workspace-page-back" onClick={back.onClick}>
-                {back.label}
-              </button>
-            }
+            parent={<CourseBackButton back={back} iconOnly={settingsShortcut} />}
             title={
               query.courseView === 'create'
                 ? ar
@@ -908,7 +943,11 @@ export function Courses({
             ar={ar}
             busy={busy || offline}
             submit={async (id, name) => {
-              if (await submit('/api/admin/courses', { id, name })) go('', '')
+              const source = window.location.search
+              if (!(await submit('/api/admin/courses', { id, name }))) return
+              if (window.location.search !== source) return
+              if (settingsCourseList) back.onClick()
+              else go('', '')
             }}
           />
         </>
@@ -920,11 +959,7 @@ export function Courses({
               ? '\u0627\u0644\u062f\u0648\u0631\u0629 \u063a\u064a\u0631 \u0645\u062a\u0627\u062d\u0629'
               : 'Course unavailable'
           }
-          parent={
-            <button className="secondary workspace-page-back" onClick={back.onClick}>
-              {back.label}
-            </button>
-          }
+          parent={<CourseBackButton back={back} iconOnly={settingsShortcut} />}
         />
       )}
       {course && query.courseView === 'groups' && (
