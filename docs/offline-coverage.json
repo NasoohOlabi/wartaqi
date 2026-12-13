@@ -18,7 +18,7 @@
     },
     {
       "id": "workspace-sync.spec.ts :: offline teacher edits reach a second signed-in student over live sync",
-      "evidence": "Activates the worker, reloads offline, queues Present, and checks one event. The student cell paints while its read is held, then the mark is cleared and set to Present again. With the Rust executable, the teacher confirms an online assistant proposal and verifies student delivery, replay rejection and the updated mark in a session reply. A reload restores the saved chat for the teacher, rejects a student read and answers a date follow-up. The test skips without TEST_RAILWAY_DATABASE_URL and on the mobile project."
+      "evidence": "Activates the worker, reloads offline, queues Present, and checks one event. The student cell paints while its read is held, then the mark is cleared and set to Present again. With the Rust executable, the teacher confirms an online assistant proposal and verifies student delivery, replay rejection and the updated mark in a session reply. A reload restores the saved chat for the teacher, rejects a student read and answers a date follow-up. An Arabic link request after reload opens the corrected session for a newly added course without writing another event. The test skips without TEST_RAILWAY_DATABASE_URL and on the mobile project."
     },
     {
       "id": "role-replica.spec.ts :: warm attendance is scoped to the last grant and disappears on confirmed withdrawal",
@@ -128,6 +128,8 @@
       "kind": "unasserted",
       "reason": "These connected assistant cases cover access, rendering, downloads and approval decisions. Only the dedicated disconnection case exercises network loss.",
       "tests": [
+        "assistant.spec.ts :: attendance links open the selected session from new and reloaded answers in en",
+        "assistant.spec.ts :: attendance links open the selected session from new and reloaded answers in ar",
         "assistant.spec.ts :: saved chats can be found, resumed, organized and deleted in en",
         "assistant.spec.ts :: saved chats can be found, resumed, organized and deleted in ar",
         "assistant.spec.ts :: teacher previews, cancels and confirms once each",

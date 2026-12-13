@@ -1,6 +1,8 @@
 import { expect, test, type Page, type Route } from '@playwright/test'
 import { readFile } from 'node:fs/promises'
 import writeExcelFile from 'write-excel-file/universal'
+import { makeEvent } from '../shared/ledger'
+import { neonSnapshotSchema, type NeonSnapshot } from '../shared/neon'
 import type { AssistantChatMessage, AssistantRating } from '../src/siteAssistantApi'
 import { clickAccountAction } from './profileActions'
 import { chatFixture } from './assistantHistory'
@@ -38,6 +40,7 @@ async function mockSite(
   credentials = {},
   history?: (route: Route) => Promise<void>,
   quality?: (route: Route) => Promise<void>,
+  notebook?: Pick<NeonSnapshot, 'students' | 'courses' | 'enrollments' | 'events'>,
 ) {
   const id = identities[role]
   const account = {
@@ -92,7 +95,7 @@ async function mockSite(
         return route.fulfill({ json: { account } })
       case '/api/notebook':
         return route.fulfill({
-          json: { teacher: account, students: [], events: [], courses: [course] },
+          json: { teacher: account, students: [], events: [], courses: [course], ...notebook },
         })
       case '/api/admin':
         return route.fulfill({ json: { accounts: [], teachers: [], students: [] } })
@@ -178,6 +181,148 @@ for (const language of ['en', 'ar'] as const) {
   const qualityTitle = ar ? 'جودة المساعد' : 'Assistant quality'
   const helpful = ar ? 'إجابة مفيدة' : 'Helpful answer'
   const unhelpful = ar ? 'إجابة غير مفيدة' : 'Unhelpful answer'
+
+  test(`attendance links open the selected session from new and reloaded answers in ${language}`, async ({
+    page,
+  }, testInfo) => {
+    const fixture = chatFixture(ar)
+    const date = '2026-12-12'
+    const anotherDate = '2026-12-10'
+    const target = { id: '40000000-0000-4000-8000-000000000002', name: 'دورة التجويد', open: true }
+    const learner = {
+      kind: 'student' as const,
+      studentId: crypto.randomUUID(),
+      name: ar ? 'طالب تجريبي' : 'Synthetic learner',
+      group: '',
+      active: true,
+    }
+    const enrollment = {
+      id: crypto.randomUUID(),
+      courseId: target.id,
+      studentId: learner.studentId,
+      level: '',
+      practical: null,
+      theory: null,
+    }
+    const summary = [
+      `${target.name} — ${date}`,
+      ...Array.from({ length: 10 }, (_, index) =>
+        ar ? `طالب ${index + 1}: حاضر` : `Learner ${index + 1}: Present`,
+      ),
+      ar ? 'افتح الحضور لعرض البقية.' : 'Open Attendance to see the rest.',
+    ].join('\n')
+    const followUp = ar ? 'تفضل رابط جدول الحضور الكامل.' : 'Here is the full attendance table.'
+    const label = ar ? 'فتح جدول الحضور الكامل' : 'Open full attendance table'
+    const href = (sessionDate: string) =>
+      `/?page=app&view=notebook&tab=attendance&course=${target.id}&date=${sessionDate}`
+
+    const calls = await mockSite(
+      page,
+      'teacher',
+      (call, route) => {
+        const record = fixture.records.get(call.conversationId)!
+        expect(call.revision).toBe(record.chat.revision)
+        const at = new Date().toISOString()
+        const text = call.revision === 1 ? summary : followUp
+        const answer = {
+          kind: 'answer' as const,
+          text,
+          attendanceLink: { courseId: target.id, date: call.revision === 1 ? date : anotherDate },
+        }
+        record.messages.push({ kind: 'question', text: call.question!, at }, { ...answer, at })
+        record.chat = {
+          ...record.chat,
+          preview: text,
+          revision: record.chat.revision + 1,
+          updatedAt: at,
+        }
+        return route.fulfill({ json: { ...answer, chat: record.chat } })
+      },
+      {},
+      fixture.history,
+      undefined,
+      neonSnapshotSchema.omit({ teacher: true }).parse({
+        students: [learner],
+        courses: [course, target],
+        enrollments: [enrollment],
+        events: [
+          makeEvent('Synthetic account', {
+            kind: 'attendance',
+            studentId: learner.studentId,
+            enrollmentId: enrollment.id,
+            date,
+            status: 'present',
+          }),
+          makeEvent('Synthetic account', {
+            kind: 'attendance',
+            studentId: learner.studentId,
+            enrollmentId: enrollment.id,
+            date: anotherDate,
+            status: 'absent',
+          }),
+        ],
+      }),
+    )
+    const copies: string[] = []
+    await page.exposeFunction('recordCopy', (value: string) => copies.push(value))
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, 'clipboard', {
+        value: { writeText: Reflect.get(window, 'recordCopy') },
+      })
+    })
+    if (testInfo.project.name === 'mobile') await page.setViewportSize({ width: 320, height: 680 })
+    await page.goto('/?page=app')
+    await signIn(page)
+    if (ar) await clickAccountAction(page, 'العربية')
+    const dialog = await openAssistant(page, ar)
+    const links = dialog.getByRole('link', { name: label })
+    await ask(page, ar ? 'اعرض الحضور' : 'Show attendance', ar)
+    await expect(dialog.getByRole('table').locator('tbody tr')).toHaveCount(8)
+    await expect(links).toHaveAttribute('href', href(date))
+    await expect(links).toBeInViewport()
+    const box = await links.boundingBox()
+    expect(box?.width).toBeGreaterThanOrEqual(44)
+    expect(box?.height).toBeGreaterThanOrEqual(44)
+    await expectNoOverflow(page)
+    await page.screenshot({
+      path: testInfo.outputPath(`attendance-link-${language}.png`),
+      scale: 'css',
+    })
+
+    const openSession = async (index: number, sessionDate: string, mark: string) => {
+      const [opened] = await Promise.all([page.waitForEvent('popup'), links.nth(index).click()])
+      await expect(opened).toHaveURL(new URL(href(sessionDate), page.url()).href)
+      await expect(opened.getByLabel(ar ? 'تاريخ الجلسة' : 'Session date')).toHaveValue(sessionDate)
+      const row = opened.getByRole('group', {
+        name: `${ar ? 'الحضور للطالب' : 'Attendance for'} ${learner.name}`,
+      })
+      await expect(row.getByRole('button', { name: mark, pressed: true })).toBeVisible()
+      await expectNoOverflow(opened)
+      await opened.close()
+      await expect(dialog).toBeVisible()
+    }
+    await openSession(0, date, ar ? 'حاضر' : 'Present')
+
+    await ask(page, ar ? 'أرسل رابط الجلسة السابقة' : 'Send the previous session link', ar)
+    await expect(dialog.getByRole('log').getByText(followUp, { exact: true })).toBeVisible()
+    await expect(links).toHaveCount(2)
+    await expect(links.last()).toHaveAttribute('href', href(anotherDate))
+    await dialog
+      .getByRole('button', { name: ar ? 'نسخ الإجابة' : 'Copy answer' })
+      .last()
+      .click()
+    await expect
+      .poll(() => copies)
+      .toEqual([`${followUp}\n\n${new URL(href(anotherDate), page.url()).href}`])
+
+    await page.reload()
+    await openAssistant(page, ar)
+    await expect(links).toHaveCount(2)
+    await expect(links.first()).toHaveAttribute('href', href(date))
+    await expect(links.last()).toHaveAttribute('href', href(anotherDate))
+    await openSession(1, anotherDate, ar ? 'غائب' : 'Absent')
+    expect(calls.map(({ action }) => action)).toEqual(['ask', 'ask'])
+  })
 
   test(`assistant quality ratings toggle, roll back and reload in ${language}`, async ({
     page,

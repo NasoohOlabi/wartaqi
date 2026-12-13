@@ -428,7 +428,20 @@ function Notebook({
   const canCacheOffline = Boolean(access?.canRead && access.canWrite)
   const reviewChanges = query.view === 'changes' && canCacheOffline
   const { refresh } = ledger
-  const preference = useCoursePreference(neon.userId, ledger.loaded, ledger.courses)
+  // An older cached roster can omit a newly assigned course. Let the online
+  // read settle before treating an explicit attendance destination as invalid.
+  const awaitingCourse =
+    query.view === 'notebook' &&
+    tab === 'attendance' &&
+    query.course &&
+    ledger.cachedOnly &&
+    !ledger.offline &&
+    !ledger.courses.some((course) => course.id === query.course)
+  const preference = useCoursePreference(
+    neon.userId,
+    ledger.loaded && !awaitingCourse,
+    ledger.courses,
+  )
   const fullRegister =
     administrator &&
     (query.view === 'notebook' || query.view === 'student') &&

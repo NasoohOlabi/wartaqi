@@ -270,6 +270,17 @@ export function currentViewLink(attendanceAccountId?: string) {
   return viewLinkFrom(url)
 }
 
+export function attendanceSessionHref({ courseId, date }: { courseId: string; date: string }) {
+  const query = new URLSearchParams({
+    page: 'app',
+    view: 'notebook',
+    tab: 'attendance',
+    course: courseId.toLowerCase(),
+    date,
+  })
+  return `/?${query}`
+}
+
 export function queryHref(values: Record<string, string>) {
   const query = sanitizedSearch(window.location.search)
   if (

@@ -2,6 +2,8 @@
 
 Use synthetic accounts and records. Keep traces off for real authentication. The model tests use fixture responses. Leave provider credentials out of the test environment.
 
+- In `e2e/assistant.spec.ts`, open the full attendance table from a collapsed session and a saved reply in English and Arabic on desktop and phone. Confirm the selected course and date, a 44 px link target and no inherited chat filters. In `e2e/workspace-sync.spec.ts`, use the Rust server to correct a date, reload, ask **ممكن تعطيني الرابط؟** and follow the link. Verify the corrected session opens without adding an attendance event.
+
 - In both administrator entry points, check that the model picker is a single English, left-to-right control even on the Arabic site. Exercise model search, no matches, reasoning choices and mode compatibility. Enter in search must not save. Escape should close the picker and return focus while leaving the surrounding dashboard open. Verify the localized usage chart and check that only explicit save and reset send changes.
 
 - Apply migration 037 twice after 036. Check both administrator entry points to Assistant settings in English and Arabic on desktop and a 320 px viewport. Select GPT-6.2 Sol with Low reasoning, save and reload. Check model-specific effort and mode options, stale-save handling, reset, invalid combinations, role denials and a Telegram worker read. Verify a seven-day chart with empty days, both channels and an unmetered request. Count reasoning tokens only once. Use a disposable database for changes and avoid sending actual conversations to a provider.

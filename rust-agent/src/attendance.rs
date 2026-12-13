@@ -19,6 +19,89 @@ struct Course {
     open: bool,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AttendanceLink {
+    course_id: String,
+    date: String,
+}
+
+pub(super) struct LinkRequest<'a> {
+    previous: Option<&'a AttendanceLink>,
+}
+
+impl<'a> LinkRequest<'a> {
+    pub(super) fn detect(question: &str, previous: Option<&'a AttendanceLink>) -> Option<Self> {
+        let subject = intent::words(question);
+        (matches(
+            concat!(
+                r"^(?:please )?(?:(?:(?:can|could|would) you )?(?:give me|send(?: me)?|show me|share) ",
+                r"|(?:can|could|may) i (?:get|have) |what(?: is| s) )?(?:the |a )?(?:attendance |website )?(?:link|url)",
+                r"(?: (?:to|for) (?:the |that |this )?(?:full )?(?:attendance )?(?:table|session|list))?(?: please)?$",
+            ),
+            &subject,
+        ) || matches(
+            concat!(
+                r"^(?:لو سمحت |من فضلك )?(?:(?:ممكن|فيك|فيني|هل يمكنك) )?",
+                r"(?:(?:تعطيني|عطيني|اعطيني|اعطني|تبعتلي|ابعتلي|تبعت لي|ترسل لي|ترسلي|ارسل لي|ارسل|ارسال|هات|بدي) )?",
+                r"(?:ال)?(?:رابط|لينك)(?: (?:الحضور|الجدول|جدول الحضور|صفحة الحضور|للجدول|لجدول الحضور|للجلسة))?(?: لو سمحت| من فضلك)?$",
+            ),
+            &subject,
+        ))
+        .then_some(Self { previous })
+    }
+
+    pub(super) async fn answer(
+        self,
+        lang: Language,
+        catalog: &[Allowed],
+        turn: &mut Turn<'_, impl Backend>,
+    ) -> Reply {
+        let Some(link) = self.previous else {
+            turn.observation.mark(Signal::Clarification);
+            return reply(
+                lang,
+                "Ask for attendance for one course and date first.",
+                "اطلب جدول الحضور لدورة واحدة وتاريخ محدد أولاً.",
+            );
+        };
+        let result = async {
+            if !schema::uuid(&link.course_id) || !schema::date(&link.date) {
+                return Err("invalid attendance link".into());
+            }
+            let view = tool(catalog, Name::GetCourseAttendanceView).ok_or("session unavailable")?;
+            let available = courses(catalog, turn).await?;
+            let course = available
+                .iter()
+                .find(|course| course.id == link.course_id && course.open)
+                .ok_or("course unavailable")?;
+            let raw = turn.read(view, args(course, &link.date, lang)).await?;
+            check_session(&Session::parse(&raw)?, course, &link.date)?;
+            Result::Ok(format!(
+                "{} {} — {}",
+                lang.text("Attendance table for", "جدول الحضور لدورة"),
+                course.name,
+                link.date,
+            ))
+        }
+        .await;
+        match result {
+            Ok(text) => {
+                turn.attendance_link = Some(link.clone());
+                Reply::Answer(text)
+            }
+            Err(_) => {
+                turn.observation.mark(Signal::Unavailable);
+                reply(
+                    lang,
+                    "I couldn’t verify the attendance table. Ask for the course and date again.",
+                    "تعذر التحقق من جدول الحضور. اطلب الدورة والتاريخ مرة أخرى.",
+                )
+            }
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub(super) enum Status {
@@ -425,6 +508,11 @@ async fn lookup_session(
     let raw = turn.read(view, args(course, date, lang)).await?;
     let session = Session::parse(&raw)?;
     check_session(&session, course, date)?;
+    // Closed courses have no session table in the notebook.
+    turn.attendance_link = course.open.then(|| AttendanceLink {
+        course_id: course.id.clone(),
+        date: date.clone(),
+    });
     if session.session.is_empty() {
         turn.observation.mark(Signal::NoEvidence);
     }

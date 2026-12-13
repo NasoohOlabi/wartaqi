@@ -104,6 +104,36 @@
   text-underline-offset: 0.2em;
 }
 
+.assistant-answer .assistant-answer-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-inline-size: 44px;
+  min-block-size: 44px;
+  max-inline-size: 100%;
+  margin-block-start: 0.35rem;
+  padding: 0.35rem 0.65rem;
+  border: 1px solid currentColor;
+  border-radius: 0.55rem;
+  color: var(--answer-accent);
+  font-size: 0.875rem;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
+.assistant-answer-link:hover {
+  background: color-mix(in srgb, currentColor 8%, transparent);
+}
+
+.assistant-answer-link svg {
+  flex: none;
+}
+
+:dir(rtl) .assistant-answer-link svg {
+  transform: scaleX(-1);
+}
+
 .assistant-answer-summary {
   display: flex;
   flex-wrap: wrap;

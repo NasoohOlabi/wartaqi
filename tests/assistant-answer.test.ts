@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest-runner'
+import { afterEach, describe, expect, it, vi } from 'vitest-runner'
 import { hasSessionHeading, parseSessionAnswer } from '../src/assistantSessionAnswer'
+import { attendanceSessionHref } from '../src/queryState'
 
 describe('parseSessionAnswer', () => {
   it('preserves all returned Arabic rows, the course name and the truncation notice', () => {
@@ -81,4 +82,81 @@ describe('parseSessionAnswer', () => {
     expect(hasSessionHeading(text)).toBe(false)
     expect(parseSessionAnswer(text)).toBeUndefined()
   })
+})
+
+describe('assistant attendance links', () => {
+  const courseId = '46000000-0000-4000-8000-000000000001'
+  const chat = {
+    id: '46000000-0000-4000-8000-000000000002',
+    title: 'Synthetic attendance',
+    preview: 'The full attendance table.',
+    updatedAt: '2026-12-13T10:00:00Z',
+    pinned: false,
+    archived: false,
+    revision: 1,
+  }
+
+  afterEach(() => vi.unstubAllGlobals())
+
+  async function readAnswers(attendanceLink: unknown) {
+    vi.stubGlobal(
+      'window',
+      Object.assign(new EventTarget(), { location: new URL('https://example.test') }),
+    )
+    const { openAssistantChat, requestAssistant } = await import('../src/siteAssistantApi')
+    const answer = { kind: 'answer', text: chat.preview, attendanceLink }
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((path) =>
+        Promise.resolve(
+          Response.json(
+            path === '/api/assistant'
+              ? answer
+              : { chat, messages: [{ ...answer, at: chat.updatedAt }] },
+          ),
+        ),
+      ),
+    )
+    const { signal } = new AbortController()
+    const response = await requestAssistant(
+      chat.id,
+      chat.id,
+      0,
+      'en',
+      {
+        action: 'ask',
+        question: 'Open the full attendance table',
+      },
+      signal,
+    )
+    const saved = await openAssistantChat(chat.id, chat.id, signal)
+    return [response, ...saved.messages]
+  }
+
+  it('retains the validated course and date and builds a clean same-origin route', async () => {
+    const link = { courseId, date: '2024-02-29' }
+    const answers = await readAnswers({ ...link, href: 'https://example.test/ignored' })
+    for (const answer of answers) expect(answer).toHaveProperty('attendanceLink', link)
+    expect(attendanceSessionHref(link)).toBe(
+      `/?page=app&view=notebook&tab=attendance&course=${courseId}&date=2024-02-29`,
+    )
+  })
+
+  it.each([
+    undefined,
+    null,
+    'https://example.test/attendance',
+    { courseId: `//example.test/${courseId}`, date: '2026-12-13' },
+    { courseId, date: '2026-02-29' },
+    { courseId, date: '2026-12-13&q=external' },
+  ])(
+    'keeps immediate and saved text when link metadata is absent or invalid (%j)',
+    async (metadata) => {
+      const answers = await readAnswers(metadata)
+      for (const answer of answers) {
+        expect(answer).toMatchObject({ kind: 'answer', text: chat.preview })
+        expect(answer).not.toHaveProperty('attendanceLink', expect.anything())
+      }
+    },
+  )
 })

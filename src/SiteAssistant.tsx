@@ -18,6 +18,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from
 import { AssistantAnswer } from './AssistantAnswer'
 import { SiteAssistantHistory } from './SiteAssistantHistory'
 import { SiteAssistantQuality } from './SiteAssistantQuality'
+import { attendanceSessionHref } from './queryState'
 import {
   ASSISTANT_QUESTION_LIMIT,
   AssistantRequestError,
@@ -133,7 +134,7 @@ const copy = {
 
 type AnswerMessage = { kind: 'answer'; text: string; receivedAt: Date } & Pick<
   AssistantChatMessage,
-  'feedbackId' | 'rating'
+  'feedbackId' | 'rating' | 'attendanceLink'
 >
 
 type Message =
@@ -145,8 +146,9 @@ export type AssistantRole = 'administrator' | 'teacher' | 'student'
 export type AssistantLaunchMode = 'resume' | 'new' | 'history'
 
 function fromHistory(message: AssistantChatMessage): Message {
-  const { kind, text, at, feedbackId, rating } = message
-  if (kind === 'answer') return { kind, text, receivedAt: new Date(at), feedbackId, rating }
+  const { kind, text, at, feedbackId, rating, attendanceLink } = message
+  if (kind === 'answer')
+    return { kind, text, receivedAt: new Date(at), feedbackId, rating, attendanceLink }
   if (kind === 'report') return { kind: 'past-report', text }
   return { kind, text }
 }
@@ -533,6 +535,7 @@ export function AssistantDialog({
                 receivedAt: new Date(),
                 feedbackId: result.feedbackId,
                 rating: result.rating,
+                attendanceLink: result.attendanceLink,
               }
             : { kind: 'approval', text: result.text }
       if (result.chat) {
@@ -872,7 +875,10 @@ export function AssistantDialog({
                     {message.kind === 'answer' && (
                       <>
                         <span className="sr-only">{labels.shortTitle}</span>
-                        <AssistantAnswer text={message.text} />
+                        <AssistantAnswer
+                          text={message.text}
+                          attendanceLink={message.attendanceLink}
+                        />
                         <AnswerMeta language={language} message={message} userId={userId} />
                       </>
                     )}
@@ -1083,7 +1089,7 @@ function AnswerMeta({
   userId: string
 }) {
   const labels = copy[language]
-  const { text, receivedAt: at, feedbackId, rating } = message
+  const { text, receivedAt: at, feedbackId, rating, attendanceLink } = message
   const [feedback, setFeedback] = useState<'copied' | 'copyError' | null>(null)
 
   useEffect(() => {
@@ -1094,7 +1100,8 @@ function AnswerMeta({
 
   async function copyAnswer() {
     try {
-      await navigator.clipboard.writeText(text)
+      const link = attendanceLink && new URL(attendanceSessionHref(attendanceLink), location.origin)
+      await navigator.clipboard.writeText(link ? `${text}\n\n${link.href}` : text)
       setFeedback('copied')
     } catch {
       setFeedback('copyError')

@@ -173,6 +173,172 @@ async fn rejects_cross_origin_missing_credentials_and_unexpected_arguments_befor
 }
 
 #[tokio::test]
+async fn migrated_chat_attendance_links_use_the_latest_verified_session() {
+    let Ok(url) = std::env::var("TEST_RAILWAY_DATABASE_URL") else {
+        return;
+    };
+    let (pool, route) = app(&url);
+    let db = pool.get().await.unwrap();
+    let ids: Vec<String> = db
+        .query(
+            "SELECT gen_random_uuid()::text FROM generate_series(1, 5)",
+            &[],
+        )
+        .await
+        .unwrap()
+        .iter()
+        .map(|row| row.get(0))
+        .collect();
+    let [teacher, student, course, enrollment, conversation] = ids.as_slice() else {
+        panic!("missing fixture identifiers");
+    };
+    db.execute(
+        r#"INSERT INTO neon_auth."user" (id, name, email) VALUES ($1::text::uuid, 'Link Teacher', $2)"#,
+        &[teacher, &format!("{teacher}@example.test")],
+    ).await.unwrap();
+    db.execute(
+        r#"INSERT INTO neon_auth.session ("userId", token, "expiresAt") VALUES ($1::text::uuid, $1, now() + interval '1 hour')"#,
+        &[teacher],
+    ).await.unwrap();
+    db.execute(
+        "INSERT INTO teachers (id, auth_user_id, name, access_mode) VALUES ($1::text::uuid, $1, 'Link Teacher', 'read_write')",
+        &[teacher],
+    ).await.unwrap();
+    db.execute(
+        "INSERT INTO students (id, name, teacher_id) VALUES ($1::text::uuid, 'Link Learner', $2::text::uuid)",
+        &[student, teacher],
+    ).await.unwrap();
+    db.execute(
+        "INSERT INTO app_accounts (auth_user_id, role, teacher_id) VALUES ($1, 'teacher', $1::text::uuid)",
+        &[teacher],
+    ).await.unwrap();
+    db.execute(
+        "INSERT INTO courses (id, name) VALUES ($1::text::uuid, 'Link Course')",
+        &[course],
+    )
+    .await
+    .unwrap();
+    db.execute(
+        "INSERT INTO course_enrollments (id, course_id, student_id) VALUES ($1::text::uuid, $2::text::uuid, $3::text::uuid)",
+        &[enrollment, course, student],
+    ).await.unwrap();
+
+    let ask = |question: &str| {
+        send(
+            &route,
+            request(&ask_for(conversation, question), teacher, teacher),
+            StatusCode::OK,
+        )
+    };
+    let date = "2026-12-01";
+    let summary = "Who was present in Link Course on 2026-12-01?";
+    let link = json!({"courseId":course,"date":date});
+    assert!(
+        ask("Give me the link")
+            .await
+            .get("attendanceLink")
+            .is_none()
+    );
+    let answer = ask(summary).await;
+    assert!(answer["text"].as_str().unwrap().contains("Present: 0"));
+    assert_eq!(answer["attendanceLink"], link);
+
+    // Reopen on another instance and resume the saved transcript.
+    let restarted = app(&url).1;
+    let followup = send(
+        &restarted,
+        request(
+            &ask_for(conversation, "ممكن تعطيني الرابط؟"),
+            teacher,
+            teacher,
+        ),
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(followup["attendanceLink"], link);
+    assert!(followup["text"].as_str().unwrap().contains("الحضور"));
+    assert_eq!(ask("Give me the link").await["attendanceLink"], link);
+    let opened = history(
+        &restarted,
+        json!({"action":"open","conversationId":conversation}),
+        teacher,
+        teacher,
+        StatusCode::OK,
+    )
+    .await;
+    let messages = opened["messages"].as_array().unwrap();
+    assert!(messages[1].get("attendanceLink").is_none());
+    for index in [3, 5, 7] {
+        assert_eq!(messages[index]["kind"], "answer");
+        assert_eq!(messages[index]["attendanceLink"], link);
+    }
+
+    // Simulate the last saved answer from an older web build.
+    db.execute(
+        "UPDATE assistant_chats SET messages = messages #- '{7,attendanceLink}' WHERE id = $1::text::uuid",
+        &[conversation],
+    ).await.unwrap();
+    assert!(
+        ask("Give me the link")
+            .await
+            .get("attendanceLink")
+            .is_none()
+    );
+    assert_eq!(ask(summary).await["attendanceLink"], link);
+    assert!(ask("List courses").await.get("attendanceLink").is_none());
+    assert!(
+        ask("Give me the link")
+            .await
+            .get("attendanceLink")
+            .is_none()
+    );
+    assert_eq!(ask(summary).await["attendanceLink"], link);
+    db.execute(
+        "DELETE FROM course_enrollments WHERE id = $1::text::uuid",
+        &[enrollment],
+    )
+    .await
+    .unwrap();
+    assert!(
+        ask("Give me the link")
+            .await
+            .get("attendanceLink")
+            .is_none()
+    );
+    assert_eq!(
+        db.query_one(
+            "SELECT count(*) FROM events WHERE enrollment_id = $1::text::uuid",
+            &[enrollment]
+        )
+        .await
+        .unwrap()
+        .get::<_, i64>(0),
+        0
+    );
+    db.execute("DELETE FROM courses WHERE id = $1::text::uuid", &[course])
+        .await
+        .unwrap();
+    db.execute("DELETE FROM students WHERE id = $1::text::uuid", &[student])
+        .await
+        .unwrap();
+    db.execute(
+        "DELETE FROM app_accounts WHERE auth_user_id = $1",
+        &[teacher],
+    )
+    .await
+    .unwrap();
+    db.execute("DELETE FROM teachers WHERE id = $1::text::uuid", &[teacher])
+        .await
+        .unwrap();
+    db.execute(
+        r#"DELETE FROM neon_auth."user" WHERE id = $1::text::uuid"#,
+        &[teacher],
+    )
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
 async fn migrated_database_scopes_approvals_to_the_session_and_dispatches_once() {
     let Ok(url) = std::env::var("TEST_RAILWAY_DATABASE_URL") else {
         return;
@@ -414,11 +580,12 @@ async fn migrated_database_scopes_approvals_to_the_session_and_dispatches_once()
         .await
         .unwrap()
         .unwrap();
-    let (_, resumed) = chats::Chat::new(&resumed_identity, conversation)
+    let (_, resumed, previous_link) = chats::Chat::new(&resumed_identity, conversation)
         .start(&resumed_tx, Some(1), false)
         .await
         .unwrap();
     assert_eq!(serde_json::to_value(resumed).unwrap(), context_before);
+    assert!(previous_link.is_none());
     resumed_tx.rollback().await.unwrap();
     drop(resumed_db);
 
@@ -701,7 +868,8 @@ async fn migrated_database_scopes_approvals_to_the_session_and_dispatches_once()
     let mut stale_db = pool.get().await.unwrap();
     let starting = stale_db.transaction().await.unwrap();
     let resumable = chats::Chat::new(&wider_identity, secondary_chat);
-    let (stale_position, stale_context) = resumable.start(&starting, Some(4), false).await.unwrap();
+    let (stale_position, stale_context, _) =
+        resumable.start(&starting, Some(4), false).await.unwrap();
     starting.commit().await.unwrap();
     let deleted = history(
         &restarted,
@@ -872,6 +1040,7 @@ async fn migrated_database_scopes_approvals_to_the_session_and_dispatches_once()
         &Arc::new(Semaphore::new(1)),
         Language::En,
         Reply::Report(workbook),
+        None,
     )
     .unwrap();
     assert!(pending.is_none());

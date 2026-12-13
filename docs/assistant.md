@@ -34,7 +34,9 @@ Ask for a small inline HTML attendance report to see a formatted session on the 
 
 Single-session attendance and simple requests like **List courses** use live Wartaq reads without an external model. If the provider reaches a usage limit, the assistant can still answer these requests. A service-limit notice means the provider declined the request. Rephrasing it will not restore capacity.
 
-Session attendance replies show up to eight rows at first. A full table counts the records returned in the reply. Asking for a specific status such as **Who was present?** counts every matching student in the session, even when the list is shortened. Expand the list to see the rest of the returned rows. If the reply says more records are available, open **Attendance** for the full session. An unmarked student has no recorded status.
+Session attendance replies show up to eight rows at first. A full table counts the records returned in the reply. Asking for a specific status such as **Who was present?** counts every matching student in the session, even when the list is shortened. Expand the list to see the rest of the returned rows. An unmarked student has no recorded status.
+
+On the website, select **Open full attendance table** in a session reply for an open course. Attendance opens in a new tab with that course and date selected. **Copy answer** includes the link. You can also ask **Give me the link** or **ممكن تعطيني الرابط؟** immediately after a session lookup. If you corrected the date, the follow-up uses the corrected date. Each saved link keeps its original course and date and opens the current records you have permission to see. For an older reply without a link, ask for the session again.
 
 To propose a change, try **Mark Sync Student excused in Sync Course on 2026-11-18**. Check the name, course, date and mark. Confirm once or cancel. If the result is uncertain, check the actual record before requesting another change. A follow-up question or a message saying “yes” cannot approve an operation.
 

@@ -7,6 +7,8 @@ export const ASSISTANT_CHAT_TITLE_LIMIT = 80
 
 const assistantTimestamp = z.iso.datetime({ offset: true })
 const assistantRatingSchema = z.enum(['up', 'down']).nullable()
+const attendanceLinkSchema = z.object({ courseId: z.uuid(), date: z.iso.date() })
+const attendanceLink = attendanceLinkSchema.optional().catch(undefined)
 const answerFeedback = {
   feedbackId: z.uuid().optional(),
   rating: assistantRatingSchema.optional(),
@@ -25,6 +27,7 @@ const assistantChatMessageSchema = z.object({
   kind: z.enum(['question', 'answer', 'proposal', 'report']),
   text: z.string(),
   at: assistantTimestamp,
+  attendanceLink,
   ...answerFeedback,
 })
 const assistantChatListSchema = z.object({ chats: z.array(assistantChatSchema) })
@@ -36,6 +39,7 @@ const assistantChatDeleteSchema = z.object({ deleted: z.literal(true) })
 
 export type AssistantChat = z.infer<typeof assistantChatSchema>
 export type AssistantChatMessage = z.infer<typeof assistantChatMessageSchema>
+export type AssistantAttendanceLink = z.infer<typeof attendanceLinkSchema>
 export type AssistantChatAction =
   | { action: 'rename'; title: string }
   | { action: 'pin'; pinned: boolean }
@@ -46,6 +50,7 @@ const assistantSavedTurnSchema = z.object({ chat: assistantChatSchema.optional()
 const assistantAnswerSchema = assistantSavedTurnSchema.extend({
   kind: z.literal('answer'),
   text: z.string().min(1),
+  attendanceLink,
   ...answerFeedback,
 })
 const assistantApprovalSchema = assistantSavedTurnSchema.extend({

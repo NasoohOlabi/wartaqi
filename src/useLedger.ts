@@ -161,7 +161,7 @@ export function useLedger(
   const [storageBlocked, setStorageBlocked] = useState(() =>
     !navigator.locks ? locksUnavailableMessage : '',
   )
-  const [loaded, setLoaded] = useState(false)
+  const [loaded, setLoaded] = useState<false | 'cached' | 'live'>(false)
   const [busy, setBusy] = useState(false)
   const locked = useRef(false)
   const [error, setError] = useState('')
@@ -236,7 +236,7 @@ export function useLedger(
     setRoster(snapshot.students)
     setCourses(snapshot.courses)
     setEnrollments(snapshot.enrollments)
-    setLoaded(true)
+    setLoaded(connected.current ? 'live' : 'cached')
   }, [])
   useEffect(() => {
     try {
@@ -1170,7 +1170,8 @@ export function useLedger(
     snapshotTeacher,
     pending,
     storageBlocked,
-    loaded: loaded && (!focused || focused.key === focusKey),
+    loaded: Boolean(loaded) && (!focused || focused.key === focusKey),
+    cachedOnly: loaded === 'cached',
     focus: focused?.key === focusKey ? focused?.value : undefined,
     busy,
     error: readError || error,
