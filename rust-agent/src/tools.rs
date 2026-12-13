@@ -367,7 +367,19 @@ impl Allowed {
             }
             _ => {}
         }
-        json!({"type":"function", "function":{"name":self.name, "description":self.description, "parameters":parameters}})
+        let description = match self.name {
+            Name::ListCourses => {
+                "List the courses currently available to this account. Resolve course names or a unique course number here before reading a session or exporting a course report. Ask for clarification when choices are ambiguous."
+            }
+            Name::GetCourseAttendanceView => {
+                "Read authorized session marks for a discovered course and exact date. Use session for dated attendance questions and inline reports, overview for recent sessions and overall counts, and chart for anonymous chart rows. Unmarked is distinct from Absent."
+            }
+            Name::GetMyAttendance => {
+                "Read the signed-in student's own projected marks, including course names and dates. Use no arguments. Never use these records to answer for another student or an entire course."
+            }
+            _ => &self.description,
+        };
+        json!({"type":"function", "function":{"name":self.name, "description":description, "parameters":parameters}})
     }
 }
 

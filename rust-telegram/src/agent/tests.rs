@@ -214,7 +214,7 @@ fn approval(screen: &Screen, position: usize) -> &Action {
 }
 
 #[tokio::test]
-async fn model_reads_current_scoped_records_and_uses_retained_context() -> Result<()> {
+async fn dated_followups_reread_current_scope_and_preserve_context_for_the_model() -> Result<()> {
     let (auth, agent, fake, server) = server().await?;
     let first = turn(
         &agent,
@@ -228,21 +228,31 @@ async fn model_reads_current_scoped_records_and_uses_retained_context() -> Resul
     let second = turn(&agent, &auth, "طيب ويوم ٢٠٢٦-١١-٢٤؟").await?;
     assert!(second.text.contains("2026-11-24"));
     assert!(second.text.contains("Demo Lina: غائب"));
+    {
+        let calls = &fake.lock().unwrap().requests;
+        assert_eq!(
+            calls
+                .iter()
+                .filter(|(name, _)| name != "catalog")
+                .map(|(name, _)| name.as_str())
+                .collect::<Vec<_>>(),
+            [
+                "list_courses",
+                "get_course_attendance_view",
+                "list_courses",
+                "get_course_attendance_view"
+            ]
+        );
+    }
+    // The scoped attendance reads need no model. A subsequent model-assisted
+    // request still receives the earlier questions and no raw session data.
+    turn(
+        &agent,
+        &auth,
+        "Download the Demo Recitation course report as XLSX",
+    )
+    .await?;
     let calls = &fake.lock().unwrap().requests;
-    assert_eq!(
-        calls
-            .iter()
-            .filter(|(name, _)| name == "get_course_attendance_view")
-            .count(),
-        2
-    );
-    assert_eq!(
-        calls
-            .iter()
-            .filter(|(name, _)| name == "list_courses")
-            .count(),
-        1
-    );
     assert!(
         calls
             .iter()
@@ -250,7 +260,7 @@ async fn model_reads_current_scoped_records_and_uses_retained_context() -> Resul
             .any(|(_, body)| {
                 body["messages"].as_array().unwrap().iter().any(|message| {
                     message["content"].as_str().is_some_and(|text| {
-                        text.contains("Earlier questions") && text.contains("Who was absent")
+                        text.contains("Who was absent") && text.contains("طيب ويوم")
                     })
                 })
             })

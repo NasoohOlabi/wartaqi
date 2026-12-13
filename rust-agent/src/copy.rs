@@ -1,5 +1,26 @@
 use super::{Language, clean_words, matches};
 
+pub(super) fn inline_report(lang: Language, telegram: bool) -> &'static str {
+    if telegram {
+        lang.text(
+            "The Wartaq site can show an inline table of recorded session attendance. Here I can share the report as text. I can’t run or render arbitrary HTML.",
+            "يعرض موقع وارتق جدولاً ضمن المحادثة للحضور المسجّل. هون فيني أعرض التقرير كنص. ما فيني شغّل أو أعرض HTML مخصّص.",
+        )
+    } else {
+        lang.text(
+            "On the Wartaq site, I can show an inline table from recorded session attendance. I can’t run or render arbitrary HTML.",
+            "على موقع وارتق، فيني أعرض جدولاً ضمن المحادثة من سجل حضور الجلسة. ما فيني شغّل أو أعرض HTML مخصّص.",
+        )
+    }
+}
+
+pub(super) fn no_html(lang: Language) -> &'static str {
+    lang.text(
+        "I can answer questions from the Wartaq records your account can access. I can’t run or render arbitrary HTML.",
+        "فيني جاوب عن سجلات وارتق المتاحة لحسابك. ما فيني شغّل أو أعرض HTML مخصّص.",
+    )
+}
+
 pub(super) fn account(lang: Language, telegram: bool) -> &'static str {
     if telegram {
         lang.text(
