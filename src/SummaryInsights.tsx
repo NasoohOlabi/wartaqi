@@ -1,12 +1,17 @@
 import { useState } from 'react'
 import { rankAbsenceSessions } from '../shared/attendanceInsights'
-import { type Attendance, type Student } from '../shared/ledger'
+import type { AttendanceRecord } from '../shared/effectiveAttendance'
+import type { Student } from '../shared/ledger'
 import { useLanguage } from './useLanguage'
 import './SummaryInsights.css'
 
-type Record = { value: Attendance }
-
-export function SummaryInsights({ students, records }: { students: Student[]; records: Record[] }) {
+export function SummaryInsights({
+  students,
+  records,
+}: {
+  students: Student[]
+  records: AttendanceRecord[]
+}) {
   const { language, t } = useLanguage()
   const [openDates, setOpenDates] = useState<string[]>([])
   const [showRemaining, setShowRemaining] = useState(false)
@@ -14,14 +19,15 @@ export function SummaryInsights({ students, records }: { students: Student[]; re
   const names = new Map(students.map((student) => [student.studentId, student.name]))
   const grouped = new Map<
     string,
-    { date: string; entries: Record[]; absent: number; excused: number }
+    { date: string; entries: AttendanceRecord[]; absent: number; excused: number; recorded: number }
   >()
   for (const record of records) {
     const { date, status } = record.value
-    const day = grouped.get(date) ?? { date, entries: [], absent: 0, excused: 0 }
+    const day = grouped.get(date) ?? { date, entries: [], absent: 0, excused: 0, recorded: 0 }
     day.entries.push(record)
     if (status === 'absent') day.absent += 1
     if (status === 'excused') day.excused += 1
+    if (!record.inferred) day.recorded += 1
     grouped.set(date, day)
   }
   const dates = rankAbsenceSessions([...grouped.values()])
@@ -46,8 +52,8 @@ export function SummaryInsights({ students, records }: { students: Student[]; re
             </time>
             {' · '}
             {ar
-              ? `غائب: ${day.absent}، بعذر: ${day.excused}، مسجل: ${day.entries.length}`
-              : `Absent: ${day.absent}, Excused: ${day.excused}, Recorded: ${day.entries.length}`}
+              ? `غائب: ${day.absent}، بعذر: ${day.excused}، مسجل: ${day.recorded}`
+              : `Absent: ${day.absent}, Excused: ${day.excused}, Recorded: ${day.recorded}`}
           </summary>
           {openDates.includes(day.date) && (
             <ul className="space-y-1 pt-2">
@@ -86,17 +92,15 @@ export function SummaryInsights({ students, records }: { students: Student[]; re
       <h3 className="font-semibold">{ar ? 'الغياب حسب الجلسة' : 'Absences by session'}</h3>
       <p className="muted">
         {ar
-          ? 'الجلسات مرتبة حسب عدد حالات الغياب المسجلة. العذر منفصل. افتح التاريخ لعرض الأسماء والحالات.'
-          : 'Sessions are ranked by explicit absences. Excused marks are separate. Open a date to see names and marks.'}
+          ? 'الجلسات مرتبة حسب عدد حالات الغياب. افتح التاريخ لعرض الأسماء والحالات.'
+          : 'Sessions are ranked by absences. Open a date to see names and attendance statuses.'}
       </p>
       {!dates.length ? (
         <p className="muted">{ar ? 'لا توجد سجلات حضور بعد.' : 'No attendance records yet.'}</p>
       ) : (
         <>
           {dates.every((date) => date.absent === 0) && (
-            <p className="muted">
-              {ar ? 'لا توجد حالات غياب مسجلة.' : 'No explicit absences recorded.'}
-            </p>
+            <p className="muted">{ar ? 'لا توجد حالات غياب.' : 'No absences.'}</p>
           )}
           <ol>{dates.slice(0, 5).map(dateRow)}</ol>
           {dates.length > 5 && (

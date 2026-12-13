@@ -142,7 +142,8 @@ test('dashboard and attendance reflect immediate marks', async ({ page }, testIn
   await mockSyntheticNotebook(page)
   await page.goto('/?page=app')
   await expect(page.getByRole('button', { name: /Continue attendance/i })).toBeVisible()
-  await expect(page.getByText('No recorded absences to follow up in this window.')).toBeVisible()
+  await expect(page.locator('.dashboard-followups')).toContainText('Omar')
+  await expect(page.locator('.dashboard-followups')).toContainText('1 absence')
   await expect(page.getByText('1 marked, 1 unmarked')).toBeVisible()
   await clickAccountAction(page, 'العربية')
   await expect(page.getByRole('button', { name: /متابعة/ })).toBeVisible()
@@ -165,11 +166,9 @@ test('dashboard and attendance reflect immediate marks', async ({ page }, testIn
     'Attendance',
   ])
   const mark = page.getByRole('group', { name: 'Attendance for Omar' })
-  const absent = mark.getByRole('button', { name: 'absent', exact: true })
-  await expect(mark.getByRole('button')).toHaveCount(2)
-  for (const name of ['present', 'absent']) {
-    await expect(mark.getByRole('button', { name, exact: true })).toBeVisible()
-  }
+  const present = mark.getByRole('button', { name: 'present', exact: true })
+  await expect(mark.getByRole('button')).toHaveCount(1)
+  await expect(present).toBeVisible()
   await expect(mark.getByRole('button', { pressed: true })).toHaveCount(0)
   await expect(page.getByRole('button', { name: /Save attendance/ })).toHaveCount(0)
   if (testInfo.project.name === 'mobile') {
@@ -196,14 +195,14 @@ test('dashboard and attendance reflect immediate marks', async ({ page }, testIn
     }
     await clickAccountAction(page, 'English')
   }
-  await absent.press('Space')
+  await present.press('Space')
   await expect(mark).toHaveCount(0)
   await expect(page.getByText('Changes saved.')).toBeVisible()
   await page.getByRole('button', { name: 'Dashboard', exact: true }).click()
-  await expect(page.getByRole('button', { name: 'Omar', exact: true })).toBeVisible()
+  await expect(page.getByText('No absences to follow up in this window.')).toBeVisible()
   await expect(page.getByText('2 marked, 0 unmarked')).toBeVisible()
   await openNotebookHistory(page)
-  const record = page.locator('li').filter({ hasText: 'Omar' }).filter({ hasText: 'absent' })
+  const record = page.locator('li').filter({ hasText: 'Omar' }).filter({ hasText: 'present' })
   await clickRecordAction(record, 'Record details')
   await expect(record.locator('pre')).toContainText('"enrollmentId"')
   for (const language of ['en', 'ar']) {
@@ -220,7 +219,8 @@ test('dashboard and attendance reflect immediate marks', async ({ page }, testIn
   await page.getByLabel('Reason').fill('Correction')
   await page.getByRole('button', { name: 'Append correction' }).click()
   await page.getByRole('button', { name: 'Dashboard', exact: true }).click()
-  await expect(page.getByText('No recorded absences to follow up in this window.')).toBeVisible()
+  await expect(page.locator('.dashboard-followups')).toContainText('Omar')
+  await expect(page.locator('.dashboard-followups')).toContainText('1 absence')
   await expect(page.getByText('1 marked, 1 unmarked')).toBeVisible()
 })
 

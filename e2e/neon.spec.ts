@@ -657,11 +657,14 @@ test('unconfirmed sign-out hides private records and offers a retry', async ({ p
   expect(attempts).toBe(2)
 })
 
-async function saveAttendance(page: Page, mark = 'present') {
-  await page
+function presentToggle(page: Page) {
+  return page
     .getByLabel('Attendance for Alpha Student')
-    .getByRole('button', { name: mark, exact: true })
-    .click()
+    .getByRole('button', { name: 'present', exact: true })
+}
+
+async function saveAttendance(page: Page) {
+  await presentToggle(page).click()
 }
 
 async function installLegacyBatch(page: Page) {
@@ -784,10 +787,13 @@ test('successive marks queue individually while the first delivery is held', asy
   })
   try {
     await mockTeacher(page, async () => await gate)
+    const present = presentToggle(page)
     await saveAttendance(page)
     await expect.poll(() => requests.length).toBe(1)
-    await saveAttendance(page, 'absent')
-    await saveAttendance(page, 'absent')
+    await saveAttendance(page)
+    await expect(present).toHaveAttribute('aria-pressed', 'false')
+    await saveAttendance(page)
+    await expect(present).toHaveAttribute('aria-pressed', 'true')
     const student = page.getByRole('button', { name: 'Alpha Student', exact: true })
     const row = page.getByRole('row').filter({ has: student })
     await student.click()
@@ -806,8 +812,8 @@ test('successive marks queue individually while the first delivery is held', asy
     expect(requests.every(({ records }) => records.length === 1)).toBe(true)
     expect(records.map(({ event }) => event.payload.status)).toEqual([
       'present',
-      'absent',
       null,
+      'present',
       'excused',
     ])
     expect(records.map(({ expectedEventId }) => expectedEventId)).toEqual([
@@ -832,24 +838,34 @@ test('a second tab can queue locally while the first tab holds network delivery'
   const gate = new Promise<void>((resolve) => {
     release = resolve
   })
-  let posts = 0
+  const requests: Array<ReturnType<typeof offlineAttendanceSyncSchema.parse>> = []
   const write = async () => {
-    posts++
     await gate
   }
   const second = await context.newPage()
+  context.on('request', (request) => {
+    if (request.method() === 'POST' && request.url() === `${api}/attendance/sync`)
+      requests.push(offlineAttendanceSyncSchema.parse(request.postDataJSON()))
+  })
   try {
     await mockTeacher(page, write)
     await mockTeacher(second, write)
     await saveAttendance(page)
-    await expect.poll(() => posts).toBe(1)
-    await saveAttendance(second, 'absent')
+    await expect.poll(() => requests.length).toBe(1)
+    const secondToggle = presentToggle(second)
+    await expect(secondToggle).toHaveAttribute('aria-pressed', 'true')
+    await saveAttendance(second)
+    await expect(secondToggle).toHaveAttribute('aria-pressed', 'false')
     await expect(
       second.getByText('Saved on this device. Waiting to sync.', { exact: true }),
     ).toBeVisible()
-    expect(posts).toBe(1)
+    expect(requests).toHaveLength(1)
     release()
-    await expect.poll(() => posts).toBe(2)
+    await expect.poll(() => requests.length).toBe(2)
+    const [saved] = requests[0].records
+    expect(requests[1].records).toMatchObject([
+      { expectedEventId: saved.event.id, event: { payload: { status: null } } },
+    ])
   } finally {
     release()
   }

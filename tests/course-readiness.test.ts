@@ -69,8 +69,8 @@ test('readiness counts active course records, preserving zero and projected corr
   expect(
     courseReadiness({
       course,
-      students: [a],
-      enrollments: [first],
+      students: [a, b],
+      enrollments: [first, second],
       attendance: projectEvents([mark]).attendance,
     }).attendance,
   ).toHaveLength(0)

@@ -177,8 +177,8 @@ async function checkSessionRecovery(page, learner, statuses) {
     expect(statuses.authDuringOutage, 'Browser session restoration is retryable').toBe(503)
     await checking(page.getByText('Offline', { exact: true })).toBeVisible()
     await checking(
-      classRow(page).getByRole('button', { name: 'absent', exact: true }),
-    ).toHaveAttribute('aria-pressed', 'true')
+      classRow(page).getByRole('button', { name: 'present', exact: true }),
+    ).toHaveAttribute('aria-pressed', 'false')
     expect(await getGrant(), 'The outage preserves the teacher grant').toBe(grant)
     await page.getByRole('button', { name, exact: true }).click()
     await page
@@ -345,7 +345,6 @@ try {
     const learner = await device()
     const administrator = await device()
     const present = classRow(staff.page).getByRole('button', { name: 'present', exact: true })
-    const absent = classRow(staff.page).getByRole('button', { name: 'absent', exact: true })
 
     await step('cold-teacher', async () => {
       await signIn(staff.page, attendanceUrl, '+12025551001', () => checking(present).toBeEnabled())
@@ -414,17 +413,24 @@ try {
       await staff.page.reload({ waitUntil: 'domcontentloaded' })
       await checking(staff.page.getByText('Offline', { exact: true })).toBeVisible()
       await checking(present).toHaveAttribute('aria-pressed', 'true')
-      await absent.click()
+      await present.click()
       await checking(staff.page.getByText(/Offline.*1 pending changes/)).toBeVisible()
-      await checking(absent).toHaveAttribute('aria-pressed', 'true')
+      await checking(present).toHaveAttribute('aria-pressed', 'false')
       await staff.page.reload({ waitUntil: 'domcontentloaded' })
       await checking(staff.page.getByText(/Offline.*1 pending changes/)).toBeVisible()
-      await checking(absent).toHaveAttribute('aria-pressed', 'true')
+      await checking(present).toHaveAttribute('aria-pressed', 'false')
       await checking(learnerMark(learner.page, 'present')).toBeVisible()
     })
     await step('reconnect-and-delivery', async () => {
       await setOffline(staff, false)
-      await checking(learnerMark(learner.page, 'absent')).toBeVisible()
+      await checking(
+        learner.page.getByText('Fixture course 1', { exact: true }).first(),
+      ).toBeVisible()
+      await checking(
+        learner.page
+          .getByRole('row')
+          .filter({ has: learner.page.getByText(date, { exact: true }) }),
+      ).toHaveCount(0)
       await checking(
         learner.page.getByText('Private synthetic follow-up', { exact: false }),
       ).toHaveCount(0)

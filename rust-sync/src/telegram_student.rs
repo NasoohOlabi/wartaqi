@@ -284,7 +284,16 @@ pub(crate) async fn handle(
         Ok(client) => client,
         Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     };
-    let tx = match client.transaction().await {
+    let tx = if matches!(input, Input::Attendance { .. }) {
+        client
+            .build_transaction()
+            .isolation_level(tokio_postgres::IsolationLevel::RepeatableRead)
+            .start()
+            .await
+    } else {
+        client.transaction().await
+    };
+    let tx = match tx {
         Ok(tx) => tx,
         Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     };

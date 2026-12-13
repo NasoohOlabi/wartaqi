@@ -806,6 +806,14 @@ test('compact roster opens by student name and sorts from its toolbar', async ({
       'datetime',
       '2026-11-12',
     )
+    // On a fresh navigation Refresh can share the initial notebook read.
+    // Exercise it on the open profile and verify the newly returned value.
+    await expect(location).toBeVisible()
+    profileStudent.location = ar ? 'حلب' : 'دمشق'
+    await refresh.click()
+    await expect(profile.getByText(profileStudent.location, { exact: true })).toBeVisible()
+    await expect(page).toHaveURL((url) => url.searchParams.get('student') === studentIds[0])
+    profileStudent.location = 'حمص'
     await back.click()
     await expect(open).toBeFocused()
     await sort.click()
@@ -854,11 +862,7 @@ test('compact roster opens by student name and sorts from its toolbar', async ({
   await expect(course).toHaveText('5')
   await expect(course).toBeInViewport({ ratio: 1 })
   await expect(back).toBeInViewport({ ratio: 1 })
-  const reloaded = page.waitForResponse(
-    (response) => new URL(response.url()).pathname === '/api/notebook',
-  )
-  await page.locator('.student-details').getByRole('button', { name: 'تحديث', exact: true }).click()
-  expect((await reloaded).ok()).toBe(true)
+  await expect(page.locator('.student-details .student-detail-name')).toHaveText('Zulu Family')
   await expect(page).toHaveURL((url) => url.searchParams.get('student') === studentIds[0])
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360)
   await page.screenshot({
@@ -897,7 +901,10 @@ test('compact attendance shows teachers on badges and inline when space allows',
     const badge = row.getByRole('button', { name: /Maha Saleh/ })
     const level = row.locator('.attendance-mobile-badge .attendance-teacher-badge')
     const inlineTeacher = row.locator('.attendance-teacher-inline')
-    const segments = row.getByRole('group').getByRole('button')
+    const marks = row.getByRole('group', {
+      name: ar ? 'الحضور للطالب Alpha Family' : 'Attendance for Alpha Family',
+    })
+    const present = marks.getByRole('button', { name: ar ? 'حاضر' : 'present', exact: true })
     await page.setViewportSize(narrowViewport)
     await expect(level.locator('bdi')).toHaveText('2')
     await expect(zuluBadge.locator('bdi')).toHaveText('2')
@@ -910,7 +917,7 @@ test('compact attendance shows teachers on badges and inline when space allows',
         .filter({ hasText: 'Charlie Family' })
         .locator('.attendance-teacher-inline'),
     ).toHaveCount(0)
-    await expect(inlineTeacher).toBeHidden()
+    await expect(inlineTeacher).toBeVisible()
     await expect(popup).toBeHidden()
     expect(await level.locator('[aria-hidden="true"]').textContent()).not.toBe(
       await zuluBadge.locator('[aria-hidden="true"]').textContent(),
@@ -990,14 +997,12 @@ test('compact attendance shows teachers on badges and inline when space allows',
         if (ar) expect(bounds.x + bounds.width).toBeLessThanOrEqual(titleBox.x)
         else expect(bounds.x).toBeGreaterThanOrEqual(titleBox.x + titleBox.width)
       }
-      await expect(segments).toHaveCount(2)
-      for (const control of await segments.all()) {
-        const bounds = await control.boundingBox()
-        if (!bounds) throw new Error('Attendance row control is hidden')
-        expect(bounds.width).toBeGreaterThanOrEqual(44)
-        expect(bounds.height).toBeGreaterThanOrEqual(44)
-        expect(Math.abs(bounds.y + bounds.height / 2 - centerY)).toBeLessThan(2)
-      }
+      await expect(marks.getByRole('button')).toHaveCount(1)
+      const presentBounds = await present.boundingBox()
+      if (!presentBounds) throw new Error('Attendance row control is hidden')
+      expect(presentBounds.width).toBeGreaterThanOrEqual(44)
+      expect(presentBounds.height).toBeGreaterThanOrEqual(44)
+      expect(Math.abs(presentBounds.y + presentBounds.height / 2 - centerY)).toBeLessThan(2)
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
         width,
       )
@@ -1176,7 +1181,8 @@ test('result sorting ranks status then average without writes', async ({ page })
       await clickAccountAction(page, '\u0627\u0644\u0639\u0631\u0628\u064a\u0629')
     await page.goto(grades)
     await sortFromToolbar(page, { column: 'result', ar: language === 'ar' })
-    await expect(names).toHaveText(['Echo', 'Foxtrot', 'Delta', 'Charlie', 'Alpha', 'Zulu'])
+    // Foxtrot has no saved marks and now fails on the same recorded dates as the class.
+    await expect(names).toHaveText(['Echo', 'Delta', 'Foxtrot', 'Charlie', 'Alpha', 'Zulu'])
     await sortFromToolbar(page, { column: 'result', descending: true, ar: language === 'ar' })
     await expect(names).toHaveText(['Zulu', 'Alpha', 'Charlie', 'Delta', 'Foxtrot', 'Echo'])
     const shared = page.url()
@@ -1192,7 +1198,7 @@ test('result sorting ranks status then average without writes', async ({ page })
         },
       )
       .fill('91')
-    await expect(names).toHaveText(['Alpha', 'Charlie', 'Delta', 'Zulu', 'Foxtrot', 'Echo'])
+    await expect(names).toHaveText(['Alpha', 'Charlie', 'Delta', 'Foxtrot', 'Zulu', 'Echo'])
     await page.reload()
   }
   const legacy = encodeURIComponent(

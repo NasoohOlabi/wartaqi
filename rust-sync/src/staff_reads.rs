@@ -58,6 +58,13 @@ pub(crate) async fn snapshot(
         .await?;
         snapshot[name] = Value::Array(values);
     }
+    // The active-only snapshot is used internally to validate writes.
+    if include_inactive {
+        let dates = crate::notebook_student::outside_roster_session_dates(tx, grant).await?;
+        if !dates.is_empty() {
+            snapshot["peerSessionDates"] = json!(dates);
+        }
+    }
     Ok(snapshot)
 }
 
@@ -142,6 +149,11 @@ async fn encode_snapshot(
     if let Some(slice) = slice {
         out.write_all(b",\"focus\":")?;
         serde_json::to_writer(&mut *out, &slice.focus)?;
+    }
+    let peer_dates = crate::notebook_student::outside_roster_session_dates(tx, grant).await?;
+    if !peer_dates.is_empty() {
+        out.write_all(b",\"peerSessionDates\":")?;
+        serde_json::to_writer(&mut *out, &peer_dates)?;
     }
     out.write_all(b"}")?;
     Ok(())

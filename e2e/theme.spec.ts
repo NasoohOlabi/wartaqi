@@ -1,4 +1,5 @@
-import { mockSyntheticNotebook } from './syntheticNotebook'
+import { courseId, mockSyntheticNotebook } from './syntheticNotebook'
+import { missedDates, mockDashboardAbsences } from './dashboardAbsencesFixture'
 import { expect, test } from '@playwright/test'
 
 import { clickAccountAction } from './profileActions'
@@ -77,28 +78,26 @@ test('dark attendance uses charcoal surfaces, a blue primary action and red abse
 }, testInfo) => {
   await page.emulateMedia({ colorScheme: 'dark' })
   await page.addInitScript(() => localStorage.setItem('halaqa-theme', 'dark'))
-  await mockSyntheticNotebook(page, { role: 'teacher' })
-  await page.goto('/?page=app')
-  await page.getByRole('button', { name: /Continue attendance/ }).click()
+  await mockDashboardAbsences(page)
+  await page.goto(`/?page=app&tab=attendance&course=${courseId}&date=${missedDates[5]}`)
   await expect(page).toHaveTitle('Attendance · Wartaq')
-  await page.getByRole('button', { name: 'Filter options' }).click()
-  await page.getByRole('button', { name: 'All', exact: true }).click()
-  await page
-    .getByRole('dialog', { name: 'Filter options' })
-    .getByRole('button', { name: 'Close' })
-    .click()
   const group = page.getByRole('group', { name: 'Attendance for Omar' })
-  const absent = group.getByRole('button', { name: 'absent', exact: true })
-  await expect(group).toHaveCSS('background-color', 'rgb(45, 48, 50)')
-  await absent.press('Space')
-  await expect(absent).toHaveAttribute('aria-pressed', 'true')
+  const present = group.getByRole('button', { name: 'present', exact: true })
+  const row = page.getByRole('row').filter({ has: group })
+  const absent = row.getByText('absent', { exact: true })
+  await expect(present).toHaveCSS('background-color', 'rgb(45, 48, 50)')
+  await expect(present).toHaveAttribute('aria-pressed', 'false')
   await expect(absent).toHaveCSS('color', 'rgb(239, 119, 119)')
-  await expect(absent).toHaveCSS('outline-color', 'rgb(131, 185, 225)')
+  await present.focus()
+  await page.keyboard.press('Tab')
+  await page.keyboard.press('Shift+Tab')
+  await expect(present).toBeFocused()
+  await expect(present).toHaveCSS('outline-color', 'rgb(131, 185, 225)')
   await page.getByRole('button', { name: 'Dashboard', exact: true }).click()
 
   const navigation = page.locator('.workspace-rail')
   const followup = page.locator('.dashboard-insight')
-  const absenceTile = followup.locator('.dashboard-mark')
+  const absenceTile = followup.locator('.dashboard-mark').first()
   for (const language of ['en', 'ar']) {
     if (language === 'ar') await clickAccountAction(page, 'العربية')
     await expect(page.locator('html')).toHaveAttribute('dir', language === 'ar' ? 'rtl' : 'ltr')

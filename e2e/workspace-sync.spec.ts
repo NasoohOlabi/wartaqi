@@ -24,6 +24,8 @@ test('offline teacher edits reach a second signed-in student over live sync', as
   const studentId = crypto.randomUUID()
   const courseId = crypto.randomUUID()
   const enrollmentId = crypto.randomUUID()
+  const peerId = crypto.randomUUID()
+  const peerEnrollmentId = crypto.randomUUID()
   const secondCourseId = crypto.randomUUID()
   const secondEnrollmentId = crypto.randomUUID()
   const password = randomBytes(24).toString('hex')
@@ -54,6 +56,29 @@ test('offline teacher edits reach a second signed-in student over live sync', as
       studentId,
       courseId,
     ])
+    // A student outside this teacher's roster establishes the date, even offline.
+    await db.query("INSERT INTO students (id, name) VALUES ($1, 'Private classmate')", [peerId])
+    await db.query('INSERT INTO course_enrollments (id, student_id, course_id) VALUES ($1,$2,$3)', [
+      peerEnrollmentId,
+      peerId,
+      courseId,
+    ])
+    await db.query(
+      `INSERT INTO events (id, teacher_id, student_id, enrollment_id, actor, client_time, payload)
+       VALUES (gen_random_uuid(), $1, $2, $3, 'Synthetic teacher', now(), $4)`,
+      [
+        teacherId,
+        peerId,
+        peerEnrollmentId,
+        {
+          kind: 'attendance',
+          studentId: peerId,
+          enrollmentId: peerEnrollmentId,
+          date: '2026-11-18',
+          status: 'present',
+        },
+      ],
+    )
     await db.query(
       `INSERT INTO app_accounts (auth_user_id, role, teacher_id, student_id, verified_phone)
     VALUES ($1,'teacher',$2,NULL,$3), ($4,'student',NULL,$5,$6)`,
@@ -106,6 +131,9 @@ test('offline teacher edits reach a second signed-in student over live sync', as
       await expect.poll(() => advertisedBuild).toBe(shellBuild)
     }
     await expect(student.getByRole('heading', { name: 'My attendance' })).toBeVisible()
+    const absent = student.getByRole('cell', { name: 'absent', exact: true })
+    await expect(absent).toBeVisible()
+    await expect(student.getByText('Private classmate')).toHaveCount(0)
     const mark = teacher
       .getByLabel('Attendance for Sync Student')
       .getByRole('button', { name: 'present', exact: true })
@@ -125,10 +153,18 @@ test('offline teacher edits reach a second signed-in student over live sync', as
     await expect.poll(() => teacher.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true)
     await staff.setOffline(true)
     await teacher.reload()
+    const absenceCount = teacher
+      .getByRole('complementary', { name: 'Summary' })
+      .getByText('Absent', { exact: true })
+      .locator('..')
+      .locator('strong')
+    await expect(absenceCount).toHaveText('1')
+    await expect(teacher.getByText('Private classmate')).toHaveCount(0)
     await mark.click()
     await expect(teacher.getByText('Offline · 1 pending changes', { exact: true })).toBeVisible()
     await teacher.reload()
     await expect(mark).toHaveAttribute('aria-pressed', 'true')
+    await expect(absenceCount).toHaveText('0')
     await staff.setOffline(false)
     await expect(student.getByRole('cell', { name: 'present', exact: true })).toBeVisible({
       timeout: 12000,
@@ -158,10 +194,12 @@ test('offline teacher edits reach a second signed-in student over live sync', as
     await expect(teacher.getByText('Offline · 1 pending changes', { exact: true })).toBeVisible()
     await teacher.reload()
     await expect(mark).toHaveAttribute('aria-pressed', 'false')
+    await expect(absenceCount).toHaveText('1')
     await staff.setOffline(false)
     await expect(student.getByRole('cell', { name: 'present', exact: true })).toHaveCount(0, {
       timeout: 12000,
     })
+    await expect(absent).toBeVisible()
     const cleared = await db.query(
       "SELECT payload->'status' AS status FROM events WHERE student_id=$1 AND payload->>'kind'='attendance'",
       [studentId],
@@ -325,13 +363,13 @@ test('offline teacher edits reach a second signed-in student over live sync', as
     await Promise.all([staff.close(), learner.close()])
   } finally {
     await server.close()
-    await db.query('DELETE FROM events WHERE student_id=$1', [studentId])
+    await db.query('DELETE FROM events WHERE student_id=ANY($1::uuid[])', [[studentId, peerId]])
     await db.query('DELETE FROM app_accounts WHERE auth_user_id=ANY($1::text[])', [identities])
     await db.query('DELETE FROM course_enrollments WHERE id=ANY($1::uuid[])', [
-      [enrollmentId, secondEnrollmentId],
+      [enrollmentId, secondEnrollmentId, peerEnrollmentId],
     ])
     await db.query('DELETE FROM courses WHERE id=ANY($1::uuid[])', [[courseId, secondCourseId]])
-    await db.query('DELETE FROM students WHERE id=$1', [studentId])
+    await db.query('DELETE FROM students WHERE id=ANY($1::uuid[])', [[studentId, peerId]])
     await db.query('DELETE FROM teachers WHERE id=$1', [teacherId])
     await db.query('DELETE FROM neon_auth."user" WHERE id=ANY($1::uuid[])', [identities])
     await db.end()

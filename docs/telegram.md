@@ -27,6 +27,8 @@ Teacher phone sign-in uses the same classroom tools and assignment permissions a
 2. Send a student name and tap the right match. A partial name or a small typo can still match. If you send the name while the course picker is open, the bot searches for it after you choose a course.
 3. The bot saves **Present** and confirms the student, course and date. Tap **Absent** or **Excused** to change the mark, **Clear** to remove it, or **Cancel** to leave attendance. Send the next name from the confirmation to keep the same course and date.
 
+Course summaries count unchecked active members as absent on any course date with a saved mark, including past dates. Clearing the final mark removes the date from the totals.
+
 ## Ask about Wartaq
 
 Sign in to an active Wartaq account with `/linkaccount` or your verified account phone number. A roster match alone gives access to **My attendance** through the menu only. While signed out, use `/start` for sign-in instructions. Once signed in, type a question in the private chat, such as **How do I take attendance?** or **كيف أسجّل الحضور؟**. For example, ask who was absent from a course on one date and then ask **What about the next day?**

@@ -21,16 +21,20 @@ export function courseReadiness({
     recordedEnrollmentIds ??
       attendance.flatMap(({ value }) => (value.enrollmentId ? [value.enrollmentId] : [])),
   )
+  // A single surviving course mark supplies a result for all active members.
+  const hasSession = enrollments.some(
+    (entry) => entry.courseId === course.id && marked.has(entry.id),
+  )
   const rows = enrollments.flatMap((entry) => {
     const student = activeStudents.get(entry.studentId)
     if (!entry.active || entry.courseId !== course.id || !student) return []
-    return [{ entry, student, hasAttendance: marked.has(entry.id) }]
+    return [{ entry, student }]
   })
   return {
     total: rows.length,
     theory: rows.filter(({ entry }) => entry.theory === null),
     practical: rows.filter(({ entry }) => entry.practical === null),
-    attendance: rows.filter((row) => !row.hasAttendance),
+    attendance: hasSession ? [] : rows,
     lowTheory: rows.filter(
       ({ entry }) => entry.theory !== null && entry.theory < course.theoryMinimum,
     ),

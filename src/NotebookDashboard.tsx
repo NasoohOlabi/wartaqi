@@ -102,6 +102,7 @@ function SessionTodayButton({ date }: { date: string }) {
 
 export function NotebookDashboard({
   projected,
+  marked,
   date,
   canAdd,
   canRecord,
@@ -111,6 +112,7 @@ export function NotebookDashboard({
   children,
 }: {
   projected: { students: Student[]; attendance: { value: Attendance }[] }
+  marked: number
   date: string
   canAdd: boolean
   canRecord: boolean
@@ -160,9 +162,8 @@ export function NotebookDashboard({
     else groupsByDates.set(key, { missedDates, students: [student] })
   }
   const groups = [...groupsByDates]
-  const marked = new Set(
-    records.filter(({ value }) => value.date === date).map(({ value }) => value.studentId),
-  ).size
+  const counts = { present: 0, absent: 0, excused: 0 }
+  for (const { value } of records) if (value.date === date) counts[value.status]++
   const unmarked = students.length - marked
   const numberFormatter = new Intl.NumberFormat(language)
   const dateFormatter = new Intl.DateTimeFormat(ar ? 'ar' : 'en-GB', {
@@ -181,25 +182,35 @@ export function NotebookDashboard({
           <SessionDateStepper date={date} includePicker />
           <div className="dashboard-session-meta">
             <div className="dashboard-status" role="status">
-              {!canRecord ? (
+              {!canRecord && (
                 <p>{ar ? 'الحضور متاح للعرض فقط هنا.' : 'Attendance is view-only here.'}</p>
-              ) : !students.length ? (
+              )}
+              {students.length === 0 && canRecord && (
                 <p>
                   {ar ? 'لا يوجد طلاب حاليون في هذا العرض.' : 'No current students in this view.'}
                 </p>
-              ) : (
+              )}
+              {students.length > 0 && (
                 <>
-                  <p>
-                    <span className="inline-block">
-                      {ar ? `${number(marked)} مسجل،` : `${number(marked)} marked,`}
-                    </span>{' '}
-                    <span className="inline-block">
-                      {ar ? `${number(unmarked)} غير مسجل` : `${number(unmarked)} unmarked`}
-                    </span>
-                  </p>
-                  {unmarked === 0 && (
+                  {dates.includes(date) && (
                     <p>
-                      {ar ? 'تم تسجيل حضور جميع الطلاب.' : 'Attendance is complete for this date.'}
+                      {ar
+                        ? `${number(counts.present)} حاضر، ${number(counts.absent)} غائب`
+                        : `${number(counts.present)} present, ${number(counts.absent)} absent`}
+                      {counts.excused > 0 &&
+                        (ar
+                          ? `، ${number(counts.excused)} بعذر`
+                          : `, ${number(counts.excused)} excused`)}
+                    </p>
+                  )}
+                  {canRecord && (
+                    <p>
+                      <span className="inline-block">
+                        {ar ? `${number(marked)} مسجل،` : `${number(marked)} marked,`}
+                      </span>{' '}
+                      <span className="inline-block">
+                        {ar ? `${number(unmarked)} غير مسجل` : `${number(unmarked)} unmarked`}
+                      </span>
                     </p>
                   )}
                 </>
@@ -245,8 +256,8 @@ export function NotebookDashboard({
         ) : !groups.length ? (
           <p className="muted">
             {ar
-              ? 'لا توجد غيابات مسجلة تحتاج للمتابعة في هذه الفترة.'
-              : 'No recorded absences to follow up in this window.'}
+              ? 'لا توجد حالات غياب تحتاج للمتابعة في هذه الفترة.'
+              : 'No absences to follow up in this window.'}
           </p>
         ) : (
           <>
