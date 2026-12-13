@@ -179,18 +179,19 @@ impl<B: Backend> Turn<'_, B> {
     }
 
     async fn recheck(&self, draft: Option<&Draft>) -> Result<()> {
-        if !self.called.is_empty() || draft.is_some() {
-            let fresh = self.catalog().await?;
-            if !self
+        // A grant can expire while the provider is thinking, even if it never
+        // requests a tool. Recheck before returning an answer or retaining context.
+        let fresh = self.catalog().await?;
+        if fresh.is_empty()
+            || !self
                 .called
                 .iter()
                 .all(|name| fresh.iter().any(|tool| tool.name == *name))
-            {
-                return Err("agent role changed".into());
-            }
-            if let Some(draft) = draft {
-                draft.validate(&fresh)?;
-            }
+        {
+            return Err("agent role changed".into());
+        }
+        if let Some(draft) = draft {
+            draft.validate(&fresh)?;
         }
         self.current()
     }
@@ -280,6 +281,22 @@ impl Agent {
     ) -> Result<Reply> {
         let question = question.trim();
         let lang = lang.for_question(question);
+        // Even a greeting or built-in help must come from a current sign-in.
+        // Only the backend can validate a cached grant against Wartaq.
+        if backend.current().is_err() {
+            return Ok(Reply::Answer(denied(lang).into()));
+        }
+        let deadline = Instant::now() + TURN_LIMIT;
+        let mut turn = Turn {
+            backend,
+            called: HashSet::new(),
+            deadline,
+        };
+        let catalog = match turn.catalog().await {
+            Ok(catalog) if catalog.is_empty() => return Ok(Reply::Answer(denied(lang).into())),
+            Ok(catalog) => catalog,
+            Err(_) => return Ok(Reply::Answer(unavailable(lang).into())),
+        };
         if question.is_empty()
             || question.encode_utf16().count() > MAX_QUESTION
             || has_private_input(question)
@@ -303,20 +320,6 @@ impl Agent {
                 copy::account(lang, self.telegram_help).into(),
             ));
         }
-        if backend.current().is_err() {
-            return Ok(Reply::Answer(denied(lang).into()));
-        }
-        let deadline = Instant::now() + TURN_LIMIT;
-        let mut turn = Turn {
-            backend,
-            called: HashSet::new(),
-            deadline,
-        };
-        let catalog = match turn.catalog().await {
-            Ok(catalog) if catalog.is_empty() => return Ok(Reply::Answer(denied(lang).into())),
-            Ok(catalog) => catalog,
-            Err(_) => return Ok(Reply::Answer(unavailable(lang).into())),
-        };
         let mut next = context.clone();
         next.sanitize();
         let available = shortlist(question, &next, &catalog);

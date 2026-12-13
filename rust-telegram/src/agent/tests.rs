@@ -41,8 +41,11 @@ fn catalog() -> Value {
     serde_json::from_str(include_str!("../../../rust-sync/src/mcp_tool_catalog.json")).unwrap()
 }
 
-fn turn(agent: &Agent, auth: &Auth, question: &str) -> impl Future<Output = Result<Screen>> {
-    agent.respond(auth, CHAT, question, Language::En, WORKER_EPOCH)
+async fn turn(agent: &Agent, auth: &Auth, question: &str) -> Result<Screen> {
+    let verified = AssistantAccess::verify(auth, CHAT).await?;
+    agent
+        .respond(auth, CHAT, question, Language::En, WORKER_EPOCH, verified)
+        .await
 }
 
 fn selected(name: &str, args: Value) -> Json<Value> {
@@ -161,12 +164,16 @@ async fn fake_student(
     State(fake): State<Arc<Mutex<Fake>>>,
     Json(request): Json<Value>,
 ) -> Json<Value> {
-    assert_eq!(request["action"], "attendance");
     assert_eq!(request["token"], "synthetic-student-grant");
+    let action = request["action"].as_str().unwrap();
     fake.lock()
         .unwrap()
         .requests
-        .push(("student".into(), Value::Null));
+        .push((action.into(), Value::Null));
+    if action == "assistant-access" {
+        return Json(json!({"ok":true}));
+    }
+    assert_eq!(action, "attendance");
     Json(
         json!({"student":{"name":"Demo Lina"},"attendance":[{"course":"Demo Recitation","date":DATE,"status":"excused"}]}),
     )
@@ -355,7 +362,7 @@ async fn student_tool_scope_and_report_delivery_keep_documents_and_grants_privat
             .iter()
             .map(|(name, _)| name.as_str())
             .collect::<Vec<_>>(),
-        vec!["student"]
+        vec!["assistant-access", "attendance", "assistant-access"]
     );
     server.abort();
     Ok(())

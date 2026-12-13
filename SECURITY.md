@@ -24,7 +24,7 @@ The frontend CSP permits three exact SHA-256 style hashes for dnd kit 0.5.3's fe
 
 ## MCP access
 
-The [site and Telegram assistant](docs/assistant.md) can request only explicitly allowed Wartaq operations under the caller's current grant. A model reply cannot run commands, choose endpoints, authorize a change or supply a replacement draft. Keep model keys server-side. Treat questions and filtered tool outputs as private even with response storage disabled. Review the provider and student data controls before enabling remote inference.
+The [site and Telegram assistant](docs/assistant.md) can request only explicitly allowed Wartaq operations under the caller's current grant. Both channels require a current Wartaq account session before answering any question. A Telegram roster match alone only permits the existing attendance menu. A model reply cannot run commands, choose endpoints, authorize a change or supply a replacement draft. Keep model keys server-side. Treat questions and filtered tool outputs as private even with response storage disabled. Review the provider and student data controls before enabling remote inference.
 
 MCP uses audience-bound OAuth tokens stored as hashes by the Better Auth provider. The resource checks the token, originating session and current application permissions before presenting tools or handling them. Browser API credentials stay in the site session. Client ID metadata uses a DNS-pinned public HTTPS connection and OAuth authorization parameters are signed during browser sign-in and consent. Store client credentials and tokens privately. See [MCP setup and permissions](docs/mcp.md).
 

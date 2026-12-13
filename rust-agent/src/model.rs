@@ -187,9 +187,11 @@ impl Model {
         );
         let mut repaired = false;
         let mut reads = 0;
-        for _ in 0..MAX_STEPS {
-            if turn.current().is_err() {
-                break;
+        for step in 0..MAX_STEPS {
+            // The first step follows live discovery. Check the grant again before
+            // sending any follow-up, including a retry without a tool result.
+            if turn.current().is_err() || (step > 0 && turn.recheck(None).await.is_err()) {
+                return Some(Reply::Answer(super::denied(lang).into()));
             }
             let Ok(Ok(proposal)) =
                 tokio::time::timeout_at(turn.deadline, self.propose(&messages, &definitions)).await

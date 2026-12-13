@@ -3402,3 +3402,11 @@ Locked tests passed for the shared agent (12), Telegram (21) and web (71). Three
 Used synthetic data for every record check. A live OpenAI read and follow-up succeeded. After clarifying the draft instruction, a natural-language request produced an attendance preview with no write before confirmation. Confirmation saved one event and replay returned 409. Two signed-in Chromium sessions separately verified delivery of the confirmed change from teacher to student through the Rust server. Removed the disposable database.
 
 Configured OpenAI privately for both Railway services for the next rollout. Both track main with Wait for CI. Provider response storage is disabled. Organization retention controls, physical phones and live Telegram delivery were outside these checks. Exact deployment and production health verification follow the merge.
+
+## 2026-12-13 13:39 Asia/Damascus - Require a current Wartaq login for chat
+
+The owner limited the assistant to signed-in users on both channels. Check access before built-in replies, before sending a follow-up to inference and before returning results or saving context. Telegram checks phone or OAuth access against Wartaq in both assistant modes. A phone login requires an active account. A roster-only student can still use the attendance menu. The private student check returns only the access decision. Sign-in commands remain available.
+
+The release suite passed with 169 tests and 25 skips, 412 browser checks and 10 skips, artifact checks, secret scans and the dependency audit. Locked Rust tests passed for the shared harness (14), web (71) and Telegram (24). Three MCP and Telegram integration cases passed. A synthetic HTTP check on the Rust server verified anonymous denial, a signed-in greeting and rejection after sign-out. It also checked the roster restriction, an account-bound phone login and immediate withdrawal. Two signed-in Chromium clients verified confirmation and student delivery. Removed the disposable PostgreSQL fixtures.
+
+The worker tests simulated private chats and a model call interrupted by revocation. They verified no second inference request, no answer delivery and no transcript. Live Telegram delivery and physical devices were not exercised. Deployment verification follows the merge.

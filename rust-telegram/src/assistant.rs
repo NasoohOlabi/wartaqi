@@ -81,6 +81,15 @@ impl HelpModel {
         Self::new(None)
     }
 
+    #[cfg(test)]
+    pub(crate) fn with_fixture(origin: &Url) -> Result<Self> {
+        Self::new(Some(InferenceConfig {
+            endpoint: origin.join("/v1/chat/completions")?,
+            model: "synthetic".into(),
+            secret: "synthetic".into(),
+        }))
+    }
+
     pub fn configured(&self) -> bool {
         self.config.is_some()
     }

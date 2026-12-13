@@ -269,6 +269,53 @@ fn review_preserves_literal_names_and_blocks_fake_fields() -> Result<()> {
 }
 
 #[tokio::test]
+async fn withdrawal_during_a_turn_without_tool_calls_blocks_the_result() -> Result<()> {
+    let backend = FakeBackend::new(&["list_courses"]);
+    let turn = Turn {
+        backend: &backend,
+        called: HashSet::new(),
+        deadline: Instant::now() + TURN_LIMIT,
+    };
+    assert!(!turn.catalog().await?.is_empty());
+    backend.tools.lock().unwrap().clear();
+    assert!(turn.recheck(None).await.is_err());
+    Ok(())
+}
+
+#[tokio::test]
+async fn signed_out_or_withdrawn_access_blocks_even_built_in_replies() -> Result<()> {
+    let (agent, requests, server) = model_fixture().await?;
+    let backend = FakeBackend::new(&["list_courses"]);
+    let mut context = Context::default();
+    for signed_in in [false, true] {
+        backend.current.store(signed_in, Ordering::Relaxed);
+        if signed_in {
+            // A local credential may still exist after the server withdraws access.
+            backend.tools.lock().unwrap().clear();
+        }
+        for question in [
+            "Hello",
+            "How do I take attendance?",
+            "Which course can I open?",
+            "مرحبا",
+        ] {
+            let reply = agent
+                .respond(&backend, question, Language::En, &mut context)
+                .await?;
+            assert!(
+                matches!(reply, Reply::Answer(text) if text == denied(Language::En.for_question(question)))
+            );
+        }
+    }
+    assert!(requests.lock().unwrap().is_empty());
+    assert!(backend.calls().is_empty());
+    assert_eq!(context.turns.len(), 0);
+    assert!(context.labels.is_empty());
+    server.abort();
+    Ok(())
+}
+
+#[tokio::test]
 async fn private_messages_skip_inference_and_web_help_uses_site_navigation() -> Result<()> {
     let (agent, requests, server) = model_fixture().await?;
     let backend = FakeBackend::new(&["list_courses"]);

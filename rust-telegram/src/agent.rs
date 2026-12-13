@@ -1,11 +1,12 @@
 use std::sync::Mutex;
 
+use reqwest::StatusCode;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use wartaq_agent::{Agent as Harness, Backend, Confirmation, Context, Draft, Reply, Tool};
 
 use crate::{
-    auth::{Access, Auth, Result, hex_digest, nonce},
+    auth::{Access, Auth, RequestFailure, Result, hex_digest, nonce},
     mcp::Mcp,
     screens::{Button, Screen},
     storage::now,
@@ -82,8 +83,9 @@ impl ApprovalBinding {
 struct TelegramBackend<'a> {
     auth: &'a Auth,
     access: Option<Access>,
+    catalog_state: Mutex<CatalogState>,
     chat: &'a str,
-    grant: Option<String>,
+    grant: String,
     epoch_key: String,
     epoch: &'a str,
 }
@@ -92,23 +94,132 @@ impl TelegramBackend<'_> {
     fn mcp<'a>(&'a self, access: &'a Access) -> Mcp<'a> {
         Mcp::new(&self.auth.http, &self.auth.origin, access)
     }
+
+    fn finish(&self) -> Result<()> {
+        match &*self
+            .catalog_state
+            .lock()
+            .map_err(|_| "agent catalog lock failed")?
+        {
+            CatalogState::Denied => return Err(SignInRequired.into()),
+            CatalogState::Unavailable => return Err("agent catalog unavailable".into()),
+            _ => (),
+        }
+        self.current()
+    }
+}
+
+enum CatalogState {
+    Verified(Vec<Tool>),
+    Live,
+    Denied,
+    Unavailable,
+}
+
+#[derive(Debug)]
+pub(crate) struct SignInRequired;
+
+impl std::fmt::Display for SignInRequired {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("Wartaq sign-in required")
+    }
+}
+
+impl std::error::Error for SignInRequired {}
+
+pub(crate) struct AssistantAccess {
+    access: Access,
+    catalog: Vec<Tool>,
+}
+
+impl AssistantAccess {
+    pub(crate) async fn verify(auth: &Auth, chat: &str) -> Result<Self> {
+        let access = auth.current_access(chat)?.ok_or(SignInRequired)?;
+        let catalog = live_catalog(auth, &access).await?;
+        check_access(auth, chat, &fingerprint(&access))?;
+        Ok(Self { access, catalog })
+    }
+
+    pub(crate) async fn recheck(&self, auth: &Auth, chat: &str) -> Result<()> {
+        let grant = fingerprint(&self.access);
+        check_access(auth, chat, &grant)?;
+        live_catalog(auth, &self.access).await?;
+        check_access(auth, chat, &grant)
+    }
+}
+
+async fn live_catalog(auth: &Auth, access: &Access) -> Result<Vec<Tool>> {
+    let result = match access {
+        Access::Student(token) => auth
+            .phone::<Value>(json!({"action":"assistant-access","token":token}))
+            .await
+            .and_then(|reply| {
+                if reply["ok"] != true {
+                    return Err(SignInRequired.into());
+                }
+                Ok(vec![Tool {
+                    name: "get_my_attendance".into(),
+                    description: "View your own attendance".into(),
+                    input_schema: json!({"type": "object", "properties": {}, "additionalProperties": false}),
+                }])
+            }),
+        access => Mcp::new(&auth.http, &auth.origin, access).catalog().await,
+    };
+    match result {
+        Err(error)
+            if error.downcast_ref::<RequestFailure>().is_some_and(|error| {
+                matches!(error.0, StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN)
+            }) =>
+        {
+            Err(SignInRequired.into())
+        }
+        Ok(catalog) if catalog.is_empty() => Err(SignInRequired.into()),
+        result => result,
+    }
 }
 
 impl Backend for TelegramBackend<'_> {
     fn current(&self) -> Result<()> {
-        let grant = self.grant.as_deref().ok_or("agent access unavailable")?;
-        current_at(self.auth, self.chat, &self.epoch_key, self.epoch, grant)
+        current_at(
+            self.auth,
+            self.chat,
+            &self.epoch_key,
+            self.epoch,
+            &self.grant,
+        )
     }
 
     async fn catalog(&self) -> Result<Vec<Tool>> {
-        match self.access.as_ref().ok_or("agent access unavailable")? {
-            Access::Student(_) => Ok(vec![Tool {
-                name: "get_my_attendance".into(),
-                description: "View your own attendance".into(),
-                input_schema: json!({"type": "object", "properties": {}, "additionalProperties": false}),
-            }]),
-            access => self.mcp(access).catalog().await,
+        // The worker verifies access before any help. Reuse that catalog once, then check live.
+        {
+            let mut state = self
+                .catalog_state
+                .lock()
+                .map_err(|_| "agent catalog lock failed")?;
+            // A deadline can cancel the request. Report it as unavailable in that case.
+            match std::mem::replace(&mut *state, CatalogState::Unavailable) {
+                CatalogState::Verified(tools) => {
+                    *state = CatalogState::Live;
+                    return Ok(tools);
+                }
+                CatalogState::Denied => {
+                    *state = CatalogState::Denied;
+                    return Err(SignInRequired.into());
+                }
+                CatalogState::Unavailable => return Err("agent catalog unavailable".into()),
+                CatalogState::Live => (),
+            }
         }
+        let result = live_catalog(self.auth, self.access.as_ref().ok_or(SignInRequired)?).await;
+        *self
+            .catalog_state
+            .lock()
+            .map_err(|_| "agent catalog lock failed")? = match &result {
+            Ok(_) => CatalogState::Live,
+            Err(error) if error.is::<SignInRequired>() => CatalogState::Denied,
+            Err(_) => CatalogState::Unavailable,
+        };
+        result
     }
 
     async fn call(&self, name: &str, args: Value) -> Result<Value> {
@@ -145,6 +256,14 @@ impl Agent {
         Self(Harness::without_model().for_telegram())
     }
 
+    #[cfg(test)]
+    pub(crate) fn with_fixture(origin: &url::Url) -> Result<Self> {
+        Ok(Self(
+            Harness::with_lm_studio(origin.as_str(), "synthetic".into(), "synthetic".into())?
+                .for_telegram(),
+        ))
+    }
+
     pub(crate) fn invalidate(auth: &Auth, chat: &str) -> Result<()> {
         let _guard = STATE.lock().map_err(|_| "agent state lock failed")?;
         invalidate(auth, chat)
@@ -157,6 +276,7 @@ impl Agent {
         question: &str,
         lang: Language,
         worker_epoch: &str,
+        verified: AssistantAccess,
     ) -> Result<Screen> {
         let lang = lang.for_question(question);
         let epoch = nonce::<18>()?;
@@ -179,32 +299,30 @@ impl Agent {
                 &[(&epoch_key, &json!(epoch), now()? + CONTEXT_TTL)],
             )?;
         }
-        let access = auth.current_access(chat).ok().flatten();
+        let AssistantAccess { access, catalog } = verified;
+        let grant = fingerprint(&access);
         let backend = TelegramBackend {
             auth,
-            grant: access.as_ref().map(fingerprint),
-            access,
+            grant: grant.clone(),
+            access: Some(access),
+            catalog_state: Mutex::new(CatalogState::Verified(catalog)),
             chat,
             epoch_key,
             epoch: &epoch,
         };
-        let mut context = match backend.grant.as_deref() {
-            Some(grant) => load_context(auth, chat, grant)?,
-            None => Context::default(),
-        };
+        let mut context = load_context(auth, chat, &grant)?;
         let original = context.clone();
         let reply = self
             .0
             .respond(&backend, question, lang, &mut context)
             .await?;
         let _guard = STATE.lock().map_err(|_| "agent state lock failed")?;
+        backend.finish()?;
         if context == original
             && let Reply::Answer(text) = reply
         {
             return Ok(screen(text));
         }
-        backend.current()?;
-        let grant = backend.grant.ok_or("agent access unavailable")?;
         let context = serde_json::to_value(BoundContext {
             grant: grant.clone(),
             context,
@@ -375,10 +493,11 @@ impl Agent {
         let backend = TelegramBackend {
             auth,
             access: auth.current_access(chat)?,
+            catalog_state: Mutex::new(CatalogState::Live),
             chat,
             epoch_key: binding.key("epoch", chat),
             epoch: &epoch,
-            grant: Some(grant),
+            grant,
         };
         let receipt = binding.key("receipt", chat);
         let identity = binding.receipt(&handle);
@@ -489,15 +608,21 @@ fn legacy_key(kind: &str, chat: &str) -> String {
 }
 
 fn current_at(auth: &Auth, chat: &str, key: &str, epoch: &str, grant: &str) -> Result<()> {
-    if auth.get::<String>(key)?.as_deref() == Some(epoch)
-        && auth
-            .current_access(chat)?
-            .as_ref()
-            .is_some_and(|access| fingerprint(access) == grant)
+    if auth.get::<String>(key)?.as_deref() != Some(epoch) {
+        return Err("agent turn cancelled".into());
+    }
+    check_access(auth, chat, grant)
+}
+
+fn check_access(auth: &Auth, chat: &str, grant: &str) -> Result<()> {
+    if auth
+        .current_access(chat)?
+        .as_ref()
+        .is_some_and(|access| fingerprint(access) == grant)
     {
         Ok(())
     } else {
-        Err("agent state or access changed".into())
+        Err(SignInRequired.into())
     }
 }
 

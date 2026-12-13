@@ -431,12 +431,20 @@ async fn migrated_database_scopes_approvals_to_the_session_and_dispatches_once()
     db.execute("DELETE FROM neon_auth.session WHERE token = $1", &[teacher])
         .await
         .unwrap();
-    send(
-        &route,
-        request(&proposal, teacher, teacher),
-        StatusCode::UNAUTHORIZED,
-    )
-    .await;
+    for body in [
+        &proposal,
+        &ask("Hello"),
+        &stale,
+        &confirm("cancel", CONVERSATION, id),
+    ] {
+        send(
+            &route,
+            request(body, teacher, teacher),
+            StatusCode::UNAUTHORIZED,
+        )
+        .await;
+    }
+    assert_eq!(event_count().await, 1);
 
     db.execute(
         "UPDATE app_accounts SET role = 'administrator' WHERE auth_user_id = $1",
