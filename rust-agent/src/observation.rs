@@ -1,5 +1,6 @@
 use chrono::NaiveDate;
 use serde::Serialize;
+use serde_json::Value;
 use tokio::time::Instant;
 
 use super::{Context, Language, Name, Reply, explicit_date, intent, matches, requests_write};
@@ -17,6 +18,16 @@ pub struct Observation {
     pub elapsed_ms: u32,
     pub route: String,
     pub features: Vec<String>,
+    #[serde(skip)]
+    pub requests: u32,
+    #[serde(skip)]
+    pub metered_requests: u32,
+    #[serde(skip)]
+    pub input_tokens: u64,
+    #[serde(skip)]
+    pub output_tokens: u64,
+    #[serde(skip)]
+    pub reasoning_tokens: u64,
 }
 
 // Keep this version in sync with changes to the agent's prompt.
@@ -69,8 +80,18 @@ pub(super) struct Recorder {
     tools: Vec<Name>,
     features: Vec<&'static str>,
     tokens: Option<u32>,
+    openai_usage: OpenAiUsage,
     continuing_clarification: bool,
     clarifying: bool,
+}
+
+#[derive(Default)]
+struct OpenAiUsage {
+    requests: u32,
+    metered_requests: u32,
+    input_tokens: u64,
+    output_tokens: u64,
+    reasoning_tokens: u64,
 }
 
 impl Recorder {
@@ -85,6 +106,7 @@ impl Recorder {
             tools: Vec::new(),
             features: Vec::new(),
             tokens: None,
+            openai_usage: OpenAiUsage::default(),
             continuing_clarification: false,
             clarifying: false,
         }
@@ -258,6 +280,28 @@ impl Recorder {
         }
     }
 
+    pub(super) fn openai_request(&mut self) {
+        self.openai_usage.requests += 1;
+    }
+
+    pub(super) fn record_openai_usage(&mut self, usage: &Value) {
+        let (Some(input), Some(output)) = (
+            usage["input_tokens"].as_u64(),
+            usage["output_tokens"].as_u64(),
+        ) else {
+            return;
+        };
+        let reasoning = usage["output_tokens_details"]["reasoning_tokens"]
+            .as_u64()
+            .filter(|&tokens| tokens <= output)
+            .unwrap_or_default();
+        let totals = &mut self.openai_usage;
+        totals.metered_requests += 1;
+        totals.input_tokens = totals.input_tokens.saturating_add(input);
+        totals.output_tokens = totals.output_tokens.saturating_add(output);
+        totals.reasoning_tokens = totals.reasoning_tokens.saturating_add(reasoning);
+    }
+
     pub(super) fn mark(&mut self, signal: Signal) {
         let signal = match signal {
             Signal::Clarification => {
@@ -309,6 +353,11 @@ impl Recorder {
             elapsed_ms: u32::try_from(self.start.elapsed().as_millis()).unwrap_or(u32::MAX),
             route: self.route.into(),
             features: self.features.into_iter().map(str::to_owned).collect(),
+            requests: self.openai_usage.requests,
+            metered_requests: self.openai_usage.metered_requests,
+            input_tokens: self.openai_usage.input_tokens,
+            output_tokens: self.openai_usage.output_tokens,
+            reasoning_tokens: self.openai_usage.reasoning_tokens,
         }
     }
 }
@@ -318,8 +367,10 @@ pub(super) fn false_value(value: &bool) -> bool {
 }
 
 pub(super) fn model_label(name: &str) -> &'static str {
+    if let Some(label) = super::openai::selectable_model(name) {
+        return label;
+    }
     match name {
-        "gpt-6-luna" => "gpt-6-luna",
         "gpt-4.1" => "gpt-4.1",
         "gpt-4.1-mini" => "gpt-4.1-mini",
         "gpt-4.1-nano" => "gpt-4.1-nano",
