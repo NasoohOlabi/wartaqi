@@ -7,7 +7,16 @@ export const ASSISTANT_CHAT_TITLE_LIMIT = 80
 
 const assistantTimestamp = z.iso.datetime({ offset: true })
 const assistantRatingSchema = z.enum(['up', 'down']).nullable()
-const attendanceLinkSchema = z.object({ courseId: z.uuid(), date: z.iso.date() })
+const attendanceSessionLinkSchema = z.object({
+  courseId: z.uuid(),
+  date: z.iso.date(),
+  page: z.never().optional(),
+})
+const attendancePageLinkSchema = z.strictObject({
+  page: z.literal('attendance'),
+  courseId: z.uuid().optional(),
+})
+const attendanceLinkSchema = z.union([attendanceSessionLinkSchema, attendancePageLinkSchema])
 const attendanceLink = attendanceLinkSchema.optional().catch(undefined)
 const answerFeedback = {
   feedbackId: z.uuid().optional(),

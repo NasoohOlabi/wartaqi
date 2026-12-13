@@ -363,7 +363,7 @@ test('offline teacher edits reach a second signed-in student over live sync', as
       await resume.click()
       const links = chat.getByRole('link', { name: /Open full attendance table/ })
       await expect(links).toHaveCount(2)
-      await ask('ممكن تعطيني الرابط؟')
+      await ask('ممكن تعطيني الرابط هلا')
       await expect(links).toHaveCount(3)
       const [attendance] = await Promise.all([teacher.waitForEvent('popup'), links.last().click()])
       await expect(attendance.getByLabel('Attendance for Sync Student')).toBeVisible()

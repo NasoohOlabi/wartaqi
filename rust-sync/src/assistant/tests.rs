@@ -273,9 +273,17 @@ async fn migrated_chat_attendance_links_use_the_latest_verified_session() {
         assert_eq!(messages[index]["attendanceLink"], link);
     }
 
-    // Simulate the last saved answer from an older web build.
+    // Older builds saved the selected course and date but no destination.
     db.execute(
         "UPDATE assistant_chats SET messages = messages #- '{7,attendanceLink}' WHERE id = $1::text::uuid",
+        &[conversation],
+    ).await.unwrap();
+    assert_eq!(ask("ممكن تعطيني الرابط هلا").await["attendanceLink"], link);
+    // An intervening answer that did not advance the old context invalidates it.
+    db.execute(
+        "UPDATE assistant_chats SET messages = (messages #- '{9,attendanceLink}') ||
+         '[{\"kind\":\"question\",\"text\":\"Help\"},{\"kind\":\"answer\",\"text\":\"Help page\"}]'::jsonb
+         WHERE id = $1::text::uuid",
         &[conversation],
     ).await.unwrap();
     assert!(
@@ -291,6 +299,10 @@ async fn migrated_chat_attendance_links_use_the_latest_verified_session() {
             .await
             .get("attendanceLink")
             .is_none()
+    );
+    assert_eq!(
+        ask("شو هو راوي صفحه الحضور").await["attendanceLink"],
+        json!({"page":"attendance"})
     );
     assert_eq!(ask(summary).await["attendanceLink"], link);
     db.execute(

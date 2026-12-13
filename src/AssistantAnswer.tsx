@@ -7,7 +7,7 @@ import {
   parseSessionAnswer,
   type SessionAnswer,
 } from './assistantSessionAnswer'
-import { attendanceSessionHref } from './queryState'
+import { attendanceLinkHref } from './queryState'
 import type { AssistantAttendanceLink } from './siteAssistantApi'
 import { useLanguage, type Language } from './useLanguage'
 import './assistantAnswer.css'
@@ -20,7 +20,8 @@ const labels = {
     status: 'Status',
     showAll: 'Show all',
     showFewer: 'Show fewer',
-    openAttendance: 'Open full attendance table',
+    openSession: 'Open full attendance table',
+    openAttendance: 'Open attendance',
     newTab: ' (opens in a new tab)',
     rowCount: (shown: number, total: number) =>
       shown === total
@@ -33,7 +34,8 @@ const labels = {
     status: 'الحالة',
     showAll: 'عرض الكل',
     showFewer: 'عرض أقل',
-    openAttendance: 'فتح جدول الحضور الكامل',
+    openSession: 'فتح جدول الحضور الكامل',
+    openAttendance: 'فتح صفحة الحضور',
     newTab: ' (يفتح في علامة تبويب جديدة)',
     rowCount: (shown: number, total: number) =>
       shown === total
@@ -213,11 +215,11 @@ export function AssistantAnswer({
   const link = attendanceLink && (
     <a
       className="assistant-answer-link"
-      href={attendanceSessionHref(attendanceLink)}
+      href={attendanceLinkHref(attendanceLink)}
       target="_blank"
       rel="noopener noreferrer"
     >
-      <span>{word.openAttendance}</span>
+      <span>{attendanceLink.page === 'attendance' ? word.openAttendance : word.openSession}</span>
       <span className="sr-only">{word.newTab}</span>
       <ArrowUpRight size={16} aria-hidden="true" />
     </a>

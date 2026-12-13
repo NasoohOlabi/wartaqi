@@ -279,7 +279,14 @@ impl<'a> Chat<'a> {
                 tx,
                 "revision, turn_serial, archived, context, octet_length(messages::text) AS bytes,
                  CASE WHEN messages->-1->>'kind' = 'answer'
-                      THEN messages->-1->'attendanceLink' END AS attendance_link",
+                      THEN messages->-1->'attendanceLink' END AS attendance_link,
+                 COALESCE(
+                     messages->-1->>'kind' = 'answer'
+                     AND messages->-2->>'kind' = 'question'
+                     AND messages->-2->'text' = COALESCE(
+                         context->'turns'->-1->'question', context->'turns'->-1
+                     ), false
+                 ) AS current_context",
             )
             .await?;
         let Some(row) = row else {
@@ -301,10 +308,16 @@ impl<'a> Chat<'a> {
             if bytes > TRANSCRIPT_LIMIT - TURN_STORAGE_RESERVE {
                 return Err(StatusCode::TOO_MANY_REQUESTS);
             }
-            let context = serde_json::from_value(row.get("context")).map_err(unavailable)?;
-            let previous_link = row
-                .get::<_, Option<Value>>("attendance_link")
-                .and_then(|value| serde_json::from_value(value).ok());
+            let mut context: Context =
+                serde_json::from_value(row.get("context")).map_err(unavailable)?;
+            let saved_link: Option<Value> = row.get("attendance_link");
+            let has_link = saved_link.is_some();
+            let previous_link = saved_link.and_then(|value| serde_json::from_value(value).ok());
+            // Legacy context can outlive a help reply or decision. Only recover it
+            // if it represents the latest completed question and answer.
+            if !row.get::<_, bool>("current_context") || (has_link && previous_link.is_none()) {
+                context.block_legacy_attendance_link();
+            }
             (context, previous_link)
         };
         let changed = tx

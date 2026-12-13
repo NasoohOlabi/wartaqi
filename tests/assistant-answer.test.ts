@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest-runner'
 import { hasSessionHeading, parseSessionAnswer } from '../src/assistantSessionAnswer'
-import { attendanceSessionHref } from '../src/queryState'
+import { attendanceLinkHref } from '../src/queryState'
 
 describe('parseSessionAnswer', () => {
   it('preserves all returned Arabic rows, the course name and the truncation notice', () => {
@@ -133,12 +133,23 @@ describe('assistant attendance links', () => {
     return [response, ...saved.messages]
   }
 
-  it('retains the validated course and date and builds a clean same-origin route', async () => {
+  it('retains validated attendance links and builds clean same-origin routes', async () => {
     const link = { courseId, date: '2024-02-29' }
     const answers = await readAnswers({ ...link, href: 'https://example.test/ignored' })
     for (const answer of answers) expect(answer).toHaveProperty('attendanceLink', link)
-    expect(attendanceSessionHref(link)).toBe(
+    expect(attendanceLinkHref(link)).toBe(
       `/?page=app&view=notebook&tab=attendance&course=${courseId}&date=2024-02-29`,
+    )
+    for (const pageLink of [{ page: 'attendance', courseId }, { page: 'attendance' }] as const) {
+      for (const answer of await readAnswers(pageLink)) {
+        expect(answer).toHaveProperty('attendanceLink', pageLink)
+      }
+    }
+    expect(attendanceLinkHref({ page: 'attendance', courseId })).toBe(
+      `/?page=app&view=notebook&tab=attendance&course=${courseId}`,
+    )
+    expect(attendanceLinkHref({ page: 'attendance' })).toBe(
+      '/?page=app&view=notebook&tab=attendance',
     )
   })
 
@@ -149,6 +160,12 @@ describe('assistant attendance links', () => {
     { courseId: `//example.test/${courseId}`, date: '2026-12-13' },
     { courseId, date: '2026-02-29' },
     { courseId, date: '2026-12-13&q=external' },
+    { page: 'attendance', courseId, date: '2026-12-13' },
+    { page: 'attendance', date: null },
+    { page: 'attendance', courseId: null },
+    { page: 'attendance', courseId: '//example.test/course' },
+    { page: 'attendance', href: '//example.test/attendance' },
+    { page: 'messages', courseId, date: '2026-12-13' },
   ])(
     'keeps immediate and saved text when link metadata is absent or invalid (%j)',
     async (metadata) => {

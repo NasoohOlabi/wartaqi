@@ -18,7 +18,7 @@ The site saves conversations to your Wartaq account. Reopen the assistant to con
 
 ## Rate a reply
 
-Select **Helpful answer** or **Unhelpful answer** beside a website answer. Select the same thumb again to remove your rating, or the other thumb to change it. One answer has at most one rating. Ratings are optional. Answers from before this feature, expired ratings and confirmation receipts have no rating controls.
+Select **Helpful answer** or **Unhelpful answer** beside a website answer. The selected thumbs-up is teal and the selected thumbs-down is red. Select the same thumb again to remove your rating, or the other thumb to change it. One answer has at most one rating. Ratings are optional. Answers from before this feature, expired ratings and confirmation receipts have no rating controls.
 
 Administrators can open **Messages → Site assistant → Quality**. The seven-day website summary shows daily volume, flagged turns, helpful and unhelpful ratings, and common problems. A flag is a reason to investigate. For example, a teacher might repeat a successful question to get updated results. The dashboard counts turns and treats unrated answers separately from negative ratings.
 
@@ -36,7 +36,9 @@ Single-session attendance and simple requests like **List courses** use live War
 
 Session attendance replies show up to eight rows at first. A full table counts the records returned in the reply. Asking for a specific status such as **Who was present?** counts every matching student in the session, even when the list is shortened. Expand the list to see the rest of the returned rows. An unmarked student has no recorded status.
 
-On the website, select **Open full attendance table** in a session reply for an open course. Attendance opens in a new tab with that course and date selected. **Copy answer** includes the link. You can also ask **Give me the link** or **ممكن تعطيني الرابط؟** immediately after a session lookup. If you corrected the date, the follow-up uses the corrected date. Each saved link keeps its original course and date and opens the current records you have permission to see. For an older reply without a link, ask for the session again.
+On the website, select **Open full attendance table** in a session reply for an open course. Attendance opens in a new tab with that course and date selected. **Copy answer** includes the link. You can also ask **Give me the link** or **ممكن تعطيني الرابط هلا؟** after a session lookup. If you corrected the date, the follow-up uses the corrected date. Each saved link keeps its original course and date and opens the current records you have permission to see.
+
+To open Attendance without requesting a report, ask **Where is the attendance page?** or **وين صفحة الحضور؟**. You can then give a course number, such as **٦**, to open that course. A page link leaves the date for you to choose. If an older chat no longer has the session details, ask for the course and date again to get a session link.
 
 To propose a change, try **Mark Sync Student excused in Sync Course on 2026-11-18**. Check the name, course, date and mark. Confirm once or cancel. If the result is uncertain, check the actual record before requesting another change. A follow-up question or a message saying “yes” cannot approve an operation.
 

@@ -18,7 +18,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from
 import { AssistantAnswer } from './AssistantAnswer'
 import { SiteAssistantHistory } from './SiteAssistantHistory'
 import { SiteAssistantQuality } from './SiteAssistantQuality'
-import { attendanceSessionHref } from './queryState'
+import { attendanceLinkHref } from './queryState'
 import {
   ASSISTANT_QUESTION_LIMIT,
   AssistantRequestError,
@@ -1100,7 +1100,7 @@ function AnswerMeta({
 
   async function copyAnswer() {
     try {
-      const link = attendanceLink && new URL(attendanceSessionHref(attendanceLink), location.origin)
+      const link = attendanceLink && new URL(attendanceLinkHref(attendanceLink), location.origin)
       await navigator.clipboard.writeText(link ? `${text}\n\n${link.href}` : text)
       setFeedback('copied')
     } catch {
@@ -1192,7 +1192,7 @@ function AnswerRating({
         <ThumbsUp size={16} aria-hidden="true" />
       </button>
       <button
-        className="site-assistant-icon site-assistant-rating"
+        className="site-assistant-icon site-assistant-rating site-assistant-rating-down"
         type="button"
         aria-label={labels.unhelpful}
         title={labels.unhelpful}
