@@ -3478,3 +3478,9 @@ The combined npm run verify passed. Focused Chromium checks covered desktop and 
 ## 2026-12-13 17:46 Asia/Damascus - Integrate the Ashbal attendance changes with main
 
 The release gate passed on 87f700f with 436 browser checks and 10 skips, 184 unit tests and 25 optional skips, nine collector tests, artifact checks, secret scans and the dependency audit. PR #317 landed during publication. Merged main at 23f7f7b and retained both work log additions. The only other overlapping file was Workspace, where the upstream change adds two properties to the Settings hub. The combined branch passed the offline inventory and 18 focused browser cases with two project-specific skips. The PR records the remaining checks and delivery status.
+
+## 2026-12-13 18:32 Asia/Damascus - Combine the assistant model and reasoning controls
+
+The owner wanted a single compact T3-style picker in English on both English and Arabic pages. Replaced the three dropdowns with a searchable model list, compatible reasoning levels and mode buttons. The picker reads left to right and stacks on narrow phones. The language switcher and localized usage chart are unchanged. Saving remains explicit.
+
+Focused tests passed for both admin entry points on desktop and emulated phones, including 320px Arabic layout, keyboard dismissal, search, save and reset. The full npm run verify:release passed with 448 browser tests and 10 skips, 184 unit tests and 25 optional skips, 10 collector tests, artifact checks, secret scans and the dependency audit. Used synthetic settings with inference disabled. No physical phone, live OpenAI request or production settings change.

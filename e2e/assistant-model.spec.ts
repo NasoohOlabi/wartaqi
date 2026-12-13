@@ -11,14 +11,18 @@ const astra = 'gpt-6.3-astra'
 const today = '2026-12-03'
 
 function fixture(): AssistantSettings {
+  const levels = ['low', 'medium', 'high', 'xhigh', 'max']
+  const modes = ['standard', 'pro']
   return {
     revision: 0,
     defaultSelection: { model: luna, effort: 'none', mode: 'standard' },
     selection: null,
     options: [
-      { model: sol, efforts: ['low', 'medium', 'high'], modes: ['standard', 'pro'] },
-      { model: luna, efforts: ['none', 'low', 'medium'], modes: ['standard', 'pro'] },
-      { model: astra, efforts: ['low', 'medium'], modes: ['standard'] },
+      { model: luna, efforts: ['none', ...levels], modes },
+      { model: 'gpt-6.1-terra', efforts: ['none', ...levels], modes },
+      { model: sol, efforts: levels, modes },
+      { model: 'gpt-6.2-astra', efforts: levels, modes },
+      { model: astra, efforts: levels, modes: ['standard'] },
     ],
     today,
     usage: [
@@ -105,7 +109,9 @@ async function noOverflow(page: Page) {
     await page.evaluate(() =>
       [
         document.documentElement,
-        ...document.querySelectorAll('.assistant-settings, .site-assistant-quality-scroll'),
+        ...document.querySelectorAll(
+          '.assistant-settings, .site-assistant-quality-scroll, .assistant-model-panel',
+        ),
       ].every((element) => element.scrollWidth <= element.clientWidth + 1),
     ),
   ).toBe(true)
@@ -117,10 +123,6 @@ for (const language of ['en', 'ar'] as const) {
   }, info) => {
     const t = (en: string, ar: string) => (language === 'ar' ? ar : en)
     const title = t('Assistant settings', 'إعدادات المساعد')
-    const model = t('Model', 'النموذج')
-    const reasoning = t('Reasoning level', 'مستوى الاستدلال')
-    const mode = t('Mode', 'الوضع')
-    const save = t('Save settings', 'حفظ الإعدادات')
     const quality = t('Assistant quality', 'جودة المساعد')
     const mobile = info.project.name === 'mobile'
     await page.setViewportSize({ width: mobile ? 320 : 1440, height: 800 })
@@ -145,34 +147,63 @@ for (const language of ['en', 'ar'] as const) {
     await search.clear()
     await opener.click()
     await expect(opener).toHaveAttribute('aria-expanded', 'true')
-    const form = page.getByRole('form', { name: title })
-    const modelSelect = form.getByRole('combobox', { name: model, exact: true })
-    const reasoningSelect = form.getByRole('combobox', { name: reasoning, exact: true })
-    const modeSelect = form.getByRole('combobox', { name: mode, exact: true })
-    await expect(modelSelect).toHaveValue(luna)
-    await expect(reasoningSelect).toHaveValue('none')
-    await expect(form.getByRole('button', { name: save })).toBeDisabled()
-    await modeSelect.selectOption('pro')
-    await expect(reasoningSelect.locator('option[value="none"]')).toHaveCount(0)
-    await expect(form).toContainText(
-      t(
-        'Pro can take longer and use more tokens.',
-        'قد يستغرق الوضع الاحترافي وقتًا أطول ويستهلك رموزًا أكثر.',
-      ),
-    )
-    await modelSelect.selectOption(astra)
-    await expect(modeSelect).toHaveValue('standard')
-    await expect(modeSelect.locator('option[value="pro"]')).toHaveCount(0)
-    await modelSelect.selectOption(sol)
-    await expect(modelSelect.locator('option:checked')).toHaveText('GPT-6.2 Sol')
-    await expect(reasoningSelect.locator('option[value="none"]')).toHaveCount(0)
-    await reasoningSelect.selectOption('low')
-    await modeSelect.selectOption('pro')
+    const form = page.getByRole('form', { name: 'Assistant settings' })
+    await expect(form).toHaveAttribute('lang', 'en')
+    await expect(form).toHaveCSS('direction', 'ltr')
+    await expect(form).not.toContainText(/\p{Script=Arabic}/u)
+    await expect(form.getByRole('combobox')).toHaveCount(0)
+    const trigger = form.getByRole('button', { name: /^GPT-.* · / })
+    const save = form.getByRole('button', { name: 'Save settings' })
+    await expect(trigger).toHaveAccessibleName('GPT-6 Luna · None · Standard')
+    await expect(save).toBeDisabled()
+    await trigger.click()
+    const panel = form.getByRole('region', { name: 'Model picker' })
+    const find = panel.getByRole('searchbox', { name: 'Search models' })
+    const choice = (name: string) => panel.getByRole('button', { name, exact: true })
+    await expect(find).toBeFocused()
+    await expect(panel).toHaveCSS('direction', 'ltr')
+    if (!mobile) {
+      const models = await panel.getByRole('group', { name: 'Models' }).boundingBox()
+      const levels = await panel.getByRole('group', { name: 'Reasoning' }).boundingBox()
+      expect(models!.x + models!.width).toBeLessThanOrEqual(levels!.x)
+    }
+    await expect(choice('GPT-6 Luna')).toHaveAttribute('aria-pressed', 'true')
+    await choice('Pro').click()
+    await expect(choice('None')).toHaveCount(0)
+    await expect(form).toContainText('Pro can take longer and use more tokens.')
+    await find.fill('no-such-model-xyz')
+    await expect(panel.getByText('No models found.')).toBeVisible()
+    await find.press('Enter')
+    await expect(panel).toBeVisible()
     expect(calls).toEqual([{ action: 'read' }])
-    await form.getByRole('button', { name: save }).click()
-    await expect(form.getByRole('status')).toHaveText(
-      t('Assistant settings saved.', 'تم حفظ إعدادات المساعد.'),
-    )
+    await find.fill('astra')
+    await expect(choice('GPT-6.2 Astra')).toBeVisible()
+    await expect(choice('GPT-6 Luna')).toHaveCount(0)
+    await choice('GPT-6.3 Astra').click()
+    await expect(choice('Pro')).toHaveCount(0)
+    await expect(choice('Standard')).toHaveAttribute('aria-pressed', 'true')
+    await find.fill('Sol')
+    await choice('GPT-6.2 Sol').click()
+    await find.clear()
+    await expect(choice('None')).toHaveCount(0)
+    await choice('High').click()
+    await expect(trigger).toHaveAccessibleName('GPT-6.2 Sol · High · Standard')
+    await choice('Low').click()
+    await choice('Pro').click()
+    await expect(choice('Low')).toHaveAttribute('aria-pressed', 'true')
+    await expect(trigger).toHaveAccessibleName('GPT-6.2 Sol · Low · Pro')
+    await noOverflow(page)
+    await panel.screenshot({ path: info.outputPath(`picker-${language}.png`), scale: 'css' })
+    for (const control of [opener, trigger, choice('GPT-6.2 Sol'), choice('Low'), choice('Pro')]) {
+      const box = await control.boundingBox()
+      expect(Math.min(box?.height ?? 0, box?.width ?? 0)).toBeGreaterThanOrEqual(44)
+    }
+    await page.keyboard.press('Escape')
+    await expect(panel).toBeHidden()
+    await expect(trigger).toBeFocused()
+    expect(calls).toEqual([{ action: 'read' }])
+    await save.click()
+    await expect(form.getByRole('status')).toHaveText('Assistant settings saved.')
     expect(calls[1]).toEqual({
       action: 'save',
       revision: 0,
@@ -210,10 +241,6 @@ for (const language of ['en', 'ar'] as const) {
     await expect(usage.getByRole('listitem')).toHaveCount(2)
     await expect(usage.getByRole('listitem').first()).toContainText(t('Wartaq site', 'موقع وارتق'))
     await expect(usage.getByRole('listitem').last()).toContainText(t('Telegram', 'تيليغرام'))
-    for (const control of [opener, modelSelect, reasoningSelect, modeSelect]) {
-      const box = await control.boundingBox()
-      expect(Math.min(box?.height ?? 0, box?.width ?? 0)).toBeGreaterThanOrEqual(44)
-    }
     await noOverflow(page)
     await page
       .locator('.assistant-settings')
@@ -228,20 +255,27 @@ for (const language of ['en', 'ar'] as const) {
     await expect(inQuality).toBeVisible()
     expect(calls).toHaveLength(2)
     await inQuality.click()
-    const qualityForm = dashboard.getByRole('form', { name: title })
-    await expect(qualityForm.getByRole('combobox', { name: model, exact: true })).toHaveValue(sol)
-    await expect(qualityForm.getByRole('combobox', { name: reasoning, exact: true })).toHaveValue(
-      'low',
-    )
-    await expect(qualityForm.getByRole('combobox', { name: mode, exact: true })).toHaveValue('pro')
+    const qualityForm = dashboard.getByRole('form', { name: 'Assistant settings' })
+    const summary = qualityForm.getByRole('button', { name: 'GPT-6.2 Sol · Low · Pro' })
+    await summary.press('Enter')
+    const lookup = dashboard.getByRole('searchbox', { name: 'Search models' })
+    await expect(lookup).toBeFocused()
+    await noOverflow(page)
+    await lookup.press('Escape')
+    await expect(summary).toBeFocused()
+    await expect(summary).toHaveAttribute('aria-expanded', 'false')
+    await expect(dashboard).toBeVisible()
     await qualityForm
       .getByRole('button', {
-        name: t('Reset to environment default', 'استعادة الإعداد الافتراضي للخادم'),
+        name: 'Reset to environment default',
       })
       .click()
     await expect(qualityForm.getByRole('status')).toHaveText(
-      t('Restored the server environment default.', 'تمت استعادة الإعداد الافتراضي للخادم.'),
+      'Restored the server environment default.',
     )
+    await expect(
+      qualityForm.getByRole('button', { name: 'GPT-6 Luna · None · Standard' }),
+    ).toHaveAttribute('aria-expanded', 'false')
     expect(calls.slice(2)).toEqual([
       { action: 'read' },
       { action: 'save', revision: 1, selection: null },
@@ -270,21 +304,23 @@ test('settings handle offline, rejected reads, failed saves, stale revisions and
   await page.locator('.assistant-settings').getByRole('button', { name: 'Try again' }).click()
   await expect(page.getByText('No OpenAI requests recorded in this period.')).toBeVisible()
   const form = page.getByRole('form', { name: 'Assistant settings' })
-  const model = form.getByRole('combobox', { name: 'Model', exact: true })
-  const effort = form.getByRole('combobox', { name: 'Reasoning level' })
+  const trigger = form.getByRole('button', { name: /^GPT-.* · / })
   const save = form.getByRole('button', { name: 'Save settings' })
-  await model.selectOption(sol)
+  await trigger.click()
+  await form.getByRole('button', { name: 'GPT-6.2 Sol', exact: true }).click()
   await save.click()
   await expect(form.getByRole('alert')).toHaveText('Could not confirm the save. Try again.')
-  await expect(model).toHaveValue(sol)
+  await expect(trigger).toHaveAccessibleName('GPT-6.2 Sol · Low · Standard')
   await save.click()
   await expect(form.getByRole('alert')).toContainText('changed since you opened them')
   await expect(save).toBeDisabled()
-  await expect(effort).toBeDisabled()
+  await expect(trigger).toBeDisabled()
   await form.getByRole('button', { name: 'Reload settings' }).click()
-  await expect(effort).toHaveValue('medium')
+  await expect(trigger).toHaveAccessibleName('GPT-6.2 Sol · Medium · Standard')
   expect(calls.map(({ action }) => action)).toEqual(['read', 'read', 'save', 'save', 'read'])
-  await effort.selectOption('low')
+  await trigger.click()
+  await form.getByRole('button', { name: 'Low', exact: true }).click()
+  await trigger.click()
   await save.click()
   await expect(form.getByRole('status')).toHaveText('Assistant settings saved.')
   expect(calls.at(-1)).toMatchObject({ action: 'save', revision: 1, selection: { effort: 'low' } })
