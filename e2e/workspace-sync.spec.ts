@@ -172,6 +172,35 @@ test('offline teacher edits reach a second signed-in student over live sync', as
     await expect(student.getByRole('cell', { name: 'present', exact: true })).toBeVisible({
       timeout: 12000,
     })
+    if (rustBinary) {
+      // Use the shipped router and the same two signed-in browsers. The test server
+      // disables inference so a real proposal must come from the checked MCP session.
+      await teacher.getByRole('button', { name: 'Site assistant' }).click()
+      const assistant = teacher.getByRole('dialog', { name: 'Site assistant' })
+      await assistant
+        .getByLabel('Your question')
+        .fill('Mark Sync Student excused in Sync Course on 2026-11-18')
+      await assistant.getByRole('button', { name: 'Send question' }).click()
+      const confirm = assistant.getByRole('button', { name: 'Confirm change' })
+      await expect(confirm).toBeVisible()
+      const eventCount = async () =>
+        (await db.query('SELECT id FROM events WHERE student_id=$1', [studentId])).rowCount
+      expect(await eventCount()).toBe(3)
+      const submitted = teacher.waitForRequest(
+        (request) => new URL(request.url()).pathname === '/api/assistant',
+      )
+      await confirm.click()
+      const confirmation = await submitted
+      await expect(student.getByRole('cell', { name: 'excused', exact: true })).toBeVisible({
+        timeout: 12000,
+      })
+      const replay = await staff.request.post('/api/assistant', {
+        headers: { origin, 'x-user-id': identities[0], 'content-type': 'application/json' },
+        data: confirmation.postDataBuffer()!,
+      })
+      expect(replay.status()).toBe(409)
+      expect(await eventCount()).toBe(4)
+    }
     expect(telemetryRequests).toEqual([])
     await Promise.all([staff.close(), learner.close()])
   } finally {

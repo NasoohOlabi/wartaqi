@@ -117,21 +117,7 @@ pub struct Worker {
     active_questions: Arc<ActiveQuestions>,
 }
 
-#[derive(Clone, Copy, Deserialize, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub(crate) enum Language {
-    En,
-    Ar,
-}
-
-impl Language {
-    pub(crate) fn text<'a>(self, en: &'a str, ar: &'a str) -> &'a str {
-        match self {
-            Self::En => en,
-            Self::Ar => ar,
-        }
-    }
-}
+pub(crate) use wartaq_agent::Language;
 
 #[derive(Clone, Deserialize, Serialize)]
 pub(crate) struct Action {
@@ -225,7 +211,7 @@ impl Worker {
     }
 
     pub async fn run(self, listener: tokio::net::TcpListener) -> Result<()> {
-        if self.assistant.configured() {
+        if self.agent.is_none() && self.assistant.configured() {
             let model = self.assistant.clone();
             tokio::spawn(async move {
                 let _ = model.smoke("startup").await;

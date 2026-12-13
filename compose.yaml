@@ -51,6 +51,7 @@ services:
       CARGO_BUILD_JOBS: '4'
     volumes:
       - ./rust-common:/app/rust-common:ro
+      - ./rust-agent:/app/rust-agent:ro
       - ./rust-sync:/app/rust-sync:ro
       - ./public:/app/public:ro
       - cargo-registry:/usr/local/cargo/registry

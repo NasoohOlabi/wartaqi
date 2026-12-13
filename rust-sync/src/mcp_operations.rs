@@ -6,7 +6,7 @@ use crate::{
     access::{self, Grant},
     admin_accounts, auth_invitation_profile, auth_profile, catalog, ledger, ledger_writes,
     mcp_tools::{Access, EditVersion, Operation, ResponseMapping, Role, map_failure, map_success},
-    oauth, roster_admin, staff_reads, student_writes, telegram_teacher,
+    oauth, roster_admin, session_identity, staff_reads, student_writes, telegram_teacher,
     writes::Error,
 };
 
@@ -14,6 +14,112 @@ use crate::{
 pub(crate) enum Identity<'a> {
     Telegram(&'a telegram_teacher::Credential),
     OAuth(&'a oauth::Grant),
+    Browser(&'a BrowserSession),
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct BrowserAccess {
+    role: Role,
+    roster_id: String,
+    read: bool,
+    write: bool,
+    assignments: Option<Vec<u8>>,
+}
+
+pub(crate) struct BrowserSession {
+    token: String,
+    pub session_id: String,
+    pub user_id: String,
+    pub access: BrowserAccess,
+}
+
+impl BrowserSession {
+    pub(crate) async fn authenticate(
+        pool: &Pool,
+        token: String,
+        expected: &str,
+    ) -> Result<Option<Self>, Error> {
+        let mut db = pool
+            .get()
+            .await
+            .map_err(|error| Error::Other(error.into()))?;
+        if session_identity::user_id(&**db, &token).await?.as_deref() != Some(expected) {
+            return Ok(None);
+        }
+        let tx = db.transaction().await?;
+        let Some(grant) = access::load(&tx, expected).await? else {
+            return Ok(None);
+        };
+        let Some(access) = Self::permissions(&tx, &grant).await? else {
+            return Ok(None);
+        };
+        let Some(session_id) = Self::session_id(&tx, &token, expected).await? else {
+            return Ok(None);
+        };
+        tx.commit().await?;
+        Ok(Some(Self {
+            token,
+            session_id,
+            user_id: expected.to_owned(),
+            access,
+        }))
+    }
+
+    async fn permissions(
+        tx: &Transaction<'_>,
+        grant: &Grant,
+    ) -> Result<Option<BrowserAccess>, Error> {
+        if grant.requires_setup() || grant.temporary_password() {
+            return Ok(None);
+        }
+        let role = role(grant);
+        // A change in the Teacher's roster invalidates draft and conversation data read
+        // with earlier permissions, even when the Teacher's application role is unchanged.
+        let assignments = if role == Role::Teacher {
+            Some(tx.query_one(
+                "SELECT sha256(convert_to(coalesce(string_agg(id::text, ',' ORDER BY id), ''), 'UTF8'))
+                 FROM students WHERE active AND teacher_id = $1::text::uuid",
+                &[&grant.id()],
+            ).await?.get(0))
+        } else {
+            None
+        };
+        Ok(Some(BrowserAccess {
+            role,
+            roster_id: grant.id().to_owned(),
+            read: grant.can_read(),
+            write: grant.can_write(),
+            assignments,
+        }))
+    }
+
+    async fn session_id(
+        tx: &Transaction<'_>,
+        token: &str,
+        subject: &str,
+    ) -> Result<Option<String>, Error> {
+        Ok(tx.query_opt(
+            r#"SELECT s.id::text FROM neon_auth.session s JOIN neon_auth."user" u ON u.id = s."userId"
+               WHERE s.token = $1 AND s."userId" = $2::text::uuid AND s."expiresAt" > statement_timestamp()
+               FOR SHARE OF s"#,
+            &[&token, &subject],
+        ).await?.map(|row| row.get(0)))
+    }
+
+    async fn authorize(&self, tx: &Transaction<'_>) -> Result<Option<Grant>, Error> {
+        let Some(grant) = access::load(tx, &self.user_id).await? else {
+            return Ok(None);
+        };
+        if Self::permissions(tx, &grant).await?.as_ref() != Some(&self.access)
+            || Self::session_id(tx, &self.token, &self.user_id)
+                .await?
+                .as_deref()
+                != Some(&self.session_id)
+        {
+            return Ok(None);
+        }
+        Ok(Some(grant))
+    }
 }
 
 impl Identity<'_> {
@@ -21,6 +127,7 @@ impl Identity<'_> {
         match self {
             Self::Telegram(credential) => credential.subject(),
             Self::OAuth(grant) => &grant.user_id,
+            Self::Browser(session) => &session.user_id,
         }
     }
 
@@ -37,6 +144,7 @@ impl Identity<'_> {
                 }
                 Ok(access::load(tx, self.subject()).await?)
             }
+            Self::Browser(session) => session.authorize(tx).await,
         }
     }
 
@@ -44,6 +152,7 @@ impl Identity<'_> {
         match self {
             Self::Telegram(_) => true,
             Self::OAuth(grant) => grant.scopes.iter().any(|scope| scope == wanted),
+            Self::Browser(_) => matches!(wanted, "mcp:read" | "mcp:write"),
         }
     }
 }
@@ -51,6 +160,16 @@ impl Identity<'_> {
 pub(crate) struct Session {
     pub access: Access,
     pub year: i32,
+}
+
+fn role(grant: &Grant) -> Role {
+    if grant.is_admin() {
+        Role::Administrator
+    } else if grant.is_student() {
+        Role::Student
+    } else {
+        Role::Teacher
+    }
 }
 
 pub(crate) async fn open(pool: &Pool, identity: Identity<'_>) -> Result<Option<Session>, Error> {
@@ -67,16 +186,9 @@ pub(crate) async fn open(pool: &Pool, identity: Identity<'_>) -> Result<Option<S
         .await?
         .get(0);
     tx.commit().await?;
-    let role = if grant.is_admin() {
-        Role::Administrator
-    } else if grant.is_student() {
-        Role::Student
-    } else {
-        Role::Teacher
-    };
     Ok(Some(Session {
         access: Access {
-            role,
+            role: role(&grant),
             read_scope: identity.has_scope("mcp:read"),
             write_scope: identity.has_scope("mcp:write"),
             can_read: grant.can_read(),
@@ -177,7 +289,14 @@ async fn execute(
         .get()
         .await
         .map_err(|error| Error::Other(error.into()))?;
-    let tx = db.transaction().await?;
+    let tx = if matches!(identity, Identity::Browser(_)) {
+        db.build_transaction()
+            .isolation_level(tokio_postgres::IsolationLevel::RepeatableRead)
+            .start()
+            .await?
+    } else {
+        db.transaction().await?
+    };
     let subject = identity.subject();
     let path = operation.path;
     if matches!(
@@ -297,6 +416,12 @@ async fn execute(
         }
         _ => return Err(Error::Forbidden),
     };
+    if operation.method == "POST"
+        && let Identity::Browser(session) = identity
+        && session.authorize(&tx).await?.is_none()
+    {
+        return Err(Error::Forbidden);
+    }
     tx.commit().await?;
     Ok(result)
 }

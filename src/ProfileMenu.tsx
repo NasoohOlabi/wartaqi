@@ -11,6 +11,7 @@ import { AccountChoices } from './AccountChoices'
 export type Profile = {
   name: string
   accounts?: { currentUserId: string; add: () => void }
+  assistant?: { userId: string; accountId: string; available: boolean; canWrite: boolean }
   image: string | null
   update: (name: string, image?: string | null) => Promise<void>
   invitation?: InvitationProfile

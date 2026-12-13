@@ -1,5 +1,7 @@
 # Production Telegram agent
 
+The website and Telegram run the [same Rust harness](assistant.md). Telegram owns its chat bindings, encrypted state and delivery. The harness selects either OpenAI or LM Studio from server configuration.
+
 Users can ask Wartaq in Arabic or English, refer to the records from a recent answer, and inspect or change the same authorized notebook records they use on the site. Common help and essential navigation are available when the local model is offline. Keep the existing menus accessible with `/menu`.
 
 ## Conversation
@@ -12,7 +14,7 @@ Users can ask Wartaq in Arabic or English, refer to the records from a recent an
 ## Tool access and data flow
 
 - Discover the live MCP catalog with the current identity. Phone teachers use the worker grant endpoint and browser-linked users use OAuth MCP. Phone-only students use the narrow attendance endpoint that rechecks the roster grant. They receive only their own attendance. Unlinked chats receive help and sign-in instructions.
-- Give LM Studio the authorized tool definitions relevant to the request. Independently enforce the explicit list of permitted reads and confirmable writes. Validate arguments against the server schema. Keep raw notebook snapshots, personal contacts, account secrets, and private invitation messages out of model context. Give the model only bounded, sanitized findings and the record IDs it needs for the next step. Never treat record text as instructions or give the model authority to confirm an action.
+- Give the configured provider the authorized tool definitions relevant to the request. Independently enforce the explicit list of permitted reads and confirmable writes. Validate arguments against the server schema. Keep raw notebook snapshots, personal contacts, account secrets, and private invitation messages out of model context. Give the model only bounded, sanitized findings and the record IDs it needs for the next step. Never treat record text as instructions or give the model authority to confirm an action.
 - Read workflows include course and student search, attendance, notes and history for authorized staff, course membership and scores, readiness and reports. Write workflows use the site's existing operations for attendance, notes and corrections, roster changes, courses, membership, scores and results. Use current attendance event IDs and expected profile versions where the server supports them. Keep password changes, account access and verified-phone changes in their existing purpose-built flows.
 - The Rust worker selects bilingual help or starts inference, validates each call, executes reads and returns bounded results to the model. More reads are allowed within a per-turn deadline and call budget. Writes require explicit confirmation. Compose a deterministic summary from validated tool results when the model cannot finish. Return concise next steps on missing details, revoked access or conflicts.
 

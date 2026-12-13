@@ -1,6 +1,10 @@
 {
   "selected": [
     {
+      "id": "assistant.spec.ts :: uncertain confirmation is never replayed and an offline dialog cannot send",
+      "evidence": "Drops a confirmation reply, verifies the warning and disconnects the browser. The assistant cannot send offline and never resubmits the decision."
+    },
+    {
       "id": "messaging.spec.ts :: chat catches up after reconnect without queuing a send",
       "evidence": "Disconnects after the authorized chat opens and hides message history and Send. After reconnect it displays the missed message without sending the draft. The Cache API contains no messaging requests."
     },
@@ -10,7 +14,7 @@
     },
     {
       "id": "workspace-sync.spec.ts :: offline teacher edits reach a second signed-in student over live sync",
-      "evidence": "Activates the worker, reloads offline, queues Present, and checks one event. The student cell paints while its read is held, then the mark is cleared and set to Present again. The test skips without TEST_RAILWAY_DATABASE_URL and on the mobile project."
+      "evidence": "Activates the worker, reloads offline, queues Present, and checks one event. The student cell paints while its read is held, then the mark is cleared and set to Present again. With the Rust executable, the teacher then confirms an online assistant proposal and verifies student delivery and replay rejection. The test skips without TEST_RAILWAY_DATABASE_URL and on the mobile project."
     },
     {
       "id": "role-replica.spec.ts :: warm attendance is scoped to the last grant and disappears on confirmed withdrawal",
@@ -95,6 +99,24 @@
     }
   ],
   "excluded": [
+    {
+      "kind": "unasserted",
+      "reason": "These connected assistant cases cover access, rendering, downloads and approval decisions. Only the dedicated disconnection case exercises network loss.",
+      "tests": [
+        "assistant.spec.ts :: teacher previews, cancels and confirms once each",
+        "assistant.spec.ts :: administrator gets a manual workbook download and safe bilingual layouts",
+        "assistant.spec.ts :: student signs in, sees only personal starters and clears private answers on sign-out",
+        "assistant.spec.ts :: assistant is unavailable with temporary password",
+        "assistant.spec.ts :: assistant is unavailable with pending setup"
+      ]
+    },
+    {
+      "kind": "online-hold",
+      "reason": "A deferred online response verifies that closing the conversation discards a late approval.",
+      "tests": [
+        "assistant.spec.ts :: a late response from a closed conversation cannot populate a new dialog"
+      ]
+    },
     {
       "kind": "unasserted",
       "reason": "These connected Settings journeys check search, course choice and creation links. Offline coverage checks shell navigation and sync in Settings without exercising these actions.",

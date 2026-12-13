@@ -25,6 +25,10 @@
 !rust-common/Cargo.toml
 !rust-common/src/
 !rust-common/src/lib.rs
+!rust-agent/
+!rust-agent/Cargo.toml
+!rust-agent/src/
+!rust-agent/src/**
 !rust-telegram/
 !rust-telegram/Cargo.toml
 !rust-telegram/Cargo.lock

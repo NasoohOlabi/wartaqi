@@ -1,14 +1,37 @@
 use super::{Language, clean_words, matches};
 
-pub(super) fn canned(question: &str, lang: Language) -> Option<&'static str> {
+pub(super) fn account(lang: Language, telegram: bool) -> &'static str {
+    if telegram {
+        lang.text(
+            "Open /menu → My account → Profile for account changes. Ask an administrator for help with access.",
+            "افتح /menu ثم حسابي ثم الملف الشخصي لتعديل الحساب. اسأل المسؤول للمساعدة في صلاحية الدخول.",
+        )
+    } else {
+        lang.text(
+            "Open Profile in Wartaq to manage your account. Ask an administrator for help with access.",
+            "افتح الملف الشخصي في وارتق لإدارة حسابك. اسأل المسؤول للمساعدة في صلاحية الدخول.",
+        )
+    }
+}
+
+pub(super) fn canned(question: &str, lang: Language, telegram: bool) -> Option<&'static str> {
     let question = clean_words(question);
+    let guidance = |en, ar, web_en, web_ar| {
+        if telegram {
+            lang.text(en, ar)
+        } else {
+            lang.text(web_en, web_ar)
+        }
+    };
     if matches(
         r#"^(hi|hello|hey|salam|مرحبا|اهلا|هلا|السلام عليكم|سلام|صباح الخير|مسا الخير)$"#,
         &question,
     ) {
-        return Some(lang.text(
+        return Some(guidance(
             r#"Hello! Ask me about using Wartaq, or open /menu to get started."#,
             r#"أهلاً! اسألني عن استخدام وارتق، أو افتح /menu لنبدأ."#,
+            "Hello! Ask me about using Wartaq.",
+            "أهلاً! اسألني عن استخدام وارتق.",
         ));
     }
     if matches(
@@ -24,25 +47,31 @@ pub(super) fn canned(question: &str, lang: Language) -> Option<&'static str> {
         r#"^(what can (?:you|this bot) do|help(?: me)?|شو بتقدر تعمل|شو فيني اعمل)$"#,
         &question,
     ) {
-        return Some(lang.text(
+        return Some(guidance(
             r#"Ask how to sign in or use Wartaq. If you’re a student, try “Show my attendance”. Staff can list courses or search for a student. Open /menu for more options."#,
             r#"اسأل كيف تسجّل الدخول أو تستخدم وارتق. إذا كنت طالباً، جرّب «أرني سجل حضوري». يمكن للمعلمين والمسؤولين عرض الدورات أو البحث عن طالب. افتح /menu للمزيد."#,
+            "Ask how to use Wartaq. If you’re a student, try “Show my attendance”. Staff can list courses or search for a student.",
+            "اسأل كيف تستخدم وارتق. إذا كنت طالباً فجرّب «أرني سجل حضوري». يمكن للمعلمين والمسؤولين عرض الدورات أو البحث عن طالب.",
         ));
     }
     if matches(r#"\bcancel\b|الغي الخطوه|الغي العمليه|كيف بلغي"#, &question)
     {
-        return Some(lang.text(
+        return Some(guidance(
             r#"Send /cancel to leave the current step, then /menu to choose another task."#,
             r#"أرسل /cancel للخروج من الخطوة الحالية، ثم /menu لاختيار مهمة ثانية."#,
+            "Choose Cancel on the proposed change to dismiss it.",
+            "اختر إلغاء في التغيير المقترح لإغلاقه.",
         ));
     }
     if matches(
         r#"^(?:please )?(?:mark|record)\b.*\b(?:present|absent|excused)\b|^(?:سجل|حط)\s.*(?:حاضر|غائب|غايب|معذور)"#,
         &question,
     ) {
-        return Some(lang.text(
+        return Some(guidance(
             r#"Open /menu, choose Take attendance and a course. Send a name and tap the match to save Present. Use Absent, Excused or Clear to correct it. Use Change date or Cancel when needed."#,
             r#"افتح /menu واختر تسجيل الحضور والدورة. أرسل اسماً واضغط النتيجة لحفظ حاضر. استخدم غائب أو معذور أو مسح للتصحيح. استخدم تغيير التاريخ أو إلغاء عند الحاجة."#,
+            "Open Attendance, choose the course and date, then select Present, Absent or Excused for the student.",
+            "افتح الحضور واختر الدورة والتاريخ، ثم سجّل الطالب حاضراً أو غائباً أو معذوراً.",
         ));
     }
     if matches(
@@ -51,7 +80,8 @@ pub(super) fn canned(question: &str, lang: Language) -> Option<&'static str> {
     ) {
         return None;
     }
-    if matches(r#"\b(code|codes)\b|كود|رمز"#, &question)
+    if telegram
+        && matches(r#"\b(code|codes)\b|كود|رمز"#, &question)
         && matches(r#"\b(expired|expire|expires)\b|انته|خلص|صلاحي"#, &question)
     {
         return Some(lang.text(
@@ -81,15 +111,19 @@ pub(super) fn canned(question: &str, lang: Language) -> Option<&'static str> {
         r#"\b(password|passcode)\b|كلمه السر|كلمه المرور|باسورد"#,
         &question,
     ) {
-        return Some(lang.text(
+        return Some(guidance(
             r#"Open /menu → My account → Profile to change your password on the Wartaq website. If you forgot it, ask an administrator for a reset. Never send your password here."#,
             r#"افتح /menu ثم حسابي ثم الملف الشخصي لتغيير كلمة المرور على موقع وارتق. إذا نسيتها، اطلب من المسؤول إعادة تعيينها. لا ترسل كلمة المرور هنا."#,
+            "Open Profile to change your password. If you forgot it, ask an administrator for a reset.",
+            "افتح الملف الشخصي لتغيير كلمة المرور. إذا نسيتها، اطلب من المسؤول إعادة تعيينها.",
         ));
     }
-    if matches(
-        r#"\b(unlink|disconnect|unpair)\b|الغاء الربط|الغي الربط|فك الربط|افصل الحساب"#,
-        &question,
-    ) {
+    if telegram
+        && matches(
+            r#"\b(unlink|disconnect|unpair)\b|الغاء الربط|الغي الربط|فك الربط|افصل الحساب"#,
+            &question,
+        )
+    {
         return Some(lang.text(
             r#"Send /unlink to disconnect this chat from Wartaq. Messages already delivered to Telegram may remain visible."#,
             r#"أرسل /unlink لإلغاء ربط هذه المحادثة بوارتق. قد تبقى الرسائل التي وصلت إلى تيليغرام ظاهرة."#,
@@ -99,12 +133,14 @@ pub(super) fn canned(question: &str, lang: Language) -> Option<&'static str> {
         r#"\b(language|arabic|english)\b|اللغ[ةه]|العربي[ةه]|الانجليزي[ةه]|عربي|انكليزي"#,
         &question,
     ) {
-        return Some(lang.text(
+        return Some(guidance(
             r#"Send /language or use the language button to switch between Arabic and English."#,
             r#"أرسل /language أو اضغط زر اللغة للتبديل بين العربية والإنجليزية."#,
+            "Use the language setting to switch between Arabic and English.",
+            "استخدم إعداد اللغة للتبديل بين العربية والإنجليزية.",
         ));
     }
-    if matches(r#"\b(link|connect|linking)\b|ربط|اربط"#, &question) {
+    if telegram && matches(r#"\b(link|connect|linking)\b|ربط|اربط"#, &question) {
         return Some(lang.text(
             r#"Send /linkaccount, open Wartaq, sign in and approve the connection. Copy the eight-digit code and send it in this same private chat within five minutes. Administrators use this browser route."#,
             r#"أرسل /linkaccount وافتح وارتق، ثم سجّل الدخول ووافق على الربط. انسخ الرمز المؤلف من ثمانية أرقام وأرسله في نفس المحادثة الخاصة خلال خمس دقائق. المسؤول يستخدم الربط عبر المتصفح."#,
@@ -114,9 +150,11 @@ pub(super) fn canned(question: &str, lang: Language) -> Option<&'static str> {
         r#"\b(phone|number|sign in|signin|log in|login|start|account)\b|هاتف|رقم|تسجيل الدخول|سجل دخول|ادخل|حساب"#,
         &question,
     ) {
-        return Some(lang.text(
+        return Some(guidance(
             r#"Send /sharephone and use Telegram’s Share my phone button. A student with one matching active roster record can open their own attendance; teachers can use their verified sign-in number. If it does not work, ask your teacher to check your number, or use /linkaccount."#,
             r#"أرسل /sharephone واضغط زر مشاركة رقم هاتفي في تيليغرام. الطالب الذي يطابق رقمه سجلاً نشطاً واحداً يمكنه فتح حضوره، والمعلم يستخدم رقم دخوله المؤكد. إذا ما زبطت، اطلب من معلمك التأكد من الرقم أو استخدم /linkaccount."#,
+            "Sign in to Wartaq with your verified phone number and password. Ask your teacher or an administrator if you need help with access.",
+            "سجّل الدخول إلى وارتق برقم هاتفك المؤكّد وكلمة المرور. اسأل معلمك أو المسؤول إذا احتجت للمساعدة في الدخول.",
         ));
     }
     if matches(
@@ -141,54 +179,66 @@ pub(super) fn canned(question: &str, lang: Language) -> Option<&'static str> {
         r#"\b(export|download|excel|report|reports)\b|تصدير|صدر|تحميل|نزل|اكسل|تقارير|تقرير"#,
         &question,
     ) {
-        return Some(lang.text(
+        return Some(guidance(
             r#"Administrators can open /menu → Courses, choose a course and download its Excel reports. The available reports include grades, students and attendance."#,
             r#"يمكن للمسؤول فتح /menu ثم الدورات واختيار الدورة وتنزيل تقارير Excel، ومنها الدرجات والطلاب والحضور."#,
+            "Administrators can open Courses, choose a course and download its Excel reports for grades, students or attendance.",
+            "يمكن للمسؤول فتح الدورات واختيار دورة وتنزيل تقارير الدرجات أو الطلاب أو الحضور بصيغة Excel.",
         ));
     }
     if matches(
         r#"\b(enroll|enrol|enrollment|enrolment|membership|members)\b|تسجيل الطلاب|تسجيل طالب|انتساب|عضويه|ضم طالب"#,
         &question,
     ) {
-        return Some(lang.text(
+        return Some(guidance(
             r#"An administrator can open /menu → Courses, choose a course and manage its members there. Course levels are captured from the current student level when first enrolled."#,
             r#"يمكن للمسؤول فتح /menu ثم الدورات واختيار الدورة وإدارة الطلاب المنتسبين. يُحفظ مستوى الطالب الحالي في الدورة عند تسجيله أول مرة."#,
+            "Administrators can manage members on the course’s Membership page. First enrollment starts with the student’s current roster level.",
+            "يمكن للمسؤول إدارة الطلاب في صفحة الانتساب للدورة. يبدأ التسجيل الأول بمستوى الطالب الحالي في السجل.",
         ));
     }
     if matches(
         r#"\b(grade|grades|score|scores|exam|marks)\b|علامه|علامات|درجه|درجات|امتحان"#,
         &question,
     ) {
-        return Some(lang.text(
+        return Some(guidance(
             r#"An administrator can open /menu → Courses, choose a course and record grades for its students there."#,
             r#"يمكن للمسؤول فتح /menu ثم الدورات واختيار الدورة وتسجيل علامات طلابها هناك."#,
+            "Administrators can open a course and record scores on its Grades page.",
+            "يمكن للمسؤول فتح الدورة وتسجيل العلامات في صفحة الدرجات.",
         ));
     }
     if matches(
         r#"\b(note|notes|correction|correct|mistake|history)\b|ملاحظه|ملاحظات|تصحيح|صحح|خطا|السجل"#,
         &question,
     ) {
-        return Some(lang.text(
+        return Some(guidance(
             r#"Open /menu → Students, find the student and open their profile. There you can add a tagged note or review history and correct an entry."#,
             r#"افتح /menu ثم الطلاب، وابحث عن الطالب وافتح ملفه. هناك يمكنك إضافة ملاحظة مع وسوم، أو مراجعة السجل وتصحيح إدخال."#,
+            "Open Students and select the student to add a tagged note or review and correct a history entry.",
+            "افتح الطلاب واختر الطالب لإضافة ملاحظة مع وسوم أو لمراجعة إدخال في السجل وتصحيحه.",
         ));
     }
     if matches(
         r#"\b(attendance|present|absent|absence)\b|حضور|غياب|حاضر|غائب"#,
         &question,
     ) {
-        return Some(lang.text(
+        return Some(guidance(
             r#"Open /menu, choose Take attendance and a course. Send a name and tap the match to save Present. Use Absent, Excused or Clear to correct it. Use Change date or Cancel when needed. Students can open My attendance to see their own record."#,
             r#"افتح /menu واختر تسجيل الحضور والدورة. أرسل اسماً واضغط النتيجة لحفظ حاضر. استخدم غائب أو معذور أو مسح للتصحيح. استخدم تغيير التاريخ أو إلغاء عند الحاجة. يستطيع الطالب فتح حضوري لرؤية سجله."#,
+            "Staff can open Attendance and choose the course and date. Students can open My attendance to see their own record.",
+            "يمكن للمعلم أو المسؤول فتح الحضور واختيار الدورة والتاريخ. يستطيع الطالب فتح حضوري لرؤية سجله.",
         ));
     }
     if matches(
         r#"\b(menu|help|wartaq)\b|القائم[ةه]|وارتق|مساعده"#,
         &question,
     ) {
-        return Some(lang.text(
+        return Some(guidance(
             r#"Open /menu to choose a task. Ask me how to sign in, take attendance, use courses or find a feature. Use /cancel to leave an active workflow first."#,
             r#"افتح /menu واختر المهمة. فيك تسألني كيف تسجّل الدخول أو تسجّل الحضور أو تستخدم الدورات. استخدم /cancel للخروج من أي خطوة مفتوحة أولاً."#,
+            "Ask me how to take attendance, use courses or find a Wartaq feature.",
+            "اسألني كيف تسجّل الحضور أو تستخدم الدورات أو تصل إلى ميزة في وارتق.",
         ));
     }
     None

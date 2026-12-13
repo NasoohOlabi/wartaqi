@@ -40,6 +40,8 @@ During the v0.1.0 development release, all changes deploy from `main`. Nightly b
 
 ### Web runtime and rollback
 
+The web service and Telegram worker each compile the [shared Rust assistant](assistant.md). Set the provider and secrets on each server separately. The assistant needs no schema migration. Web approvals expire on restart and Telegram retains its encrypted volume.
+
 The local Docker image serves assets, readiness, Socket.IO, browser authentication, notebook reads and writes, and account administration in Rust. The same executable serves OAuth discovery, authorization, token operations, MCP and the private Telegram APIs. The PostgreSQL schema, public origin and session format stay compatible.
 
 Record the successful production web deployment ID before switching. Apply `neon/023-compact-attendance.sql` and `neon/024-ledger-invalidation.sql` on the private database in one transaction before switching. The current deployment still sees the original attendance JSON during the rollout. Verify the new deployed SHA, removal of the prior web deployment, the homepage, `/health`, the anonymous session and OAuth resource metadata. Then apply `neon/025-enable-attendance-packing.sql` in a separate transaction and recheck health. Run the full migration set directly on disposable or empty databases.
