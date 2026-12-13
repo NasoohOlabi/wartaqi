@@ -3378,3 +3378,9 @@ The owner wanted the same shorter path to course work as in Ashbal. Replaced the
 Checked both themes, keyboard and touch, 320px and landscape phones, and desktop in Chromium. Kept unscoped history accessible, fitted the student toolbar and all six phone navigation labels, and updated the invitation return and cached URL checks. The offline suite passed 36 cases with two skips. Ran the cross-account sync case separately on desktop with disposable PostgreSQL 17 and verified delivery to the student after reconnecting. The database-enabled test run passed 183 cases with 11 skips. Removed the test container. All records were synthetic. Live sign-in, physical devices and performance benchmarks were outside the local checks.
 
 The final `npm run verify:release` passed, including the production build, artifact checks, 169 tests with 25 skips, 398 browser checks with 10 skips, secret scans and the dependency audit. Type checking also passed. Railway verification follows the merge.
+
+## 2026-12-13 11:43 Asia/Damascus - Keep the Settings student heading on one line
+
+PR #311 failed the 320px phone layout check on Linux. Reproduced the 48px double-line heading in the matching Playwright Linux image. The general table toolbar rule took 8px of space between the title and controls, leaving 72px for a 73.4px label. Made the compact student toolbar selector specific enough to apply its intended 2px gap. The heading now measures 24px in English and Arabic with the original 44px controls.
+
+The unchanged phone-link and administrator role journeys passed on desktop and mobile in Linux Chromium with synthetic accounts. The disposable browser containers were removed. The full `npm run verify:release` passed with 398 browser checks and 10 skips, including passes for both phone-link cases. Physical phones were not exercised.
