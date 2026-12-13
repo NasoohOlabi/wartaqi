@@ -310,6 +310,8 @@ function AdministratorSettingsHub({
       />
       <main id="main-content" className="workspace-main" tabIndex={-1}>
         <SettingsHub
+          userId={userId}
+          offline={offline}
           courses={ledger.courses}
           selectedCourseId={selectedCourse?.id ?? ''}
           onSelectCourse={(id) => setQuery({ course: id })}

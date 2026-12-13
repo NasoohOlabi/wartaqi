@@ -34,6 +34,11 @@ fn quality_event_has_only_the_shared_observation_fields() -> Result<()> {
         elapsed_ms: 10,
         route: "deterministic".into(),
         features: vec!["language_en".into()],
+        requests: 2,
+        metered_requests: 1,
+        input_tokens: 10,
+        output_tokens: 5,
+        reasoning_tokens: 3,
     }))?;
     assert_eq!(
         event,

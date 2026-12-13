@@ -18,6 +18,8 @@ import {
 } from 'lucide-react'
 import { useRef } from 'react'
 import { matchesText } from '../shared/studentSearch'
+import { AssistantSettings } from './AssistantSettings'
+import { assistantSettingsLabels } from './assistantSettingsLabels'
 import {
   openChildView,
   queryHref,
@@ -37,6 +39,8 @@ type SettingsItem = {
 }
 
 type SettingsHubProps = {
+  userId: string
+  offline: boolean
   courses: readonly { id: string; name: string; open: boolean }[]
   selectedCourseId: string
   onSelectCourse: (id: string) => void
@@ -80,6 +84,8 @@ function SettingsLink({ item, courseId }: { item: SettingsItem; courseId?: strin
 }
 
 export function SettingsHub({
+  userId,
+  offline,
   courses,
   selectedCourseId,
   onSelectCourse,
@@ -197,6 +203,11 @@ export function SettingsHub({
   const selectCourseLabel = ar ? 'اختيار الدورة' : 'Select course'
   const courseHeading = ar ? 'إدارة الدورة' : 'Course management'
   const searchTerm = settingsSearch.trim()
+  const assistantLabels = assistantSettingsLabels[language]
+  const showAssistant = [assistantLabels.title, assistantLabels.description, 'OpenAI'].some(
+    (label) => matchesText(label, searchTerm),
+  )
+  const assistant = <AssistantSettings userId={userId} language={language} offline={offline} />
   const matches = ({ label, description = '', aliases = [] }: SettingsItem) =>
     [label, description, ...aliases].some((text) => text && matchesText(text, searchTerm))
   const visibleCourseItems = searchTerm ? courseItems.filter(matches) : courseItems
@@ -292,7 +303,8 @@ export function SettingsHub({
               ))}
             </div>
           )}
-          {!showCoursePanel && results.length === 0 && (
+          {showAssistant && assistant}
+          {!showCoursePanel && !showAssistant && results.length === 0 && (
             <p className="panel settings-hub-no-results" role="status">
               {ar ? 'لا توجد إعدادات مطابقة' : 'No matching settings'}
             </p>
@@ -326,6 +338,7 @@ export function SettingsHub({
               ))}
             </div>
           </nav>
+          <div className="settings-hub-assistant">{assistant}</div>
         </>
       )}
     </div>

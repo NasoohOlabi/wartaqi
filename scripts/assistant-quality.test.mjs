@@ -44,6 +44,20 @@ const website = {
 const webOutput = (...rows) =>
   [...rows, { complete: true }].map((row) => JSON.stringify(row)).join('\n')
 
+test('accepts each supported assistant model on both channels', () => {
+  for (const model of [
+    'gpt-6-luna',
+    'gpt-6.1-terra',
+    'gpt-6.2-sol',
+    'gpt-6.2-astra',
+    'gpt-6.3-astra',
+  ]) {
+    const config = { provider: 'openai', model }
+    assert.equal(parseWebsite(webOutput({ ...website, ...config }))[0].model, model)
+    assert.equal(parseTelegram(wrapped({ ...telegram, ...config })).model, model)
+  }
+})
+
 test('distinguishes upstream rate limits from failures to understand the request', () => {
   const rows = parseWebsite(webOutput({ ...website, signal: 'rate_limited', flagged: true }))
   const log = parseTelegram(wrapped({ ...telegram, signal: 'rate_limited' }))

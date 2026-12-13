@@ -18,6 +18,7 @@ mod tools;
 mod tests;
 
 pub use observation::Observation;
+pub use openai::{OpenAiSelection, openai_options};
 
 use observation::{Recorder, Signal};
 use tools::{Allowed, Labels, Name};
@@ -313,6 +314,25 @@ impl Agent {
         Ok(Self {
             model: model::Model::configured(base, name, key)?,
             telegram_help: false,
+        })
+    }
+
+    /// Return the effective selection if the configured OpenAI model is selectable.
+    pub fn openai_selection(&self) -> Option<OpenAiSelection> {
+        match self.model.as_ref()? {
+            model::Model::OpenAi(model) => model.selection(),
+            model::Model::LmStudio(_) => None,
+        }
+    }
+
+    /// Use a validated OpenAI selection for a turn, sharing the configured client.
+    pub fn with_openai_selection(&self, selection: &OpenAiSelection) -> Result<Self> {
+        let Some(model::Model::OpenAi(model)) = &self.model else {
+            return Err("OpenAI provider unavailable".into());
+        };
+        Ok(Self {
+            model: Some(model::Model::OpenAi(model.with_selection(selection)?)),
+            telegram_help: self.telegram_help,
         })
     }
 

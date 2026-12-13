@@ -1,8 +1,9 @@
 mod backend;
 mod chats;
 mod quality;
+mod settings;
 
-pub(crate) use quality::expire as expire_quality;
+pub(crate) use settings::telegram as telegram_settings;
 
 use std::{
     collections::HashMap,
@@ -50,6 +51,7 @@ const APPROVAL_LIFETIME: Duration = Duration::from_secs(120);
 const STATE_LIMIT: usize = 48 * 1024;
 const TEXT_LIMIT: usize = 16 * 1024;
 const REPORT_LIMIT: usize = 4 * 1024 * 1024;
+const SETTINGS_PATH: &str = "/api/assistant/settings";
 
 #[derive(Clone)]
 struct App {
@@ -77,6 +79,7 @@ pub(crate) fn router(
         .route("/api/assistant", any(handle))
         .route("/api/assistant/chats", any(handle))
         .route("/api/assistant/quality", any(handle))
+        .route(SETTINGS_PATH, any(handle))
         .with_state(App {
             pool,
             origin: origin.into(),
@@ -203,6 +206,7 @@ enum ApiOutput {
     Turn(TurnOutput),
     Chats(chats::Output),
     Quality(quality::Output),
+    Settings(settings::Output),
 }
 
 #[derive(Clone, Eq, Hash, PartialEq)]
@@ -342,9 +346,14 @@ fn single(
 }
 
 async fn handle(State(app): State<App>, request: Request) -> Response {
-    let result = timeout(REQUEST_TIME, handle_request(&app, request))
-        .await
-        .unwrap_or(Err(StatusCode::SERVICE_UNAVAILABLE));
+    response(
+        timeout(REQUEST_TIME, handle_request(&app, request))
+            .await
+            .unwrap_or(Err(StatusCode::SERVICE_UNAVAILABLE)),
+    )
+}
+
+fn response<T: Serialize>(result: HttpResult<T>) -> Response {
     let mut response = match result {
         Ok(output) => Json(output).into_response(),
         Err(status) => {
@@ -396,7 +405,8 @@ async fn handle_request(app: &App, request: Request) -> HttpResult<ApiOutput> {
         .ok_or(StatusCode::UNAUTHORIZED)?;
     let path = request.uri().path();
     let quality = path == "/api/assistant/quality";
-    let management = quality || path == "/api/assistant/chats";
+    let settings = path == SETTINGS_PATH;
+    let management = quality || settings || path == "/api/assistant/chats";
     let semaphore = if management {
         &app.management
     } else {
@@ -412,6 +422,16 @@ async fn handle_request(app: &App, request: Request) -> HttpResult<ApiOutput> {
     .await
     .map_err(|_| StatusCode::REQUEST_TIMEOUT)?
     .map_err(|_| StatusCode::PAYLOAD_TOO_LARGE)?;
+    if settings {
+        let input = serde_json::from_slice(&body).map_err(|_| StatusCode::BAD_REQUEST)?;
+        let identity = authenticate(app, token, &expected).await?;
+        limit_management(app, &identity.user_id)?;
+        let mut db = app.pool.get().await.map_err(unavailable)?;
+        let tx = db.transaction().await.map_err(unavailable)?;
+        let output = settings::manage(&tx, &identity, app.agent.openai_selection(), input).await?;
+        tx.commit().await.map_err(unavailable)?;
+        return Ok(ApiOutput::Settings(output));
+    }
     if quality {
         let input: quality::Input =
             serde_json::from_slice(&body).map_err(|_| StatusCode::BAD_REQUEST)?;
@@ -499,11 +519,14 @@ async fn handle_turn(app: &App, identity: &BrowserSession, input: Input) -> Http
             };
             let language = context.response_language(question, language);
             turn.invalidate()?;
-            let (reply, observation) = app
-                .agent
+            let selected_agent = settings::for_ask(&app.pool, &app.agent).await;
+            let agent = selected_agent.as_ref().unwrap_or(&app.agent);
+            let (reply, observation) = agent
                 .respond_observed(&backend, question, language, &mut context)
                 .await
                 .map_err(unavailable)?;
+            // Usage belongs to the provider attempt, even if the chat cannot be saved.
+            settings::record_site(&app.pool, &observation).await;
             backend.revalidate().await?;
             let (output, message, pending) = prepare_reply(&app.approval_slots, language, reply)?;
             let saved = (!private).then(|| {
@@ -597,6 +620,18 @@ async fn handle_turn(app: &App, identity: &BrowserSession, input: Input) -> Http
                 chat: Some(summary),
                 feedback_id: None,
             })
+        }
+    }
+}
+
+pub(crate) async fn expire(pool: Pool) {
+    let mut timer = tokio::time::interval(Duration::from_secs(15 * 60));
+    timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    loop {
+        timer.tick().await;
+        if let Ok(db) = pool.get().await {
+            let _ = db.execute(quality::EXPIRE_SQL, &[]).await;
+            let _ = settings::expire(&**db).await;
         }
     }
 }
