@@ -360,6 +360,9 @@ for (const ar of [false, true]) {
     const title = ar ? 'الحسابات' : 'Accounts'
     const table = page.getByRole('table', { name: title })
     const heading = page.getByRole('heading', { name: title, exact: true })
+    const name = (value: string) => page.getByText(value, { exact: true }).filter({ visible: true })
+    // Measure the loaded toolbar, since the loading page has the same heading.
+    await expect(name(anna)).toBeVisible()
     await expect(heading).toBeVisible()
     expect(
       await heading.evaluate(
@@ -368,8 +371,6 @@ for (const ar of [false, true]) {
           Math.ceil(parseFloat(getComputedStyle(element).lineHeight)),
       ),
     ).toBe(true)
-    const name = (value: string) => page.getByText(value, { exact: true }).filter({ visible: true })
-    await expect(name(anna)).toBeVisible()
     await mkdir('.artifacts/verification', { recursive: true })
     await page.screenshot({
       path: `.artifacts/verification/accounts-${wide ? 'desktop' : 'phone'}-${ar ? 'ar' : 'en'}.png`,

@@ -311,6 +311,11 @@
     padding: 0.75rem;
   }
 }
+@media (max-width: 22rem) {
+  .role-section:has(.role-students-table, .accounts-directory) {
+    padding-inline: 0.5rem;
+  }
+}
 .toast-viewport {
   --toast-gutter: max(1rem, env(safe-area-inset-left), env(safe-area-inset-right));
   --toast-inline-end: var(--toast-gutter);

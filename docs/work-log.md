@@ -3384,3 +3384,9 @@ The final `npm run verify:release` passed, including the production build, artif
 PR #311 failed the 320px phone layout check on Linux. Reproduced the 48px double-line heading in the matching Playwright Linux image. The general table toolbar rule took 8px of space between the title and controls, leaving 72px for a 73.4px label. Made the compact student toolbar selector specific enough to apply its intended 2px gap. The heading now measures 24px in English and Arabic with the original 44px controls.
 
 The unchanged phone-link and administrator role journeys passed on desktop and mobile in Linux Chromium with synthetic accounts. The disposable browser containers were removed. The full `npm run verify:release` passed with 398 browser checks and 10 skips, including passes for both phone-link cases. Physical phones were not exercised.
+
+## 2026-12-13 12:11 Asia/Damascus - Keep the loaded Accounts toolbar readable on narrow phones
+
+After #311 merged at `c61501e`, Railway skipped deployment because the English 320px Accounts check failed on main. The check could accidentally measure the temporary loading heading. Wait for the first account before measuring so it always checks the loaded toolbar. Give the Accounts and Students panels 8px more usable width at 22rem and below while preserving the original touch targets.
+
+The revised check reproduced the wrap on the earlier build in Linux Chromium. Eight targeted desktop and phone checks passed after the fix. Both mobile account journeys also passed three repeated runs and a separate run without web fonts. Inspected English and Arabic screenshots with synthetic data. Removed the temporary Linux browser containers. The full `npm run verify:release` passed, including 398 browser checks with 10 skips. Live sign-in and physical devices were not exercised.
