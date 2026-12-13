@@ -6,6 +6,8 @@ use wartaq_agent::{Backend, Context};
 use super::*;
 use crate::{api, auth_get_session};
 
+mod quality;
+
 const ORIGIN: &str = "http://assistant.test";
 const HOST: &str = "assistant.test";
 const SECRET: &str = "synthetic-secret-for-assistant-test-fixture";
@@ -20,6 +22,7 @@ fn app(url: &str) -> (Pool, Router) {
         ORIGIN,
         Arc::from(SECRET),
         Agent::without_model(),
+        None,
     );
     (pool, route)
 }
@@ -345,6 +348,7 @@ async fn migrated_database_scopes_approvals_to_the_session_and_dispatches_once()
         ORIGIN,
         Arc::from(SECRET),
         Agent::without_model(),
+        None,
     );
     let open = || json!({"action":"open","conversationId":conversation});
     let list = || json!({"action":"list"});
@@ -352,6 +356,8 @@ async fn migrated_database_scopes_approvals_to_the_session_and_dispatches_once()
     assert_eq!(opened["chat"], pending["chat"]);
     assert_eq!(opened["messages"][0]["kind"], "question");
     assert_eq!(opened["messages"][1]["kind"], "proposal");
+    assert_eq!(opened["messages"][1]["feedbackId"], pending["feedbackId"]);
+    assert!(ledger::valid_uuid(pending["feedbackId"].as_str().unwrap()));
     assert!(ledger::iso_datetime(
         opened["messages"][0]["at"].as_str().unwrap()
     ));
@@ -425,6 +431,7 @@ async fn migrated_database_scopes_approvals_to_the_session_and_dispatches_once()
     .await;
     assert_eq!(private_answer["kind"], "answer");
     assert!(private_answer.get("chat").is_none());
+    assert!(private_answer.get("feedbackId").is_none());
     let after_private = history(&restarted, open(), teacher, teacher, StatusCode::OK).await;
     assert_eq!(after_private, opened);
     let after_context: Value = db
@@ -537,6 +544,7 @@ async fn migrated_database_scopes_approvals_to_the_session_and_dispatches_once()
     )
     .await;
     assert_eq!(saved["kind"], "answer");
+    assert!(saved.get("feedbackId").is_none());
     assert_eq!(
         saved["chat"]["revision"].as_i64().unwrap(),
         approved["chat"]["revision"].as_i64().unwrap() + 1,
@@ -1048,6 +1056,7 @@ async fn migrated_history_survives_switching_chats_and_rate_limits_without_evict
                 ORIGIN,
                 Arc::from(SECRET),
                 Agent::without_model(),
+                None,
             )
         };
         for _ in 0..requests {
@@ -1086,6 +1095,7 @@ async fn migrated_history_survives_switching_chats_and_rate_limits_without_evict
         ORIGIN,
         Arc::from(SECRET),
         Agent::without_model(),
+        None,
     );
     // Two replicas race to use the same last slot for different conversations.
     let another = router(
@@ -1093,6 +1103,7 @@ async fn migrated_history_survives_switching_chats_and_rate_limits_without_evict
         ORIGIN,
         Arc::from(SECRET),
         Agent::without_model(),
+        None,
     );
     let (a, b) = tokio::join!(
         resumed

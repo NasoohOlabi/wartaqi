@@ -9,6 +9,7 @@ mod attendance;
 mod copy;
 mod intent;
 mod model;
+mod observation;
 mod openai;
 mod schema;
 mod tools;
@@ -16,6 +17,9 @@ mod tools;
 #[cfg(test)]
 mod tests;
 
+pub use observation::Observation;
+
+use observation::{Recorder, Signal};
 use tools::{Allowed, Labels, Name};
 
 const TURN_LIMIT: Duration = Duration::from_secs(30);
@@ -85,6 +89,8 @@ pub struct Context {
     labels: Labels,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     attendance: Option<intent::Attendance>,
+    #[serde(default, skip_serializing_if = "observation::false_value")]
+    clarifying: bool,
 }
 
 fn deserialize_turns<'de, D: serde::Deserializer<'de>>(
@@ -105,6 +111,23 @@ fn deserialize_turns<'de, D: serde::Deserializer<'de>>(
 }
 
 impl Context {
+    /// Keep short date and course-number replies in the discussion's language.
+    pub fn response_language(&self, question: &str, fallback: Language) -> Language {
+        let today = intent::damascus_date(chrono::Utc::now());
+        let neutral_followup = |text: &str| {
+            matches(r"^\p{Nd}+$", text.trim())
+                || !matches(r"[\p{Arabic}&&\p{L}]", text) && intent::date_followup(text, today)
+        };
+        if neutral_followup(question)
+            && let Some(previous) = self.turns.iter().rev().find(|text| {
+                !neutral_followup(text) && matches(r"(?i)[a-z]{3}|[\p{Arabic}&&\p{L}]{3}", text)
+            })
+        {
+            return fallback.for_question(previous);
+        }
+        fallback.for_question(question)
+    }
+
     fn sanitize(&mut self) {
         self.turns.retain(|question| {
             question.encode_utf16().count() <= MAX_QUESTION && !has_private_input(question)
@@ -144,11 +167,21 @@ pub struct Agent {
 
 struct Turn<'a, B> {
     backend: &'a B,
-    called: HashSet<Name>,
+    required_tools: HashSet<Name>,
     deadline: Instant,
+    observation: Recorder,
 }
 
-impl<B: Backend> Turn<'_, B> {
+impl<'a, B: Backend> Turn<'a, B> {
+    fn new(backend: &'a B) -> Self {
+        Self {
+            backend,
+            required_tools: HashSet::new(),
+            deadline: Instant::now() + TURN_LIMIT,
+            observation: Recorder::new(),
+        }
+    }
+
     fn current(&self) -> Result<()> {
         self.backend.current()
     }
@@ -177,10 +210,21 @@ impl<B: Backend> Turn<'_, B> {
         }
         self.current()?;
         tool.validate(&args)?;
+        self.observation.record_tool(tool.name);
         let call = self.backend.call(tool.name.wire(), args);
-        let result = tokio::time::timeout_at(self.deadline, call).await??;
+        let result = match tokio::time::timeout_at(self.deadline, call).await {
+            Ok(Ok(result)) => result,
+            Ok(Err(error)) => {
+                self.observation.mark(Signal::Unavailable);
+                return Err(error);
+            }
+            Err(error) => {
+                self.observation.mark(Signal::Unavailable);
+                return Err(error.into());
+            }
+        };
         self.current()?;
-        self.called.insert(tool.name);
+        self.required_tools.insert(tool.name);
         Ok(result)
     }
 
@@ -190,7 +234,7 @@ impl<B: Backend> Turn<'_, B> {
         let fresh = self.catalog().await?;
         if fresh.is_empty()
             || !self
-                .called
+                .required_tools
                 .iter()
                 .all(|name| fresh.iter().any(|tool| tool.name == *name))
         {
@@ -285,37 +329,73 @@ impl Agent {
         lang: Language,
         context: &mut Context,
     ) -> Result<Reply> {
+        self.respond_observed(backend, question, lang, context)
+            .await
+            .map(|(reply, _)| reply)
+    }
+
+    pub async fn respond_observed(
+        &self,
+        backend: &impl Backend,
+        question: &str,
+        lang: Language,
+        context: &mut Context,
+    ) -> Result<(Reply, Observation)> {
         let question = question.trim();
-        let lang = lang.for_question(question);
+        let lang = context.response_language(question, lang);
+        let mut turn = Turn::new(backend);
+        turn.observation.language(lang);
+        let reply = self
+            .respond_turn(question, lang, context, &mut turn)
+            .await?;
+        let observation = turn.observation.finish(&reply);
+        Ok((reply, observation))
+    }
+
+    async fn respond_turn(
+        &self,
+        question: &str,
+        lang: Language,
+        context: &mut Context,
+        turn: &mut Turn<'_, impl Backend>,
+    ) -> Result<Reply> {
         // Even a greeting or built-in help must come from a current sign-in.
         // Only the backend can validate a cached grant against Wartaq.
-        if backend.current().is_err() {
+        if turn.current().is_err() {
+            turn.observation.mark(Signal::Denied);
             return Ok(Reply::Answer(denied(lang).into()));
         }
-        let deadline = Instant::now() + TURN_LIMIT;
-        let mut turn = Turn {
-            backend,
-            called: HashSet::new(),
-            deadline,
-        };
         let catalog = match turn.catalog().await {
-            Ok(catalog) if catalog.is_empty() => return Ok(Reply::Answer(denied(lang).into())),
+            Ok(catalog) if catalog.is_empty() => {
+                turn.observation.mark(Signal::Denied);
+                return Ok(Reply::Answer(denied(lang).into()));
+            }
             Ok(catalog) => catalog,
-            Err(_) => return Ok(Reply::Answer(unavailable(lang).into())),
+            Err(_) => {
+                turn.observation.mark(Signal::Unavailable);
+                return Ok(Reply::Answer(unavailable(lang).into()));
+            }
         };
         if question.is_empty()
             || question.encode_utf16().count() > MAX_QUESTION
             || has_private_input(question)
         {
+            turn.observation.mark(Signal::Invalid);
             return Ok(Reply::Answer(invalid(lang).into()));
         }
         let today = intent::damascus_date(chrono::Utc::now());
+        let mut next = context.clone();
+        next.sanitize();
+        turn.observation.request(question, today, &next);
         let subject = intent::words(question);
         if intent::asks_about_html(&subject) && !requests_write(question) {
+            turn.observation.help();
             let Ok(catalog) = turn.catalog().await else {
+                turn.observation.mark(Signal::Denied);
                 return Ok(Reply::Answer(denied(lang).into()));
             };
             if catalog.is_empty() {
+                turn.observation.mark(Signal::Denied);
                 return Ok(Reply::Answer(denied(lang).into()));
             }
             let text = if [Name::GetCourseAttendanceView, Name::ListCourses]
@@ -324,6 +404,7 @@ impl Agent {
             {
                 copy::inline_report(lang, self.telegram_help)
             } else {
+                turn.observation.mark(Signal::Unsupported);
                 copy::no_html(lang)
             };
             return Ok(Reply::Answer(text.into()));
@@ -338,6 +419,8 @@ impl Agent {
             && let Some(text) = copy::canned(question, lang, self.telegram_help)
         {
             context.attendance = None;
+            context.clarifying = false;
+            turn.observation.help();
             return Ok(Reply::Answer(text.into()));
         }
         if matches(
@@ -345,41 +428,40 @@ impl Agent {
             question,
         ) {
             context.attendance = None;
+            context.clarifying = false;
+            turn.observation.help();
             return Ok(Reply::Answer(
                 copy::account(lang, self.telegram_help).into(),
             ));
         }
-        let mut next = context.clone();
-        next.sanitize();
         // Reserve time to recheck the current tool scope after inference.
+        let deadline = turn.deadline;
         turn.deadline = deadline - Duration::from_secs(2);
-        let reply = if let Some(reply) = attendance::plan(question, lang, &catalog, &mut turn).await
-        {
+        let reply = if let Some(reply) = attendance::plan(question, lang, &catalog, turn).await {
             next.attendance = None;
             reply
-        } else if let Some(reply) = attendance::lookup(
-            question,
-            today,
-            lang,
-            &catalog,
-            &mut turn,
-            &mut next.attendance,
-        )
-        .await
+        } else if attendance::course_listing(&subject)
+            && catalog.iter().any(|tool| tool.name == Name::ListCourses)
+        {
+            next.attendance = None;
+            attendance::list_courses(lang, &catalog, turn).await
+        } else if let Some(reply) =
+            attendance::lookup(question, today, lang, &catalog, turn, &mut next.attendance).await
         {
             reply
         } else {
-            next.attendance = None;
             let available = shortlist(question, &next, &catalog);
-            if let Some(model) = &self.model
+            let reply = if let Some(model) = &self.model
                 && let Some(reply) = model
-                    .answer(question, today, lang, &mut next, &available, &mut turn)
+                    .answer(question, today, lang, &mut next, &available, turn)
                     .await
             {
                 reply
             } else {
-                attendance::fallback(question, lang, &catalog, &mut turn).await
-            }
+                attendance::fallback(question, lang, &catalog, turn).await
+            };
+            next.attendance = None;
+            reply
         };
         turn.deadline = deadline;
         let draft = match &reply {
@@ -387,8 +469,10 @@ impl Agent {
             _ => None,
         };
         if turn.recheck(draft).await.is_err() {
+            turn.observation.mark(Signal::Denied);
             return Ok(Reply::Answer(denied(lang).into()));
         }
+        next.clarifying = turn.observation.clarifying();
         next.turns.push(question.into());
         next.sanitize();
         *context = next;
@@ -419,11 +503,7 @@ impl Agent {
         draft: Draft,
         before_dispatch: impl FnOnce() -> Result<()> + Send,
     ) -> Result<Confirmation> {
-        let turn = Turn {
-            backend,
-            called: HashSet::new(),
-            deadline: Instant::now() + TURN_LIMIT,
-        };
+        let turn = Turn::new(backend);
         let catalog = match turn.catalog().await {
             Ok(catalog) => catalog,
             Err(_) => return Ok(Confirmation::Unavailable),
@@ -756,8 +836,8 @@ fn denied(lang: Language) -> &'static str {
 
 fn unsupported(lang: Language) -> &'static str {
     lang.text(
-        "Try rephrasing with the Wartaq record you want to check. For example, “List my courses” or “Show my attendance.”",
-        "جرّب تذكر سجل وارتق اللي بدك تشوفه. مثلاً «اعرض دوراتي» أو «ورجيني حضوري».",
+        "What would you like to check in Wartaq? I can help with attendance, courses, and student records.",
+        "شو بدك تشوف بوارتق؟ فيني ساعدك بالحضور أو الدورات أو سجلات الطلاب.",
     )
 }
 

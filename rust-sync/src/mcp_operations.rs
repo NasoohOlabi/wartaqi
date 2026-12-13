@@ -29,6 +29,10 @@ pub(crate) struct BrowserAccess {
 }
 
 impl BrowserAccess {
+    pub(crate) fn role(&self) -> Role {
+        self.role
+    }
+
     pub(crate) fn chat_fingerprint(&self) -> Vec<u8> {
         let role = match self.role {
             Role::Administrator => "administrator",

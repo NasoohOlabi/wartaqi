@@ -6,6 +6,12 @@ export const ASSISTANT_QUESTION_LIMIT = 1000
 export const ASSISTANT_CHAT_TITLE_LIMIT = 80
 
 const assistantTimestamp = z.iso.datetime({ offset: true })
+const assistantRatingSchema = z.enum(['up', 'down']).nullable()
+const answerFeedback = {
+  feedbackId: z.uuid().optional(),
+  rating: assistantRatingSchema.optional(),
+}
+
 const assistantChatSchema = z.object({
   id: z.uuid(),
   title: z.string(),
@@ -19,6 +25,7 @@ const assistantChatMessageSchema = z.object({
   kind: z.enum(['question', 'answer', 'proposal', 'report']),
   text: z.string(),
   at: assistantTimestamp,
+  ...answerFeedback,
 })
 const assistantChatListSchema = z.object({ chats: z.array(assistantChatSchema) })
 const assistantChatChangeSchema = z.object({ chat: assistantChatSchema })
@@ -39,6 +46,7 @@ const assistantSavedTurnSchema = z.object({ chat: assistantChatSchema.optional()
 const assistantAnswerSchema = assistantSavedTurnSchema.extend({
   kind: z.literal('answer'),
   text: z.string().min(1),
+  ...answerFeedback,
 })
 const assistantApprovalSchema = assistantSavedTurnSchema.extend({
   kind: z.literal('approval'),
@@ -54,6 +62,23 @@ const assistantResponseSchema = z.discriminatedUnion('kind', [
   assistantApprovalSchema,
   assistantReportSchema,
 ])
+
+const answerRatedSchema = z.object({ ok: z.literal(true) })
+const qualityCount = z.number().int().nonnegative()
+const qualityCounts = z.object({
+  turns: qualityCount,
+  flagged: qualityCount,
+  up: qualityCount,
+  down: qualityCount,
+})
+const qualitySummarySchema = qualityCounts.extend({
+  days: z.literal(7),
+  groups: z.array(z.object({ signal: z.string(), count: qualityCount })),
+  daily: z.array(qualityCounts.extend({ date: z.iso.date() })).length(7),
+})
+
+export type AssistantRating = z.infer<typeof assistantRatingSchema>
+export type AssistantQualitySummary = z.infer<typeof qualitySummarySchema>
 
 export type AssistantAction =
   { action: 'ask'; question: string } | { action: 'confirm' | 'cancel'; approvalId: string }
@@ -85,6 +110,26 @@ export async function requestAssistant(
 export async function listAssistantChats(userId: string, signal: AbortSignal) {
   const data = await postAssistant('/api/assistant/chats', userId, { action: 'list' }, signal)
   return assistantChatListSchema.parse(data).chats
+}
+
+export async function rateAssistantAnswer(
+  userId: string,
+  feedbackId: string,
+  rating: AssistantRating,
+  signal: AbortSignal,
+) {
+  const data = await postAssistant(
+    '/api/assistant/quality',
+    userId,
+    { action: 'rate', feedbackId, rating },
+    signal,
+  )
+  answerRatedSchema.parse(data)
+}
+
+export async function readAssistantQuality(userId: string, signal: AbortSignal) {
+  const data = await postAssistant('/api/assistant/quality', userId, { action: 'summary' }, signal)
+  return qualitySummarySchema.parse(data)
 }
 
 export async function openAssistantChat(userId: string, id: string, signal: AbortSignal) {
@@ -121,7 +166,7 @@ export async function changeAssistantChat(
 }
 
 async function postAssistant(
-  path: '/api/assistant' | '/api/assistant/chats',
+  path: '/api/assistant' | '/api/assistant/chats' | '/api/assistant/quality',
   userId: string,
   body: object,
   signal: AbortSignal,

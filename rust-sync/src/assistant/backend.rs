@@ -65,7 +65,7 @@ impl<'a> Browser<'a> {
 
 // Keep browser credentials and account administration outside the assistant catalog.
 // The role-specific catalog and dispatcher still validate each exposed tool.
-fn method(name: &str) -> Option<&'static str> {
+pub(super) fn method(name: &str) -> Option<&'static str> {
     match name {
         "get_account"
         | "get_profile"

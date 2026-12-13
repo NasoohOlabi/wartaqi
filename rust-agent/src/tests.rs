@@ -536,7 +536,7 @@ async fn own_date_filters_and_other_questions_do_not_reuse_previous_session_scop
     assert!(other.contains("اسم 5 — Closed"));
     assert!(context.attendance.is_none());
     let followup = ask(&agent, &teacher, "What about 2026-11-24?", &mut context).await?;
-    assert!(followup.contains("Try rephrasing"));
+    assert!(followup.contains("What would you like to check in Wartaq?"));
     for question in [
         "Was Demo Lina absent in course 6 on 2026-11-23?",
         "Show Demo Lina’s attendance in course 6 yesterday",
@@ -650,6 +650,182 @@ fn relative_dates_use_damascus_and_survive_a_later_midnight() -> Result<()> {
 }
 
 #[test]
+fn calendar_dates_resolve_consistent_phrases_and_reject_conflicts() -> Result<()> {
+    let today = intent::damascus_date("2026-12-12T21:00:00Z".parse()?);
+    for (english, arabic, date) in [
+        ("Monday", "الاثنين", "2026-12-07"),
+        ("Tuesday", "التلاتا", "2026-12-08"),
+        ("Wednesday", "الأربعاء", "2026-12-09"),
+        ("Thursday", "الخميس", "2026-12-10"),
+        ("Friday", "الجمعة", "2026-12-11"),
+        ("Saturday", "السبت", "2026-12-12"),
+        ("Sunday", "الأحد", "2026-12-13"),
+    ] {
+        assert_eq!(
+            intent::exact_day(english, today).as_deref(),
+            Some(date),
+            "{english}"
+        );
+        assert_eq!(
+            intent::exact_day(arabic, today).as_deref(),
+            Some(date),
+            "{arabic}"
+        );
+    }
+    for (question, date) in [
+        ("الجمعة قبل مبارح", "2026-12-11"),
+        ("قبل إمبارح!", "2026-12-11"),
+        ("أول مبارح", "2026-12-11"),
+        ("Friday, Dec. 11", "2026-12-11"),
+        ("Friday, December 11th, 2026", "2026-12-11"),
+        ("١١ كانون الأوّل، ٢٠٢٦", "2026-12-11"),
+        ("Dec 16", "2026-12-16"),
+        ("ديسمبر ١١ عام ٢٠٢٥", "2025-12-11"),
+        ("٢٩ شباط ٢٠٢٤", "2024-02-29"),
+        ("2026-12-11, actually 2026-12-16", "2026-12-16"),
+        ("مبارح، عفواً قصدي الجمعة", "2026-12-11"),
+        ("next Monday", "2026-12-14"),
+        ("last Sunday", "2026-12-06"),
+        ("الجمعة اللي فاتت", "2026-12-11"),
+    ] {
+        assert_eq!(
+            intent::exact_day(question, today).as_deref(),
+            Some(date),
+            "{question}"
+        );
+        assert!(intent::date_followup(question, today), "{question}");
+    }
+    for question in [
+        "الخميس قبل مبارح",
+        "Friday December 12",
+        "Yesterday or today?",
+        "Dec 11 or Dec 16",
+        "Dec 11 or 12",
+        "Dec 11–12",
+        "2026-12-11 or 2026-12-16",
+        "December 32",
+        "2026-02-30",
+        "29 February 2026",
+        "12/11",
+        "ليوم ١٦",
+        "Dec 11 26",
+    ] {
+        assert_eq!(intent::exact_day(question, today), None, "{question}");
+        assert!(intent::date_followup(question, today), "{question}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn arabic_attendance_date_corrections_reuse_the_selected_course() -> Result<()> {
+    let today = intent::damascus_date("2026-12-12T21:00:00Z".parse()?);
+    let backend = Sessions::new();
+    let mut turn = Turn::new(&backend);
+    let catalog = turn.catalog().await?;
+    let mut focus = None;
+    for (question, expected) in [
+        ("مين غاب مبارح", "أي دورة بدك شيّك عليها بتاريخ 2026-12-12?"),
+        ("دورة 6", "اسم 6 — 2026-12-12\nغائب: 1\nDemo Lina: غائب"),
+        (
+            "عفوا قصدي الجمعة",
+            "اسم 6 — 2026-12-11\nغائب: 1\nDemo Lina: غائب",
+        ),
+        (
+            "مين غاب الجمعة قبل مبارح؟",
+            "اسم 6 — 2026-12-11\nغائب: 1\nDemo Lina: غائب",
+        ),
+        (
+            "قبل مبارح، مين غاب؟",
+            "اسم 6 — 2026-12-11\nغائب: 1\nDemo Lina: غائب",
+        ),
+        ("الخميس قبل مبارح", "أي يوم بالتحديد بدك شيّك عليه؟"),
+        ("12", "أي يوم بالتحديد بدك شيّك عليه؟"),
+        ("٣٢ كانون الأول", "أي يوم بالتحديد بدك شيّك عليه؟"),
+        ("الجمعة", "اسم 6 — 2026-12-11\nغائب: 1\nDemo Lina: غائب"),
+    ] {
+        turn.observation = Recorder::new();
+        let Some(Reply::Answer(answer)) = attendance::lookup(
+            question,
+            today,
+            Language::Ar,
+            &catalog,
+            &mut turn,
+            &mut focus,
+        )
+        .await
+        else {
+            panic!("expected attendance lookup for {question}");
+        };
+        assert!(answer.starts_with(expected), "{question}: {answer}");
+        if expected.starts_with("أي") {
+            assert!(turn.observation.clarifying(), "{question}");
+        }
+    }
+    assert_eq!(
+        backend.session_calls(),
+        [
+            "2026-12-12",
+            "2026-12-11",
+            "2026-12-11",
+            "2026-12-11",
+            "2026-12-11"
+        ]
+        .map(|date| json!({"courseId": COURSE, "date": date, "view": "session", "language": "ar"}))
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn mixed_language_calendar_followups_keep_course_and_arabic_reply() -> Result<()> {
+    let backend = Sessions::new();
+    let agent = Agent::without_model();
+    let today = intent::damascus_date(chrono::Utc::now());
+    let year = chrono::Datelike::year(&today);
+    for questions in [
+        ["عطيني حضور ليوم dec 11", "6", "dec 16"],
+        ["عطيني حضور", "دورة ٦", "dec 11"],
+        [
+            "عطيني حضور دورة ٦ يوم dec 11",
+            "عطيني حضور dec 16",
+            "dec 11",
+        ],
+    ] {
+        let mut context = Context::default();
+        let mut answer = String::new();
+        for question in questions {
+            answer = ask(&agent, &backend, question, &mut context).await?;
+            context = serde_json::from_slice(&serde_json::to_vec(&context)?)?;
+        }
+        assert!(answer.contains("Demo Nour: حاضر"), "{answer}");
+    }
+    assert_eq!(
+        backend.session_calls(),
+        [11, 16, 11, 11, 16, 11].map(|day| {
+            json!({"courseId": COURSE, "date": format!("{year}-12-{day}"), "view": "session", "language": "ar"})
+        })
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn natural_dates_do_not_prepare_attendance_writes() -> Result<()> {
+    let backend = Sessions::new();
+    let agent = Agent::without_model();
+    for question in [
+        "Mark Demo Lina absent in اسم 6 on Friday",
+        "سجل Demo Lina غائب في دورة اسم 6 يوم ١١ كانون الأول",
+    ] {
+        let mut context = Context::default();
+        let (_, observation) = agent
+            .respond_observed(&backend, question, Language::En, &mut context)
+            .await?;
+        assert_eq!(observation.signal, "clarification");
+    }
+    assert!(backend.calls.lock().unwrap().is_empty());
+    Ok(())
+}
+
+#[test]
 fn review_preserves_literal_names_and_blocks_fake_fields() -> Result<()> {
     let args = json!({"input":{"name":"absent"}});
     let preview = tools::preview(Name::SaveCourse, &args, Language::Ar, &Labels::new())?;
@@ -673,11 +849,7 @@ fn review_preserves_literal_names_and_blocks_fake_fields() -> Result<()> {
 #[tokio::test]
 async fn withdrawal_during_a_turn_without_tool_calls_blocks_the_result() -> Result<()> {
     let backend = FakeBackend::new(&["list_courses"]);
-    let turn = Turn {
-        backend: &backend,
-        called: HashSet::new(),
-        deadline: Instant::now() + TURN_LIMIT,
-    };
+    let turn = Turn::new(&backend);
     assert!(!turn.catalog().await?.is_empty());
     backend.tools.lock().unwrap().clear();
     assert!(turn.recheck(None).await.is_err());
@@ -699,6 +871,8 @@ async fn signed_out_or_withdrawn_access_blocks_even_built_in_replies() -> Result
             "Hello",
             "How do I take attendance?",
             "Which course can I open?",
+            "List courses",
+            "اعرض الدورات",
             "مرحبا",
         ] {
             let reply = agent

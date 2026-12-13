@@ -281,6 +281,40 @@ test('offline teacher edits reach a second signed-in student over live sync', as
       await resume.click()
       await expect(session.getByRole('row', { name: /Sync Student/ })).toBeVisible()
       await expect(actions).toHaveCount(0)
+      // Check real feedback persistence across a login-bound page reload.
+      const helpful = assistant.getByRole('button', { name: 'Helpful answer', exact: true })
+      const rated = teacher.waitForResponse(
+        (response) => new URL(response.url()).pathname === '/api/assistant/quality',
+      )
+      await helpful.click()
+      expect((await rated).ok()).toBe(true)
+      await teacher.reload()
+      await resume.click()
+      await expect(helpful).toHaveAttribute('aria-pressed', 'true')
+
+      // Natural corrections must survive a reload and preserve the course and mark.
+      await assistant.getByRole('button', { name: 'New chat' }).click()
+      await ask('مين غاب مبارح؟')
+      await expect(chat).toContainText(yesterday)
+      await ask('دورة ٦')
+      await expect(chat).toContainText(`تجريبي 6 — ${yesterday}`)
+      await teacher.reload()
+      await resume.click()
+      const before = new Date(yesterday + 'T00:00:00Z')
+      before.setUTCDate(before.getUTCDate() - 1)
+      await ask('عفوا، قصدي قبل مبارح')
+      await expect(chat).toContainText(`تجريبي 6 — ${before.toISOString().slice(0, 10)}`)
+      await expect(chat.getByText('غائب: 0', { exact: false })).toHaveCount(2)
+
+      // Mixed language dates are date selectors, including after a bare course number.
+      await assistant.getByRole('button', { name: 'New chat' }).click()
+      await ask('عطيني حضور ليوم Nov 18 2026')
+      await expect(chat).toContainText('2026-11-18')
+      await ask('6')
+      await expect(assistant.locator('time[datetime="2026-11-18"]')).toBeVisible()
+      await ask('Nov 19 2026')
+      await expect(assistant.locator('time[datetime="2026-11-19"]')).toBeVisible()
+      await expect(session.last()).toContainText('Sync Student')
       expect(await eventCount()).toBe(4)
     }
     expect(telemetryRequests).toEqual([])

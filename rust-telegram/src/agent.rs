@@ -3,7 +3,9 @@ use std::sync::Mutex;
 use reqwest::StatusCode;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use wartaq_agent::{Agent as Harness, Backend, Confirmation, Context, Draft, Reply, Tool};
+use wartaq_agent::{
+    Agent as Harness, Backend, Confirmation, Context, Draft, Observation, Reply, Tool,
+};
 
 use crate::{
     auth::{Access, Auth, RequestFailure, Result, hex_digest, nonce},
@@ -21,6 +23,30 @@ const APPROVAL_TTL: i64 = 10 * 60_000;
 static STATE: Mutex<()> = Mutex::new(());
 
 pub(crate) struct Agent(Harness);
+
+#[derive(Serialize)]
+struct QualityEvent {
+    message: &'static str,
+    channel: &'static str,
+    #[serde(flatten)]
+    observation: Observation,
+}
+
+impl QualityEvent {
+    fn new(observation: Observation) -> Self {
+        Self {
+            message: "wartaq_assistant_quality",
+            channel: "telegram",
+            observation,
+        }
+    }
+
+    fn log(self) {
+        if let Ok(line) = serde_json::to_string(&self) {
+            eprintln!("{line}");
+        }
+    }
+}
 
 #[derive(Serialize, Deserialize)]
 struct BoundContext {
@@ -278,7 +304,6 @@ impl Agent {
         worker_epoch: &str,
         verified: AssistantAccess,
     ) -> Result<Screen> {
-        let lang = lang.for_question(question);
         let epoch = nonce::<18>()?;
         let epoch_key = key("epoch", chat);
         {
@@ -311,13 +336,17 @@ impl Agent {
             epoch: &epoch,
         };
         let mut context = load_context(auth, chat, &grant)?;
+        let lang = context.response_language(question, lang);
         let original = context.clone();
-        let reply = self
+        let (reply, observation) = self
             .0
-            .respond(&backend, question, lang, &mut context)
+            .respond_observed(&backend, question, lang, &mut context)
             .await?;
         let _guard = STATE.lock().map_err(|_| "agent state lock failed")?;
         backend.finish()?;
+        if !wartaq_agent::has_private_input(question) {
+            QualityEvent::new(observation).log();
+        }
         if context == original
             && let Reply::Answer(text) = reply
         {

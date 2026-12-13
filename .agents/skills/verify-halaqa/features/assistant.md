@@ -2,6 +2,9 @@
 
 Use synthetic accounts and records. Keep traces off for real authentication. The model tests use fixture responses. Leave provider credentials out of the test environment.
 
+- Rate an answer up and down, remove the rating, fail a save and reload. Check the improvement hint, 44 px controls, and seven-day administrator dashboard in both languages on desktop and a 320 px viewport. Deny a different chat owner and an account whose access has narrowed. Only administrators may read the aggregate summary. Confirm the summary has seven Damascus dates and no chat contents.
+- Apply migration 036 twice after 035. Run the signed-in Rust browser test with feedback persistence, Arabic date corrections across reload, and a mixed-language month followed by a bare course number. Check expired and deleted feedback, failure isolation and no disclosure of user text in the review. Exercise the [quality CLI](../../../../docs/assistant-quality.md) with synthetic data before collecting live metadata.
+
 - Enter through [Messages](messaging.md). Check that the header has no assistant button on desktop and phone. Resume a private conversation from the inbox, ask a follow-up after reloading, then reopen history to verify deletion. Check that **New assistant chat** starts with a fresh ID and the contact picker remains a separate action.
 
 - Run `e2e/assistant.spec.ts` on desktop and phone. In English and Arabic, open the assistant on a signed-in workspace. Check keyboard focus, 320px width, readable messages, typing and sending, the offline state and closing the dialog. Confirm the assistant renders untrusted content as text. Review a proposed change, cancel, then confirm a fresh proposal. Check the browser sends only the opaque approval reference and never retries a failed confirmation.
