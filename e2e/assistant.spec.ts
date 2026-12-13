@@ -170,6 +170,7 @@ test('teacher previews, cancels and confirms once each', async ({ page }) => {
   expect(calls).toHaveLength(0)
   await ask(page, 'Propose a synthetic change')
   await expect(dialog.getByText('Change one synthetic record?')).toBeVisible()
+  await expect(dialog.getByRole('button', { name: 'New chat' })).toBeDisabled()
   expect(calls.map(({ action }) => action)).toEqual(['ask'])
   const cancel = dialog.getByRole('button', { name: 'Cancel change' })
   await cancel.evaluate((button: HTMLButtonElement) => {
@@ -187,6 +188,7 @@ test('teacher previews, cancels and confirms once each', async ({ page }) => {
       button.click()
     })
     await expect(dialog.getByRole('status')).toHaveText('Saving the confirmed change…')
+    await expect(dialog.getByRole('button', { name: 'New chat' })).toBeDisabled()
     await page.keyboard.press('Escape')
     await expect(dialog).toBeVisible()
   } finally {
@@ -206,6 +208,151 @@ test('teacher previews, cancels and confirms once each', async ({ page }) => {
     },
     { action: 'confirm', language: 'en', conversationId, approvalId },
   ])
+})
+
+test('composer handles multiline questions, long answers, copying and a fresh chat', async ({
+  page,
+}, testInfo) => {
+  const phoneLayout = testInfo.project.name === 'mobile'
+  const longAnswer = Array.from({ length: 60 }, (_, i) => `Course ${i + 1} — Open`).join('\n')
+  const calls = await mockSite(page, 'teacher', (call, route) =>
+    route.fulfill({
+      json: { kind: 'answer', text: call.question === 'Check again' ? 'Fresh answer' : longAnswer },
+    }),
+  )
+  const copies: string[] = []
+  await page.exposeFunction('recordCopy', (text: string) => copies.push(text))
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText: Reflect.get(window, 'recordCopy') },
+    })
+  })
+  await page.goto('/?page=app')
+  await signIn(page)
+  const dialog = await openAssistant(page)
+  const field = dialog.getByRole('textbox', { name: 'Your question' })
+  const send = dialog.getByRole('button', { name: 'Send question' })
+  const reset = dialog.getByRole('button', { name: 'New chat' })
+  await expect(send).toBeDisabled()
+  if (!phoneLayout) await expect(field).toBeFocused()
+  await page.screenshot({ path: testInfo.outputPath('welcome.png'), scale: 'css' })
+  await field.fill('List courses')
+  const firstHeight = await field.evaluate((element) => element.clientHeight)
+  await field.dispatchEvent('keydown', { key: 'Enter', isComposing: true })
+  await field.press(phoneLayout ? 'Enter' : 'Shift+Enter')
+  await field.pressSequentially('Open courses only')
+  await expect(field).toHaveValue('List courses\nOpen courses only')
+  await expect
+    .poll(() => field.evaluate((element) => element.clientHeight))
+    .toBeGreaterThan(firstHeight)
+  expect(calls).toHaveLength(0)
+  if (phoneLayout) await send.click()
+  else await field.press('Enter')
+  const jump = dialog.getByRole('button', { name: 'Jump to latest' })
+  await expect(jump).toBeInViewport({ ratio: 1 })
+  await expect(field).toHaveValue('')
+  if (!phoneLayout) await expect(field).toBeFocused()
+  const log = dialog.getByRole('log')
+  await expect(log).toContainText('Course 1 — Open')
+  expect(await log.evaluate((element) => element.scrollTop)).toBeLessThan(160)
+  await jump.click()
+  const copy = dialog.getByRole('button', { name: 'Copy answer' })
+  await expect(copy).toBeInViewport({ ratio: 1 })
+  await copy.click()
+  await expect.poll(() => copies).toEqual([longAnswer])
+  await expect(dialog.getByText('Copied', { exact: true })).toBeVisible()
+  await expect(reset).toBeEnabled()
+  await reset.click()
+  await expect(log).not.toContainText('Course 1 — Open')
+  await expect(dialog.getByRole('button', { name: 'List courses' })).toBeVisible()
+  await ask(page, 'Check again')
+  await expect(dialog.getByText('Fresh answer')).toBeVisible()
+  expect(calls.map(({ question }) => question)).toEqual([
+    'List courses\nOpen courses only',
+    'Check again',
+  ])
+  expect(calls[0].conversationId).not.toBe(calls[1].conversationId)
+})
+
+test('session replies keep names, marks and date readable in both directions', async ({
+  page,
+}, testInfo) => {
+  const phoneLayout = testInfo.project.name === 'mobile'
+  await page.setViewportSize(
+    phoneLayout ? { width: 390, height: 844 } : { width: 1522, height: 920 },
+  )
+  const names = [
+    'ياسمين النور',
+    'سليم الندى',
+    'بدر الصباح',
+    'ندى القمر',
+    'فادي النسيم',
+    'هبة الورد',
+    'ليلى الحقول',
+    'زيد الغصن',
+  ]
+  await mockSite(page, 'teacher', (call, route) => {
+    const ar = call.language === 'ar'
+    const marks = ar
+      ? ['حاضر', 'غائب', 'معذور', 'لم يُسجل']
+      : ['Present', 'Absent', 'Excused', 'Unmarked']
+    const rows = Array.from({ length: 30 }, (_, index) => {
+      const name = ar ? (names[index] ?? `طالب تجريبي ${index + 1}`) : `Sample student ${index + 1}`
+      return `${name}: ${marks[index % 4]}`
+    })
+    const title = ar ? 'دورة التجويد' : 'Recitation practice'
+    const notice = ar ? 'افتح الحضور لعرض البقية.' : 'Open Attendance to see the rest.'
+    const text = [`${title} — 2026-12-12`, ...rows, notice].join('\n')
+    return route.fulfill({ json: { kind: 'answer', text } })
+  })
+  await page.addInitScript(() => localStorage.setItem('halaqa-theme', 'system'))
+  await page.goto('/?page=app')
+  await signIn(page)
+  for (const ar of [false, true]) {
+    if (ar) await clickAccountAction(page, 'العربية')
+    await page.emulateMedia({ colorScheme: ar ? 'light' : 'dark' })
+    await expect(page.locator('html')).toHaveAttribute('data-theme', ar ? 'light' : 'dark')
+    const dialog = await openAssistant(page, ar)
+    await expect(dialog.getByRole('textbox')).toHaveCSS('direction', ar ? 'rtl' : 'ltr')
+    if (ar) await page.screenshot({ path: testInfo.outputPath('welcome-ar.png'), scale: 'css' })
+    const question = ar
+      ? 'كيف كان حضور دورة التجويد البارحة؟'
+      : 'Show attendance for recitation practice yesterday'
+    await ask(page, question, ar)
+    const table = dialog.getByRole('table', { name: ar ? 'حضور الجلسة' : 'Session attendance' })
+    const date = dialog.locator('time').filter({ hasText: '2026-12-12' })
+    await expect(date).toBeInViewport()
+    await expect(dialog.getByText(question, { exact: true })).toBeInViewport({ ratio: 1 })
+    await expect(date).toHaveCSS('direction', 'ltr')
+    const counts = dialog.getByRole('listitem')
+    await expect(counts).toHaveText(
+      ar
+        ? ['8 حاضر', '8 غائب', '7 معذور', '7 لم يُسجل']
+        : ['8 Present', '8 Absent', '7 Excused', '7 Unmarked'],
+    )
+    await expect(table.locator('tbody tr')).toHaveCount(8)
+    await expect(
+      table.getByRole('row').filter({ hasText: ar ? 'ندى القمر' : 'Sample student 4' }),
+    ).toContainText(ar ? 'لم يُسجل' : 'Unmarked')
+    await expect(
+      dialog.getByText(ar ? 'افتح الحضور لعرض البقية.' : 'Open Attendance to see the rest.'),
+    ).toBeVisible()
+    await expectNoOverflow(page)
+    await page.screenshot({
+      path: testInfo.outputPath(ar ? 'session-ar.png' : 'session-en.png'),
+      scale: 'css',
+    })
+    if (phoneLayout) await page.setViewportSize({ width: 320, height: 568 })
+    await dialog.getByRole('button', { name: ar ? 'عرض الكل' : 'Show all' }).click()
+    await expect(table.locator('tbody tr')).toHaveCount(30)
+    await expect(table.locator('tbody tr').last()).toContainText(ar ? 'غائب' : 'Absent')
+    await expectNoOverflow(page)
+    await dialog.getByRole('button', { name: ar ? 'عرض أقل' : 'Show fewer' }).click()
+    await expect(table.locator('tbody tr')).toHaveCount(8)
+    await page.keyboard.press('Escape')
+    await expect(dialog).toHaveCount(0)
+    if (phoneLayout) await page.setViewportSize({ width: 390, height: 844 })
+  }
 })
 
 test('administrator gets a manual workbook download and safe bilingual layouts', async ({
@@ -326,6 +473,7 @@ test('uncertain confirmation is never replayed and an offline dialog cannot send
   await ask(page, 'Propose a synthetic change')
   await dialog.getByRole('button', { name: 'Confirm change' }).click()
   await expect(dialog.getByRole('alert')).toContainText('The change may have been saved.')
+  await expect(dialog.getByRole('button', { name: 'New chat' })).toBeDisabled()
   await expect(dialog.getByRole('button', { name: /Confirm change|Send question/ })).toHaveCount(0)
   await context.setOffline(true)
   await expect(dialog.getByText('Connect to Wartaq to use the assistant.')).toBeVisible()

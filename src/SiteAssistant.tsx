@@ -1,5 +1,6 @@
-import { ArrowUp, Download, Sparkles, X } from 'lucide-react'
-import { useId, useLayoutEffect, useRef, useState } from 'react'
+import { ArrowDown, ArrowUp, Check, Copy, Download, Sparkles, SquarePen, X } from 'lucide-react'
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { AssistantAnswer } from './AssistantAnswer'
 import {
   ASSISTANT_QUESTION_LIMIT,
   assistantWorkbook,
@@ -14,12 +15,15 @@ const copy = {
     title: 'Site assistant',
     shortTitle: 'Assistant',
     close: 'Close assistant',
+    newChat: 'New chat',
     question: 'Your question',
+    placeholder: 'Ask the assistant…',
     send: 'Send question',
     you: 'You',
+    welcome: 'What would you like to check?',
     prompts: 'Suggested questions',
-    staff: ['List courses'],
-    student: ['Show my attendance'],
+    staff: ['List courses', 'How do I take attendance?'],
+    student: ['Show my attendance', 'What does excused mean?'],
     intro:
       'AI may process your question and relevant records. Leave out passwords, phone numbers and sign-in codes.',
     offline: 'Connect to Wartaq to use the assistant.',
@@ -33,6 +37,10 @@ const copy = {
     report: 'Excel report ready',
     download: 'Download Excel report',
     filename: 'wartaq-report.xlsx',
+    jump: 'Jump to latest',
+    copyAnswer: 'Copy answer',
+    copied: 'Copied',
+    copyError: 'Could not copy',
     askError: 'The assistant could not answer.',
     cancelError: 'The cancellation could not be verified. No change was confirmed.',
     confirmError:
@@ -42,12 +50,15 @@ const copy = {
     title: 'مساعد الموقع',
     shortTitle: 'المساعد',
     close: 'إغلاق المساعد',
+    newChat: 'محادثة جديدة',
     question: 'سؤالك',
+    placeholder: 'اسأل المساعد…',
     send: 'إرسال السؤال',
     you: 'أنت',
+    welcome: 'كيف أساعدك؟',
     prompts: 'أسئلة مقترحة',
-    staff: ['اعرض الدورات'],
-    student: ['أرني سجل حضوري'],
+    staff: ['اعرض الدورات', 'كيف أسجّل الحضور؟'],
+    student: ['أرني سجل حضوري', 'ما معنى معذور؟'],
     intro:
       'قد يعالج الذكاء الاصطناعي سؤالك والسجلات المرتبطة به. لا ترسل كلمات المرور أو أرقام الهاتف أو رموز تسجيل الدخول.',
     offline: 'اتصل بوارتق لاستخدام المساعد.',
@@ -61,6 +72,10 @@ const copy = {
     report: 'تقرير إكسل جاهز',
     download: 'تنزيل تقرير إكسل',
     filename: 'تقرير-وارتق.xlsx',
+    jump: 'انتقل إلى آخر رسالة',
+    copyAnswer: 'نسخ الإجابة',
+    copied: 'تم النسخ',
+    copyError: 'تعذّر النسخ',
     askError: 'تعذّر على المساعد الإجابة.',
     cancelError: 'تعذّر التحقق من الإلغاء. لم يُؤكَّد التغيير.',
     confirmError: 'تعذّر التحقق من النتيجة. ربما حُفظ التغيير. راجع السجلات قبل طلبه مجددًا.',
@@ -68,9 +83,19 @@ const copy = {
 }
 
 type Message =
-  { kind: 'question' | 'answer' | 'approval'; text: string } | { kind: 'report'; workbook: Blob }
+  | { kind: 'question' | 'approval'; text: string }
+  | { kind: 'answer'; text: string; receivedAt: Date }
+  | { kind: 'report'; workbook: Blob }
 
 type Role = 'administrator' | 'teacher' | 'student'
+
+function desktopInput() {
+  return window.matchMedia('(hover: hover) and (pointer: fine)').matches
+}
+
+function atLatest(element: HTMLElement) {
+  return element.scrollHeight - element.scrollTop - element.clientHeight <= 48
+}
 
 export function SiteAssistant({
   userId,
@@ -128,12 +153,15 @@ function AssistantDialog({
   const { language } = useLanguage()
   const labels = copy[language]
   const titleId = useId()
-  const questionId = useId()
   const dialog = useRef<HTMLDialogElement>(null)
   const heading = useRef<HTMLHeadingElement>(null)
   const log = useRef<HTMLDivElement>(null)
+  const content = useRef<HTMLDivElement>(null)
+  const latestMessage = useRef<HTMLDivElement>(null)
+  const lastMessageCount = useRef(0)
+  const following = useRef(true)
   const questionInput = useRef<HTMLTextAreaElement>(null)
-  const preview = useRef<HTMLDivElement>(null)
+  const returnToComposer = useRef(false)
   const conversation = useRef<string | null>(null)
   const active = useRef<{ controller: AbortController; action: AssistantAction['action'] } | null>(
     null,
@@ -145,13 +173,16 @@ function AssistantDialog({
   const [pending, setPending] = useState<AssistantAction['action'] | null>(null)
   const [issue, setIssue] = useState<AssistantAction['action'] | null>(null)
   const [online, setOnline] = useState(() => navigator.onLine)
+  const [awayFromLatest, setAwayFromLatest] = useState(false)
   const connected = available && online
+  const canCompose = connected && !reviewing && issue !== 'confirm'
 
   useLayoutEffect(() => {
     const element = dialog.current
     if (!element) return
     if (!element.open) element.showModal()
-    heading.current?.focus()
+    if (desktopInput() && questionInput.current) questionInput.current.focus()
+    else heading.current?.focus()
     const goOnline = () => setOnline(true)
     const goOffline = () => setOnline(false)
     const abort = () => active.current?.controller.abort()
@@ -162,12 +193,11 @@ function AssistantDialog({
       if (keyboard) {
         element.style.setProperty('--assistant-keyboard-height', `${viewport.height}px`)
         element.style.setProperty('--assistant-keyboard-top', `${viewport.offsetTop}px`)
-        const bottom = window.innerHeight - viewport.height - viewport.offsetTop
-        element.style.setProperty('--assistant-keyboard-bottom', `${Math.max(0, bottom)}px`)
+        element.style.setProperty('--assistant-bottom-inset', '0px')
       } else {
         element.style.removeProperty('--assistant-keyboard-height')
         element.style.removeProperty('--assistant-keyboard-top')
-        element.style.removeProperty('--assistant-keyboard-bottom')
+        element.style.removeProperty('--assistant-bottom-inset')
       }
     }
     viewport?.addEventListener('resize', viewportChanged)
@@ -193,6 +223,8 @@ function AssistantDialog({
     active.current = null
     conversation.current = null
     approval.current = null
+    following.current = true
+    returnToComposer.current = false
     // Drop private state before paint when the confirmed connection is lost.
     // oxlint-disable-next-line react/set-state-in-effect
     setReviewing(false)
@@ -204,14 +236,62 @@ function AssistantDialog({
 
   useLayoutEffect(() => {
     const element = log.current
-    if (reviewing) preview.current?.focus()
-    else if (element) element.scrollTop = element.scrollHeight
+    if (!element) return
+    const newest = latestMessage.current
+    const added = messages.length > lastMessageCount.current
+    lastMessageCount.current = messages.length
+    if (reviewing) newest?.focus({ preventScroll: true })
+    if (!following.current && !reviewing) return
+    if (added && newest) {
+      // Retain a short question above the reply when there is room to read both.
+      const previous = newest.previousElementSibling
+      const target =
+        newest.dataset.kind === 'answer' &&
+        previous instanceof HTMLElement &&
+        previous.dataset.kind === 'question' &&
+        previous.offsetHeight <= Math.min(96, element.clientHeight / 4)
+          ? previous
+          : newest
+      const start = target.getBoundingClientRect().top - element.getBoundingClientRect().top
+      const end = element.scrollHeight - element.clientHeight
+      element.scrollTop = Math.min(end, element.scrollTop + start - 16)
+    } else {
+      element.scrollTop = element.scrollHeight
+    }
   }, [messages, pending, reviewing, issue])
+
+  useLayoutEffect(() => {
+    const element = log.current
+    const timeline = content.current
+    if (!element || !timeline) return
+    const observer = new ResizeObserver(() => setAwayFromLatest(!atLatest(element)))
+    observer.observe(element)
+    observer.observe(timeline)
+    return () => observer.disconnect()
+  }, [])
+
+  useLayoutEffect(() => {
+    const input = questionInput.current
+    if (!canCompose || !input) return
+    if (returnToComposer.current) {
+      input.focus({ preventScroll: true })
+      returnToComposer.current = false
+    }
+    if (CSS.supports('field-sizing', 'content')) return
+    const fit = () => {
+      input.style.height = '0px'
+      input.style.height = `${input.scrollHeight}px`
+    }
+    fit()
+    window.addEventListener('resize', fit)
+    return () => window.removeEventListener('resize', fit)
+  }, [canCompose, draft, pending])
 
   async function send(action: AssistantAction) {
     if (!connected || !navigator.onLine || active.current || issue === 'confirm') return
     if (action.action === 'ask') {
       if (approval.current) return
+      if (desktopInput()) questionInput.current?.focus({ preventScroll: true })
       setDraft('')
       setMessages((previous) => [...previous, { kind: 'question', text: action.question }])
     } else {
@@ -220,6 +300,7 @@ function AssistantDialog({
       setReviewing(false)
       heading.current?.focus()
     }
+    following.current = true
     const request = { controller: new AbortController(), action: action.action }
     active.current = request
     setPending(action.action)
@@ -247,7 +328,11 @@ function AssistantDialog({
       const message: Message =
         result.kind === 'report'
           ? { kind: 'report', workbook: assistantWorkbook(result.base64) }
-          : { kind: result.kind, text: result.text }
+          : result.kind === 'answer'
+            ? { kind: 'answer', text: result.text, receivedAt: new Date() }
+            : { kind: 'approval', text: result.text }
+      if (action.action !== 'ask' && desktopInput() && document.activeElement === heading.current)
+        returnToComposer.current = true
       setMessages((previous) => [...previous, message])
     } catch {
       if (active.current !== request || request.controller.signal.aborted) return
@@ -258,6 +343,17 @@ function AssistantDialog({
         setPending(null)
       }
     }
+  }
+
+  function newChat() {
+    if (!connected || active.current || approval.current || issue === 'confirm') return
+    conversation.current = null
+    following.current = true
+    setMessages([])
+    setDraft('')
+    setIssue(null)
+    if (desktopInput()) questionInput.current?.focus({ preventScroll: true })
+    else heading.current?.focus({ preventScroll: true })
   }
 
   function decide(action: 'confirm' | 'cancel') {
@@ -297,13 +393,25 @@ function AssistantDialog({
     >
       <div className="site-assistant-shell">
         <header className="site-assistant-header">
-          <Sparkles size={22} aria-hidden="true" />
+          <span className="site-assistant-brand" aria-hidden="true">
+            <Sparkles size={17} />
+          </span>
           <h2 id={titleId} ref={heading} tabIndex={-1}>
             {labels.title}
           </h2>
           <button
             type="button"
-            className="site-assistant-close"
+            className="site-assistant-icon"
+            title={labels.newChat}
+            aria-label={labels.newChat}
+            disabled={!connected || pending !== null || reviewing || issue === 'confirm'}
+            onClick={newChat}
+          >
+            <SquarePen size={19} aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            className="site-assistant-icon"
             title={labels.close}
             aria-label={labels.close}
             disabled={pending === 'confirm'}
@@ -312,94 +420,136 @@ function AssistantDialog({
             <X size={21} aria-hidden="true" />
           </button>
         </header>
-        <div
-          className="site-assistant-log"
-          ref={log}
-          role="log"
-          aria-label={labels.title}
-          tabIndex={0}
-        >
-          {connected && messages.length === 0 && (
-            <div className="site-assistant-welcome">
-              <p>{labels.intro}</p>
-              <div role="group" aria-label={labels.prompts} className="site-assistant-prompts">
-                {(role === 'student' ? labels.student : labels.staff).map((prompt) => (
-                  <button
-                    className="secondary"
-                    key={prompt}
-                    type="button"
-                    onClick={() => {
-                      setDraft(prompt)
-                      questionInput.current?.focus()
-                    }}
-                  >
-                    {prompt}
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-          {messages.map((message, index) => (
-            <div
-              key={index}
-              className="site-assistant-message"
-              data-kind={message.kind}
-              ref={reviewing && index === messages.length - 1 ? preview : undefined}
-              tabIndex={reviewing && index === messages.length - 1 ? -1 : undefined}
-            >
-              <strong>
-                {message.kind === 'question'
-                  ? labels.you
-                  : message.kind === 'approval'
-                    ? labels.preview
-                    : labels.shortTitle}
-              </strong>
-              {message.kind === 'report' ? (
-                <>
-                  <p>{labels.report}</p>
-                  <button
-                    className="secondary"
-                    type="button"
-                    aria-label={labels.download}
-                    title={labels.download}
-                    disabled={!connected}
-                    onClick={() => download(message.workbook)}
-                  >
-                    <Download size={19} aria-hidden="true" />
-                    <span>XLSX</span>
-                  </button>
-                </>
-              ) : (
-                <p dir="auto">{message.text}</p>
+        <div className="site-assistant-timeline">
+          <div
+            className="site-assistant-log"
+            ref={log}
+            role="log"
+            aria-label={labels.title}
+            tabIndex={0}
+            onScroll={(event) => {
+              following.current = atLatest(event.currentTarget)
+              setAwayFromLatest(!following.current)
+            }}
+          >
+            <div className="site-assistant-column site-assistant-content" ref={content}>
+              {connected && messages.length === 0 && (
+                <div className="site-assistant-welcome">
+                  <span className="site-assistant-motif" aria-hidden="true">
+                    <Sparkles size={21} strokeWidth={1.5} />
+                  </span>
+                  <h3>{labels.welcome}</h3>
+                  <div role="group" aria-label={labels.prompts} className="site-assistant-prompts">
+                    {(role === 'student' ? labels.student : labels.staff).map((prompt) => (
+                      <button
+                        key={prompt}
+                        type="button"
+                        onClick={() => {
+                          setDraft(prompt)
+                          questionInput.current?.focus({ preventScroll: true })
+                        }}
+                      >
+                        {prompt}
+                      </button>
+                    ))}
+                  </div>
+                  <p>{labels.intro}</p>
+                </div>
+              )}
+              {messages.map((message, index) => (
+                <div
+                  key={index}
+                  className="site-assistant-message"
+                  data-kind={message.kind}
+                  ref={index === messages.length - 1 ? latestMessage : undefined}
+                  tabIndex={reviewing && index === messages.length - 1 ? -1 : undefined}
+                >
+                  {message.kind === 'answer' && (
+                    <>
+                      <span className="sr-only">{labels.shortTitle}</span>
+                      <AssistantAnswer text={message.text} />
+                      <AnswerMeta language={language} text={message.text} at={message.receivedAt} />
+                    </>
+                  )}
+                  {message.kind === 'question' && (
+                    <>
+                      <span className="sr-only">{labels.you}</span>
+                      <p className="site-assistant-plain" dir="auto">
+                        {message.text}
+                      </p>
+                    </>
+                  )}
+                  {message.kind === 'approval' && (
+                    <>
+                      <strong>{labels.preview}</strong>
+                      <p className="site-assistant-plain" dir="auto">
+                        {message.text}
+                      </p>
+                    </>
+                  )}
+                  {message.kind === 'report' && (
+                    <>
+                      <p>{labels.report}</p>
+                      <button
+                        className="secondary site-assistant-download"
+                        type="button"
+                        aria-label={labels.download}
+                        title={labels.download}
+                        disabled={!connected}
+                        onClick={() => download(message.workbook)}
+                      >
+                        <Download size={18} aria-hidden="true" />
+                        <span>XLSX</span>
+                      </button>
+                    </>
+                  )}
+                </div>
+              ))}
+              {pending && (
+                <p className="site-assistant-status" role="status">
+                  {pending === 'ask'
+                    ? labels.asking
+                    : pending === 'confirm'
+                      ? labels.confirming
+                      : labels.cancelling}
+                </p>
+              )}
+              {issue && (
+                <p className="site-assistant-error" role="alert">
+                  {issue === 'confirm'
+                    ? labels.confirmError
+                    : issue === 'cancel'
+                      ? labels.cancelError
+                      : labels.askError}
+                </p>
+              )}
+              {!connected && (
+                <p className="site-assistant-status" role="status">
+                  {labels.offline}
+                </p>
               )}
             </div>
-          ))}
-          {pending && (
-            <p className="site-assistant-status" role="status">
-              {pending === 'ask'
-                ? labels.asking
-                : pending === 'confirm'
-                  ? labels.confirming
-                  : labels.cancelling}
-            </p>
-          )}
-          {issue && (
-            <p className="site-assistant-error" role="alert">
-              {issue === 'confirm'
-                ? labels.confirmError
-                : issue === 'cancel'
-                  ? labels.cancelError
-                  : labels.askError}
-            </p>
-          )}
-          {!connected && (
-            <p className="site-assistant-status" role="status">
-              {labels.offline}
-            </p>
+          </div>
+          {awayFromLatest && (
+            <button
+              className="site-assistant-jump"
+              type="button"
+              title={labels.jump}
+              aria-label={labels.jump}
+              onClick={() => {
+                const element = log.current
+                if (!element) return
+                element.focus({ preventScroll: true })
+                element.scrollTop = element.scrollHeight
+              }}
+            >
+              <ArrowDown size={18} aria-hidden="true" />
+              <span>{labels.jump}</span>
+            </button>
           )}
         </div>
         {connected && reviewing && (
-          <div className="site-assistant-review">
+          <div className="site-assistant-column site-assistant-review">
             <p>{labels.review}</p>
             <div className="site-assistant-decisions">
               <button type="button" className="secondary" onClick={() => decide('cancel')}>
@@ -411,9 +561,9 @@ function AssistantDialog({
             </div>
           </div>
         )}
-        {connected && !reviewing && issue !== 'confirm' && (
+        {canCompose && (
           <form
-            className="site-assistant-form"
+            className="site-assistant-column site-assistant-form"
             onSubmit={(event) => {
               event.preventDefault()
               const question = draft.trim()
@@ -421,22 +571,37 @@ function AssistantDialog({
                 void send({ action: 'ask', question })
             }}
           >
-            <label htmlFor={questionId}>{labels.question}</label>
             <div className="site-assistant-compose">
               <textarea
                 ref={questionInput}
-                id={questionId}
-                rows={2}
-                dir="auto"
+                aria-label={labels.question}
+                placeholder={labels.placeholder}
+                rows={1}
+                dir={draft.trim() ? 'auto' : language === 'ar' ? 'rtl' : 'ltr'}
                 value={draft}
                 onChange={(event) => setDraft(event.target.value)}
+                onKeyDown={(event) => {
+                  if (
+                    event.key !== 'Enter' ||
+                    event.shiftKey ||
+                    event.ctrlKey ||
+                    event.altKey ||
+                    event.metaKey ||
+                    event.nativeEvent.isComposing ||
+                    event.nativeEvent.keyCode === 229 ||
+                    !desktopInput()
+                  )
+                    return
+                  event.preventDefault()
+                  if (pending === null) event.currentTarget.form?.requestSubmit()
+                }}
                 maxLength={ASSISTANT_QUESTION_LIMIT}
                 readOnly={pending !== null}
                 autoComplete="off"
               />
               <button
                 type="submit"
-                className="primary"
+                className="site-assistant-send"
                 aria-label={labels.send}
                 title={labels.send}
                 disabled={pending !== null || !draft.trim()}
@@ -448,5 +613,55 @@ function AssistantDialog({
         )}
       </div>
     </dialog>
+  )
+}
+
+function AnswerMeta({
+  language,
+  text,
+  at,
+}: {
+  language: keyof typeof copy
+  text: string
+  at: Date
+}) {
+  const labels = copy[language]
+  const [feedback, setFeedback] = useState<'copied' | 'copyError' | null>(null)
+
+  useEffect(() => {
+    if (!feedback) return
+    const timer = window.setTimeout(() => setFeedback(null), 2500)
+    return () => window.clearTimeout(timer)
+  }, [feedback])
+
+  async function copyAnswer() {
+    try {
+      await navigator.clipboard.writeText(text)
+      setFeedback('copied')
+    } catch {
+      setFeedback('copyError')
+    }
+  }
+
+  return (
+    <div className="site-assistant-meta">
+      <time dateTime={at.toISOString()}>
+        {at.toLocaleTimeString(language, { hour: 'numeric', minute: '2-digit' })}
+      </time>
+      <button
+        className="site-assistant-icon"
+        type="button"
+        aria-label={labels.copyAnswer}
+        title={labels.copyAnswer}
+        onClick={() => void copyAnswer()}
+      >
+        {feedback === 'copied' ? (
+          <Check size={16} aria-hidden="true" />
+        ) : (
+          <Copy size={16} aria-hidden="true" />
+        )}
+      </button>
+      <span aria-live="polite">{feedback && labels[feedback]}</span>
+    </div>
   )
 }

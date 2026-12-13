@@ -1,0 +1,74 @@
+import { z } from 'zod'
+
+export const attendanceStatuses = ['present', 'absent', 'excused', 'unmarked'] as const
+type AttendanceStatus = (typeof attendanceStatuses)[number]
+
+export const attendanceStatusLabels = {
+  en: { present: 'Present', absent: 'Absent', excused: 'Excused', unmarked: 'Unmarked' },
+  ar: { present: 'حاضر', absent: 'غائب', excused: 'معذور', unmarked: 'لم يُسجل' },
+}
+
+const sessionMessages = {
+  en: { empty: 'No students in this session.', notice: 'Open Attendance to see the rest.' },
+  ar: { empty: 'لا يوجد طلاب.', notice: 'افتح الحضور لعرض البقية.' },
+}
+
+type AttendanceRow = { name: string; status: AttendanceStatus }
+export type SessionAnswer = {
+  course: string | undefined
+  date: string
+  rows: AttendanceRow[]
+  notice?: string
+  empty?: string
+}
+
+// Keep this grammar aligned with rust-agent/src/attendance.rs::render.
+const sessionHeading = /^(?:(.+) — )?(\d{4}-\d{2}-\d{2})$/u
+const isoDate = z.iso.date()
+const sessionRowLimit = 30
+const invalidLabel = /[\p{Cc}\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/u
+
+function isLabel(value: string) {
+  return value.trim().length > 0 && value.length <= 200 && !invalidLabel.test(value)
+}
+
+export function hasSessionHeading(text: string) {
+  return sessionHeading.test(text.split(/\r?\n/u, 1)[0])
+}
+
+export function parseSessionAnswer(text: string): SessionAnswer | undefined {
+  if (text.length > 3500) return
+  const [heading, ...lines] = text.split(/\r?\n/u)
+  const match = sessionHeading.exec(heading)
+  if (!match || lines.length === 0) return
+  const [, course, date] = match
+  if (!isoDate.safeParse(date).success || (course !== undefined && !isLabel(course))) return
+
+  for (const language of ['en', 'ar'] as const) {
+    const { empty, notice } = sessionMessages[language]
+    if (lines.length === 1 && lines[0] === empty) {
+      return { course, date, rows: [], empty }
+    }
+
+    const hasNotice = lines.length === sessionRowLimit + 1 && lines.at(-1) === notice
+    const rowLines = hasNotice ? lines.slice(0, -1) : lines
+    if (rowLines.length > sessionRowLimit) continue
+
+    const rows: AttendanceRow[] = []
+    for (const line of rowLines) {
+      const separator = line.lastIndexOf(': ')
+      if (separator <= 0) break
+      const name = line.slice(0, separator)
+      const mark = line.slice(separator + 2)
+      const status = attendanceStatuses.find(
+        (value) => attendanceStatusLabels[language][value] === mark,
+      )
+      if (!status || !isLabel(name)) break
+      rows.push({ name, status })
+    }
+
+    if (rows.length === rowLines.length) {
+      return { course, date, rows, notice: hasNotice ? notice : undefined }
+    }
+  }
+}

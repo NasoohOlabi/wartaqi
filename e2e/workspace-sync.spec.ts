@@ -199,6 +199,11 @@ test('offline teacher edits reach a second signed-in student over live sync', as
         data: confirmation.postDataBuffer()!,
       })
       expect(replay.status()).toBe(409)
+      await assistant.getByLabel('Your question').fill('Attendance for Sync Course on 2026-11-18')
+      await assistant.getByRole('button', { name: 'Send question' }).click()
+      const session = assistant.getByRole('table', { name: 'Session attendance' })
+      await expect(session.getByRole('row', { name: /Sync Student/ })).toContainText('Excused')
+      await expect(assistant.locator('time[datetime="2026-11-18"]')).toHaveText('2026-11-18')
       expect(await eventCount()).toBe(4)
     }
     expect(telemetryRequests).toEqual([])

@@ -1,0 +1,237 @@
+.assistant-answer {
+  --answer-muted: #52636d;
+  --answer-rule: var(--assistant-border, #cee3e5);
+  --answer-accent: var(--wartaq-deep, #004d57);
+  --answer-present: #246847;
+  --answer-absent: #a3373f;
+  --answer-excused: #78510e;
+  min-width: 0;
+  width: 100%;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+:root[data-theme='dark'] .assistant-answer {
+  --answer-muted: var(--dark-muted);
+  --answer-rule: var(--dark-border);
+  --answer-accent: var(--dark-accent);
+  --answer-present: var(--dark-present);
+  --answer-absent: var(--dark-absent);
+  --answer-excused: var(--dark-excused);
+}
+
+.assistant-answer > :is(.assistant-answer-prose, .assistant-answer-bullets) {
+  margin: 0;
+  white-space: pre-wrap;
+}
+
+.assistant-answer > :is(.assistant-answer-prose, .assistant-answer-bullets) + * {
+  margin-block-start: 0.65em;
+}
+
+.assistant-answer :is(.assistant-answer-prose, .assistant-answer-bullets) strong {
+  display: inline;
+  font-size: inherit;
+  font-weight: 700;
+}
+
+.assistant-answer-bullets {
+  list-style: disc;
+  padding-inline-start: 1.5em;
+}
+
+.assistant-answer-bullets li + li {
+  margin-block-start: 0.2em;
+}
+
+.assistant-answer-heading,
+.assistant-answer-meta {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  column-gap: 0.75rem;
+}
+
+.assistant-answer-heading h3 {
+  min-width: 0;
+  font-size: 1.15rem;
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+.assistant-answer-heading bdi,
+.assistant-answer-table bdi {
+  white-space: pre-wrap;
+}
+
+.assistant-answer-heading time {
+  unicode-bidi: isolate;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.assistant-answer-heading time,
+.assistant-answer-meta .assistant-answer-row-count,
+.assistant-answer .assistant-answer-notice {
+  color: var(--answer-muted);
+  font-size: 0.875rem;
+}
+
+.assistant-answer-meta {
+  align-items: center;
+  justify-content: space-between;
+  margin-block-start: 0.4rem;
+}
+
+.assistant-answer .assistant-answer-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 44px;
+  max-width: 100%;
+  margin-block-start: 0;
+  padding-inline: 0.45rem;
+  border-radius: 0.35rem;
+  color: var(--answer-accent);
+  font-size: 0.875rem;
+  font-weight: 600;
+  text-align: start;
+}
+
+.assistant-answer-toggle:hover {
+  background: color-mix(in srgb, currentColor 8%, transparent);
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
+.assistant-answer-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin-block: 0.35rem 0.6rem;
+  padding: 0;
+  list-style: none;
+}
+
+.assistant-answer-mark {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.4em;
+  color: var(--answer-muted);
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.assistant-answer-mark::before {
+  flex: 0 0 0.44em;
+  block-size: 0.44em;
+  align-self: center;
+  border-radius: 50%;
+  background: currentColor;
+  content: '';
+}
+
+.assistant-answer-mark[data-status='present'] {
+  color: var(--answer-present);
+}
+
+.assistant-answer-mark[data-status='absent'] {
+  color: var(--answer-absent);
+}
+
+.assistant-answer-mark[data-status='excused'] {
+  color: var(--answer-excused);
+}
+
+.assistant-answer-summary .assistant-answer-mark {
+  padding: 0.12em 0.6em;
+  border-radius: 1em;
+  background: color-mix(in srgb, currentColor 9%, transparent);
+}
+
+.assistant-answer-summary b {
+  font-variant-numeric: tabular-nums;
+}
+
+.assistant-answer-table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  font-size: 1rem;
+  line-height: 1.45;
+}
+
+.assistant-answer-table :is(th, td) {
+  padding: 0.4rem 0.2rem;
+  border-block-end: 1px solid var(--answer-rule);
+  text-align: start;
+  vertical-align: top;
+}
+
+.assistant-answer-table thead th {
+  color: var(--answer-muted);
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+
+.assistant-answer-table thead th:last-child {
+  width: 40%;
+}
+
+.assistant-answer-table .assistant-answer-mark {
+  font-size: 0.9375rem;
+}
+
+.assistant-answer-table tbody th {
+  font-weight: 500;
+}
+
+.assistant-answer-mobile-label {
+  display: none;
+}
+
+.assistant-answer .assistant-answer-notice {
+  margin-block: 0 0.6rem;
+}
+
+@media (max-width: 480px) {
+  .assistant-answer-table,
+  .assistant-answer-table tbody,
+  .assistant-answer-table tr {
+    display: block;
+  }
+
+  .assistant-answer-table thead {
+    position: absolute;
+    overflow: hidden;
+    inline-size: 1px;
+    block-size: 1px;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .assistant-answer-table tr {
+    padding-block: 0.3rem;
+    border-block-start: 1px solid var(--answer-rule);
+  }
+
+  .assistant-answer-table tbody :is(th, td) {
+    display: grid;
+    grid-template-columns: minmax(0, 3.75rem) minmax(0, 1fr);
+    gap: 0.45rem;
+    align-items: baseline;
+    padding: 0.05rem 0.2rem;
+    border: 0;
+  }
+
+  .assistant-answer-mobile-label {
+    display: inline;
+    color: var(--answer-muted);
+    font-size: 0.8125rem;
+    font-weight: 400;
+  }
+
+  .assistant-answer-table .assistant-answer-mark {
+    justify-self: start;
+  }
+}
