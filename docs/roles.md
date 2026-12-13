@@ -6,7 +6,7 @@ Open your one-time sign-in link on the device you want to use. It opens your wor
 
 Saving an active Student or Teacher with a usable, unshared phone number provisions an account linked to that roster record. A missing, unusable or shared number leaves the record in the roster without a working sign-in. Existing eligible students are provisioned during migration. The existing sign-in number stays in place if it differs from the roster contact until an administrator edits the phone.
 
-Start under **Settings → Accounts → Create accounts** or use the standard student registration and edit pages. A teacher without a usable number appears under **Teachers without accounts** so an administrator can save the number later.
+Start under **Settings → Create accounts** or use the standard student registration and edit pages. A teacher without a usable number appears under **Teachers without accounts** so an administrator can save the number later.
 
 Under **Accounts → Manage**, choose **Create sign-in link** and copy it to send privately. It signs in once and expires after seven days if unused. Generating a new link replaces the previous link. A password is optional on the signed-in device.
 
@@ -40,7 +40,11 @@ To reset another account, verify its sign-in phone and select **Reset password**
 
 Access changes trigger revalidation on connected clients. Disconnected devices enforce the last known expiry and reconcile access when they reconnect. See [Railway setup](railway-setup.md) for provisioning and [architecture](architecture.md) for event semantics.
 
-The Settings action opens account roles and roster management at `view=settings`. Older `view=administration` links remain compatible. Its text label appears on desktop, with the accessible gear retained on phones. Settings and Add student retain the notebook navigation, so Dashboard, Attendance and Courses remain directly reachable. One Settings navigation row links **Accounts**, **Students** and **History & corrections** and underlines the current section. Each destination supports browser Back and reload. Accounts lists other identities as compact rows. Open **Manage** to edit a role, access or password. The directory omits the acting Administrator and shows **No other accounts.** when there are no other identities. Server-side self-protection still applies.
+Administrators open **Settings** from the main navigation or the profile menu. In **Course management**, choose a course to open **Manage groups**, **Manage students**, **Grades** or **Edit course** directly. Changing the selection here leaves the saved notebook default alone. **Quick access** opens the forms to add a student, create accounts or create a course.
+
+Use **Search settings** to find actions or browse the directory for **Students**, **Accounts**, **Courses**, **History & corrections** and **Telegram**. The search covers labels, descriptions and related terms such as enrollment. It searches available actions only. The Settings address (`view=settings&settingsSection=hub`) keeps the search and selected course so Back can restore them. The filter clears when opening a destination.
+
+Saved `view=settings` and `view=administration` links still open Accounts. Existing student register and account detail links also work. Accounts lists other identities as compact rows. Open **Manage** to edit a role, access or password. The directory omits the acting Administrator and shows **No other accounts.** when there are no other identities. Server-side self-protection still applies.
 
 Administrators open **History & corrections** from **Profile → Settings**. The course picker includes closed courses and **Previous / no course** for unscoped records. Search can find inactive students' historical records. Opening a course name and choosing **History** opens the same screen scoped to that course. Saved `tab=history` URLs open the new screen for Administrators. Teachers keep the attendance history on their assigned student profiles, and Students keep their own attendance portal.
 

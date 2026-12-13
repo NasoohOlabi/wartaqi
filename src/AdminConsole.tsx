@@ -27,12 +27,12 @@ import { useLanguage } from './useLanguage'
 import type { Profile } from './ProfileMenu'
 import { WorkspaceNavigation } from './WorkspaceNavigation'
 import { WorkspacePageHeader } from './WorkspacePageHeader'
-import { SettingsNavigation } from './SettingsNavigation'
+import { WorkspaceBackButton } from './WorkspaceBackButton'
 import { NeonRequestError, request } from './neon'
 import type { CachedAccess } from './offlineAccess'
 import { useAdminBoardReplica } from './useRoleReplica'
 import { openStaffChanges, useStaffReplica } from './staffReplicaContext'
-import { returnToParent, setQuery, useQueryState } from './queryState'
+import { backToSettings, returnToParent, setQuery, useQueryState } from './queryState'
 
 type Board = z.infer<typeof neonAdminBoardSchema>
 type Account = Board['accounts'][number]
@@ -43,6 +43,7 @@ const studentConflict =
   'This student changed while you were editing. Reopen this form and try again.'
 export function AdminConsole({
   userId,
+  canWrite,
   signOut,
   profile,
   cached,
@@ -50,6 +51,7 @@ export function AdminConsole({
   courseId = '',
 }: {
   userId: string
+  canWrite: boolean
   signOut: () => void
   profile: Profile
   cached?: CachedAccess
@@ -72,7 +74,7 @@ export function AdminConsole({
   const [error, setError] = useState('')
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState(false)
-  const [inviting, setInviting] = useState(false)
+  const [invitingFromAccounts, setInvitingFromAccounts] = useState(false)
   const [accountSearch, setAccountSearch] = useState('')
   const [inviteSending, setInviteSending] = useState(false)
   const [editing, setEditing] = useState<Student | null>(null)
@@ -84,40 +86,61 @@ export function AdminConsole({
     ? board?.students.find((student) => student.studentId === editingStudentId)
     : undefined
   const selectedSection =
-    initialCreateStudent || editingStudentId
+    initialCreateStudent ||
+    editingStudentId ||
+    (!query.account && query.settingsSection === 'students')
       ? 'students'
-      : query.account
-        ? 'accounts'
-        : query.settingsSection
-  if (selectedSection === 'students' && inviting) setInviting(false)
+      : 'accounts'
+  if ((selectedSection === 'students' || query.account) && invitingFromAccounts)
+    setInvitingFromAccounts(false)
+  const invitingFromSettings =
+    query.view === 'settings' &&
+    query.settingsSection === 'create-accounts' &&
+    !query.account &&
+    !editingStudentId
+  const inviting = invitingFromSettings || invitingFromAccounts
+  const addStudentFromSettings =
+    initialCreateStudent && query.settingsSection === 'hub' && !query.courseView
   const activeEditing = editingStudentId ? linkedStudent : editing
   const studentFormOpen = creating || !!editingStudentId || !!editing
   const showStudentTable = !studentFormOpen
-  const returnFromNewStudent = () =>
-    returnToParent(courseId ? { view: 'courses', courseView: 'students' } : { view: 'notebook' })
+  const settingsBack = backToSettings(ar)
+  const returnFromNewStudent = addStudentFromSettings
+    ? settingsBack.onClick
+    : () =>
+        returnToParent(
+          courseId ? { view: 'courses', courseView: 'students' } : { view: 'notebook' },
+        )
   const returnToStudent = () => returnToParent({ view: 'student' })
   const accountsBackLabel = ar
     ? '\u0627\u0644\u0639\u0648\u062f\u0629 \u0625\u0644\u0649 \u0627\u0644\u062d\u0633\u0627\u0628\u0627\u062a'
     : 'Back to accounts'
   const returnToAccounts = () => {
-    setInviting(false)
+    setInvitingFromAccounts(false)
     void refresh()
   }
+  const canInvite = canWrite && !offline
+  const directory = !studentFormOpen && !inviting && !query.account
+  const directoryTitle =
+    selectedSection === 'students' ? t('Students') : ar ? 'الحسابات' : 'Accounts'
+  const backsToSettings = directory || addStudentFromSettings || invitingFromSettings
   const back = initialCreateStudent
-    ? {
-        label: courseId
-          ? ar
-            ? '\u0627\u0644\u0639\u0648\u062f\u0629 \u0625\u0644\u0649 \u0637\u0644\u0627\u0628 \u0627\u0644\u062f\u0648\u0631\u0629'
-            : 'Back to course students'
-          : query.tab === 'roster'
+    ? addStudentFromSettings
+      ? settingsBack
+      : {
+          label: courseId
             ? ar
-              ? '\u0627\u0644\u0639\u0648\u062f\u0629 \u0625\u0644\u0649 \u0627\u0644\u0637\u0644\u0627\u0628'
-              : 'Back to students'
-            : ar
-              ? '\u0627\u0644\u0639\u0648\u062f\u0629 \u0625\u0644\u0649 \u0627\u0644\u0631\u0626\u064a\u0633\u064a\u0629'
-              : 'Back to dashboard',
-        onClick: returnFromNewStudent,
-      }
+              ? '\u0627\u0644\u0639\u0648\u062f\u0629 \u0625\u0644\u0649 \u0637\u0644\u0627\u0628 \u0627\u0644\u062f\u0648\u0631\u0629'
+              : 'Back to course students'
+            : query.tab === 'roster'
+              ? ar
+                ? '\u0627\u0644\u0639\u0648\u062f\u0629 \u0625\u0644\u0649 \u0627\u0644\u0637\u0644\u0627\u0628'
+                : 'Back to students'
+              : ar
+                ? '\u0627\u0644\u0639\u0648\u062f\u0629 \u0625\u0644\u0649 \u0627\u0644\u0631\u0626\u064a\u0633\u064a\u0629'
+                : 'Back to dashboard',
+          onClick: returnFromNewStudent,
+        }
     : editingStudentId
       ? {
           label: ar
@@ -139,10 +162,28 @@ export function AdminConsole({
         : inviting
           ? inviteSending
             ? undefined
-            : { label: accountsBackLabel, onClick: returnToAccounts }
+            : invitingFromSettings
+              ? settingsBack
+              : { label: accountsBackLabel, onClick: returnToAccounts }
           : query.account
-            ? { label: accountsBackLabel, onClick: () => setQuery({ account: '' }, true) }
-            : undefined
+            ? {
+                label: accountsBackLabel,
+                onClick: () => setQuery({ account: '', student: '', settingsSection: '' }, true),
+              }
+            : settingsBack
+  const refreshButton = (
+    <button
+      className="icon-button"
+      aria-label={t('Refresh')}
+      title={t('Refresh')}
+      onClick={() => {
+        cached?.reconnect()
+        void refresh()
+      }}
+    >
+      <RefreshCw size={20} strokeWidth={1.6} aria-hidden="true" focusable="false" />
+    </button>
+  )
   const studentTable = useDataTable('admin-students', board?.students ?? [], [
     { id: 'first', label: ar ? 'الاسم الأول' : 'First name', value: (s) => s.firstName },
     { id: 'last', label: ar ? 'اسم العائلة' : 'Last name', value: (s) => s.lastName },
@@ -206,51 +247,37 @@ export function AdminConsole({
         leave={signOut}
       />
       <main id="main-content" className="workspace-main" tabIndex={-1}>
-        <WorkspacePageHeader
-          title={
-            initialCreateStudent || creating
-              ? ar
-                ? '\u0625\u0636\u0627\u0641\u0629 \u0637\u0627\u0644\u0628'
-                : 'Add student'
-              : editingStudentId || editing
+        {(!directory || !board) && (
+          <WorkspacePageHeader
+            title={
+              initialCreateStudent || creating
                 ? ar
-                  ? '\u062a\u0639\u062f\u064a\u0644 \u0627\u0644\u0637\u0627\u0644\u0628'
-                  : 'Edit student'
-                : inviting
-                  ? createAccountsLabel
-                  : query.account
-                    ? ar
-                      ? '\u0627\u0644\u062d\u0633\u0627\u0628'
-                      : 'Account'
-                    : ar
-                      ? '\u0627\u0644\u0625\u0639\u062f\u0627\u062f\u0627\u062a'
-                      : 'Settings'
-          }
-          parent={
-            back && !inviting ? (
-              <button className="secondary workspace-page-back" onClick={back.onClick}>
-                {back.label}
-              </button>
-            ) : undefined
-          }
-          actions={
-            <button
-              className="icon-button"
-              aria-label={t('Refresh')}
-              title={t('Refresh')}
-              onClick={() => {
-                cached?.reconnect()
-                void refresh()
-              }}
-            >
-              <RefreshCw size={20} strokeWidth={1.6} aria-hidden="true" focusable="false" />
-            </button>
-          }
-        >
-          {!studentFormOpen && !inviting && !query.account && (
-            <SettingsNavigation current={selectedSection} />
-          )}
-        </WorkspacePageHeader>
+                  ? '\u0625\u0636\u0627\u0641\u0629 \u0637\u0627\u0644\u0628'
+                  : 'Add student'
+                : editingStudentId || editing
+                  ? ar
+                    ? '\u062a\u0639\u062f\u064a\u0644 \u0627\u0644\u0637\u0627\u0644\u0628'
+                    : 'Edit student'
+                  : inviting
+                    ? createAccountsLabel
+                    : query.account
+                      ? ar
+                        ? '\u0627\u0644\u062d\u0633\u0627\u0628'
+                        : 'Account'
+                      : directoryTitle
+            }
+            parent={
+              back && backsToSettings ? (
+                <WorkspaceBackButton {...back} />
+              ) : back && !inviting ? (
+                <button className="secondary workspace-page-back" onClick={back.onClick}>
+                  {back.label}
+                </button>
+              ) : undefined
+            }
+            actions={refreshButton}
+          />
+        )}
         {cached?.offline && <p role="status">{connectionRequired}</p>}
         {(error || boardError || courseError) && (
           <p role="alert">
@@ -270,18 +297,20 @@ export function AdminConsole({
             {selectedSection === 'accounts' && !initialCreateStudent && (
               <section className="panel role-section">
                 {inviting ? (
-                  <fieldset disabled={offline} hidden={offline}>
+                  <fieldset disabled={!canInvite} hidden={!canInvite}>
                     <InviteAccounts
                       userId={userId}
                       ar={ar}
-                      done={returnToAccounts}
+                      done={invitingFromSettings ? settingsBack.onClick : returnToAccounts}
                       openAccount={(authUserId) => {
+                        const source = window.location.search
                         void Promise.resolve(refresh()).then(() => {
-                          setInviting(false)
-                          setQuery({ account: authUserId }, true)
+                          if (window.location.search !== source) return
+                          setInvitingFromAccounts(false)
+                          setQuery({ account: authUserId, settingsSection: '' }, true)
                         })
                       }}
-                      backLabel={accountsBackLabel}
+                      backLabel={invitingFromSettings ? undefined : accountsBackLabel}
                       onSendingChange={setInviteSending}
                     />
                   </fieldset>
@@ -337,20 +366,24 @@ export function AdminConsole({
                       userId={userId}
                       search={accountSearch}
                       setSearch={setAccountSearch}
-                      createAction={
-                        <button
-                          type="button"
-                          className="icon-button shrink-0"
-                          aria-label={createAccountsLabel}
-                          title={createAccountsLabel}
-                          disabled={offline}
-                          onClick={() => {
-                            setInviting(true)
-                            window.scrollTo(0, 0)
-                          }}
-                        >
-                          <Plus size={22} aria-hidden="true" />
-                        </button>
+                      parent={<WorkspaceBackButton {...settingsBack} />}
+                      actions={
+                        <>
+                          <button
+                            type="button"
+                            className="icon-button shrink-0"
+                            aria-label={createAccountsLabel}
+                            title={createAccountsLabel}
+                            disabled={!canInvite}
+                            onClick={() => {
+                              setInvitingFromAccounts(true)
+                              window.scrollTo(0, 0)
+                            }}
+                          >
+                            <Plus size={22} aria-hidden="true" />
+                          </button>
+                          {refreshButton}
+                        </>
                       }
                       renderEditor={(account) => (
                         <AccountForm
@@ -391,22 +424,28 @@ export function AdminConsole({
                     model={studentTable}
                     className="role-students-toolbar mb-4"
                     actions={
-                      <button
-                        type="button"
-                        className="icon-button"
-                        aria-label={addStudentLabel}
-                        title={addStudentLabel}
-                        onClick={() => {
-                          setEditing(null)
-                          setCreating(true)
-                          window.scrollTo(0, 0)
-                        }}
-                      >
-                        <UserRoundPlus size={22} aria-hidden="true" />
-                      </button>
+                      <>
+                        <button
+                          type="button"
+                          className="icon-button"
+                          aria-label={addStudentLabel}
+                          title={addStudentLabel}
+                          onClick={() => {
+                            setEditing(null)
+                            setCreating(true)
+                            window.scrollTo(0, 0)
+                          }}
+                        >
+                          <UserRoundPlus size={22} aria-hidden="true" />
+                        </button>
+                        {refreshButton}
+                      </>
                     }
                   >
-                    <h2 className="title">{ar ? 'الطلاب' : 'Students'}</h2>
+                    <div className="flex min-w-0 items-center gap-2">
+                      <WorkspaceBackButton {...settingsBack} />
+                      <h1 className="title">{directoryTitle}</h1>
+                    </div>
                   </TableToolbar>
                 )}
                 {editingStudentId && !linkedStudent && (

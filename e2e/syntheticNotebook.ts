@@ -14,10 +14,12 @@ export async function mockSyntheticNotebook(
     names = ['أحمد', 'Omar'],
     role = 'administrator',
     details = [],
+    courses = [course],
     sessionDate = today(),
     userId = '10000000-0000-4000-8000-000000000001',
   }: {
     details?: { whatsapp?: string; location?: string }[]
+    courses?: (typeof course)[]
     names?: string[]
     role?: 'administrator' | 'teacher'
     sessionDate?: string
@@ -40,9 +42,10 @@ export async function mockSyntheticNotebook(
     group: index < 2 ? 'الحلقة الأولى' : '',
     active: true,
   }))
+  const firstCourseId = courses[0]?.id ?? ''
   const enrollments = students.map((student) => ({
     id: crypto.randomUUID(),
-    courseId,
+    courseId: firstCourseId,
     studentId: student.studentId,
     level: student.group,
     practical: null,
@@ -51,24 +54,26 @@ export async function mockSyntheticNotebook(
   const snapshot = neonSnapshotSchema.parse({
     teacher,
     students,
-    courses: [course],
-    enrollments,
-    events: [
-      makeEvent(teacher.name, {
-        kind: 'attendance',
-        studentId: students[0].studentId,
-        enrollmentId: enrollments[0].id,
-        date: sessionDate,
-        status: 'present',
-      }),
-      makeEvent(teacher.name, {
-        kind: 'note',
-        studentId: students[0].studentId,
-        date: sessionDate,
-        tags: ['revision', 'follow-up'],
-        text: 'Review the last two pages together next session.',
-      }),
-    ],
+    courses,
+    enrollments: courses.length ? enrollments : [],
+    events: courses.length
+      ? [
+          makeEvent(teacher.name, {
+            kind: 'attendance',
+            studentId: students[0].studentId,
+            enrollmentId: enrollments[0].id,
+            date: sessionDate,
+            status: 'present',
+          }),
+          makeEvent(teacher.name, {
+            kind: 'note',
+            studentId: students[0].studentId,
+            date: sessionDate,
+            tags: ['revision', 'follow-up'],
+            text: 'Review the last two pages together next session.',
+          }),
+        ]
+      : [],
   })
   const now = new Date().toISOString()
   const session = {
@@ -98,7 +103,7 @@ export async function mockSyntheticNotebook(
         // One test deliberately denies storage.
       }
     },
-    { key: `halaqa-course:${userId}`, value: JSON.stringify(courseId) },
+    { key: `halaqa-course:${userId}`, value: JSON.stringify(firstCourseId) },
   )
   await page.route('**/api/**', (route) => {
     switch (new URL(route.request().url()).pathname) {

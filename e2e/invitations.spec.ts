@@ -85,6 +85,10 @@ test('administrator creates one invitation and can safely retry it', async ({
   await page.goto('/?page=app')
   await expect(page.getByRole('button', { name: 'Take attendance' })).toBeVisible()
   await clickAccountAction(page, 'Settings')
+  await page
+    .getByRole('navigation', { name: 'Settings directory' })
+    .getByRole('link', { name: 'Accounts', exact: true })
+    .click()
   for (const language of ['en', 'ar']) {
     const ar = language === 'ar'
     if (ar) await clickAccountAction(page, 'العربية')
@@ -600,7 +604,11 @@ for (const language of ['en', 'ar']) {
       .click()
     await expect(page).toHaveURL(`${baseURL}/?page=app&view=settings`)
     await expect(
-      page.getByRole('link', { name: language === 'ar' ? 'الحسابات' : 'Accounts', exact: true }),
-    ).toHaveAttribute('aria-current', 'page')
+      page.getByRole('heading', {
+        name: language === 'ar' ? 'الحسابات' : 'Accounts',
+        exact: true,
+        level: 1,
+      }),
+    ).toBeVisible()
   })
 }

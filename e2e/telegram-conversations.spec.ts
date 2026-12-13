@@ -46,6 +46,9 @@ for (const language of ['en', 'ar'] as const) {
       if (language === 'ar') await clickAccountAction(page, 'العربية')
       await clickAccountAction(page, language === 'ar' ? 'الإعدادات' : 'Settings')
       await page
+        .getByRole('navigation', {
+          name: language === 'ar' ? 'دليل الإعدادات' : 'Settings directory',
+        })
         .getByRole('link', { name: language === 'ar' ? 'تيليغرام' : 'Telegram', exact: true })
         .click()
       await page

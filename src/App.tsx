@@ -72,8 +72,11 @@ function workspaceTitle(query: ReturnType<typeof useQueryState>, ar: boolean) {
       history: ar ? 'سجل الدورة' : 'Course history',
     }[query.courseView],
     settings: {
-      accounts: ar ? 'الإعدادات' : 'Settings',
-      students: ar ? 'إعدادات الطلاب' : 'Student settings',
+      accounts: ar ? 'الحسابات' : 'Accounts',
+      students: ar ? 'الطلاب' : 'Students',
+      hub: ar ? 'الإعدادات' : 'Settings',
+      courses: ar ? 'الدورات' : 'Courses',
+      'create-accounts': ar ? 'إنشاء حسابات' : 'Create accounts',
     }[query.settingsSection],
     administration: ar ? 'الإدارة' : 'Administration',
     student: ar ? 'معلومات الطالب' : 'Student information',
@@ -86,7 +89,9 @@ function workspaceTitle(query: ReturnType<typeof useQueryState>, ar: boolean) {
     changes: ar ? 'تغييراتي' : 'My changes',
     messages: ar ? 'الرسائل' : 'Messages',
   }
-  return `${sections[query.view]} · ${ar ? 'وارتق' : 'Wartaq'}`
+  const title =
+    query.view === 'settings' && query.account ? (ar ? 'الحساب' : 'Account') : sections[query.view]
+  return `${title} · ${ar ? 'وارتق' : 'Wartaq'}`
 }
 
 function AppContent() {

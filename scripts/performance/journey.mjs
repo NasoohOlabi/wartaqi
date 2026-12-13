@@ -432,10 +432,10 @@ try {
     if (network === 'lan' || network === 'hplus-admin') {
       await step('cold-administrator', async () => {
         await signIn(administrator.page, '/?page=app&view=settings', '+12025551000', () =>
-          checking(administrator.page.getByRole('heading', { name: 'Settings' })).toBeVisible(),
+          checking(administrator.page.getByRole('heading', { name: 'Accounts' })).toBeVisible(),
         )
         await checking(
-          administrator.page.getByRole('link', { name: 'Students', exact: true }),
+          administrator.page.getByRole('searchbox', { name: 'Search accounts' }),
         ).toBeVisible()
       })
     }

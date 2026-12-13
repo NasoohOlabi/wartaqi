@@ -132,6 +132,7 @@ function viewQueryValue(key: (typeof appViewQueryKeys)[number]) {
     case 'to':
       return '2026-11-18'
     case 'q':
+    case 'settingsSearch':
     case 'group':
     case 'student':
     case 'account':
@@ -378,6 +379,7 @@ test('recognized view keys open the cached shell offline and private navigation 
     'tab',
     'view',
     'settingsSection',
+    'settingsSearch',
     'date',
     'from',
     'to',
@@ -414,6 +416,7 @@ test('recognized view keys open the cached shell offline and private navigation 
   const views = [
     '?page=home',
     '?page=app&registration=recorded',
+    '?page=app&view=settings&settingsSection=hub&settingsSearch=groups',
     `?page=app&view=courses&course=${courseId}&courseView=students&studentMode=groups`,
     `?page=app&view=messages&messageCourse=${viewQueryValue('messageCourse')}&messageGroup=${viewQueryValue('messageGroup')}`,
     `?page=app&view=messages&messagePeer=${viewQueryValue('messagePeer')}`,
@@ -432,14 +435,19 @@ test('recognized view keys open the cached shell offline and private navigation 
         ? page.locator('.workspace-loading, .workspace-auth, .workspace')
         : page.locator('main h1')
       await expect(visible).toBeVisible()
-      await expect(page).toHaveURL(
-        search.startsWith('?page=app#') ? origin + prefix + '?page=app' : link,
-      )
+      const expected = new URL(link)
+      expected.hash = ''
+      if (search === joint) {
+        // The notebook strips Settings-only filters after the cached shell opens.
+        expected.searchParams.delete('settingsSection')
+        expected.searchParams.delete('settingsSearch')
+      }
+      await expect(page).toHaveURL(expected.href)
     }
     const cachedUrls = await cachedRequestUrls(page)
     expect(
       cachedUrls.some((url) =>
-        /api\/|token=|inviteMessage=|login=|access=|page=|registration=|studentMode=|messageCourse=|messageGroup=|messagePeer=|messageView=/.test(
+        /api\/|token=|inviteMessage=|login=|access=|page=|registration=|studentMode=|settingsSearch=|messageCourse=|messageGroup=|messagePeer=|messageView=/.test(
           url,
         ),
       ),

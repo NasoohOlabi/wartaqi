@@ -704,7 +704,7 @@ test('course sections and Settings keep their place in the workspace', async ({
   await expect(history).toHaveAttribute('aria-current', 'page')
   await expect(main.getByRole('heading', { name: /Course A.*History/, level: 1 })).toBeVisible()
   await expect(nav.getByRole('button', { name: 'Courses' })).toHaveAttribute('aria-current', 'page')
-  await expect(page.getByRole('navigation', { name: 'Settings sections' })).toHaveCount(0)
+  await expect(page.getByRole('navigation', { name: 'Settings directory' })).toHaveCount(0)
   await mkdir('.artifacts/verification', { recursive: true })
   await page.screenshot({
     path: `.artifacts/verification/course-history-navigation-${testInfo.project.name}-en.png`,
@@ -726,12 +726,12 @@ test('course sections and Settings keep their place in the workspace', async ({
   await page.goBack()
   await expect(grades).toHaveAttribute('aria-current', 'page')
   await nav.getByRole('button', { name: 'Settings' }).click()
-  const settings = page.getByRole('navigation', { name: 'Settings sections' })
-  await settings.getByRole('link', { name: 'History & corrections' }).click()
-  await expect(settings.getByRole('link', { name: 'History & corrections' })).toHaveAttribute(
-    'aria-current',
-    'page',
-  )
+  const settings = page.getByRole('navigation', { name: 'Settings directory' })
+  await settings.getByRole('link', { name: 'History & corrections', exact: true }).click()
+  await expect(
+    main.getByRole('heading', { name: 'History & corrections', exact: true }),
+  ).toBeVisible()
+  await expect(settings).toHaveCount(0)
   await expect(nav.getByRole('button', { name: 'Settings' })).toHaveAttribute(
     'aria-current',
     'page',
@@ -2530,19 +2530,21 @@ test('grades, attendance, and withdrawal preserve course history', async ({ page
   await expect(page.locator('.workspace-rail nav').getByText(/History/)).toHaveCount(0)
   await clickAccountAction(page, 'Settings')
   const historySection = page
-    .getByRole('navigation', { name: 'Settings sections' })
-    .getByRole('link', { name: 'History & corrections' })
+    .getByRole('navigation', { name: 'Settings directory' })
+    .getByRole('link', { name: 'History & corrections', exact: true })
   await historySection.click()
   await expect(historyHeading).toBeVisible()
-  await expect(historySection).toHaveAttribute('aria-current', 'page')
+  await expect(historySection).toHaveCount(0)
   await expect(page).toHaveURL(/view=history/)
   await expect(page).toHaveURL(new RegExp(`course=${courseA}`))
   await page.reload()
   await expect(historyHeading).toBeVisible()
-  await expect(historySection).toHaveAttribute('aria-current', 'page')
+  await expect(page).toHaveURL(new RegExp(`course=${courseA}`))
   await page.goBack()
   await expect(page.getByRole('heading', { name: 'Settings', exact: true })).toBeVisible()
+  await expect(historySection).toBeVisible()
   await page.goForward()
+  await expect(historyHeading).toBeVisible()
   const legacyRecord = page.locator('li').filter({ hasText: 'Synthetic Student' })
   await expect(legacyRecord).toContainText('present')
   await clickRecordAction(legacyRecord, 'Record details')
@@ -2800,7 +2802,10 @@ test('grades, attendance, and withdrawal preserve course history', async ({ page
   await page.getByRole('switch', { name: 'Enrolled: Synthetic Student' }).click()
   await expect.poll(() => enrollments[0].active).toBe(false)
   await clickAccountAction(page, 'Settings')
-  await page.getByRole('link', { name: 'History & corrections', exact: true }).click()
+  await page
+    .getByRole('navigation', { name: 'Settings directory' })
+    .getByRole('link', { name: 'History & corrections', exact: true })
+    .click()
   const presentRecord = page
     .locator('li')
     .filter({ hasText: 'Synthetic Student' })
@@ -3146,7 +3151,8 @@ test('administrator no-course Students includes the complete inactive register',
   })
   await expect(page.locator('.workspace-rail nav').getByText('السجل')).toHaveCount(0)
   await clickAccountAction(page, 'الإعدادات')
-  await page.getByRole('link', { name: 'السجل والتصحيحات' }).click()
+  const settings = page.getByRole('navigation', { name: 'دليل الإعدادات' })
+  await settings.getByRole('link', { name: 'السجل والتصحيحات', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'السجل والتصحيحات' })).toBeVisible()
   await page.getByRole('searchbox', { name: 'ابحث عن طالب' }).fill('Historical Student')
   await expect(page.locator('li').filter({ hasText: 'Historical Student' })).toContainText(
@@ -3167,7 +3173,8 @@ test('administrator no-course Students includes the complete inactive register',
   await page.screenshot({
     path: `.artifacts/verification/history-settings-${testInfo.project.name}-ar.png`,
   })
-  await page.getByRole('link', { name: 'الحسابات', exact: true }).click()
+  await clickAccountAction(page, 'الإعدادات')
+  await settings.getByRole('link', { name: 'الحسابات', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'الحسابات', exact: true })).toBeVisible()
   await page.goto(`/?page=app&tab=history&course=${courseB}`)
   await expect(page.getByRole('heading', { name: 'السجل والتصحيحات' })).toBeVisible()

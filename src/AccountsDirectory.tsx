@@ -70,14 +70,16 @@ export function AccountsDirectory({
   userId,
   search,
   setSearch,
-  createAction,
+  parent,
+  actions,
   renderEditor,
 }: {
   accounts: Account[]
   userId: string
   search: string
   setSearch: (value: string) => void
-  createAction: ReactNode
+  parent: ReactNode
+  actions: ReactNode
   renderEditor: (account: Account) => ReactNode
 }) {
   const { language } = useLanguage()
@@ -164,10 +166,13 @@ export function AccountsDirectory({
 
   return (
     <div className="accounts-directory">
-      <TableToolbar model={model} className="accounts-toolbar" actions={createAction}>
-        <h2 className="title" id={headingId}>
-          {title}
-        </h2>
+      <TableToolbar model={model} className="accounts-toolbar" actions={actions}>
+        <div className="flex min-w-0 items-center gap-2">
+          {parent}
+          <h1 className="title" id={headingId}>
+            {title}
+          </h1>
+        </div>
         <div className="accounts-directory-controls">
           <input
             type="search"

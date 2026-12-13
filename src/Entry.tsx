@@ -17,8 +17,15 @@ const invitation = fragment.has('invite')
   ? { code: invitationCodeSchema.safeParse(fragment.get('invite')).data ?? null }
   : undefined
 const hash = invitation || fragment.has('access') ? '' : window.location.hash
+const historyState = window.history.state
+const settingsHubDepth = historyState?.settingsHubDepth
 window.history.replaceState(
-  null,
+  !invitation &&
+    !fragment.has('access') &&
+    Number.isSafeInteger(settingsHubDepth) &&
+    settingsHubDepth > 0
+    ? { settingsHubDepth, workspaceChild: historyState.workspaceChild === true }
+    : null,
   '',
   window.location.pathname + (search.size ? `?${search}` : '') + hash,
 )

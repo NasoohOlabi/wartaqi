@@ -1296,7 +1296,7 @@
     height: auto;
   }
   .workspace-rail nav[data-courses='true'] {
-    grid-template-columns: repeat(6, minmax(44px, 1fr));
+    grid-template-columns: repeat(6, minmax(44px, auto));
     gap: 2px;
     overflow: visible;
   }
@@ -1305,11 +1305,11 @@
   }
 }
 @media (max-width: 1020px) {
-  .workspace-page-title:has(.workspace-page-context > button) {
+  .workspace-page-title:has(.workspace-page-context > button:not(.workspace-page-back-icon)) {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
   }
-  .workspace-page-context {
+  .workspace-page-context:not(:has(> .workspace-page-back-icon)) {
     display: contents;
   }
   .workspace-page-context > button {
