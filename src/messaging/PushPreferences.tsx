@@ -182,12 +182,19 @@ export function PushPreferences({ userId }: { userId: string }) {
         : 'Enable notifications'
     return (
       <div className="chat-notifications">
-        <button type="button" className="secondary" disabled={busy} onClick={() => void toggle()}>
+        <button
+          type="button"
+          className="secondary chat-notification-toggle"
+          aria-label={label}
+          title={label}
+          disabled={busy}
+          onClick={() => void toggle()}
+        >
           <Icon size={18} aria-hidden="true" />
-          {label}
+          <span>{label}</span>
         </button>
         {error && (
-          <p role="alert">
+          <p className="chat-notification-feedback" role="alert">
             {ar
               ? 'تعذّر تغيير إعداد الإشعارات. حاول مجدداً.'
               : 'Could not change notifications. Try again.'}
@@ -198,7 +205,7 @@ export function PushPreferences({ userId }: { userId: string }) {
   }
   if (state.kind === 'failed') {
     return (
-      <div className="chat-notifications">
+      <div className="chat-notification-feedback">
         <p role="status">
           {ar ? 'تعذّر التحقق من إعداد الإشعارات.' : 'Could not check notifications.'}
         </p>

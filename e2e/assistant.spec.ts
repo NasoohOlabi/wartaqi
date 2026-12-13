@@ -13,7 +13,7 @@ const course = { id: '40000000-0000-4000-8000-000000000001', name: 'وارتق 1
 const phone = '+12025550121'
 const password = 'synthetic-password'
 const approvalId = 'a'.repeat(43)
-const launcher = 'Site assistant'
+const launcher = 'Open site assistant'
 const identities = {
   administrator: admin,
   teacher,
@@ -98,6 +98,9 @@ async function mockSite(
         return route.fulfill({
           json: { student: { studentId: id, name: account.name, group: '' }, attendance: [] },
         })
+      case '/api/messages/rooms':
+      case '/api/messages/direct/rooms':
+        return route.fulfill({ json: { rooms: [] } })
       case '/api/assistant/chats':
         expect(request.method()).toBe('POST')
         expect(url.search).toBe('')
@@ -121,16 +124,21 @@ async function mockSite(
   return calls
 }
 
-async function signIn(page: Page, secret = password) {
+async function signIn(page: Page, secret = password, openInbox = true) {
   await page.getByLabel('Phone number', { exact: true }).fill(phone)
   await page.getByLabel('Password', { exact: true }).fill(secret)
   await page.getByRole('button', { name: 'Sign in', exact: true }).click()
+  if (secret !== password || !openInbox) return
+  const messages = page.getByRole('link', { name: 'Messages', exact: true })
+  await expect(messages).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Site assistant', exact: true })).toHaveCount(0)
+  await messages.click()
+  await expect(page.getByRole('button', { name: launcher, exact: true })).toBeVisible()
 }
 
 async function openAssistant(page: Page, ar = false) {
-  const name = ar ? 'مساعد الموقع' : launcher
-  await page.getByRole('button', { name, exact: true }).click()
-  const dialog = page.getByRole('dialog', { name })
+  await page.getByRole('button', { name: ar ? 'فتح مساعد الموقع' : launcher, exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: ar ? 'مساعد الموقع' : 'Site assistant' })
   await expect(dialog).toBeVisible()
   return dialog
 }
@@ -583,7 +591,10 @@ test('administrator gets a manual workbook download and safe bilingual layouts',
 
   for (const ar of [false, true]) {
     if (ar) await clickAccountAction(page, 'العربية')
-    const trigger = page.getByRole('button', { name: ar ? 'مساعد الموقع' : launcher, exact: true })
+    const trigger = page.getByRole('button', {
+      name: ar ? 'فتح مساعد الموقع' : launcher,
+      exact: true,
+    })
     await expect(trigger).toBeInViewport({ ratio: 1 })
     const box = await trigger.boundingBox()
     expect(box?.width).toBeGreaterThanOrEqual(44)
@@ -731,8 +742,10 @@ for (const [label, credentials] of [
   test(`assistant is unavailable with ${label}`, async ({ page }) => {
     const calls = await mockSite(page, 'student', (_call, route) => route.abort(), credentials)
     await page.goto('/?page=app')
-    await signIn(page)
+    await signIn(page, password, false)
     await expect(page.getByRole('heading', { name: 'My attendance' })).toBeVisible()
+    await page.goto('/?page=app&view=messages')
+    await expect(page.getByRole('heading', { name: 'Messages', exact: true })).toBeVisible()
     await expect(page.getByRole('button', { name: launcher, exact: true })).toHaveCount(0)
     expect(calls).toEqual([])
   })

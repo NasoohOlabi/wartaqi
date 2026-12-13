@@ -13,7 +13,6 @@ import {
   useQueryState,
 } from './queryState'
 import { WartaqIcon, WartaqLogo } from './brand/components'
-import { SiteAssistant } from './SiteAssistant'
 
 const tabs: { id: 'attendance' | 'roster'; label: TranslationKey }[] = [
   { id: 'attendance', label: 'Attendance' },
@@ -257,15 +256,6 @@ export function WorkspaceNavigation({
               </button>
             )}
           </div>
-        )}
-        {profile?.assistant && (
-          <SiteAssistant
-            key={`${profile.assistant.userId}:${profile.assistant.accountId}:${administrator}:${student}:${profile.assistant.canWrite}`}
-            userId={profile.assistant.userId}
-            available={profile.assistant.available && !offline}
-            canWrite={profile.assistant.canWrite}
-            role={student ? 'student' : administrator ? 'administrator' : 'teacher'}
-          />
         )}
       </div>
       <nav aria-label={t('Main navigation')} data-courses={administrator} data-student={student}>

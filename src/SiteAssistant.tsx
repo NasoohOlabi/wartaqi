@@ -116,7 +116,8 @@ type Message =
   | { kind: 'answer'; text: string; receivedAt: Date }
   | { kind: 'report'; workbook: Blob }
 
-type Role = 'administrator' | 'teacher' | 'student'
+export type AssistantRole = 'administrator' | 'teacher' | 'student'
+export type AssistantLaunchMode = 'resume' | 'new' | 'history'
 
 function fromHistory(message: AssistantChatMessage): Message {
   const { kind, text, at } = message
@@ -145,58 +146,20 @@ function atLatest(element: HTMLElement) {
   return element.scrollHeight - element.scrollTop - element.clientHeight <= 48
 }
 
-export function SiteAssistant({
+export function AssistantDialog({
   userId,
-  available,
-  canWrite,
-  role,
-}: {
-  userId: string
-  available: boolean
-  canWrite: boolean
-  role: Role
-}) {
-  const { language } = useLanguage()
-  const labels = copy[language]
-  const [open, setOpen] = useState(false)
-  return (
-    <>
-      <button
-        className="site-assistant-launch"
-        type="button"
-        aria-label={labels.title}
-        aria-haspopup="dialog"
-        title={labels.title}
-        onClick={() => setOpen(true)}
-      >
-        <Sparkles size={19} aria-hidden="true" />
-        <span>{labels.shortTitle}</span>
-      </button>
-      {open && (
-        <AssistantDialog
-          userId={userId}
-          available={available}
-          canWrite={canWrite}
-          role={role}
-          onClose={() => setOpen(false)}
-        />
-      )}
-    </>
-  )
-}
-
-function AssistantDialog({
-  userId,
-  available,
+  connected,
   canWrite,
   role,
   onClose,
+  launchMode,
 }: {
   userId: string
-  available: boolean
+  connected: boolean
   canWrite: boolean
-  role: Role
+  role: AssistantRole
   onClose: () => void
+  launchMode: AssistantLaunchMode
 }) {
   const { language } = useLanguage()
   const labels = copy[language]
@@ -205,7 +168,7 @@ function AssistantDialog({
   const dialog = useRef<HTMLDialogElement>(null)
   const heading = useRef<HTMLHeadingElement>(null)
   const historyToggle = useRef<HTMLButtonElement>(null)
-  const focusHistory = useRef(false)
+  const focusHistory = useRef(launchMode === 'history')
   const focusHeading = useRef(false)
   const log = useRef<HTMLDivElement>(null)
   const content = useRef<HTMLDivElement>(null)
@@ -222,7 +185,8 @@ function AssistantDialog({
   const edit = useRef<AbortController | null>(null)
   const approval = useRef<string | null>(null)
   const uncertainConfirmation = useRef(false)
-  const restoreOnReload = useRef(true)
+  const resumeLatest = launchMode === 'resume'
+  const restoreOnReload = useRef(resumeLatest)
   const [chats, setChats] = useState<AssistantChat[]>([])
   const [chat, setChat] = useState<AssistantChat | null>(null)
   const [readStage, setReadStage] = useState<'list' | 'open' | null>('list')
@@ -230,15 +194,13 @@ function AssistantDialog({
   const [editing, setEditing] = useState(false)
   const [historyError, setHistoryError] = useState<AssistantHistoryError | null>(null)
   const [desktopHistory, setDesktopHistory] = useState(true)
-  const [mobileHistory, setMobileHistory] = useState(false)
+  const [mobileHistory, setMobileHistory] = useState(launchMode === 'history')
   const [reviewing, setReviewing] = useState(false)
   const [messages, setMessages] = useState<Message[]>([])
   const [draft, setDraft] = useState('')
   const [pending, setPending] = useState<AssistantAction['action'] | null>(null)
   const [issue, setIssue] = useState<AssistantAction['action'] | 'limit' | null>(null)
-  const [online, setOnline] = useState(() => navigator.onLine)
   const [awayFromLatest, setAwayFromLatest] = useState(false)
-  const connected = available && online
   const uncertain = issue === 'confirm'
   const syncRequired = historyError === 'stale' || historyError === 'changeError'
   const chatLocked = !connected || pending !== null || reviewing || uncertain || editing
@@ -328,8 +290,6 @@ function AssistantDialog({
     if (!element.open) element.showModal()
     if (desktopInput() && questionInput.current) questionInput.current.focus()
     else heading.current?.focus()
-    const goOnline = () => setOnline(true)
-    const goOffline = () => setOnline(false)
     const abort = () => {
       active.current?.controller.abort()
       read.current?.abort()
@@ -352,15 +312,11 @@ function AssistantDialog({
     viewport?.addEventListener('resize', viewportChanged)
     viewport?.addEventListener('scroll', viewportChanged)
     viewportChanged()
-    window.addEventListener('online', goOnline)
-    window.addEventListener('offline', goOffline)
     window.addEventListener('pagehide', abort)
     return () => {
       abort()
       viewport?.removeEventListener('resize', viewportChanged)
       viewport?.removeEventListener('scroll', viewportChanged)
-      window.removeEventListener('online', goOnline)
-      window.removeEventListener('offline', goOffline)
       window.removeEventListener('pagehide', abort)
     }
   }, [])
@@ -369,7 +325,7 @@ function AssistantDialog({
     if (connected) return
     const wasConfirming = active.current?.action === 'confirm'
     if (wasConfirming) uncertainConfirmation.current = true
-    restoreOnReload.current = true
+    restoreOnReload.current = resumeLatest
     active.current?.controller.abort()
     active.current = null
     read.current?.abort()
@@ -394,13 +350,13 @@ function AssistantDialog({
     setHistoryError(null)
     setMobileHistory(false)
     setIssue((previous) => (wasConfirming || previous === 'confirm' ? 'confirm' : null))
-  }, [connected])
+  }, [connected, resumeLatest])
 
   useEffect(() => {
     // Populate history from the account whenever the connection is established.
     // oxlint-disable-next-line react/set-state-in-effect
-    if (connected && !uncertain) void loadChats(null, true)
-  }, [connected, loadChats, uncertain])
+    if (connected && !uncertain) void loadChats(null, resumeLatest)
+  }, [connected, loadChats, resumeLatest, uncertain])
 
   useLayoutEffect(() => {
     if (focusHistory.current) {

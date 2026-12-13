@@ -4,6 +4,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { z } from 'zod'
 import { type ChatMessage, pollDraftSchema } from '../src/messaging/contracts'
 import { expectMobileBack } from './headerLayout'
+import { chatFixture } from './assistantHistory'
 import { mockSyntheticNotebook } from './syntheticNotebook'
 
 const userId = 'c03e5f91-8ad1-407c-a12d-8a3d8afc2e09'
@@ -133,6 +134,11 @@ async function mockMessaging(
         },
       })
     if (pathname === '/api/device-accounts') return route.fulfill({ json: { accounts: [] } })
+    if (pathname === '/api/assistant/chats') {
+      expect(request.headers()['x-user-id']).toBe(userId)
+      expect(request.postDataJSON()).toEqual({ action: 'list' })
+      return route.fulfill({ json: { chats: [] } })
+    }
     if (pathname === '/api/student/attendance')
       return route.fulfill({
         json: { student: { studentId, name: learner, group: '' }, attendance: [] },
@@ -369,6 +375,156 @@ async function mockMessaging(
 }
 
 for (const language of ['en', 'ar']) {
+  test(`Messages opens private assistant chats and searches human conversations in ${language}`, async ({
+    page,
+    hasTouch,
+  }, testInfo) => {
+    const ar = language === 'ar'
+    const width = hasTouch ? 320 : 1280
+    const fixture = await mockMessaging(page, {
+      role: 'administrator',
+      publicKey: Buffer.alloc(65, 4).toString('base64url'),
+    })
+    const saved = chatFixture(ar)
+    const activeCourse = ar ? 'دورة التجويد ٦' : 'Recitation 6'
+    const groups = ar
+      ? ['مجموعة الفجر', 'مجموعة الضحى', 'مجموعة العصر', 'مجموعة المساء']
+      : ['Dawn group', 'Morning group', 'Afternoon group', 'Evening group']
+    const course = { courseId, courseName: activeCourse, courseOpen: true, canPost: true }
+    await page.route('**/api/messages/rooms', (route) =>
+      route.fulfill({
+        json: {
+          rooms: [
+            { ...course, groupId: 'announcements', groupName: null },
+            ...groups.map((groupName) => ({
+              ...course,
+              groupId: randomUUID(),
+              groupName,
+              activeStudentCount: 6,
+            })),
+            {
+              ...course,
+              courseId: archivedCourseId,
+              courseName: 'Archived course',
+              courseOpen: false,
+              canPost: false,
+              groupId: 'announcements',
+              groupName: null,
+            },
+          ],
+        },
+      }),
+    )
+    const operations: string[] = []
+    await page.route(/\/api\/assistant(?:\/chats)?$/, async (route) => {
+      const request = route.request()
+      expect(request.headers()['x-user-id']).toBe(userId)
+      expect(request.method()).toBe('POST')
+      const input = request.postDataJSON()
+      operations.push(input.action)
+      if (input.action === 'ask') {
+        expect(input.revision).toBe(0)
+        expect(saved.records.has(input.conversationId)).toBe(false)
+        expect(input.question).toBe('Private question')
+        return route.fulfill({ json: { kind: 'answer', text: 'Private response' } })
+      }
+      return saved.history(route)
+    })
+    await page.addInitScript((value) => {
+      localStorage.setItem('halaqa-language-preference', value)
+      localStorage.setItem('halaqa-theme', 'system')
+      Object.defineProperty(Notification, 'permission', { value: 'granted' })
+      Object.defineProperty(PushManager.prototype, 'getSubscription', { value: async () => null })
+    }, language)
+    await page.emulateMedia({ colorScheme: ar ? 'light' : 'dark' })
+    await page.setViewportSize({ width, height: 820 })
+    await page.goto(inbox)
+    const button = (name: string) => page.getByRole('button', { name, exact: true })
+    const resume = button(ar ? 'فتح مساعد الموقع' : 'Open site assistant')
+    const fresh = button(ar ? 'محادثة جديدة مع المساعد' : 'New assistant chat')
+    const history = button(ar ? 'سجل محادثات المساعد' : 'Assistant chat history')
+    const search = page.getByRole('searchbox', {
+      name: ar ? 'البحث في المحادثات' : 'Search conversations',
+    })
+    const view = page.getByRole('dialog', { name: ar ? 'مساعد الموقع' : 'Site assistant' })
+    const log = view.getByRole('log')
+    const checkWidth = async () => {
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+        width,
+      )
+    }
+    await expect(button('Synthetic teacher')).toBeVisible()
+    await expect(button(ar ? 'مساعد الموقع' : 'Site assistant')).toHaveCount(0)
+    await expect(search).toHaveCSS('direction', ar ? 'rtl' : 'ltr')
+    await expect(page.getByText(saved.recent, { exact: true })).toBeVisible()
+    await expect(page.getByText(saved.older, { exact: true })).toHaveCount(0)
+    for (const action of [resume, fresh, history]) {
+      await expect(action).toBeInViewport()
+      const box = await action.boundingBox()
+      expect(box?.width).toBeGreaterThanOrEqual(44)
+      expect(box?.height).toBeGreaterThanOrEqual(44)
+    }
+    expect(operations.every((action) => action === 'list')).toBe(true)
+    await checkWidth()
+    await page.screenshot({ path: testInfo.outputPath(`inbox-${language}.png`), scale: 'css' })
+    if (hasTouch) {
+      await page.setViewportSize({ width: 390, height: 844 })
+      await page.screenshot({
+        path: testInfo.outputPath(`inbox-390-${language}.png`),
+        scale: 'css',
+      })
+      await page.setViewportSize({ width, height: 820 })
+    }
+    await resume.click()
+    await expect(log).toContainText(saved.recent)
+    await expect(
+      view.getByRole('button', { name: ar ? 'تأكيد التغيير' : 'Confirm change' }),
+    ).toHaveCount(0)
+    await page.keyboard.press('Escape')
+    await expect(view).toHaveCount(0)
+    await history.click()
+    await expect(view.getByRole('button', { name: saved.older, exact: true })).toBeVisible()
+    expect(operations.filter((action) => action === 'open')).toHaveLength(1)
+    await view.getByRole('button', { name: saved.older, exact: true }).click()
+    await expect(log).toContainText(saved.response)
+    await page.keyboard.press('Escape')
+    await expect(view).toHaveCount(0)
+    await fresh.click()
+    const input = view.getByLabel(ar ? 'سؤالك' : 'Your question', { exact: true })
+    await expect(input).toBeEditable()
+    await expect(log).not.toContainText(saved.recent)
+    expect(operations.filter((action) => action === 'open')).toHaveLength(2)
+    await input.fill('Private question')
+    await view.getByRole('button', { name: ar ? 'إرسال السؤال' : 'Send question' }).click()
+    await expect(log).toContainText('Private response')
+    await page.keyboard.press('Escape')
+    await expect(view).toHaveCount(0)
+    await expect(page).toHaveURL(inbox)
+    await search.fill('zzzzzzzzzz')
+    await expect(
+      page.getByText(ar ? 'لا توجد محادثات مطابقة للبحث.' : 'No conversations match your search.'),
+    ).toBeVisible()
+    await search.fill('Archived')
+    await expect(page.getByRole('heading', { name: 'Archived course' })).toBeVisible()
+    await search.fill(groups[1])
+    await expect(button(groups[1])).toBeVisible()
+    await search.fill('teacher')
+    await expect(page.getByRole('heading', { name: activeCourse })).toHaveCount(0)
+    await button('Synthetic teacher').click()
+    await expect(page.getByText('Private check-in')).toBeVisible()
+    await expect(resume).toHaveCount(0)
+    expect(new URL(page.url()).searchParams.has('q')).toBe(false)
+    await button(ar ? 'رجوع' : 'Back').click()
+    await expect(search).toHaveValue('teacher')
+    await button(ar ? 'مسح البحث' : 'Clear search').click()
+    await expect(search).toHaveValue('')
+    await expect(page.getByRole('heading', { name: activeCourse })).toBeVisible()
+    expect(fixture.posts).toHaveLength(0)
+    expect(fixture.directPosts).toHaveLength(0)
+    expect(operations.filter((action) => action === 'ask')).toHaveLength(1)
+    await checkWidth()
+  })
+
   test(`course group header opens group info in ${language}`, async ({ page, hasTouch }) => {
     const ar = language === 'ar'
     const width = hasTouch ? 320 : 1280
@@ -472,9 +628,9 @@ for (const language of ['en', 'ar']) {
     const closed = page.getByRole('heading', { name: 'Archived course' })
     await expect(active).toBeVisible()
     await expect(direct).toBeVisible()
-    await expect(page.getByRole('button', { name: ar ? 'محادثة جديدة' : 'New chat' })).toHaveCount(
-      0,
-    )
+    await expect(
+      page.getByRole('button', { name: ar ? 'محادثة جديدة' : 'New chat', exact: true }),
+    ).toHaveCount(0)
     await expect(archive).toBeVisible()
     await expect(closed).toBeHidden()
     const [activeBox, directBox, archiveBox] = await Promise.all([

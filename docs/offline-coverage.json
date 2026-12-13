@@ -169,6 +169,8 @@
         "messaging.spec.ts :: chat records, previews and sends a voice note",
         "messaging.spec.ts :: course group header opens group info in en",
         "messaging.spec.ts :: course group header opens group info in ar",
+        "messaging.spec.ts :: Messages opens private assistant chats and searches human conversations in en",
+        "messaging.spec.ts :: Messages opens private assistant chats and searches human conversations in ar",
         "messaging.spec.ts :: inbox orders active courses, direct messages and the closed archive in en",
         "messaging.spec.ts :: inbox orders active courses, direct messages and the closed archive in ar",
         "messaging.spec.ts :: wide chat shows and switches conversations in en",

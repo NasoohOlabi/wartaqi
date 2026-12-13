@@ -177,7 +177,12 @@ test('offline teacher edits reach a second signed-in student over live sync', as
     if (rustBinary) {
       // Use the shipped router and the same two signed-in browsers. The test server
       // disables inference so a real proposal must come from the checked MCP session.
-      await teacher.getByRole('button', { name: 'Site assistant' }).click()
+      await expect(
+        teacher.getByRole('button', { name: 'Site assistant', exact: true }),
+      ).toHaveCount(0)
+      await teacher.getByRole('link', { name: 'Messages', exact: true }).click()
+      const resume = teacher.getByRole('button', { name: 'Open site assistant', exact: true })
+      await resume.click()
       const assistant = teacher.getByRole('dialog', { name: 'Site assistant' })
       await assistant
         .getByLabel('Your question')
@@ -207,7 +212,7 @@ test('offline teacher edits reach a second signed-in student over live sync', as
       await expect(session.getByRole('row', { name: /Sync Student/ })).toContainText('Excused')
       await expect(assistant.locator('time[datetime="2026-11-18"]')).toHaveText('2026-11-18')
       await teacher.reload()
-      await teacher.getByRole('button', { name: 'Site assistant' }).click()
+      await resume.click()
       await expect(session.getByRole('row', { name: /Sync Student/ })).toContainText('Excused')
       await expect(assistant.getByRole('button', { name: 'Confirm change' })).toHaveCount(0)
       const history = await staff.request.post('/api/assistant/chats', {
@@ -254,8 +259,9 @@ test('offline teacher edits reach a second signed-in student over live sync', as
       await ask('which students attended yesterda')
       await expect(chat).toContainText(`Which course should I check for ${yesterday}?`)
       await expect(chat).toContainText('تجريبي 6')
-      await teacher.reload()
-      await teacher.getByRole('button', { name: 'Site assistant' }).click()
+      await teacher.goto('/?page=app&view=messages')
+      await expect(resume).toContainText('do you have access to inline html tool?')
+      await resume.click()
       await expect(chat).toContainText('Which course')
       await ask('in course 6')
       await expect(chat).toContainText(`تجريبي 6 — ${yesterday}`)
@@ -269,8 +275,10 @@ test('offline teacher edits reach a second signed-in student over live sync', as
       await assistant.getByText('Delete chat', { exact: true }).click()
       await assistant.getByRole('button', { name: 'Delete permanently' }).click()
       await expect(actions).toHaveCount(0)
+      await teacher.keyboard.press('Escape')
+      await expect(resume).toContainText('give me small html report of yesterday attendance')
       await teacher.reload()
-      await teacher.getByRole('button', { name: 'Site assistant' }).click()
+      await resume.click()
       await expect(session.getByRole('row', { name: /Sync Student/ })).toBeVisible()
       await expect(actions).toHaveCount(0)
       expect(await eventCount()).toBe(4)

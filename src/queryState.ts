@@ -145,7 +145,7 @@ function sanitizeMessageNavigation(query: URLSearchParams) {
       query.delete('q')
       return
     }
-    if (query.get('messageView') !== 'new') query.delete('q')
+    // Both the inbox and the contact picker use q. An open room clears it above.
   }
   query.delete('messagePeer')
   query.delete('messageCourse')

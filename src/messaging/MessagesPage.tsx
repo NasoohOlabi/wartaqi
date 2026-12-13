@@ -1,11 +1,15 @@
 import {
   ArrowLeft,
+  Archive,
   ChevronDown,
   ChevronRight,
   Megaphone,
   MessageCircle,
   MessagesSquare,
   Plus,
+  Search,
+  UserRound,
+  UsersRound,
   X,
 } from 'lucide-react'
 import {
@@ -17,7 +21,7 @@ import {
   useState,
   type SetStateAction,
 } from 'react'
-import { matchesText } from '../../shared/studentSearch'
+import { createTextFilter, matchesText } from '../../shared/studentSearch'
 import type { CachedAccess } from '../offlineAccess'
 import type { Profile } from '../ProfileMenu'
 import {
@@ -41,8 +45,15 @@ import {
   type ChatSession,
 } from './api'
 import { ChatRoom } from './ChatRoom'
-import type { ConversationKey, DirectContact, DirectRoom, MessageRoom } from './contracts'
+import type {
+  Conversation,
+  ConversationKey,
+  DirectContact,
+  DirectRoom,
+  MessageRoom,
+} from './contracts'
 import type { Draft } from './draft'
+import { InboxAssistant } from './InboxAssistant'
 import { PushPreferences } from './PushPreferences'
 import './messages.css'
 
@@ -161,10 +172,16 @@ export default function MessagesPage({
         back={!chatOpen && (selection || newChat) ? back : undefined}
       />
       <main id="main-content" tabIndex={-1} className="workspace-main">
-        <div className="messages-page" data-chat-open={chatOpen || undefined}>
+        <div
+          className="messages-page"
+          data-chat-open={chatOpen || undefined}
+          data-inbox={(!cached && !selection && !newChat) || undefined}
+        >
           {cached ? (
             <>
               <WorkspacePageHeader title={ar ? 'الرسائل' : 'Messages'} />
+              {/* Keep an existing dialog's uncertain-write warning while offline. */}
+              {!selection && !newChat && <InboxAssistant profile={profile} role={role} />}
               <p role="status">
                 {cached.offline
                   ? ar
@@ -222,6 +239,7 @@ export default function MessagesPage({
                 actions={
                   (canStartChat || courses.data.kind === 'ready') && (
                     <>
+                      {courses.data.kind === 'ready' && <PushPreferences userId={userId} />}
                       {canStartChat && (
                         <button
                           type="button"
@@ -233,17 +251,21 @@ export default function MessagesPage({
                           <Plus size={22} aria-hidden="true" />
                         </button>
                       )}
-                      {courses.data.kind === 'ready' && <PushPreferences userId={userId} />}
                     </>
                   )
                 }
               />
-              <ConversationList
-                courses={courses}
-                direct={direct}
-                archiveOpen={archiveOpen}
-                setArchiveOpen={setArchiveOpen}
-              />
+              <InboxAssistant profile={profile} role={role} />
+              <ConversationSearch search={q} />
+              <div className="message-inbox-list">
+                <ConversationList
+                  courses={courses}
+                  direct={direct}
+                  archiveOpen={archiveOpen}
+                  setArchiveOpen={setArchiveOpen}
+                  search={q}
+                />
+              </div>
             </>
           )}
         </div>
@@ -560,6 +582,44 @@ function LiveConversation({
   )
 }
 
+function ConversationSearch({ search }: { search: string }) {
+  const { language } = useLanguage()
+  const ar = language === 'ar'
+  const searchLabel = ar ? 'البحث في المحادثات' : 'Search conversations'
+  const clearLabel = ar ? 'مسح البحث' : 'Clear search'
+  const searchDirection = search.trim() ? 'auto' : ar ? 'rtl' : 'ltr'
+  const field = useRef<HTMLInputElement>(null)
+
+  return (
+    <div className="message-inbox-search">
+      <Search size={19} aria-hidden="true" />
+      <input
+        ref={field}
+        type="search"
+        dir={searchDirection}
+        value={search}
+        placeholder={searchLabel}
+        aria-label={searchLabel}
+        onChange={(event) => setQuery({ messageView: '', q: event.target.value })}
+      />
+      {search && (
+        <button
+          type="button"
+          className="icon-button message-search-clear"
+          aria-label={clearLabel}
+          title={clearLabel}
+          onClick={() => {
+            setQuery({ messageView: '', q: '' })
+            field.current?.focus()
+          }}
+        >
+          <X size={18} aria-hidden="true" />
+        </button>
+      )}
+    </div>
+  )
+}
+
 function ConversationList({
   courses,
   direct,
@@ -567,6 +627,7 @@ function ConversationList({
   setArchiveOpen,
   current,
   activeDirectRoom,
+  search = '',
 }: {
   courses: ChatQuery<MessageRoom[]>
   direct: ChatQuery<DirectRoom[]>
@@ -574,53 +635,88 @@ function ConversationList({
   setArchiveOpen: (open: boolean) => void
   current?: ConversationKey
   activeDirectRoom?: DirectRoom
+  search?: string
 }) {
   const { language } = useLanguage()
   const ar = language === 'ar'
   const Heading = current ? 'h3' : 'h2'
-  const active =
-    courses.data.kind === 'ready' ? courses.data.value.filter((room) => room.courseOpen) : []
-  const closed =
-    courses.data.kind === 'ready' ? courses.data.value.filter((room) => !room.courseOpen) : []
-  const listedDirect = direct.data.kind === 'ready' ? direct.data.value : []
-  const directRooms =
-    activeDirectRoom && !listedDirect.some((room) => room.peerId === activeDirectRoom.peerId)
-      ? [activeDirectRoom, ...listedDirect]
-      : listedDirect
+  const filter = useMemo(() => {
+    const courseRooms = courses.data.kind === 'ready' ? courses.data.value : []
+    const listedDirect = direct.data.kind === 'ready' ? direct.data.value : []
+    const directRooms =
+      activeDirectRoom && !listedDirect.some((room) => room.peerId === activeDirectRoom.peerId)
+        ? [activeDirectRoom, ...listedDirect]
+        : listedDirect
+    return createTextFilter<Conversation>([...courseRooms, ...directRooms], (room) =>
+      'peerId' in room ? room.peerName : `${room.courseName} ${roomName(room, language)}`,
+    )
+  }, [activeDirectRoom, courses.data, direct.data, language])
+  const active: MessageRoom[] = []
+  const closed: MessageRoom[] = []
+  const directRooms: DirectRoom[] = []
+  for (const room of filter(search)) {
+    if ('peerId' in room) directRooms.push(room)
+    else if (room.courseOpen) active.push(room)
+    else closed.push(room)
+  }
+  const searching = Boolean(search.trim())
+  const noMatches =
+    searching &&
+    courses.data.kind === 'ready' &&
+    direct.data.kind === 'ready' &&
+    !active.length &&
+    !directRooms.length &&
+    !closed.length
+
   return (
     <>
       <ChatStatus kind={courses.data.kind} retry={courses.refresh} sidebar={Boolean(current)} />
       {active.length > 0 && <CourseRooms rooms={active} language={language} current={current} />}
-      <section className="panel message-course" aria-labelledby="direct-messages-heading">
-        <Heading id="direct-messages-heading">
-          {ar ? 'الرسائل المباشرة' : 'Direct messages'}
-        </Heading>
-        {(direct.data.kind === 'ready' || directRooms.length > 0) && (
-          <DirectRooms
-            rooms={directRooms}
-            emptyMessage={ar ? 'لا توجد رسائل مباشرة بعد.' : 'No direct messages yet.'}
-            current={current}
+      {(!searching || directRooms.length > 0 || direct.data.kind !== 'ready') && (
+        <section
+          className={current ? 'panel message-course' : 'message-course'}
+          aria-labelledby="direct-messages-heading"
+        >
+          <Heading id="direct-messages-heading">
+            {ar ? 'الرسائل المباشرة' : 'Direct messages'}
+          </Heading>
+          {(direct.data.kind === 'ready' || directRooms.length > 0) && (
+            <DirectRooms
+              rooms={directRooms}
+              emptyMessage={ar ? 'لا توجد رسائل مباشرة بعد.' : 'No direct messages yet.'}
+              current={current}
+              inbox={!current}
+            />
+          )}
+          <ChatStatus
+            kind={direct.data.kind}
+            retry={direct.refresh}
+            scope="direct"
+            sidebar={Boolean(current)}
           />
-        )}
-        <ChatStatus
-          kind={direct.data.kind}
-          retry={direct.refresh}
-          scope="direct"
-          sidebar={Boolean(current)}
-        />
-      </section>
+        </section>
+      )}
       {closed.length > 0 && (
         <details
+          key={searching ? 'search' : 'inbox'}
           className="message-course-archive"
-          open={archiveOpen}
-          onToggle={(event) => setArchiveOpen(event.currentTarget.open)}
+          open={searching || archiveOpen}
+          onToggle={searching ? undefined : (event) => setArchiveOpen(event.currentTarget.open)}
         >
-          <summary className="panel message-archive-summary">
-            {ar ? 'أرشيف الدورات المغلقة' : 'Closed course archive'}
-            <ChevronDown size={20} aria-hidden="true" />
+          <summary
+            className={current ? 'panel message-archive-summary' : 'message-archive-summary'}
+          >
+            {!current && <Archive size={19} aria-hidden="true" />}
+            <span>{ar ? 'أرشيف الدورات المغلقة' : 'Closed course archive'}</span>
+            <ChevronDown className="message-archive-chevron" size={18} aria-hidden="true" />
           </summary>
           <CourseRooms rooms={closed} language={language} current={current} />
         </details>
+      )}
+      {noMatches && (
+        <p className="muted message-list-empty" role="status">
+          {ar ? 'لا توجد محادثات مطابقة للبحث.' : 'No conversations match your search.'}
+        </p>
       )}
     </>
   )
@@ -691,10 +787,12 @@ function DirectRooms({
   rooms,
   emptyMessage,
   current,
+  inbox = false,
 }: {
   rooms: (DirectRoom | DirectContact)[]
   emptyMessage: string
   current?: ConversationKey
+  inbox?: boolean
 }) {
   const { language } = useLanguage()
   const roles =
@@ -712,7 +810,9 @@ function DirectRooms({
       {rooms.map((room) => (
         <li key={room.peerId}>
           <ConversationButton
-            icon={MessageCircle}
+            icon={inbox ? UserRound : MessageCircle}
+            initials={inbox ? peerInitials(room.peerName) : undefined}
+            avatarKind="direct"
             name={room.peerName}
             detail={'peerRole' in room ? roles[room.peerRole] : undefined}
             selection={room}
@@ -722,6 +822,15 @@ function DirectRooms({
       ))}
     </ul>
   )
+}
+
+function peerInitials(name: string) {
+  const words = name.match(/[\p{L}\p{N}][\p{L}\p{M}\p{N}]*/gu)
+  return words
+    ?.slice(0, 2)
+    .map((word) => word.match(/^[\p{L}\p{N}]\p{M}*/u)?.[0])
+    .join('')
+    .toLocaleUpperCase()
 }
 
 function CourseRooms({
@@ -743,21 +852,26 @@ function CourseRooms({
   return (
     <div className="message-course-grid">
       {[...courses].map(([id, course]) => (
-        <section className="panel message-course" key={id}>
+        <section className={current ? 'panel message-course' : 'message-course'} key={id}>
           <Heading>
             <bdi>{course.name}</bdi>
           </Heading>
           <ul>
-            {course.rooms.map((room) => (
-              <li key={room.groupId}>
-                <ConversationButton
-                  icon={room.groupId === 'announcements' ? Megaphone : MessagesSquare}
-                  name={roomName(room, language)}
-                  selection={room}
-                  current={current}
-                />
-              </li>
-            ))}
+            {course.rooms.map((room) => {
+              const announcement = room.groupId === 'announcements'
+              const unassigned = room.groupId === 'unassigned'
+              return (
+                <li key={room.groupId}>
+                  <ConversationButton
+                    icon={announcement ? Megaphone : current ? MessagesSquare : UsersRound}
+                    avatarKind={announcement ? 'announcement' : unassigned ? 'unassigned' : 'group'}
+                    name={roomName(room, language)}
+                    selection={room}
+                    current={current}
+                  />
+                </li>
+              )
+            })}
           </ul>
         </section>
       ))}
@@ -767,12 +881,16 @@ function CourseRooms({
 
 function ConversationButton({
   icon: Icon,
+  avatarKind,
+  initials,
   name,
   detail,
   selection,
   current,
 }: {
   icon: typeof MessageCircle
+  avatarKind: 'announcement' | 'group' | 'unassigned' | 'direct'
+  initials?: string
   name: string
   detail?: string
   selection: ConversationKey
@@ -803,7 +921,9 @@ function ConversationButton({
       aria-current={active ? 'page' : undefined}
       onClick={open}
     >
-      <Icon size={20} aria-hidden="true" />
+      <span className="message-room-avatar" data-kind={avatarKind} aria-hidden="true">
+        {initials ? <span dir="auto">{initials}</span> : <Icon size={20} />}
+      </span>
       <span>
         <bdi>{name}</bdi>
         {detail && <small className="muted block">{detail}</small>}
