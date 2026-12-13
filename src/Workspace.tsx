@@ -76,6 +76,7 @@ import { WorkspaceLoading } from './WorkspaceLoading'
 import { AdminConsole } from './AdminConsole'
 import { InvitationMessageViewer } from './InvitationMessageViewer'
 import { StudentAttendance } from './StudentAttendance'
+import { StudentAttendanceCalendar } from './StudentAttendanceCalendar'
 import { CoursePageHeader, Courses } from './Courses'
 import { WorkspacePageHeader } from './WorkspacePageHeader'
 import { WorkspaceBackButton } from './WorkspaceBackButton'
@@ -1187,6 +1188,11 @@ function StudentDetails({
       value: (row) => t(row.value.status),
     },
   ])
+  const [historyView, setHistoryView] = useState<'calendar' | 'table'>()
+  const tableState = detailTable.table.getState()
+  const showTable = historyView
+    ? historyView === 'table'
+    : !!(tableState.sorting.length || tableState.columnFilters.length)
   if (!student)
     return (
       <section className="panel">
@@ -1627,19 +1633,28 @@ function StudentDetails({
           )}
         </section>
         <section className="panel student-details-history">
-          <details key={courseId} open={selectedCourse?.open === true}>
+          <details key={`${student.studentId}:${courseId}`} open={selectedCourse?.open === true}>
             <summary>{historyLabel}</summary>
-            {detailRecords.length ? (
-              <>
-                <TableToolbar model={detailTable} className="mb-2 justify-end">
-                  {null}
+            <div role="region" aria-label={historyLabel}>
+              {!!detailRecords.length && (
+                <TableToolbar model={showTable ? detailTable : undefined} className="mb-2">
+                  <button
+                    className="secondary min-h-11"
+                    type="button"
+                    onClick={() => setHistoryView(showTable ? 'calendar' : 'table')}
+                  >
+                    {showTable
+                      ? ar
+                        ? 'عرض التقويم'
+                        : 'Show calendar'
+                      : ar
+                        ? 'عرض الجدول'
+                        : 'Show table'}
+                  </button>
                 </TableToolbar>
-                <div
-                  className="role-table-scroll"
-                  tabIndex={0}
-                  role="region"
-                  aria-label={historyLabel}
-                >
+              )}
+              {detailRecords.length && showTable ? (
+                <div className="role-table-scroll" tabIndex={0}>
                   <table className="mobile-record-table role-table">
                     <TableHeader model={detailTable} />
                     <tbody>
@@ -1647,12 +1662,7 @@ function StudentDetails({
                         <tr key={event.id}>
                           <td data-label={ar ? 'التاريخ' : 'Date'}>{value.date}</td>
                           <td data-label={ar ? 'الدورة' : 'Course'}>
-                            {courses.find((course) =>
-                              memberships.some(
-                                (entry) =>
-                                  entry.id === value.enrollmentId && entry.courseId === course.id,
-                              ),
-                            )?.name || (ar ? 'بلا دورة' : 'No course')}
+                            {attendanceCourseName(value.enrollmentId)}
                           </td>
                           <td data-label={ar ? 'الحالة' : 'Status'}>{t(value.status)}</td>
                         </tr>
@@ -1660,10 +1670,13 @@ function StudentDetails({
                     </tbody>
                   </table>
                 </div>
-              </>
-            ) : (
-              <p className="muted">{ar ? 'لا توجد سجلات حضور' : 'No attendance records'}</p>
-            )}
+              ) : (
+                <StudentAttendanceCalendar
+                  records={detailRecords}
+                  courseName={attendanceCourseName}
+                />
+              )}
+            </div>
           </details>
         </section>
       </div>

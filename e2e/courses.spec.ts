@@ -2948,7 +2948,7 @@ test('administrator no-course Students includes the complete inactive register',
       payload: {
         kind: 'attendance',
         studentId: secondStudentId,
-        date: '2026-01-03',
+        date: '2026-01-01',
         status: 'excused',
       },
     },
@@ -3035,12 +3035,25 @@ test('administrator no-course Students includes the complete inactive register',
   await expect(results.locator('tbody tr').filter({ hasText: 'Withdrawn Course' })).toContainText(
     'Pending',
   )
-  const history = detail.locator('details')
+  const history = detail.locator('.student-details-history details')
   await expect(history).not.toHaveAttribute('open', '')
   await history.locator('summary').click()
-  await expect(
-    detail.getByRole('region', { name: 'Attendance history' }).locator('tbody tr'),
-  ).toHaveCount(2)
+  const calendar = detail.getByRole('region', { name: 'Attendance history' })
+  const grid = calendar.getByRole('table')
+  const recordedDay = grid.getByRole('button')
+  const selectedDay = calendar.getByRole('region')
+  await expect(recordedDay).toHaveCount(1)
+  await expect(recordedDay.locator('time')).toHaveAttribute('datetime', '2026-01-01')
+  await expect(recordedDay).toHaveAccessibleName(/Present.*Excused/)
+  const marks = selectedDay.getByRole('listitem')
+  await expect(marks).toHaveCount(2)
+  await expect(marks.filter({ hasText: 'Synthetic Course' }).getByText('Present')).toBeVisible()
+  await expect(marks.filter({ hasText: 'No course' }).getByText('Excused')).toBeVisible()
+  const correctedDate = grid
+    .locator('td')
+    .filter({ has: page.locator('time[datetime="2026-01-02"]') })
+  await expect(correctedDate).toBeVisible()
+  await expect(correctedDate.getByRole('button')).toHaveCount(0)
   await page.reload()
   await expect(
     detail.locator('.student-detail-totals').getByText('50.0%', { exact: true }),
@@ -3053,6 +3066,10 @@ test('administrator no-course Students includes the complete inactive register',
     detail.locator('.student-detail-totals').getByText('100.0%', { exact: true }),
   ).toBeVisible()
   await expect(history).toHaveAttribute('open', '')
+  await expect(recordedDay).toHaveCount(1)
+  await expect(recordedDay).toHaveAccessibleName(/Present/)
+  await expect(marks).toHaveCount(1)
+  await expect(marks.getByText('Synthetic Course', { exact: true })).toBeVisible()
   await page.goBack()
   await expect(
     detail.locator('.student-detail-totals').getByText('50.0%', { exact: true }),
@@ -3062,6 +3079,8 @@ test('administrator no-course Students includes the complete inactive register',
   await page.goto(`/?page=app&view=student&tab=roster&student=${secondStudentId}&course=${courseB}`)
   await expect(history.locator('summary')).toBeVisible()
   await expect(history).not.toHaveAttribute('open', '')
+  await history.locator('summary').click()
+  await expect(calendar.getByText('No attendance records', { exact: true })).toBeVisible()
   await page.goBack()
   await page.goto('/?page=app&view=student&tab=roster&student=20000000-0000-4000-8000-000000000099')
   await expect(page.getByText('Student unavailable')).toBeVisible()

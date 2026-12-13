@@ -1,4 +1,11 @@
-import { mockSyntheticNotebook, openNotebookHistory } from './syntheticNotebook'
+import { courseId, mockSyntheticNotebook, openNotebookHistory } from './syntheticNotebook'
+import {
+  earlierDate,
+  missedDates,
+  mockDashboardAbsences,
+  secondCourse,
+  sharedAbsenceNames,
+} from './dashboardAbsencesFixture'
 import { clickRecordAction } from './recordActions'
 import { clickAccountAction } from './profileActions'
 import { expect, test } from '@playwright/test'
@@ -217,66 +224,74 @@ test('dashboard charts and alphabetic attendance reflect immediate marks', async
   await expect(page.getByText('1 marked, 1 unmarked')).toBeVisible()
 })
 
-test('follow-up uses recorded absences through the selected date', async ({ page }) => {
-  const firstDate = '2026-12-12'
-  const secondDate = '2026-12-16'
-  await mockSyntheticNotebook(page, { role: 'teacher', sessionDate: firstDate })
-  await page.goto(`/?page=app&date=${firstDate}`)
+test('follow-up uses recorded absences through the selected date', async ({ page }, testInfo) => {
+  const endDate = missedDates[5]
+  await mockDashboardAbsences(page)
+  await page.goto(`/?page=app&tab=dashboard&course=${courseId}&date=${endDate}`)
 
-  await page.getByRole('button', { name: /Continue attendance/i }).click()
-  await page
-    .getByLabel('Attendance for Omar')
-    .getByRole('button', { name: 'absent', exact: true })
-    .click()
-  await page.getByLabel('Session date').fill(secondDate)
-  await page.getByRole('button', { name: 'Omar', exact: true }).click()
-  await page
-    .getByRole('region', { name: 'Attendance', exact: true })
-    .getByRole('button', { name: 'excused', exact: true })
-    .click()
-  await page.goBack()
-  const followingDate = new Date(`${secondDate}T00:00:00Z`)
-  for (let index = 0; index < 4; index += 1) {
-    followingDate.setUTCDate(followingDate.getUTCDate() + 1)
-    await page.getByLabel('Session date').fill(followingDate.toISOString().slice(0, 10))
-    await page
-      .getByLabel('Attendance for Omar')
-      .getByRole('button', { name: 'present', exact: true })
-      .click()
+  const followup = page.locator('.dashboard-followups')
+  const groups = followup.locator(':scope > li')
+  const shared = groups.first()
+  const dates = shared.getByRole('list', { name: 'Missed dates' }).locator('time')
+  const values = (times: typeof dates) =>
+    times.evaluateAll((elements) => elements.map((time) => time.getAttribute('datetime')))
+  await expect(groups).toHaveCount(5)
+  await expect(shared.getByText('6 absences', { exact: true })).toBeVisible()
+  await expect(shared.getByRole('list', { name: 'Missed dates' })).toHaveCount(1)
+  await expect(shared.getByRole('button')).toHaveCount(sharedAbsenceNames.length)
+  for (const name of sharedAbsenceNames) {
+    await expect(shared.getByRole('button', { name, exact: true })).toBeVisible()
   }
-  await page.getByRole('button', { name: 'Dashboard', exact: true }).click()
-  const strip = page.getByRole('list', { name: 'Recent attendance for Omar' })
-  const cards = strip.getByRole('listitem')
-  await expect(cards).toHaveCount(6)
-  for (const [index, [status, color]] of [
-    ['absent', 'rgb(220, 38, 38)'],
-    ['excused', 'rgb(161, 98, 7)'],
-    ['present', 'rgb(22, 128, 60)'],
-  ].entries()) {
-    const card = cards.nth(index)
-    await expect(card).toHaveCSS('border-block-start-color', color)
-    await expect(card.locator('span')).toHaveCSS('width', '1px')
-    expect(await card.ariaSnapshot()).toContain(status)
-  }
-  await expect(page.getByText('1 absence', { exact: true })).toBeVisible()
+  expect(await values(dates)).toEqual(missedDates)
 
-  const dateLabel = page.locator(`.dashboard-strip time[datetime="${secondDate}"]`)
-  await expect(dateLabel).toHaveText(/^Wednesday,? 16\/12$/)
-  await expect(page.locator('.toast-viewport [data-slot="toast"]')).toHaveCount(0, {
-    timeout: 8000,
-  })
+  const bilal = groups.filter({ has: page.getByRole('button', { name: 'Bilal', exact: true }) })
+  const hala = groups.filter({ has: page.getByRole('button', { name: 'Hala', exact: true }) })
+  await expect(bilal.getByRole('button')).toHaveText(['Bilal', 'Dana'])
+  await expect(bilal).toContainText('5 absences')
+  await expect(hala).toContainText('5 absences')
+  expect(await values(bilal.locator('time'))).toEqual(missedDates.slice(1))
+  expect(await values(hala.locator('time'))).toEqual(missedDates.filter((_, index) => index !== 1))
+
+  const expand = page.getByRole('button', { name: 'Show all groups (7)' })
+  await expect(followup.getByRole('button', { name: 'Tariq' })).toHaveCount(0)
+  await expect(expand).toHaveAttribute('aria-expanded', 'false')
+  await expand.press('Enter')
+  const collapse = page.getByRole('button', { name: 'Show less' })
+  await expect(collapse).toHaveAttribute('aria-expanded', 'true')
+  await expect(collapse).toBeFocused()
+  await expect(groups).toHaveCount(7)
+  for (const name of ['Tariq', 'Yara']) {
+    await expect(followup.getByRole('button', { name })).toBeVisible()
+  }
+  for (const name of [
+    'Ahmad',
+    'Earlier absence',
+    'Future absence',
+    'Inactive student',
+    'Withdrawn member',
+    'Other course only',
+  ]) {
+    await expect(followup.getByRole('button', { name })).toHaveCount(0)
+  }
+  await collapse.press('Enter')
+  await expect(expand).toBeFocused()
+  await expect(groups).toHaveCount(5)
+
+  const dateLabel = shared.locator(`.dashboard-strip time[datetime="${endDate}"]`)
+  await expect(dateLabel).toHaveText(/^Saturday,? 12\/12$/)
   for (const language of ['en', 'ar']) {
     if (language === 'ar') {
       await clickAccountAction(page, 'العربية')
+      await expect(shared.getByRole('list', { name: 'تواريخ الغياب' })).toBeVisible()
       await expect(dateLabel).toHaveText(
-        /^الأربعاء، \p{Decimal_Number}{1,2}\u200f?\/\p{Decimal_Number}{1,2}$/u,
+        /^السبت، \p{Decimal_Number}{2}\u200f?\/\p{Decimal_Number}{2}$/u,
       )
     }
     await page.evaluate(() => document.fonts.ready)
-    for (const width of [320, 360, 390, 430, 662, 1280]) {
-      await page.setViewportSize({ width, height: 844 })
+    for (const width of testInfo.project.name === 'mobile' ? [320, 662, 800] : [1280]) {
+      await page.setViewportSize({ width, height: width === 800 ? 360 : 844 })
       const label = `${language} at ${width}px`
-      const layout = await page.locator('.dashboard-strip time').evaluateAll((dates) => {
+      const layout = await shared.locator('time').evaluateAll((dates) => {
         const range = document.createRange()
         return {
           rows: new Set(dates.map((date) => date.parentElement?.getBoundingClientRect().top)).size,
@@ -304,17 +319,60 @@ test('follow-up uses recorded absences through the selected date', async ({ page
         expect(layout.rows, label).toBe(1)
       }
       if (width === 320) expect(layout.rows, label).toBeGreaterThan(1)
-      if (width === 390 || width === 1280) {
-        await mkdir('.artifacts/verification', { recursive: true })
-        await page.screenshot({
-          path: `.artifacts/verification/dashboard-date-page-${width}-${language}.png`,
+      const targets = await shared.getByRole('button').evaluateAll((buttons) =>
+        buttons.every((button) => {
+          const box = button.getBoundingClientRect()
+          return box.width >= 44 && box.height >= 44 && box.left >= 0 && box.right <= innerWidth
+        }),
+      )
+      expect(targets, label).toBe(true)
+      if (width !== 662) {
+        const screenshot = testInfo.outputPath(`dashboard-groups-${width}-${language}.png`)
+        await shared.screenshot({ path: screenshot })
+        await testInfo.attach(`Dashboard groups ${label}`, {
+          path: screenshot,
+          contentType: 'image/png',
         })
       }
     }
   }
   await clickAccountAction(page, 'English')
-  await page.getByLabel('Session date').fill(firstDate)
-  await expect(strip.locator('li')).toHaveCount(1)
-  await page.getByRole('button', { name: 'Omar', exact: true }).click()
+  const date = page.getByLabel('Session date')
+  await date.fill('2026-12-11')
+  const omar = followup.getByRole('button', { name: 'Omar', exact: true })
+  const omarGroup = groups.filter({ has: page.getByRole('button', { name: 'Omar', exact: true }) })
+  await expect(omarGroup).toContainText('5 absences')
+  expect(await values(omarGroup.locator('time'))).toEqual(missedDates.slice(0, -1))
+  await expand.press('Enter')
+  const earlier = groups.filter({ hasText: 'Earlier absence' })
+  await expect(earlier.locator('time')).toHaveAttribute('datetime', earlierDate)
+  await date.fill(endDate)
+  await expect(earlier).toHaveCount(0)
+
+  if (testInfo.project.name === 'mobile') await omar.tap()
+  else await omar.press('Enter')
   await expect(page.getByRole('heading', { name: 'Student information' })).toBeVisible()
+  await expect(page).toHaveURL(
+    (url) =>
+      url.searchParams.get('course') === courseId && url.searchParams.get('date') === endDate,
+  )
+  const profileSession = page.locator('.student-attendance-session')
+  await expect(profileSession.getByText('absent', { exact: true })).toBeVisible()
+  await expect(profileSession.locator('time')).toHaveAttribute('datetime', endDate)
+  await page.getByRole('button', { name: 'Back to dashboard' }).first().click()
+  await expect(omar).toBeVisible()
+
+  await page.getByLabel(/Change course/).click()
+  await page.getByRole('button', { name: secondCourse.name, exact: true }).click()
+  await expect(date).toHaveValue(endDate)
+  await expect(groups).toHaveCount(1)
+  await expect(shared.getByRole('button')).toHaveText(['Omar', 'Other course only'])
+  await expect(shared.locator('time')).toHaveAttribute('datetime', endDate)
+  await page.getByRole('button', { name: 'Take attendance' }).click()
+  await expect(page).toHaveURL(
+    (url) =>
+      url.searchParams.get('tab') === 'attendance' &&
+      url.searchParams.get('course') === secondCourse.id &&
+      url.searchParams.get('date') === endDate,
+  )
 })

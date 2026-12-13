@@ -98,7 +98,7 @@ test('dark attendance uses charcoal surfaces, a blue primary action and red abse
 
   const navigation = page.locator('.workspace-rail')
   const followup = page.locator('.dashboard-insight')
-  const absenceTile = followup.locator('.dashboard-mark-absent')
+  const absenceTile = followup.locator('.dashboard-mark')
   for (const language of ['en', 'ar']) {
     if (language === 'ar') await clickAccountAction(page, 'العربية')
     await expect(page.locator('html')).toHaveAttribute('dir', language === 'ar' ? 'rtl' : 'ltr')

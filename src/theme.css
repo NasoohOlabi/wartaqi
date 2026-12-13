@@ -134,15 +134,7 @@
 :root[data-theme='dark'] .dashboard-mark {
   background: var(--dark-card);
   color: var(--dark-text);
-}
-:root[data-theme='dark'] .dashboard-mark-present {
-  border-block-start-color: var(--dark-present);
-}
-:root[data-theme='dark'] .dashboard-mark-absent {
   border-block-start-color: var(--dark-absent);
-}
-:root[data-theme='dark'] .dashboard-mark-excused {
-  border-block-start-color: var(--dark-excused);
 }
 :root[data-theme='dark'] .home-curriculum li::marker {
   color: var(--dark-accent);
