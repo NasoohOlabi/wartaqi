@@ -1,5 +1,5 @@
-import { ChevronDown, ChevronUp } from 'lucide-react'
-import { useId, useState } from 'react'
+import { ArrowUpRight, ChevronDown, ChevronUp } from 'lucide-react'
+import { useId, useState, type ReactNode } from 'react'
 import {
   attendanceStatuses,
   attendanceStatusLabels,
@@ -7,6 +7,8 @@ import {
   parseSessionAnswer,
   type SessionAnswer,
 } from './assistantSessionAnswer'
+import { attendanceLinkHref } from './queryState'
+import type { AssistantAttendanceLink } from './siteAssistantApi'
 import { useLanguage, type Language } from './useLanguage'
 import './assistantAnswer.css'
 
@@ -18,6 +20,9 @@ const labels = {
     status: 'Status',
     showAll: 'Show all',
     showFewer: 'Show fewer',
+    openSession: 'Open full attendance table',
+    openAttendance: 'Open attendance',
+    newTab: ' (opens in a new tab)',
     rowCount: (shown: number, total: number) =>
       shown === total
         ? `${total} ${total === 1 ? 'record' : 'records'} in this reply`
@@ -29,6 +34,9 @@ const labels = {
     status: 'الحالة',
     showAll: 'عرض الكل',
     showFewer: 'عرض أقل',
+    openSession: 'فتح جدول الحضور الكامل',
+    openAttendance: 'فتح صفحة الحضور',
+    newTab: ' (يفتح في علامة تبويب جديدة)',
     rowCount: (shown: number, total: number) =>
       shown === total
         ? `عدد السجلات في الرد ${total}`
@@ -86,7 +94,15 @@ function ProseAnswer({ text }: { text: string }) {
   )
 }
 
-function SessionAttendance({ answer, language }: { answer: SessionAnswer; language: Language }) {
+function SessionAttendance({
+  answer,
+  language,
+  link,
+}: {
+  answer: SessionAnswer
+  language: Language
+  link: ReactNode
+}) {
   const word = labels[language]
   const marks = attendanceStatusLabels[language]
   const [expanded, setExpanded] = useState(false)
@@ -105,6 +121,7 @@ function SessionAttendance({ answer, language }: { answer: SessionAnswer; langua
           {answer.date}
         </time>
       </div>
+      {link}
       {answer.empty ? (
         <p dir="auto">{answer.empty}</p>
       ) : (
@@ -185,16 +202,38 @@ function SessionAttendance({ answer, language }: { answer: SessionAnswer; langua
   )
 }
 
-export function AssistantAnswer({ text }: { text: string }) {
+export function AssistantAnswer({
+  text,
+  attendanceLink,
+}: {
+  text: string
+  attendanceLink?: AssistantAttendanceLink
+}) {
   const { language } = useLanguage()
   const session = parseSessionAnswer(text)
+  const word = labels[language]
+  const link = attendanceLink && (
+    <a
+      className="assistant-answer-link"
+      href={attendanceLinkHref(attendanceLink)}
+      target="_blank"
+      rel="noopener noreferrer"
+    >
+      <span>{attendanceLink.page === 'attendance' ? word.openAttendance : word.openSession}</span>
+      <span className="sr-only">{word.newTab}</span>
+      <ArrowUpRight size={16} aria-hidden="true" />
+    </a>
+  )
 
   return (
     <div className="assistant-answer">
       {session ? (
-        <SessionAttendance key={text} answer={session} language={language} />
+        <SessionAttendance key={text} answer={session} language={language} link={link} />
       ) : (
-        <ProseAnswer text={text} />
+        <>
+          <ProseAnswer text={text} />
+          {link}
+        </>
       )}
     </div>
   )

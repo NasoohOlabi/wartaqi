@@ -19,6 +19,254 @@ struct Course {
     open: bool,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(untagged, rename_all_fields = "camelCase", deny_unknown_fields)]
+pub enum AttendanceLink {
+    Session {
+        course_id: String,
+        date: String,
+    },
+    Page {
+        page: AttendancePage,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        course_id: Option<String>,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AttendancePage {
+    Attendance,
+}
+
+pub(super) enum LinkRequest<'a> {
+    Link {
+        previous: Option<&'a AttendanceLink>,
+        attendance_page: bool,
+    },
+    PageCourse(String),
+}
+
+enum PageCourse<'a> {
+    Selected(&'a str),
+    Number(&'a str),
+}
+
+impl<'a> LinkRequest<'a> {
+    pub(super) fn detect(question: &str, previous: Option<&'a AttendanceLink>) -> Option<Self> {
+        let subject = intent::words(question);
+        if matches!(previous, Some(AttendanceLink::Page { .. }))
+            && let Some(number) = schema::regex(
+                r"^(?:(?:in |for )?(?:course|class)(?: number)? |(?:في )?(?:بالدورة|للدورة|دورة|الدورة|الحلقة|حلقة)(?: رقم)? )?([0-9]+)$",
+            )
+            .and_then(|pattern| pattern.captures(&subject))
+        {
+            return Some(Self::PageCourse(number[1].to_owned()));
+        }
+
+        let subject = schema::regex(r"\b(?:please|now|right now|لو سمحت|من فضلك|هلا|هلق|الان)\b")
+            .expect("link request filler")
+            .replace_all(&subject, " ");
+        let subject = subject.split_whitespace().collect::<Vec<_>>().join(" ");
+        let english = schema::regex(
+            concat!(
+                r"^(?:(?:(?:can|could|would) you )?(?:give me|send(?: me)?|show(?: me)?|share(?: with me)?|open|take me to)",
+                r"|(?:can|could|may) i (?:get|have|open)|what(?: is| s)|where (?:is|(?:can|do) i (?:find|open|see|get))) ",
+            ),
+        )
+        .expect("English link request");
+        let arabic = schema::regex(concat!(
+            r"^(?:(?:ممكن|فيك|فيني|هل يمكنك)(?: ان)? |(?:وين|اين)(?: (?:بلاقي|الاقي|اجد|افتح))? ",
+            r"|(?:ما|شو|ايش)(?: هو| هي)? )?",
+            r"(?:(?:تعطيني|عطيني|اعطيني|اعطني|تبعتلي|ابعتلي|تبعت لي|ترسل لي|ترسلي|ارسل لي|ارسل|ارسال|هات|بدي|افتح|ورجيني) )?",
+        ))
+        .expect("Arabic link request");
+        let destination = english.replace(&subject, "");
+        let destination = arabic.replace(&destination, "");
+        // The Arabic link typo is accepted only with the explicit attendance page name.
+        let attendance_page = matches(
+            concat!(
+                r"^(?:the |a )?(?:(?:link|url) (?:to|for|of) (?:the )?attendance(?: page)?|attendance page(?: (?:link|url))?|attendance (?:link|url))(?: for me)?$",
+                r"|^(?:(?:ال)?(?:رابط|لينك|را[بو][طي]) )?(?:ال|لل|ل)?صفح[ةه] (?:ال)?حضور$",
+                r"|^(?:ال)?(?:رابط|لينك) (?:ال|لل|ل)?حضور$",
+            ),
+            &destination,
+        );
+        (attendance_page
+            || matches(
+                concat!(
+                    r"^(?:the |a |that |this )?(?:(?:website |(?:full )?attendance (?:table |session |list ))?(?:link|url))",
+                    r"(?: (?:to|for) (?:the |that |this )?(?:full )?(?:attendance )?(?:table|session|list))?(?: for me)?$",
+                    r"|^(?:ال)?(?:رابط|لينك)(?: (?:الجدول|جدول الحضور|للجدول|لجدول الحضور|للجلسة))?$",
+                ),
+                &destination,
+            ))
+        .then_some(Self::Link {
+            previous,
+            attendance_page,
+        })
+    }
+
+    pub(super) async fn answer(
+        self,
+        legacy_focus: Option<&Attendance>,
+        lang: Language,
+        catalog: &[Allowed],
+        turn: &mut Turn<'_, impl Backend>,
+    ) -> Reply {
+        let (previous, attendance_page) = match self {
+            Self::Link {
+                previous,
+                attendance_page,
+            } => (previous, attendance_page),
+            Self::PageCourse(number) => {
+                return answer_page(Some(PageCourse::Number(&number)), lang, catalog, turn).await;
+            }
+        };
+        match (previous, legacy_focus) {
+            (Some(AttendanceLink::Session { course_id, date }), _) => {
+                answer_session(course_id, date, lang, catalog, turn).await
+            }
+            (Some(AttendanceLink::Page { course_id, .. }), _) => {
+                let course = course_id.as_deref().map(PageCourse::Selected);
+                answer_page(course, lang, catalog, turn).await
+            }
+            (
+                None,
+                Some(Attendance {
+                    own: false,
+                    course: Some(CourseRef::Selected(course_id)),
+                    date,
+                    ..
+                }),
+            ) => match date {
+                Some(date) => answer_session(course_id, date, lang, catalog, turn).await,
+                None => {
+                    answer_page(Some(PageCourse::Selected(course_id)), lang, catalog, turn).await
+                }
+            },
+            (None, _) if attendance_page => answer_page(None, lang, catalog, turn).await,
+            (None, _) => {
+                turn.observation.mark(Signal::Clarification);
+                reply(
+                    lang,
+                    "Which page do you want to open? For example, you can ask for the attendance page.",
+                    "رابط أي صفحة بدك؟ مثلاً، فيك تطلب رابط صفحة الحضور.",
+                )
+            }
+        }
+    }
+}
+
+async fn answer_session(
+    course_id: &str,
+    date: &str,
+    lang: Language,
+    catalog: &[Allowed],
+    turn: &mut Turn<'_, impl Backend>,
+) -> Reply {
+    let result = async {
+        if !schema::uuid(course_id) || !schema::date(date) {
+            return Err("invalid attendance link".into());
+        }
+        let view = tool(catalog, Name::GetCourseAttendanceView).ok_or("session unavailable")?;
+        let available = courses(catalog, turn).await?;
+        let course = available
+            .iter()
+            .find(|course| course.id == course_id && course.open)
+            .ok_or("course unavailable")?;
+        let raw = turn.read(view, args(course, date, lang)).await?;
+        check_session(&Session::parse(&raw)?, course, date)?;
+        Result::Ok(format!(
+            "{} {} — {date}",
+            lang.text("Attendance table for", "جدول الحضور لدورة"),
+            course.name,
+        ))
+    }
+    .await;
+    match result {
+        Ok(text) => {
+            turn.attendance_link = Some(AttendanceLink::Session {
+                course_id: course_id.into(),
+                date: date.into(),
+            });
+            Reply::Answer(text)
+        }
+        Err(_) => {
+            turn.observation.mark(Signal::Unavailable);
+            reply(
+                lang,
+                "I couldn’t verify the attendance table. Ask for the course and date again.",
+                "تعذر التحقق من جدول الحضور. اطلب الدورة والتاريخ مرة أخرى.",
+            )
+        }
+    }
+}
+
+async fn answer_page(
+    selection: Option<PageCourse<'_>>,
+    lang: Language,
+    catalog: &[Allowed],
+    turn: &mut Turn<'_, impl Backend>,
+) -> Reply {
+    let required = [Name::ListCourses, Name::GetCourseAttendanceView];
+    if !required.iter().all(|&name| tool(catalog, name).is_some()) {
+        turn.observation.mark(Signal::Denied);
+        return reply(
+            lang,
+            "The staff attendance page is unavailable for this account.",
+            "صفحة حضور المعلمين غير متاحة لهذا الحساب.",
+        );
+    }
+    turn.required_tools.extend(required);
+    let (course_id, text) = if let Some(selection) = selection {
+        let available = match courses(catalog, turn).await {
+            Ok(available) => available,
+            Err(_) => {
+                turn.observation.mark(Signal::Unavailable);
+                return Reply::Answer(unavailable(lang).into());
+            }
+        };
+        let mut candidates = available.into_iter().filter(|course| {
+            course.open
+                && match selection {
+                    PageCourse::Selected(id) => course.id == id,
+                    PageCourse::Number(number) => name_matches(&course.name, number),
+                }
+        });
+        let Some(course) = candidates.next().filter(|_| candidates.next().is_none()) else {
+            turn.observation.mark(Signal::Clarification);
+            return reply(
+                lang,
+                "I couldn’t select a unique open course for Attendance.",
+                "تعذر تحديد دورة مفتوحة وفريدة لصفحة الحضور.",
+            );
+        };
+        (
+            Some(course.id),
+            format!(
+                "{} {}",
+                lang.text("Attendance page for", "صفحة الحضور لدورة"),
+                course.name
+            ),
+        )
+    } else {
+        (
+            None,
+            lang.text(
+                "Attendance page. You can also give me a course number.",
+                "صفحة الحضور. يمكنك أيضاً إعطائي رقم الدورة.",
+            )
+            .into(),
+        )
+    };
+    turn.attendance_link = Some(AttendanceLink::Page {
+        page: AttendancePage::Attendance,
+        course_id,
+    });
+    Reply::Answer(text)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub(super) enum Status {
@@ -436,6 +684,11 @@ async fn lookup_session(
     let raw = turn.read(view, args(course, date, lang)).await?;
     let session = Session::parse(&raw)?;
     check_session(&session, course, date)?;
+    // Closed courses have no session table in the notebook.
+    turn.attendance_link = course.open.then(|| AttendanceLink::Session {
+        course_id: course.id.clone(),
+        date: date.clone(),
+    });
     if session.session.is_empty() {
         turn.observation.mark(Signal::NoEvidence);
     }

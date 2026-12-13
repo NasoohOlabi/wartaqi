@@ -27,7 +27,7 @@ use tokio::{
     sync::{OwnedSemaphorePermit, Semaphore},
     time::timeout,
 };
-use wartaq_agent::{Agent, Draft, Language, Reply, has_private_input};
+use wartaq_agent::{Agent, AttendanceLink, Draft, Language, Reply, has_private_input};
 
 use crate::{
     ledger, mcp_http,
@@ -185,9 +185,18 @@ impl Input {
     rename_all_fields = "camelCase"
 )]
 enum Output {
-    Answer { text: String },
-    Approval { text: String, approval_id: String },
-    Report { base64: String },
+    Answer {
+        text: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        attendance_link: Option<AttendanceLink>,
+    },
+    Approval {
+        text: String,
+        approval_id: String,
+    },
+    Report {
+        base64: String,
+    },
 }
 
 #[derive(Serialize)]
@@ -510,7 +519,7 @@ async fn handle_turn(app: &App, identity: &BrowserSession, input: Input) -> Http
         } => {
             let question = question.trim();
             let private = has_private_input(question);
-            let (position, mut context) = {
+            let (position, mut context, previous_link) = {
                 let mut db = app.pool.get().await.map_err(unavailable)?;
                 let tx = db.transaction().await.map_err(unavailable)?;
                 let started = chat.start(&tx, revision, private).await?;
@@ -521,14 +530,21 @@ async fn handle_turn(app: &App, identity: &BrowserSession, input: Input) -> Http
             turn.invalidate()?;
             let selected_agent = settings::for_ask(&app.pool, &app.agent).await;
             let agent = selected_agent.as_ref().unwrap_or(&app.agent);
-            let (reply, observation) = agent
-                .respond_observed(&backend, question, language, &mut context)
+            let (reply, observation, attendance_link) = agent
+                .respond_site_observed(
+                    &backend,
+                    question,
+                    language,
+                    &mut context,
+                    previous_link.as_ref(),
+                )
                 .await
                 .map_err(unavailable)?;
             // Usage belongs to the provider attempt, even if the chat cannot be saved.
             settings::record_site(&app.pool, &observation).await;
             backend.revalidate().await?;
-            let (output, message, pending) = prepare_reply(&app.approval_slots, language, reply)?;
+            let (output, message, pending) =
+                prepare_reply(&app.approval_slots, language, reply, attendance_link)?;
             let saved = (!private).then(|| {
                 (
                     [
@@ -616,7 +632,10 @@ async fn handle_turn(app: &App, identity: &BrowserSession, input: Input) -> Http
             let summary = chat.finish_decision(&tx, position, message).await?;
             tx.commit().await.map_err(unavailable)?;
             Ok(TurnOutput {
-                output: Output::Answer { text },
+                output: Output::Answer {
+                    text,
+                    attendance_link: None,
+                },
                 chat: Some(summary),
                 feedback_id: None,
             })
@@ -642,13 +661,21 @@ fn prepare_reply(
     approval_slots: &Arc<Semaphore>,
     language: Language,
     reply: Reply,
+    attendance_link: Option<AttendanceLink>,
 ) -> HttpResult<(Output, chats::Message, Option<Pending>)> {
     use chats::{Kind, Message};
 
     match reply {
         Reply::Answer(text) if text.len() <= TEXT_LIMIT => {
-            let message = Message::display(Kind::Answer, &text, language);
-            Ok((Output::Answer { text }, message, None))
+            let message = Message::answer(&text, language, attendance_link.clone());
+            Ok((
+                Output::Answer {
+                    text,
+                    attendance_link,
+                },
+                message,
+                None,
+            ))
         }
         Reply::Approval { text, draft }
             if text.len() <= TEXT_LIMIT

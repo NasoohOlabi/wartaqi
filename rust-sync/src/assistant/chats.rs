@@ -2,7 +2,7 @@ use axum::http::StatusCode;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio_postgres::{Row, Transaction};
-use wartaq_agent::{Context, Language, has_private_input};
+use wartaq_agent::{AttendanceLink, Context, Language, has_private_input};
 
 use super::{HttpResult, STATE_LIMIT, quality, unavailable};
 use crate::{ledger, mcp_operations::BrowserSession};
@@ -154,6 +154,7 @@ pub(super) enum Kind {
 pub(super) struct Message {
     kind: Kind,
     text: String,
+    attendance_link: Option<AttendanceLink>,
 }
 
 impl Message {
@@ -167,11 +168,30 @@ impl Message {
                 .filter(|ch| !ch.is_control() || matches!(ch, '\n' | '\t'))
                 .collect()
         };
-        Self { kind, text }
+        Self {
+            kind,
+            text,
+            attendance_link: None,
+        }
+    }
+
+    pub(super) fn answer(
+        text: &str,
+        language: Language,
+        attendance_link: Option<AttendanceLink>,
+    ) -> Self {
+        Self {
+            attendance_link,
+            ..Self::display(Kind::Answer, text, language)
+        }
     }
 
     fn json(&self, at: &str) -> Value {
-        json!({"kind": self.kind, "text": self.text, "at": at})
+        let mut message = json!({"kind": self.kind, "text": self.text, "at": at});
+        if let Some(link) = &self.attendance_link {
+            message["attendanceLink"] = json!(link);
+        }
+        message
     }
 }
 
@@ -251,13 +271,22 @@ impl<'a> Chat<'a> {
         tx: &Transaction<'_>,
         revision: Option<i32>,
         private: bool,
-    ) -> HttpResult<(Option<Position>, Context)> {
+    ) -> HttpResult<(Option<Position>, Context, Option<AttendanceLink>)> {
         self.lock(tx).await?;
         revalidate(tx, self.session).await?;
         let row = self
             .visible(
                 tx,
-                "revision, turn_serial, archived, context, octet_length(messages::text) AS bytes",
+                "revision, turn_serial, archived, context, octet_length(messages::text) AS bytes,
+                 CASE WHEN messages->-1->>'kind' = 'answer'
+                      THEN messages->-1->'attendanceLink' END AS attendance_link,
+                 COALESCE(
+                     messages->-1->>'kind' = 'answer'
+                     AND messages->-2->>'kind' = 'question'
+                     AND messages->-2->'text' = COALESCE(
+                         context->'turns'->-1->'question', context->'turns'->-1
+                     ), false
+                 ) AS current_context",
             )
             .await?;
         let Some(row) = row else {
@@ -268,18 +297,28 @@ impl<'a> Chat<'a> {
             if !private {
                 self.ensure_capacity(tx).await?;
             }
-            return Ok((None, Context::default()));
+            return Ok((None, Context::default(), None));
         };
         let stored = Position::from_row(&row);
         check_active(&row, revision)?;
-        let context = if private {
-            Context::default()
+        let (context, previous_link) = if private {
+            (Context::default(), None)
         } else {
             let bytes: i32 = row.get("bytes");
             if bytes > TRANSCRIPT_LIMIT - TURN_STORAGE_RESERVE {
                 return Err(StatusCode::TOO_MANY_REQUESTS);
             }
-            serde_json::from_value(row.get("context")).map_err(unavailable)?
+            let mut context: Context =
+                serde_json::from_value(row.get("context")).map_err(unavailable)?;
+            let saved_link: Option<Value> = row.get("attendance_link");
+            let has_link = saved_link.is_some();
+            let previous_link = saved_link.and_then(|value| serde_json::from_value(value).ok());
+            // Legacy context can outlive a help reply or decision. Only recover it
+            // if it represents the latest completed question and answer.
+            if !row.get::<_, bool>("current_context") || (has_link && previous_link.is_none()) {
+                context.block_legacy_attendance_link();
+            }
+            (context, previous_link)
         };
         let changed = tx
             .query_one(
@@ -298,7 +337,7 @@ impl<'a> Chat<'a> {
             )
             .await
             .map_err(unavailable)?;
-        Ok((Some(Position::from_row(&changed)), context))
+        Ok((Some(Position::from_row(&changed)), context, previous_link))
     }
 
     async fn ensure_current(&self, tx: &Transaction<'_>, position: Position) -> HttpResult<()> {

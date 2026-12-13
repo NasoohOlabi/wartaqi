@@ -1,6 +1,8 @@
-import { expect, test, type Page, type Route } from '@playwright/test'
+import { expect, test, type Locator, type Page, type Route } from '@playwright/test'
 import { readFile } from 'node:fs/promises'
 import writeExcelFile from 'write-excel-file/universal'
+import { makeEvent } from '../shared/ledger'
+import { neonSnapshotSchema, type NeonSnapshot } from '../shared/neon'
 import type { AssistantChatMessage, AssistantRating } from '../src/siteAssistantApi'
 import { clickAccountAction } from './profileActions'
 import { chatFixture } from './assistantHistory'
@@ -38,6 +40,7 @@ async function mockSite(
   credentials = {},
   history?: (route: Route) => Promise<void>,
   quality?: (route: Route) => Promise<void>,
+  notebook?: Pick<NeonSnapshot, 'students' | 'courses' | 'enrollments' | 'events'>,
 ) {
   const id = identities[role]
   const account = {
@@ -92,7 +95,7 @@ async function mockSite(
         return route.fulfill({ json: { account } })
       case '/api/notebook':
         return route.fulfill({
-          json: { teacher: account, students: [], events: [], courses: [course] },
+          json: { teacher: account, students: [], events: [], courses: [course], ...notebook },
         })
       case '/api/admin':
         return route.fulfill({ json: { accounts: [], teachers: [], students: [] } })
@@ -179,6 +182,202 @@ for (const language of ['en', 'ar'] as const) {
   const helpful = ar ? 'إجابة مفيدة' : 'Helpful answer'
   const unhelpful = ar ? 'إجابة غير مفيدة' : 'Unhelpful answer'
 
+  test(`attendance links open the selected session from new and reloaded answers in ${language}`, async ({
+    page,
+  }, testInfo) => {
+    const fixture = chatFixture(ar)
+    const date = '2026-12-12'
+    const anotherDate = '2026-12-10'
+    const target = { id: '40000000-0000-4000-8000-000000000002', name: 'دورة التجويد', open: true }
+    const learner = {
+      kind: 'student' as const,
+      studentId: crypto.randomUUID(),
+      name: ar ? 'طالب تجريبي' : 'Synthetic learner',
+      group: '',
+      active: true,
+    }
+    const enrollment = {
+      id: crypto.randomUUID(),
+      courseId: target.id,
+      studentId: learner.studentId,
+      level: '',
+      practical: null,
+      theory: null,
+    }
+    const summary = [
+      `${target.name} — ${date}`,
+      ...Array.from({ length: 10 }, (_, index) =>
+        ar ? `طالب ${index + 1}: حاضر` : `Learner ${index + 1}: Present`,
+      ),
+      ar ? 'افتح الحضور لعرض البقية.' : 'Open Attendance to see the rest.',
+    ].join('\n')
+    const followUp = ar ? 'تفضل رابط جدول الحضور الكامل.' : 'Here is the full attendance table.'
+    const label = ar ? 'فتح جدول الحضور الكامل' : 'Open full attendance table'
+    const pageLabel = ar ? 'فتح صفحة الحضور' : 'Open attendance'
+    const scopedReply = ar ? 'هذه صفحة حضور الدورة.' : 'Here is the course attendance page.'
+    const pageReply = ar ? 'هذه صفحة الحضور.' : 'Here is the attendance page.'
+    const pageHref = '/?page=app&view=notebook&tab=attendance'
+    const courseHref = `${pageHref}&course=${target.id}`
+    const sessionHref = (sessionDate: string) => `${courseHref}&date=${sessionDate}`
+    const replies = [
+      { text: summary, attendanceLink: { courseId: target.id, date } },
+      { text: followUp, attendanceLink: { courseId: target.id, date: anotherDate } },
+      { text: scopedReply, attendanceLink: { page: 'attendance', courseId: target.id } },
+      { text: pageReply, attendanceLink: { page: 'attendance' } },
+    ] as const
+
+    const calls = await mockSite(
+      page,
+      'teacher',
+      (call, route) => {
+        const record = fixture.records.get(call.conversationId)!
+        expect(call.revision).toBe(record.chat.revision)
+        const at = new Date().toISOString()
+        const answer = { kind: 'answer' as const, ...replies[call.revision - 1] }
+        record.messages.push({ kind: 'question', text: call.question!, at }, { ...answer, at })
+        record.chat = {
+          ...record.chat,
+          preview: answer.text,
+          revision: record.chat.revision + 1,
+          updatedAt: at,
+        }
+        return route.fulfill({ json: { ...answer, chat: record.chat } })
+      },
+      {},
+      fixture.history,
+      undefined,
+      neonSnapshotSchema.omit({ teacher: true }).parse({
+        students: [learner],
+        courses: [course, target],
+        enrollments: [enrollment],
+        events: [
+          makeEvent('Synthetic account', {
+            kind: 'attendance',
+            studentId: learner.studentId,
+            enrollmentId: enrollment.id,
+            date,
+            status: 'present',
+          }),
+          makeEvent('Synthetic account', {
+            kind: 'attendance',
+            studentId: learner.studentId,
+            enrollmentId: enrollment.id,
+            date: anotherDate,
+            status: 'absent',
+          }),
+        ],
+      }),
+    )
+    const copies: string[] = []
+    await page.exposeFunction('recordCopy', (value: string) => copies.push(value))
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, 'clipboard', {
+        value: { writeText: Reflect.get(window, 'recordCopy') },
+      })
+    })
+    if (testInfo.project.name === 'mobile') await page.setViewportSize({ width: 320, height: 680 })
+    await page.goto('/?page=app')
+    await signIn(page)
+    if (ar) await clickAccountAction(page, 'العربية')
+    const dialog = await openAssistant(page, ar)
+    const links = dialog.getByRole('link', { name: label })
+    const pageLinks = dialog.getByRole('link', { name: pageLabel })
+    await ask(page, ar ? 'اعرض الحضور' : 'Show attendance', ar)
+    await expect(dialog.getByRole('table').locator('tbody tr')).toHaveCount(8)
+    await expect(links).toHaveAttribute('href', sessionHref(date))
+    await expect(links).toBeInViewport()
+    const box = await links.boundingBox()
+    expect(box?.width).toBeGreaterThanOrEqual(44)
+    expect(box?.height).toBeGreaterThanOrEqual(44)
+    await expectNoOverflow(page)
+    await page.screenshot({
+      path: testInfo.outputPath(`attendance-link-${language}.png`),
+      scale: 'css',
+    })
+
+    const openLink = async (
+      link: Locator,
+      href: string,
+      check: (opened: Page) => Promise<void>,
+    ) => {
+      const [opened] = await Promise.all([page.waitForEvent('popup'), link.click()])
+      try {
+        await expect(opened).toHaveURL(new URL(href, page.url()).href)
+        await check(opened)
+        await expectNoOverflow(opened)
+      } finally {
+        await opened.close()
+      }
+      await expect(dialog).toBeVisible()
+    }
+    const learnerAttendance = (opened: Page) =>
+      opened.getByRole('group', {
+        name: `${ar ? 'الحضور للطالب' : 'Attendance for'} ${learner.name}`,
+      })
+    const openSession = async (link: Locator, sessionDate: string, present: boolean) => {
+      await openLink(link, sessionHref(sessionDate), async (opened) => {
+        await expect(opened.getByLabel(ar ? 'تاريخ الجلسة' : 'Session date')).toHaveValue(
+          sessionDate,
+        )
+        const mark = learnerAttendance(opened).getByRole('button', {
+          name: ar ? 'حاضر' : 'present',
+          exact: true,
+        })
+        await expect(mark).toBeVisible()
+        await expect(mark).toHaveAttribute('aria-pressed', String(present))
+      })
+    }
+    const copyReply = async (reply: string, href: string) => {
+      await dialog
+        .locator('.site-assistant-message')
+        .filter({ has: page.getByText(reply, { exact: true }) })
+        .getByRole('button', { name: ar ? 'نسخ الإجابة' : 'Copy answer' })
+        .click()
+      await expect.poll(() => copies.at(-1)).toBe(`${reply}\n\n${new URL(href, page.url()).href}`)
+    }
+
+    await openSession(links.first(), date, true)
+
+    await ask(page, ar ? 'أرسل رابط الجلسة السابقة' : 'Send the previous session link', ar)
+    await expect(dialog.getByRole('log').getByText(followUp, { exact: true })).toBeVisible()
+    await expect(links).toHaveCount(2)
+    await expect(links.last()).toHaveAttribute('href', sessionHref(anotherDate))
+    await copyReply(followUp, sessionHref(anotherDate))
+
+    await ask(page, ar ? 'افتح صفحة حضور الدورة' : 'Open the course attendance page', ar)
+    await expect(pageLinks).toHaveAttribute('href', courseHref)
+    await openLink(pageLinks, courseHref, async (opened) => {
+      await expect(learnerAttendance(opened)).toBeVisible()
+    })
+    await copyReply(scopedReply, courseHref)
+
+    await ask(page, ar ? 'افتح صفحة الحضور' : 'Open the attendance page', ar)
+    await expect(pageLinks).toHaveCount(2)
+    await expect(pageLinks.last()).toHaveAttribute('href', pageHref)
+    await copyReply(pageReply, pageHref)
+
+    await page.reload()
+    await openAssistant(page, ar)
+    await expect(links).toHaveCount(2)
+    await expect(links.first()).toHaveAttribute('href', sessionHref(date))
+    await expect(links.last()).toHaveAttribute('href', sessionHref(anotherDate))
+    await openSession(links.last(), anotherDate, false)
+    await expect(pageLinks).toHaveCount(2)
+    await expect(pageLinks.first()).toHaveAttribute('href', courseHref)
+    await expect(pageLinks.last()).toHaveAttribute('href', pageHref)
+    await openLink(pageLinks.last(), pageHref, async (opened) => {
+      await expect(
+        opened.getByText(
+          ar ? 'اختر دورة مفتوحة لتسجيل الحضور.' : 'Choose an open course to take attendance.',
+        ),
+      ).toBeVisible()
+    })
+    await copyReply(scopedReply, courseHref)
+    await copyReply(pageReply, pageHref)
+    expect(copies).toHaveLength(5)
+    expect(calls.map(({ action }) => action)).toEqual(['ask', 'ask', 'ask', 'ask'])
+  })
+
   test(`assistant quality ratings toggle, roll back and reload in ${language}`, async ({
     page,
   }, testInfo) => {
@@ -186,7 +385,7 @@ for (const language of ['en', 'ar'] as const) {
     const feedbackId = '46000000-0000-4000-8000-000000000001'
     const reply = ar ? 'هناك سجل حضور واحد.' : 'There is one attendance record.'
     const ratings: AssistantRating[] = []
-    const firstSave = Promise.withResolvers<void>()
+    let deferredSave: Promise<number> | undefined
     let savedAnswer: AssistantChatMessage
 
     await mockSite(
@@ -214,13 +413,17 @@ for (const language of ['en', 'ar'] as const) {
         const { rating } = route.request().postDataJSON() as { rating: AssistantRating }
         expect(route.request().postDataJSON()).toEqual({ action: 'rate', feedbackId, rating })
         ratings.push(rating)
-        if (ratings.length === 1) await firstSave.promise
-        if (ratings.length === 2) return route.fulfill({ status: 503 })
+        const response = deferredSave
+        deferredSave = undefined
+        const status = (await response) ?? 200
+        if (status !== 200) return route.fulfill({ status })
         savedAnswer.rating = rating
         return route.fulfill({ json: { ok: true } })
       },
     )
     if (testInfo.project.name === 'mobile') await page.setViewportSize({ width: 320, height: 680 })
+    await page.emulateMedia({ colorScheme: 'light' })
+    await page.addInitScript(() => localStorage.setItem('halaqa-theme', 'system'))
     await page.goto('/?page=app')
     await signIn(page)
     if (ar) await clickAccountAction(page, 'العربية')
@@ -251,36 +454,81 @@ for (const language of ['en', 'ar'] as const) {
       expect(box?.height).toBeGreaterThanOrEqual(44)
     }
 
-    await up.click()
-    await expect(up).toHaveAttribute('aria-pressed', 'true')
-    await expect(down).toBeDisabled()
-    firstSave.resolve()
-    await expect(down).toBeEnabled()
-    await down.click()
-    await expect(dialog.getByRole('alert')).toHaveText(
-      ar ? 'تعذّر حفظ تقييمك. حاول مجددًا.' : 'Could not save your rating. Try again.',
-    )
-    await expect(up).toHaveAttribute('aria-pressed', 'true')
-    await expect(down).toHaveAttribute('aria-pressed', 'false')
+    const expectSelected = async (control: Locator, color: string, tint: string) => {
+      await expect(control).toHaveAttribute('aria-pressed', 'true')
+      await expect(control).toHaveCSS('background-color', tint)
+      await expect(control.locator('svg')).toHaveCSS('color', color)
+      await expect(control).toHaveCSS('box-shadow', `${color} 0px 0px 0px 1px inset`)
+    }
 
-    await up.click()
-    await expect(down).toBeEnabled()
-    await expect(up).toHaveAttribute('aria-pressed', 'false')
-    await down.click()
-    await expect(up).toBeEnabled()
-    await expect(down).toHaveAttribute('aria-pressed', 'true')
-    expect(ratings).toEqual(['up', 'down', null, 'down'])
-    await expectNoOverflow(page)
-    await page.screenshot({
-      path: testInfo.outputPath(`quality-ratings-${language}.png`),
-      scale: 'css',
-    })
+    const clickWhileSaving = async (
+      control: Locator,
+      status: number,
+      check: () => Promise<void>,
+    ) => {
+      const save = Promise.withResolvers<number>()
+      deferredSave = save.promise
+      try {
+        await control.click()
+        await expect(control).toBeDisabled()
+        await check()
+      } finally {
+        save.resolve(status)
+      }
+      await expect(control).toBeEnabled()
+    }
 
-    await page.reload()
-    await openAssistant(page, ar)
-    await expect(down).toHaveAttribute('aria-pressed', 'true')
-    await expect(up).toHaveAttribute('aria-pressed', 'false')
-    expect(ratings).toHaveLength(4)
+    for (const theme of ['light', 'dark'] as const) {
+      await page.emulateMedia({ colorScheme: theme })
+      await expect(page.locator('html')).toHaveAttribute('data-theme', theme)
+      const dark = theme === 'dark'
+      const selectedUp = () =>
+        expectSelected(
+          up,
+          dark ? 'rgb(131, 185, 225)' : 'rgb(0, 103, 115)',
+          dark ? 'rgb(35, 52, 62)' : 'rgb(227, 242, 243)',
+        )
+      const selectedDown = () =>
+        expectSelected(
+          down,
+          dark ? 'rgb(239, 119, 119)' : 'rgb(150, 48, 32)',
+          dark ? 'rgb(56, 40, 43)' : 'rgb(250, 238, 238)',
+        )
+      if (dark) {
+        await selectedDown()
+        await down.click()
+        await expect(down).toBeEnabled()
+        await expect(down).toHaveAttribute('aria-pressed', 'false')
+        await expect(down).toHaveCSS('box-shadow', 'none')
+      }
+
+      await clickWhileSaving(up, 200, selectedUp)
+      await clickWhileSaving(down, 503, selectedDown)
+      await expect(dialog.getByRole('alert')).toHaveText(
+        ar ? 'تعذّر حفظ تقييمك. حاول مجددًا.' : 'Could not save your rating. Try again.',
+      )
+      await selectedUp()
+      await expect(down).toHaveAttribute('aria-pressed', 'false')
+      await expect(down).toHaveCSS('box-shadow', 'none')
+
+      await up.click()
+      await expect(down).toBeEnabled()
+      await expect(up).toHaveAttribute('aria-pressed', 'false')
+      await down.click()
+      await expect(up).toBeEnabled()
+      await selectedDown()
+      await expectNoOverflow(page)
+      await page.screenshot({
+        path: testInfo.outputPath(`quality-ratings-${language}-${theme}.png`),
+        scale: 'css',
+      })
+
+      await page.reload()
+      await openAssistant(page, ar)
+      await selectedDown()
+      await expect(up).toHaveAttribute('aria-pressed', 'false')
+    }
+    expect(ratings).toEqual(['up', 'down', null, 'down', null, 'up', 'down', null, 'down'])
   })
 
   test(`admin assistant quality shows the website trend and recovers in ${language}`, async ({

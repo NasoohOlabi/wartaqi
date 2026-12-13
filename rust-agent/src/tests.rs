@@ -277,6 +277,7 @@ async fn student_attendance_record_is_a_read_in_both_languages() -> Result<()> {
 struct Sessions {
     courses: Mutex<Value>,
     calls: Mutex<Vec<(String, Value)>>,
+    rows: Value,
 }
 
 impl Sessions {
@@ -287,6 +288,12 @@ impl Sessions {
                 {"id":COURSE,"name":"اسم 6","open":true},
             ])),
             calls: Mutex::new(Vec::new()),
+            rows: json!([
+                {"name":"Demo Nour","status":"present"},
+                {"name":"Demo Lina","status":"absent","savedStatus":"unmarked"},
+                {"name":"Demo Sami","status":"excused"},
+                {"name":"Demo Amal","status":"unmarked"},
+            ]),
         }
     }
 
@@ -330,12 +337,7 @@ impl Backend for Sessions {
                     .iter()
                     .find(|course| course["id"] == args["courseId"])
                     .unwrap();
-                json!({"course":course,"date":args["date"],"session":[
-                    {"name":"Demo Nour","status":"present"},
-                    {"name":"Demo Lina","status":"absent","savedStatus":"unmarked"},
-                    {"name":"Demo Sami","status":"excused"},
-                    {"name":"Demo Amal","status":"unmarked"},
-                ]})
+                json!({"course":course,"date":args["date"],"session":self.rows})
             }
             _ => panic!("unexpected attendance fixture call: {name}"),
         })
@@ -355,6 +357,346 @@ async fn ask(
         panic!("expected a read-only text reply for {question}");
     };
     Ok(text)
+}
+
+#[tokio::test]
+async fn website_links_recheck_open_courses_and_answer_url_requests_without_inference() -> Result<()>
+{
+    let (agent, requests, server) = model_fixture().await?;
+    let backend = Sessions::new();
+    let mut context = Context::default();
+    let (_, _, open) = agent
+        .respond_site_observed(
+            &backend,
+            "Attendance for course 6 on 2026-11-23",
+            Language::En,
+            &mut context,
+            None,
+        )
+        .await?;
+    let open = open.unwrap();
+    for question in [
+        "Give me the URL",
+        "Link to the full list please",
+        "عطيني الرابط",
+        "ممكن هلا تعطيني رابط الجدول؟",
+        "Could you send me the attendance page link now?",
+    ] {
+        let (_, _, destination) = agent
+            .respond_site_observed(&backend, question, Language::En, &mut context, Some(&open))
+            .await?;
+        assert_eq!(destination.as_ref(), Some(&open), "{question}");
+    }
+    backend.courses.lock().unwrap()[1]["open"] = json!(false);
+    for question in ["Give me the link", "Attendance for course 6 on 2026-11-23"] {
+        let (_, _, destination) = agent
+            .respond_site_observed(&backend, question, Language::En, &mut context, Some(&open))
+            .await?;
+        assert!(destination.is_none(), "{question}");
+    }
+    assert!(requests.lock().unwrap().is_empty());
+    server.abort();
+    Ok(())
+}
+
+#[tokio::test]
+async fn website_rechecks_the_corrected_session_in_legacy_context() -> Result<()> {
+    let (agent, requests, server) = model_fixture().await?;
+    let backend = Sessions::new();
+    backend.courses.lock().unwrap()[0]["open"] = json!(true);
+    let mut context = Context::default();
+    let mut previous = None;
+    for question in [
+        "Attendance for course 5 on 2026-11-23",
+        "in course 6",
+        "Sorry, I meant 2026-11-24",
+    ] {
+        (_, _, previous) = agent
+            .respond_site_observed(
+                &backend,
+                question,
+                Language::En,
+                &mut context,
+                previous.as_ref(),
+            )
+            .await?;
+        assert!(previous.is_some());
+    }
+
+    let expected = json!({"courseId": COURSE, "date": "2026-11-24"});
+    let mut legacy = serde_json::from_slice(&serde_json::to_vec(&context)?)?;
+    let (_, _, restored) = agent
+        .respond_site_observed(
+            &backend,
+            "ممكن هلا تعطيني رابط الجدول؟",
+            Language::En,
+            &mut legacy,
+            None,
+        )
+        .await?;
+    assert_eq!(serde_json::to_value(&restored)?, expected);
+    let (_, _, repeated) = agent
+        .respond_site_observed(
+            &backend,
+            "What’s the link?",
+            Language::En,
+            &mut legacy,
+            restored.as_ref(),
+        )
+        .await?;
+    assert_eq!(serde_json::to_value(repeated)?, expected);
+    assert_eq!(
+        backend.session_calls().last().unwrap()["date"],
+        "2026-11-24"
+    );
+
+    agent
+        .respond_site_observed(&backend, "List courses", Language::En, &mut legacy, None)
+        .await?;
+    let (_, _, unrelated) = agent
+        .respond_site_observed(
+            &backend,
+            "Give me the link",
+            Language::En,
+            &mut legacy,
+            None,
+        )
+        .await?;
+    assert!(unrelated.is_none());
+    assert_eq!(backend.session_calls().len(), 5);
+
+    let mut stale = context.clone();
+    agent
+        .respond_site_observed(&backend, HTML_QUESTION, Language::En, &mut stale, None)
+        .await?;
+    let (_, _, unrelated) = agent
+        .respond_site_observed(&backend, "Give me the link", Language::En, &mut stale, None)
+        .await?;
+    assert!(unrelated.is_none());
+    assert_eq!(backend.session_calls().len(), 5);
+
+    let mut invalid = serde_json::to_value(&context)?;
+    invalid["attendance"]["date"] = json!("2026-11-31");
+    let mut invalid = serde_json::from_value(invalid)?;
+    let (_, _, unavailable) = agent
+        .respond_site_observed(
+            &backend,
+            "Give me the link",
+            Language::En,
+            &mut invalid,
+            None,
+        )
+        .await?;
+    assert!(unavailable.is_none());
+    assert_eq!(backend.session_calls().len(), 5);
+
+    backend.courses.lock().unwrap()[1]["open"] = json!(false);
+    let (_, _, closed) = agent
+        .respond_site_observed(
+            &backend,
+            "Give me the link",
+            Language::En,
+            &mut context,
+            None,
+        )
+        .await?;
+    assert!(closed.is_none());
+    assert_eq!(backend.session_calls().len(), 5);
+    assert!(requests.lock().unwrap().is_empty());
+    server.abort();
+    Ok(())
+}
+
+#[tokio::test]
+async fn website_can_link_a_course_while_waiting_for_a_report_date() -> Result<()> {
+    let agent = Agent::without_model();
+    let backend = Sessions::new();
+    for legacy in [true, false] {
+        let mut context = Context::default();
+        for question in ["Show attendance", "٦"] {
+            if legacy {
+                ask(&agent, &backend, question, &mut context).await?;
+            } else {
+                agent
+                    .respond_site_observed(&backend, question, Language::En, &mut context, None)
+                    .await?;
+            }
+        }
+        let (_, _, page) = agent
+            .respond_site_observed(
+                &backend,
+                "ممكن هلا تعطيني رابط الجدول؟",
+                Language::Ar,
+                &mut context,
+                None,
+            )
+            .await?;
+        assert_eq!(
+            serde_json::to_value(page)?,
+            json!({"page":"attendance","courseId":COURSE})
+        );
+    }
+    assert!(backend.session_calls().is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn website_attendance_page_round_trips_and_accepts_a_course_without_a_date() -> Result<()> {
+    let (agent, requests, server) = model_fixture().await?;
+    let backend = Sessions::new();
+    let (_, _, generic) = agent
+        .respond_site_observed(
+            &backend,
+            "ممكن هلا تعطيني رابط الجدول؟",
+            Language::Ar,
+            &mut Context::default(),
+            None,
+        )
+        .await?;
+    assert!(generic.is_none());
+    for question in [
+        "شو هو راوي صفحه الحضور",
+        "ما هو رابط صفحة حضور؟",
+        "وين بلاقي صفحة الحضور؟",
+        "ممكن هلأ تبعتلي رابط لصفحة الحضور؟",
+        "Where can I find the Attendance page?",
+        "Please send the URL for the attendance page",
+    ] {
+        let (_, _, page) = agent
+            .respond_site_observed(
+                &backend,
+                question,
+                Language::En,
+                &mut Context::default(),
+                None,
+            )
+            .await?;
+        let page = page.expect(question);
+        assert_eq!(serde_json::to_value(&page)?, json!({"page": "attendance"}));
+        let saved = serde_json::from_slice(&serde_json::to_vec(&page)?)?;
+        assert_eq!(page, saved);
+        let (reply, _, scoped) = agent
+            .respond_site_observed(
+                &backend,
+                "٦",
+                Language::Ar,
+                &mut Context::default(),
+                Some(&saved),
+            )
+            .await?;
+        assert!(
+            matches!(reply, Reply::Answer(text) if text.contains("اسم 6") && !text.contains("تاريخ"))
+        );
+        assert_eq!(
+            serde_json::to_value(&scoped)?,
+            json!({"page": "attendance", "courseId": COURSE})
+        );
+        assert_eq!(
+            scoped,
+            serde_json::from_slice(&serde_json::to_vec(&scoped)?)?
+        );
+
+        for unavailable_course in ["٥", "٧"] {
+            let (_, _, unavailable) = agent
+                .respond_site_observed(
+                    &backend,
+                    unavailable_course,
+                    Language::Ar,
+                    &mut Context::default(),
+                    scoped.as_ref(),
+                )
+                .await?;
+            assert!(unavailable.is_none());
+        }
+    }
+    let student = FakeBackend::new(&["get_my_attendance"]);
+    let (_, _, denied) = agent
+        .respond_site_observed(
+            &student,
+            "Attendance page",
+            Language::En,
+            &mut Context::default(),
+            None,
+        )
+        .await?;
+    assert!(denied.is_none());
+    assert!(student.calls().is_empty());
+    assert!(backend.session_calls().is_empty());
+    assert!(requests.lock().unwrap().is_empty());
+    server.abort();
+    Ok(())
+}
+
+#[test]
+fn website_attendance_link_contract_distinguishes_pages_and_sessions() -> Result<()> {
+    let session = json!({"courseId": COURSE, "date": DATE});
+    let saved: AttendanceLink = serde_json::from_value(session.clone())?;
+    assert_eq!(serde_json::to_value(saved)?, session);
+    for invalid in [
+        json!({"page": "courses"}),
+        json!({"courseId": COURSE}),
+        json!({"page": "attendance", "date": DATE}),
+        json!({"page": "attendance", "courseId": COURSE, "date": DATE}),
+    ] {
+        assert!(serde_json::from_value::<AttendanceLink>(invalid).is_err());
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn website_shortens_attendance_without_losing_the_verified_destination() -> Result<()> {
+    let mut backend = Sessions::new();
+    backend.rows = Value::Array(
+        (1..=31)
+            .map(|index| json!({"name":format!("Learner {index:02}"),"status":"present"}))
+            .collect(),
+    );
+    let agent = Agent::without_model();
+    let mut context = Context::default();
+    let (reply, _, link) = agent
+        .respond_site_observed(
+            &backend,
+            "Who was present in course 6 on 2026-11-23?",
+            Language::En,
+            &mut context,
+            None,
+        )
+        .await?;
+    let Reply::Answer(text) = reply else {
+        panic!("expected an attendance summary");
+    };
+    assert!(text.contains("Present: 31"));
+    assert!(text.contains("Learner 30"));
+    assert!(!text.contains("Learner 31"));
+    assert!(text.ends_with("Open Attendance to see the rest."));
+    let link = link.unwrap();
+    assert_eq!(
+        serde_json::to_value(&link)?,
+        json!({"courseId": COURSE, "date": DATE})
+    );
+
+    let (reply, _, updated_link) = agent
+        .respond_site_observed(
+            &backend,
+            "Can you send the link to the attendance table?",
+            Language::En,
+            &mut context,
+            Some(&link),
+        )
+        .await?;
+    assert!(
+        matches!(reply, Reply::Answer(text) if text == format!("Attendance table for اسم 6 — {DATE}"))
+    );
+    assert_eq!(updated_link.as_ref(), Some(&link));
+    assert_eq!(
+        backend.session_calls(),
+        vec![json!({"courseId": COURSE, "date": DATE, "view": "session", "language": "en"}); 2]
+    );
+    let telegram = agent.for_telegram();
+    let answer = ask(&telegram, &backend, "Give me the link", &mut context).await?;
+    assert_eq!(answer, unsupported(Language::En));
+    assert_eq!(backend.session_calls().len(), 2);
+    Ok(())
 }
 
 #[tokio::test]

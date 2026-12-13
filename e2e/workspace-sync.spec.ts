@@ -357,6 +357,24 @@ test('offline teacher edits reach a second signed-in student over live sync', as
       await ask('Nov 19 2026')
       await expect(assistant.locator('time[datetime="2026-11-19"]')).toBeVisible()
       await expect(session.last()).toContainText('Sync Student')
+
+      // Reopen the saved session and ask for its link without naming the course or date.
+      await teacher.reload()
+      await resume.click()
+      const links = chat.getByRole('link', { name: /Open full attendance table/ })
+      await expect(links).toHaveCount(2)
+      await ask('ممكن تعطيني الرابط هلا')
+      await expect(links).toHaveCount(3)
+      const [attendance] = await Promise.all([teacher.waitForEvent('popup'), links.last().click()])
+      await expect(attendance.getByLabel('Attendance for Sync Student')).toBeVisible()
+      const destination = new URL(attendance.url())
+      expect(destination.origin).toBe(origin)
+      expect(Object.fromEntries(destination.searchParams)).toMatchObject({
+        tab: 'attendance',
+        course: secondCourseId,
+        date: '2026-11-19',
+      })
+      await attendance.close()
       expect(await eventCount()).toBe(4)
     }
     expect(telemetryRequests).toEqual([])

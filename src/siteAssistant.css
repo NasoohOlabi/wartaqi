@@ -19,6 +19,7 @@
   --assistant-review: #fff5e3;
   --assistant-review-text: #6c460e;
   --assistant-error: #963020;
+  --assistant-rating-down: #faeeee;
   --assistant-gutter: clamp(16px, 4vw, 32px);
   --assistant-bottom-inset: env(safe-area-inset-bottom);
   position: fixed;
@@ -670,6 +671,11 @@
   box-shadow: inset 0 0 0 1px currentColor;
 }
 
+.site-assistant-rating.site-assistant-rating-down[aria-pressed='true'] {
+  background: var(--assistant-rating-down);
+  color: var(--assistant-error);
+}
+
 .site-assistant-rating[aria-disabled='true'] {
   cursor: progress;
 }
@@ -795,6 +801,7 @@
   --assistant-review: #3a3020;
   --assistant-review-text: var(--dark-excused);
   --assistant-error: var(--dark-absent);
+  --assistant-rating-down: #38282b;
 }
 
 @media (max-width: 700px) {

@@ -17,6 +17,7 @@ mod tools;
 #[cfg(test)]
 mod tests;
 
+pub use attendance::AttendanceLink;
 pub use observation::Observation;
 pub use openai::{OpenAiSelection, openai_options};
 
@@ -92,6 +93,8 @@ pub struct Context {
     attendance: Option<intent::Attendance>,
     #[serde(default, skip_serializing_if = "observation::false_value")]
     clarifying: bool,
+    #[serde(default, skip_serializing_if = "observation::false_value")]
+    legacy_attendance_link_blocked: bool,
 }
 
 fn deserialize_turns<'de, D: serde::Deserializer<'de>>(
@@ -112,6 +115,11 @@ fn deserialize_turns<'de, D: serde::Deserializer<'de>>(
 }
 
 impl Context {
+    /// Keep a lookup available for corrections without treating it as the latest link target.
+    pub fn block_legacy_attendance_link(&mut self) {
+        self.legacy_attendance_link_blocked = true;
+    }
+
     /// Keep short date and course-number replies in the discussion's language.
     pub fn response_language(&self, question: &str, fallback: Language) -> Language {
         let today = intent::damascus_date(chrono::Utc::now());
@@ -166,11 +174,19 @@ pub struct Agent {
     telegram_help: bool,
 }
 
+enum Channel<'a> {
+    Website {
+        previous_link: Option<&'a AttendanceLink>,
+    },
+    Other,
+}
+
 struct Turn<'a, B> {
     backend: &'a B,
     required_tools: HashSet<Name>,
     deadline: Instant,
     observation: Recorder,
+    attendance_link: Option<AttendanceLink>,
 }
 
 impl<'a, B: Backend> Turn<'a, B> {
@@ -180,6 +196,7 @@ impl<'a, B: Backend> Turn<'a, B> {
             required_tools: HashSet::new(),
             deadline: Instant::now() + TURN_LIMIT,
             observation: Recorder::new(),
+            attendance_link: None,
         }
     }
 
@@ -361,15 +378,65 @@ impl Agent {
         lang: Language,
         context: &mut Context,
     ) -> Result<(Reply, Observation)> {
+        self.respond_with_observation(backend, question, lang, context, Channel::Other)
+            .await
+            .map(|(reply, observation, _)| (reply, observation))
+    }
+
+    /// Return the website destination for a verified session or authorized attendance page.
+    pub async fn respond_site_observed(
+        &self,
+        backend: &impl Backend,
+        question: &str,
+        lang: Language,
+        context: &mut Context,
+        previous_link: Option<&AttendanceLink>,
+    ) -> Result<(Reply, Observation, Option<AttendanceLink>)> {
+        self.respond_with_observation(
+            backend,
+            question,
+            lang,
+            context,
+            Channel::Website { previous_link },
+        )
+        .await
+    }
+
+    async fn respond_with_observation(
+        &self,
+        backend: &impl Backend,
+        question: &str,
+        lang: Language,
+        context: &mut Context,
+        channel: Channel<'_>,
+    ) -> Result<(Reply, Observation, Option<AttendanceLink>)> {
         let question = question.trim();
         let lang = context.response_language(question, lang);
+        let link_request = match channel {
+            Channel::Website { previous_link } => {
+                attendance::LinkRequest::detect(question, previous_link)
+            }
+            Channel::Other => None,
+        };
+        let lookup = link_request.is_none();
         let mut turn = Turn::new(backend);
         turn.observation.language(lang);
         let reply = self
-            .respond_turn(question, lang, context, &mut turn)
+            .respond_turn(question, lang, context, &mut turn, link_request)
             .await?;
+        if matches!(channel, Channel::Website { .. }) {
+            // A course selected for a report can be opened even before a date is supplied.
+            let awaiting_date = lookup
+                && turn.observation.clarifying()
+                && context.attendance.as_ref().is_some_and(|focus| {
+                    focus.date.is_none()
+                        && matches!(focus.course, Some(intent::CourseRef::Selected(_)))
+                });
+            context.legacy_attendance_link_blocked = !awaiting_date
+                && !matches!(turn.attendance_link, Some(AttendanceLink::Session { .. }));
+        }
         let observation = turn.observation.finish(&reply);
-        Ok((reply, observation))
+        Ok((reply, observation, turn.attendance_link))
     }
 
     async fn respond_turn(
@@ -378,6 +445,7 @@ impl Agent {
         lang: Language,
         context: &mut Context,
         turn: &mut Turn<'_, impl Backend>,
+        link_request: Option<attendance::LinkRequest<'_>>,
     ) -> Result<Reply> {
         // Even a greeting or built-in help must come from a current sign-in.
         // Only the backend can validate a cached grant against Wartaq.
@@ -429,7 +497,8 @@ impl Agent {
             };
             return Ok(Reply::Answer(text.into()));
         }
-        if (!intent::is_attendance(&subject) || intent::guidance(&subject))
+        if link_request.is_none()
+            && (!intent::is_attendance(&subject) || intent::guidance(&subject))
             && !matches(
                 r"(?i)\bhow (?:many|much|often)\b|\bcan (?:i|you) see\b|قديش|كم (?:مرة|عدد)",
                 question,
@@ -457,7 +526,18 @@ impl Agent {
         // Reserve time to recheck the current tool scope after inference.
         let deadline = turn.deadline;
         turn.deadline = deadline - Duration::from_secs(2);
-        let reply = if let Some(reply) = attendance::plan(question, lang, &catalog, turn).await {
+        let reply = if let Some(request) = link_request {
+            // Older chats can be waiting for a date after the user chose a course.
+            // Such a reply can identify the course page, never a dated session.
+            let legacy_focus = next.attendance.as_ref().filter(|focus| {
+                !next.legacy_attendance_link_blocked && next.clarifying == focus.date.is_none()
+            });
+            let reply = request.answer(legacy_focus, lang, &catalog, turn).await;
+            if matches!(turn.attendance_link, Some(AttendanceLink::Page { .. })) {
+                next.attendance = None;
+            }
+            reply
+        } else if let Some(reply) = attendance::plan(question, lang, &catalog, turn).await {
             next.attendance = None;
             reply
         } else if attendance::course_listing(&subject)
@@ -489,6 +569,7 @@ impl Agent {
             _ => None,
         };
         if turn.recheck(draft).await.is_err() {
+            turn.attendance_link = None;
             turn.observation.mark(Signal::Denied);
             return Ok(Reply::Answer(denied(lang).into()));
         }

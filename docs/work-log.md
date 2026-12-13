@@ -3485,6 +3485,12 @@ The owner wanted a single compact T3-style picker in English on both English and
 
 Focused tests passed for both admin entry points on desktop and emulated phones, including 320px Arabic layout, keyboard dismissal, search, save and reset. The full npm run verify:release passed with 448 browser tests and 10 skips, 184 unit tests and 25 optional skips, 10 collector tests, artifact checks, secret scans and the dependency audit. Used synthetic settings with inference disabled. No physical phone, live OpenAI request or production settings change.
 
+## 2026-12-13 19:09 Asia/Damascus - Open the attendance session from the site assistant
+
+The owner asked for a direct link after an attendance reply. A synthetic chat reproduced the missing link on both new and saved replies. The website now builds the URL from a verified open course and date. English and Arabic link requests recheck the session from the previous answer. Copying an answer includes its URL. Earlier replies without a destination need a fresh lookup. The notebook waits for the online read before clearing an explicit course missing from the cached roster.
+
+The signed-in browser test used disposable PostgreSQL and the Rust server. After a course clarification, date correction and reload, the Arabic link request opened the correct session without adding an event. Passed 37 agent, 77 web, 27 Telegram, 191 unit and 10 collector tests. The browser suite passed 452 cases with 10 skips. The offline suite passed 41 with one skip. The file scan and dependency audit passed. Verification used synthetic data and emulated phones. No live inference, Telegram delivery, merge or deployment.
+
 ## 2026-12-13 19:23 Asia/Damascus - Sort session attendance by teacher by default
 
 The owner asked for the Attendance Session list to open in teacher order. The built-in order uses teacher name, then student name within each teacher's rows, with unassigned students last. Personal defaults and explicit sorts in copied links still take precedence.
@@ -3508,3 +3514,9 @@ Verified English and Arabic desktop and phone layouts with synthetic Playwright 
 Browser tests (3) on PR #322 timed out waiting for another notebook response after opening a student link. The initial read and a rapid Refresh can share one request. Check Refresh from the already open profile in English and Arabic, change the synthetic location and assert the new value appears on the same student. The direct course link still checks the student, course, layout and Back navigation.
 
 The original case passed five local repetitions, so the exact CI timing was not reproduced. The updated case passed six mobile repetitions. The previous release run passed 450 browser cases and the PostgreSQL-backed offline suite passed 41. This follow-up changes test coverage only.
+
+## 2026-12-13 21:36 Asia/Damascus - Keep attendance links in context and distinguish dislikes
+
+The owner reported that asking for the attendance link could produce a course list, a refusal or another date question. The website now recognizes conversational English and Arabic link requests, rechecks the latest session after corrections and can recover a matching older selection. Asking for the Attendance page or a selected course needs no date. Saved answers and Copy answer use the same validated destination. Selected dislikes use a muted red tint in both themes. Likes retain their teal styling.
+
+Reproduced missing links with synthetic agent and signed-in browser tests. Passed 42 agent, 79 web and 28 Telegram tests, npm run verify (202 unit and 10 collector tests), security scans and 38 focused assistant browser cases. The full browser run passed 449 with 10 skips and five timeouts. All five passed on a single-worker retry. Offline passed 41 with one skip, including a signed-in correction, reload and link check against disposable PostgreSQL 17. Used synthetic fixtures and emulated phones. No live inference, production accounts or Telegram messages. PR #320 remains for human review.

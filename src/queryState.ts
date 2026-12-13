@@ -2,6 +2,7 @@ import { useEffect, useState, useSyncExternalStore } from 'react'
 import { z } from 'zod'
 import { messageGroupSchema, messagePeerSchema } from './messaging/contracts'
 import { appViewQueryKeys } from './appViewQueryKeys'
+import type { AssistantAttendanceLink } from './siteAssistantApi'
 
 export function useRosterSearch(
   query: Pick<ReturnType<typeof useQueryState>, 'q' | 'view' | 'tab'>,
@@ -266,6 +267,17 @@ export function currentViewLink(attendanceAccountId?: string) {
     }
   }
   return viewLinkFrom(url)
+}
+
+export function attendanceLinkHref(link: AssistantAttendanceLink) {
+  const query = new URLSearchParams({
+    page: 'app',
+    view: 'notebook',
+    tab: 'attendance',
+  })
+  if (link.courseId) query.set('course', link.courseId.toLowerCase())
+  if (link.page !== 'attendance') query.set('date', link.date)
+  return `/?${query}`
 }
 
 export function queryHref(values: Record<string, string>) {
