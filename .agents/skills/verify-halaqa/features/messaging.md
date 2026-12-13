@@ -1,5 +1,7 @@
 # Messaging
 
+- On the signed-in inbox, check **Open site assistant**, **Assistant chat history** and **New assistant chat** in English and Arabic on desktop and a 320px phone. Check that the newest active title is shown, saved transcript reads require deliberate selection, and a private assistant question never creates a room message or notification. Return to the same inbox. Check that search finds direct and archived rooms, Back restores the query and Clear restores the full list.
+
 - Open Messages as a student, teacher and administrator. Check group membership, Unassigned, course announcements, direct room links and closed-course history. Verify English and Arabic on desktop and a narrow phone layout.
 - On the inbox, check that active course groups appear above Direct messages and that the closed-course archive starts collapsed at the bottom. Open an archived room and verify that it still shows history with the composer closed.
 - At 1280px and 1440px in English and Arabic, check that the conversation sidebar starts beside the navigation, scrolls independently, and marks the active room. Switch between direct and course rooms, send the first private message, and verify that Back returns to the inbox after a switch. At 320px and 390px, check that chat opens without a sidebar and Back still works.

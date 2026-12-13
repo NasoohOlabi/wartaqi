@@ -4,6 +4,8 @@ Railway replaces Neon hosting, managed Auth and Postgres. The web container serv
 
 ## Deployment
 
+Before deploying the web build with site assistant history, apply `neon/035-assistant-chats.sql` once on private Railway Postgres with `psql -X -1 -v ON_ERROR_STOP=1`. The migration creates the account-owned chat table and indexes and is safe to repeat. The previous application ignores the table. Preserve it on rollback. Check an anonymous history request returns 401, then use an isolated synthetic account to verify a saved chat can be reopened and deleted. Full PostgreSQL backups include private chats. The selective notebook transfer omits them. Keep database backups private.
+
 After deploying the web build for pending teacher chats and checking `/health`, apply `neon/034-pending-teacher-direct-messaging.sql` on private Railway Postgres with `psql`, `ON_ERROR_STOP` and a single transaction. The new build can run against migration 033 until this step. Verify a synthetic administrator can message a teacher who still has setup pending, and that the teacher can sign in with a one-time link and reply without setting a password. Remove the synthetic messages and accounts after the check. Before rolling back to an older web build, reapply migration 033 to restore its matching picker eligibility and retain the saved messages.
 
 After migration 032, apply `neon/033-teacher-direct-messaging.sql` before deploying the teacher chat picker. Run it on private Railway Postgres with `psql`, `ON_ERROR_STOP` and a single transaction. It updates peer eligibility and leaves saved messages in place. Keep the migration and chat history on web image rollback. Verify `/health`, then use synthetic staff accounts to start a chat with a teacher, reply and reopen it from both inboxes. Remove the synthetic messages and accounts after the check.
@@ -40,7 +42,7 @@ During the v0.1.0 development release, all changes deploy from `main`. Nightly b
 
 ### Web runtime and rollback
 
-The web service and Telegram worker each compile the [shared Rust assistant](assistant.md). Set the provider and secrets on each server separately. The assistant needs no schema migration. Web approvals expire on restart and Telegram retains its encrypted volume.
+The web service and Telegram worker each compile the [shared Rust assistant](assistant.md). Set the provider and secrets on each server separately. Site history requires migration 035. Web approvals expire on restart and Telegram retains its encrypted volume.
 
 The local Docker image serves assets, readiness, Socket.IO, browser authentication, notebook reads and writes, and account administration in Rust. The same executable serves OAuth discovery, authorization, token operations, MCP and the private Telegram APIs. The PostgreSQL schema, public origin and session format stay compatible.
 

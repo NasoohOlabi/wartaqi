@@ -18,6 +18,7 @@ export type SessionAnswer = {
   course: string | undefined
   date: string
   rows: AttendanceRow[]
+  filter?: { status: AttendanceStatus; total: number }
   notice?: string
   empty?: string
 }
@@ -50,9 +51,19 @@ export function parseSessionAnswer(text: string): SessionAnswer | undefined {
       return { course, date, rows: [], empty }
     }
 
-    const hasNotice = lines.length === sessionRowLimit + 1 && lines.at(-1) === notice
-    const rowLines = hasNotice ? lines.slice(0, -1) : lines
-    if (rowLines.length > sessionRowLimit) continue
+    // Both the row limit and the UTF-16 reply budget can end a session early.
+    const hasNotice = lines.at(-1) === notice
+    const rowLines = hasNotice ? lines.slice(0, -1) : [...lines]
+    let filter: SessionAnswer['filter']
+    const first = rowLines[0] ?? ''
+    const filteredStatus = attendanceStatuses.find((status) =>
+      first.startsWith(attendanceStatusLabels[language][status] + ': '),
+    )
+    if (filteredStatus && /: [1-9]\d{0,4}$/u.test(first)) {
+      filter = { status: filteredStatus, total: Number(first.split(': ')[1]) }
+      rowLines.shift()
+    }
+    if (!rowLines.length || rowLines.length > sessionRowLimit) continue
 
     const rows: AttendanceRow[] = []
     for (const line of rowLines) {
@@ -63,12 +74,12 @@ export function parseSessionAnswer(text: string): SessionAnswer | undefined {
       const status = attendanceStatuses.find(
         (value) => attendanceStatusLabels[language][value] === mark,
       )
-      if (!status || !isLabel(name)) break
+      if (!status || (filter && status !== filter.status) || !isLabel(name)) break
       rows.push({ name, status })
     }
 
-    if (rows.length === rowLines.length) {
-      return { course, date, rows, notice: hasNotice ? notice : undefined }
-    }
+    if (rows.length !== rowLines.length) continue
+    if (filter && (hasNotice ? filter.total <= rows.length : filter.total !== rows.length)) continue
+    return { course, date, rows, filter, notice: hasNotice ? notice : undefined }
   }
 }

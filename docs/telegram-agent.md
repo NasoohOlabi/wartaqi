@@ -6,8 +6,8 @@ Users can ask Wartaq in Arabic or English, refer to the records from a recent an
 
 ## Conversation
 
-1. In a private chat, use the existing phone or browser sign-in. Ask a question in plain language, for example “Find the Recitation course and show who was absent on November 23.” The agent may look up a course, resolve its ID and read the dated session in one turn. It asks for the missing date or name when it cannot identify a unique target.
-2. The next message can refer to that course, student or date. Keep a bounded amount of structured context encrypted on the worker volume for up to 30 minutes. Bind it to the current grant and clear it on cancellation, unlink or identity change. Refresh sign-in through `/menu` when needed.
+1. In a private chat, use the existing phone or browser sign-in. Ask “Who was absent yesterday?” or “مين حضر مبارح؟” If prompted for a course, reply with its name or a unique course number such as “in course 6”. The assistant resolves the date in Damascus time, checks current course access and reads the session directly. Unmarked students are separate from absences. Telegram displays the report as text.
+2. The next message can refer to that course, student or date. Keep a bounded amount of structured context encrypted on the worker volume for up to 30 minutes. Bind it to the current grant and clear it on cancellation, unlink or identity change. Refresh sign-in through `/menu` when needed. Website chat history is separate and unavailable to the Telegram worker.
 3. A write request produces a review message with the exact action and values, the target and the date where relevant. Use **Confirm** or **Cancel** in that private chat. Changing the proposal requires a fresh confirmation. Passwords and sensitive account administration use the existing private browser and account flows.
 4. After a confirmed write, report what the server verified. If the response is lost, direct the user to check the current record. An approval is single use. Never automatically resubmit a write whose effect is uncertain.
 

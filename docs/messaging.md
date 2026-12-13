@@ -2,7 +2,9 @@
 
 Open **Messages** from the app navigation. Each available course has an **Announcements** room and one or more teacher-group chats. Students can read announcements for their active enrollments and post to the group assigned on each enrollment. Students without an assigned teacher use **Unassigned**. Teachers can post announcements for courses with an active group of their own. Administrators can post course-wide announcements and use all groups. Closing a course keeps authorized history available and closes the composer.
 
-Active course groups appear first, with **Direct messages** underneath. Expand **Closed course archive** at the bottom to read past course conversations.
+In **Messages**, select **Site assistant** to resume your latest private chat. The history icon opens [your saved chats](assistant.md) and the compose icon beside it starts a new assistant chat. These questions stay separate from announcements, course groups and direct messages.
+
+Use **Search conversations** to find course groups, announcements and direct contacts already in your inbox. The search also checks closed courses. Go back from a result to return to the same search. With no filter, active course groups appear above **Direct messages**. Expand **Closed course archive** at the bottom to read past course conversations.
 
 On wide screens, **Conversations** stays beside the open chat so you can switch rooms directly. A private conversation opened from a student profile or the contact picker appears in the sidebar before its first message. On phones, use the chat's return button to leave the room.
 

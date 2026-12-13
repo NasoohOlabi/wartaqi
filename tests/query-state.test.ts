@@ -15,6 +15,18 @@ test('view URLs discard unknown parameters including bearer credentials', () => 
   )
 })
 
+test('Messages preserves the inbox filter and removes it from room links', () => {
+  const inbox = '?page=app&view=messages&q=group'
+  const target = '40000000-0000-4000-8000-000000000001'
+  expect(sanitizedSearch(inbox).get('q')).toBe('group')
+  expect(sanitizedSearch(inbox + '&messageView=new').get('q')).toBe('group')
+  for (const room of [
+    `messagePeer=${target}`,
+    `messageCourse=${target}&messageGroup=announcements`,
+  ])
+    expect(sanitizedSearch(`${inbox}&${room}`).has('q')).toBe(false)
+})
+
 test('legacy Notes bookmarks open attendance with the same date and course', () => {
   const course = '40000000-0000-4000-8000-000000000001'
   const search = sanitizedSearch(`?page=app&tab=notes&date=2026-11-18&course=${course}&tag=review`)

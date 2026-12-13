@@ -1062,6 +1062,7 @@ async fn assistant_denies_unlinked_expired_and_revoked_chats_before_any_reply_or
                     .contains("Wartaq")
             );
             assert_eq!(mock.count("assistant-access"), 5);
+            let before = mock.calls.lock().unwrap().len();
             mock.update(message(14, 2, "Show my attendance"));
             poll(&worker, &mut poller).await?;
             settle_assistant(&worker, 2).await?;
@@ -1072,7 +1073,22 @@ async fn assistant_denies_unlinked_expired_and_revoked_chats_before_any_reply_or
                     .contains("Excused: 1")
             );
             assert_eq!(mock.count("attendance"), 2);
-            assert_eq!(mock.count("assistant-access"), 8);
+            // A direct lookup still checks access before the read and before
+            // delivery. It needs no model round trip or inference recheck.
+            assert_eq!(mock.count("model"), 0);
+            assert_eq!(
+                mock.calls.lock().unwrap()[before..]
+                    .iter()
+                    .map(|(name, _)| name.as_str())
+                    .filter(|name| *name != "GetUpdates")
+                    .collect::<Vec<_>>(),
+                [
+                    "assistant-access",
+                    "attendance",
+                    "assistant-access",
+                    "SendMessage"
+                ]
+            );
         } else {
             mock.update(message(13, 2, "What should I review this week?"));
             poll(&worker, &mut poller).await?;

@@ -60,7 +60,7 @@ function ProseAnswer({ text }: { text: string }) {
       block = undefined
       continue
     }
-    const item = /^[-*] (\S.*)$/u.exec(line)?.[1]
+    const item = /^[-*•] (\S.*)$/u.exec(line)?.[1]
     const kind = item === undefined ? 'paragraph' : 'list'
     if (block?.kind !== kind) {
       block = { kind, lines: [] }
@@ -95,6 +95,7 @@ function SessionAttendance({ answer, language }: { answer: SessionAnswer; langua
   const rows = expanded ? answer.rows : answer.rows.slice(0, previewRows)
   const counts = { present: 0, absent: 0, excused: 0, unmarked: 0 }
   for (const { status } of answer.rows) counts[status] += 1
+  if (answer.filter) counts[answer.filter.status] = answer.filter.total
 
   return (
     <>

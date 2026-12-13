@@ -43,12 +43,34 @@ describe('parseSessionAnswer', () => {
     })
   })
 
+  it('keeps complete rows when long names reach the reply size budget before row 30', () => {
+    const notice = 'Open Attendance to see the rest.'
+    const answer = parseSessionAnswer(`Synthetic class — 2026-12-13\nLearner: Present\n${notice}`)
+    expect(answer?.notice).toBe(notice)
+    expect(answer?.rows).toHaveLength(1)
+  })
+
+  it('keeps the filtered count separate from the returned rows in both languages', () => {
+    const answer = parseSessionAnswer(
+      'دورة 6 — 2026-12-13\nحاضر: 35\nطالب: حاضر\nافتح الحضور لعرض البقية.',
+    )
+    expect(answer?.filter).toEqual({ status: 'present', total: 35 })
+    expect(answer?.rows).toEqual([{ name: 'طالب', status: 'present' }])
+    expect(parseSessionAnswer('2026-12-13\nAbsent: 1\nLearner: Absent')?.filter).toEqual({
+      status: 'absent',
+      total: 1,
+    })
+  })
+
   it.each([
     'Synthetic class — 2026-02-31\nLearner: Present',
     'Synthetic class — 2026-12-13\nLearner: Present\n- **Incomplete**',
     'Synthetic class — 2026-12-13\nLearner: Present\nLearner two: لم يُسجل',
     'Synthetic class — 2026-12-13\nLearner: Unmar',
-    'Synthetic class — 2026-12-13\nLearner: Present\nOpen Attendance to see the rest.',
+    'Synthetic class — 2026-12-13\nOpen Attendance to see the rest.',
+    'Synthetic class — 2026-12-13\nAbsent: 1\nLearner: Present',
+    'Synthetic class — 2026-12-13\nPresent: 2\nLearner: Present',
+    'Synthetic class — 2026-12-13\nAbsent: 1\nLearner: Absent\nOpen Attendance to see the rest.',
   ])('recognizes the heading while rejecting an ambiguous session', (text) => {
     expect(hasSessionHeading(text)).toBe(true)
     expect(parseSessionAnswer(text)).toBeUndefined()

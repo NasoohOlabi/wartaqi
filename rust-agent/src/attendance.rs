@@ -1,12 +1,14 @@
 use std::collections::HashSet;
 
-use serde::Deserialize;
+use chrono::NaiveDate;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use unicode_normalization::UnicodeNormalization;
 
 use super::{
-    Allowed, Draft, Labels, Language, Name, Reply, Turn, bounded, explicit_date, matches,
-    normalize_digits, requests_write, schema, tools, unavailable, unsupported,
+    Allowed, Draft, Labels, Language, Name, Reply, Turn, bounded,
+    intent::{self, Attendance, CourseRef},
+    matches, normalize_digits, requests_write, schema, tools, unavailable, unsupported,
 };
 use crate::{Backend, Result};
 
@@ -17,9 +19,9 @@ struct Course {
     open: bool,
 }
 
-#[derive(Clone, Copy, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
-enum Status {
+pub(super) enum Status {
     Present,
     Absent,
     Excused,
@@ -219,6 +221,199 @@ pub(super) async fn plan(
     }))
 }
 
+const MAX_COURSE_CHOICES: usize = 6;
+const MAX_SESSION_ROWS: usize = 30;
+const ANSWER_LIMIT: usize = 3500;
+
+fn name_matches(name: &str, query: &str) -> bool {
+    let name = intent::words(name);
+    name == query
+        || name.split_once(' ').is_some_and(|(prefix, rest)| {
+            matches!(
+                prefix,
+                "course" | "class" | "دورة" | "الدورة" | "حلقة" | "الحلقة"
+            ) && rest == query
+        })
+        || query.bytes().all(|byte| byte.is_ascii_digit())
+            && name.split_whitespace().next_back() == Some(query)
+}
+
+fn choices(candidates: &[&Course], lookup: &intent::Lookup, lang: Language) -> Reply {
+    let mut text = match &lookup.intent.date {
+        Some(date) => format!(
+            "{} {date}?",
+            lang.text(
+                "Which course should I check for",
+                "أي دورة بدك شيّك عليها بتاريخ"
+            )
+        ),
+        None => lang
+            .text(
+                "Which course and date should I check?",
+                "أي دورة وأي تاريخ بدك شيّك عليهم؟",
+            )
+            .to_owned(),
+    };
+    for course in candidates.iter().take(MAX_COURSE_CHOICES) {
+        let status = if course.open {
+            lang.text("Open", "مفتوحة")
+        } else {
+            lang.text("Closed", "مغلقة")
+        };
+        text.push_str(&format!("\n• {} ({status})", course.name));
+    }
+    if candidates.len() > MAX_COURSE_CHOICES {
+        text.push('\n');
+        text.push_str(lang.text(
+            "Open Courses for the full list.",
+            "افتح الدورات لعرض القائمة كاملة.",
+        ));
+    }
+    Reply::Answer(text)
+}
+
+pub(super) async fn lookup(
+    question: &str,
+    today: NaiveDate,
+    lang: Language,
+    catalog: &[Allowed],
+    turn: &mut Turn<'_, impl Backend>,
+    focus: &mut Option<Attendance>,
+) -> Option<Reply> {
+    let mut lookup = intent::lookup(question, focus.as_ref(), today)?;
+    let result = if lookup.intent.own {
+        lookup_own(&lookup, lang, catalog, turn).await
+    } else {
+        lookup_session(&mut lookup, lang, catalog, turn).await
+    };
+    let reply = result.unwrap_or_else(|_| {
+        Some(reply(
+            lang,
+            "I couldn’t verify the attendance records. Try again or open Attendance in Wartaq.",
+            "ما قدرت تحقق من سجلات الحضور. جرّب مرة ثانية أو افتح الحضور في وارتق.",
+        ))
+    })?;
+    *focus = Some(lookup.intent);
+    Some(reply)
+}
+
+async fn lookup_session(
+    lookup: &mut intent::Lookup,
+    lang: Language,
+    catalog: &[Allowed],
+    turn: &mut Turn<'_, impl Backend>,
+) -> Result<Option<Reply>> {
+    let Some(view) = tool(catalog, Name::GetCourseAttendanceView) else {
+        if lookup.bare_course {
+            return Ok(None);
+        }
+        return Ok(Some(if tool(catalog, Name::GetMyAttendance).is_some() {
+            reply(
+                lang,
+                "Your account can check its own attendance. Try “Show my attendance yesterday.”",
+                "حسابك بيقدر يشوف سجل حضورك. جرّب «ورجيني حضوري مبارح».",
+            )
+        } else {
+            reply(
+                lang,
+                "Session attendance is unavailable for this account. Check Attendance in Wartaq.",
+                "سجل حضور الجلسة غير متاح لهالحساب. راجع صفحة الحضور في وارتق.",
+            )
+        }));
+    };
+    let available = courses(catalog, turn).await?;
+    let candidates: Vec<_> = available
+        .iter()
+        .filter(|course| match &lookup.intent.course {
+            Some(CourseRef::Query(query)) => name_matches(&course.name, query),
+            Some(CourseRef::Selected(id)) => course.id == *id,
+            None => true,
+        })
+        .collect();
+    if lookup.bare_course && candidates.is_empty() {
+        return Ok(None);
+    }
+    if available.is_empty() {
+        return Ok(Some(reply(
+            lang,
+            "No courses are available to check. Open Courses or ask an administrator for access.",
+            "ما في دورات متاحة لهالحساب. افتح الدورات أو اطلب صلاحية من المسؤول.",
+        )));
+    }
+    let [course] = candidates.as_slice() else {
+        return Ok(Some(if candidates.is_empty() {
+            choices(&available.iter().collect::<Vec<_>>(), lookup, lang)
+        } else {
+            choices(&candidates, lookup, lang)
+        }));
+    };
+    lookup.intent.course = Some(CourseRef::Selected(course.id.clone()));
+    let Some(date) = &lookup.intent.date else {
+        let prompt = lang.text(
+            "Which date should I check for",
+            "أي تاريخ بدك شيّك عليه بدورة",
+        );
+        return Ok(Some(Reply::Answer(format!("{prompt} {}?", course.name))));
+    };
+    let raw = turn.read(view, args(course, date, lang)).await?;
+    let session = Session::parse(&raw)?;
+    check_session(&session, course, date)?;
+    if lookup.intent.status.is_some() || lookup.intent.count_only {
+        return Ok(Some(Reply::Answer(filtered_session(
+            &session,
+            &lookup.intent,
+            lang,
+        ))));
+    }
+    Ok(Some(Reply::Answer(render_session(&session, lang))))
+}
+
+fn heading(session: &Session) -> String {
+    match &session.course {
+        Some(course) => format!("{} — {}", course.name, session.date),
+        None => session.date.clone(),
+    }
+}
+
+fn filtered_session(session: &Session, intent: &Attendance, lang: Language) -> String {
+    let mut text = heading(session);
+    let count = |status| {
+        session
+            .session
+            .iter()
+            .filter(|row| row.status == status)
+            .count()
+    };
+    let Some(status) = intent.status else {
+        for status in [
+            Status::Present,
+            Status::Absent,
+            Status::Excused,
+            Status::Unmarked,
+        ] {
+            text.push_str(&format!("\n{}: {}", status.text(lang), count(status)));
+        }
+        return text;
+    };
+    let total = count(status);
+    text.push_str(&format!("\n{}: {total}", status.text(lang)));
+    if !intent.count_only {
+        append_session_rows(
+            &mut text,
+            session.session.iter().filter(|row| row.status == status),
+            lang,
+        );
+    }
+    if total == 0 && status != Status::Unmarked && count(Status::Unmarked) > 0 {
+        text.push_str(&format!(
+            "\n{}: {}",
+            Status::Unmarked.text(lang),
+            count(Status::Unmarked)
+        ));
+    }
+    text
+}
+
 pub(super) fn matches_source(args: &Value, raw: &Value) -> bool {
     let Some(records) = args["records"].as_array() else {
         return false;
@@ -270,7 +465,11 @@ pub(super) fn matches_source(args: &Value, raw: &Value) -> bool {
 }
 
 pub(super) fn verify_read(args: &Value, raw: &Value) -> Result<()> {
-    if args.get("view").is_none_or(|view| view == "session") {
+    if args["view"] == "chart" {
+        if !raw["chart"].is_array() {
+            return Err("invalid attendance chart".into());
+        }
+    } else {
         let session = Session::parse(raw)?;
         if args["date"] != session.date
             || (if let Some(course) = session.course {
@@ -287,29 +486,37 @@ pub(super) fn verify_read(args: &Value, raw: &Value) -> Result<()> {
 
 pub(super) fn render(raw: &Value, lang: Language) -> Option<String> {
     let data = Session::parse(raw).ok()?;
-    let mut lines = vec![match data.course {
-        Some(course) => format!("{} — {}", course.name, data.date),
-        None => data.date,
-    }];
+    Some(render_session(&data, lang))
+}
+
+fn render_session(data: &Session, lang: Language) -> String {
+    let mut text = heading(data);
     if data.session.is_empty() {
-        lines.push(
-            lang.text("No students in this session.", "لا يوجد طلاب.")
-                .into(),
-        );
+        text.push('\n');
+        text.push_str(lang.text("No students in this session.", "لا يوجد طلاب."));
+    } else {
+        append_session_rows(&mut text, data.session.iter(), lang);
     }
-    for row in data.session.iter().take(30) {
-        lines.push(format!("{}: {}", row.name, row.status.text(lang)));
+    text
+}
+
+fn append_session_rows<'a>(text: &mut String, rows: impl Iterator<Item = &'a Row>, lang: Language) {
+    let notice = lang.text(
+        "Open Attendance to see the rest.",
+        "افتح الحضور لعرض البقية.",
+    );
+    let limit = ANSWER_LIMIT - notice.encode_utf16().count() - 1;
+    let mut size = text.encode_utf16().count();
+    for (index, row) in rows.enumerate() {
+        let line = format!("\n{}: {}", row.name, row.status.text(lang));
+        size += line.encode_utf16().count();
+        if index >= MAX_SESSION_ROWS || size > limit {
+            text.push('\n');
+            text.push_str(notice);
+            break;
+        }
+        text.push_str(&line);
     }
-    if data.session.len() > 30 {
-        lines.push(
-            lang.text(
-                "Open Attendance to see the rest.",
-                "افتح الحضور لعرض البقية.",
-            )
-            .into(),
-        );
-    }
-    Some(bounded(&lines.join("\n"), 3500))
 }
 
 #[derive(Deserialize)]
@@ -348,8 +555,79 @@ pub(super) fn model_own_result(raw: &Value) -> Result<Value> {
     Ok(safe)
 }
 
-fn own_result(raw: Value, lang: Language) -> Result<Reply> {
+async fn lookup_own(
+    lookup: &intent::Lookup,
+    lang: Language,
+    catalog: &[Allowed],
+    turn: &mut Turn<'_, impl Backend>,
+) -> Result<Option<Reply>> {
+    let Some(own) = tool(catalog, Name::GetMyAttendance) else {
+        return Ok(Some(reply(
+            lang,
+            "Your own attendance is unavailable for this account. If you mean a class session, give its date and course.",
+            "سجل حضورك الشخصي غير متاح لهالحساب. إذا قصدك حضور جلسة، اذكر تاريخها ودورتها.",
+        )));
+    };
+    if lookup.needs_date {
+        return Ok(Some(reply(
+            lang,
+            "Which date should I check for your attendance?",
+            "أي تاريخ بدك شيّك فيه على حضورك؟",
+        )));
+    }
+    let raw = turn.read(own, json!({})).await?;
+    own_result(raw, lookup, lang)
+}
+
+fn own_result(raw: Value, lookup: &intent::Lookup, lang: Language) -> Result<Option<Reply>> {
     let mut data: OwnAttendance = serde_json::from_value(raw)?;
+    own_counts(&data)?;
+    if let Some(CourseRef::Query(query)) = &lookup.intent.course {
+        let names: HashSet<_> = data
+            .attendance
+            .iter()
+            .filter_map(|row| row.course.as_deref())
+            .filter(|name| valid_name(name) && name_matches(name, query))
+            .collect();
+        if names.is_empty() && lookup.bare_course {
+            return Ok(None);
+        }
+        if names.len() > 1 {
+            return Ok(Some(reply(
+                lang,
+                "Which course should I check? Use its full name from My attendance.",
+                "أي دورة بدك شيّك عليها؟ اذكر اسمها الكامل من صفحة حضوري.",
+            )));
+        }
+        data.attendance.retain(|row| {
+            row.course
+                .as_deref()
+                .is_some_and(|name| valid_name(name) && name_matches(name, query))
+        });
+    }
+    if let Some(date) = &lookup.intent.date {
+        data.attendance.retain(|row| row.date == *date);
+    }
+    let date = lookup
+        .intent
+        .date
+        .as_deref()
+        .map(|date| format!(" — {date}"))
+        .unwrap_or_default();
+    let mut lines = vec![format!(
+        "{}{date}",
+        lang.text("Your attendance summary", "ملخص حضورك")
+    )];
+    if data.attendance.is_empty() {
+        lines.push(
+            lang.text(
+                "No attendance marks were found for that selection.",
+                "ما في علامات حضور مسجّلة لهالاختيار.",
+            )
+            .into(),
+        );
+        return Ok(Some(Reply::Answer(lines.join("\n"))));
+    }
     let counts = own_counts(&data)?;
     data.attendance
         .sort_by(|left, right| right.date.cmp(&left.date));
@@ -360,19 +638,18 @@ fn own_result(raw: Value, lang: Language) -> Result<Reply> {
         .map(|(status, count)| format!("{}: {count}", status.text(lang)))
         .collect::<Vec<_>>()
         .join(" | ");
-    let mut lines = vec![
-        lang.text("Your attendance summary", "ملخص حضورك").into(),
-        totals,
-    ];
-    for row in data.attendance.into_iter().take(5) {
-        let course = row
-            .course
-            .filter(|name| valid_name(name))
-            .map(|name| format!(" — {name}"))
-            .unwrap_or_default();
-        lines.push(format!("{}{course}: {}", row.date, row.status.text(lang)));
+    lines.push(totals);
+    if !lookup.intent.count_only {
+        for row in data.attendance.into_iter().take(5) {
+            let course = row
+                .course
+                .filter(|name| valid_name(name))
+                .map(|name| format!(" — {name}"))
+                .unwrap_or_default();
+            lines.push(format!("{}{course}: {}", row.date, row.status.text(lang)));
+        }
     }
-    Ok(Reply::Answer(lines.join("\n")))
+    Ok(Some(Reply::Answer(lines.join("\n"))))
 }
 
 pub(super) async fn fallback(
@@ -381,10 +658,7 @@ pub(super) async fn fallback(
     catalog: &[Allowed],
     turn: &mut Turn<'_, impl Backend>,
 ) -> Reply {
-    let attendance = matches(
-        r"(?i)\b(attendance|absent|absence|present|excused)\b|حضور|غائب|غياب|حاضر|معذور",
-        question,
-    );
+    let clean = intent::words(question);
     if requests_write(question) {
         return reply(
             lang,
@@ -392,29 +666,24 @@ pub(super) async fn fallback(
             "لم يُحفظ أي تغيير. وضّح السجل والتغيير المطلوب.",
         );
     }
+    if intent::is_attendance(&clean) {
+        if intent::about_individual(&clean) {
+            return reply(
+                lang,
+                "Which course and date should I check for that student? You can also find their recorded mark in Attendance.",
+                "أي دورة وأي تاريخ بدك شيّك فيهم لهالطالب؟ فيك كمان تشوف العلامة المسجّلة بصفحة الحضور.",
+            );
+        }
+        return reply(
+            lang,
+            "For a session lookup, give one course and date. For a date range or totals across sessions, open Attendance in Wartaq.",
+            "لسجل جلسة معيّنة، اذكر دورة واحدة وتاريخها. لفترة أو مجموع عدة جلسات، افتح الحضور في وارتق.",
+        );
+    }
     let result = async {
-        if let Some(own) = tool(catalog, Name::GetMyAttendance)
-            && matches(r"(?i)\b(my (?:attendance|absences?)|was i|am i|have i)\b|حضوري|غيابي|كنت حاضر|كنت غايب", question)
-        {
-            if explicit_date(question).is_some() || matches(r"(?i)\b(today|yesterday|tomorrow|week|month|course|class|on|for)\b|اليوم|أمس|امس|أسبوع|شهر|دورة", question) {
-                return Ok(reply(lang, "Open My attendance to check the full record for that course or date.", "افتح حضوري لعرض السجل حسب الدورة أو التاريخ."));
-            }
-            return own_result(turn.read(own, json!({})).await?, lang);
-        }
-        if let Some(view) = tool(catalog, Name::GetCourseAttendanceView)
-            && let Some(text) = schema::regex(r"(?i)\battendance for (?:course )?(.+?) on ([0-9]{4}-[0-9]{2}-[0-9]{2})\b")
-            && let Some(captures) = text.captures(question)
-        {
-            let selected = courses(catalog, turn).await?;
-            let Some(course) = one_course(&selected, &captures[1]).map(|index| &selected[index]) else {
-                return Ok(reply(lang, "Could not find one matching course. Open Courses and select the course.", "لم أجد دورة مطابقة واحدة. افتح الدورات واختر الدورة."));
-            };
-            let args = args(course, &captures[2], lang);
-            let raw = turn.read(view, args.clone()).await?;
-            verify_read(&args, &raw)?;
-            return Ok(Reply::Answer(render(&raw, lang).ok_or("invalid attendance rows")?));
-        }
-        if !attendance && tool(catalog, Name::ListCourses).is_some()
+        let course_detail = matches(r"\b(?:grade|grades|enrollment|report|export|members|results)\b|علامات|تقرير|انتساب", &clean);
+        if tool(catalog, Name::ListCourses).is_some()
+            && !course_detail
             && matches(r"(?i)\b(courses?|classes?)\b|دور[ةات]|صفوف", question)
             && matches(r"(?i)\b(list|show|my|what|which)\b|اعرض|قائمة|دوراتي|ما هي", question)
         {
@@ -439,6 +708,12 @@ pub(super) async fn fallback(
                 return Ok(reply(lang, "No students found. Try another name or open Students.", "لم أجد طلاباً بهذا الاسم. جرّب اسماً آخر أو افتح الطلاب."));
             }
             return Ok(Reply::Answer(tools::render_result(&safe, lang)));
+        }
+        if course_detail || matches(r"\b(?:course|courses|class|classes)\b|دورة|دورات", &clean) {
+            return Ok(reply(lang, "Which course or record should I check? You can also find course reports and grades under Courses.", "أي دورة أو سجل بدك شيّك عليه؟ فيك تشوف التقارير والعلامات كمان من صفحة الدورات."));
+        }
+        if matches(r"\b(?:student|students|roster|note|notes|history)\b|طلاب|طالب|ملاحظ[ةات]|السجل", &clean) {
+            return Ok(reply(lang, "Give the student's name and what you want to check, or look up the record under Students.", "اذكر اسم الطالب وشو بدك شيّك عليه، أو ابحث عن السجل بصفحة الطلاب."));
         }
         Result::Ok(Reply::Answer(unsupported(lang).into()))
     }.await;

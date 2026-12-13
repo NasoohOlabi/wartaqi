@@ -14,7 +14,7 @@
     },
     {
       "id": "workspace-sync.spec.ts :: offline teacher edits reach a second signed-in student over live sync",
-      "evidence": "Activates the worker, reloads offline, queues Present, and checks one event. The student cell paints while its read is held, then the mark is cleared and set to Present again. With the Rust executable, the teacher confirms an online assistant proposal and verifies student delivery, replay rejection and the updated mark in a session reply. The test skips without TEST_RAILWAY_DATABASE_URL and on the mobile project."
+      "evidence": "Activates the worker, reloads offline, queues Present, and checks one event. The student cell paints while its read is held, then the mark is cleared and set to Present again. With the Rust executable, the teacher confirms an online assistant proposal and verifies student delivery, replay rejection and the updated mark in a session reply. A reload restores the saved chat for the teacher, rejects a student read and answers a date follow-up. The test skips without TEST_RAILWAY_DATABASE_URL and on the mobile project."
     },
     {
       "id": "role-replica.spec.ts :: warm attendance is scoped to the last grant and disappears on confirmed withdrawal",
@@ -103,6 +103,8 @@
       "kind": "unasserted",
       "reason": "These connected assistant cases cover access, rendering, downloads and approval decisions. Only the dedicated disconnection case exercises network loss.",
       "tests": [
+        "assistant.spec.ts :: saved chats can be found, resumed, organized and deleted in en",
+        "assistant.spec.ts :: saved chats can be found, resumed, organized and deleted in ar",
         "assistant.spec.ts :: teacher previews, cancels and confirms once each",
         "assistant.spec.ts :: composer handles multiline questions, long answers, copying and a fresh chat",
         "assistant.spec.ts :: session replies keep names, marks and date readable in both directions",
@@ -114,9 +116,17 @@
     },
     {
       "kind": "online-hold",
-      "reason": "A deferred online response verifies that closing the conversation discards a late approval.",
+      "reason": "Deferred online responses verify that closing the conversation discards a late approval and starting a new chat discards a late history read.",
       "tests": [
+        "assistant.spec.ts :: a late history response cannot overwrite a new conversation",
         "assistant.spec.ts :: a late response from a closed conversation cannot populate a new dialog"
+      ]
+    },
+    {
+      "kind": "online-fault",
+      "reason": "A version conflict requires an explicit reload without resending the question.",
+      "tests": [
+        "assistant.spec.ts :: a stale saved chat requires a fresh read without replaying the question"
       ]
     },
     {
@@ -159,6 +169,8 @@
         "messaging.spec.ts :: chat records, previews and sends a voice note",
         "messaging.spec.ts :: course group header opens group info in en",
         "messaging.spec.ts :: course group header opens group info in ar",
+        "messaging.spec.ts :: Messages opens private assistant chats and searches human conversations in en",
+        "messaging.spec.ts :: Messages opens private assistant chats and searches human conversations in ar",
         "messaging.spec.ts :: inbox orders active courses, direct messages and the closed archive in en",
         "messaging.spec.ts :: inbox orders active courses, direct messages and the closed archive in ar",
         "messaging.spec.ts :: wide chat shows and switches conversations in en",

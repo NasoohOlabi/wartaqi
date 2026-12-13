@@ -7,6 +7,7 @@ use unicode_normalization::UnicodeNormalization;
 
 mod attendance;
 mod copy;
+mod intent;
 mod model;
 mod openai;
 mod schema;
@@ -25,9 +26,9 @@ const WRITE_INTENT: &str = r"(?i)\b(mark|record|add|create|save|change|edit|upda
 
 fn requests_write(question: &str) -> bool {
     // “Record” and “سجل” also occur as nouns in attendance lookups.
-    let Some(nouns) =
-        schema::regex(r"(?i)\battendance\s+records?\b|(?:أرني|ارني|اعرض|عرض|شوف)\s+سجل\b")
-    else {
+    let Some(nouns) = schema::regex(
+        r"(?i)\battendance\s+(?:records?|marks?)\b|\b(?:create|prepare|build) (?:a |an |the )?(?:(?:small|short|html|attendance|session) )*report\b|(?:أرني|ارني|اعرض|عرض|شوف)\s+سجل\b|غير\s+(?:ال)?مسجّ?ل|لم\s+يُ?سجّ?ل",
+    ) else {
         return false;
     };
     matches(WRITE_INTENT, &nouns.replace_all(question, " "))
@@ -82,6 +83,8 @@ pub struct Context {
     #[serde(deserialize_with = "deserialize_turns")]
     turns: Vec<String>,
     labels: Labels,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    attendance: Option<intent::Attendance>,
 }
 
 fn deserialize_turns<'de, D: serde::Deserializer<'de>>(
@@ -114,6 +117,9 @@ impl Context {
             count += usize::from(valid);
             valid
         });
+        if let Some(attendance) = &mut self.attendance {
+            attendance.sanitize();
+        }
     }
 }
 
@@ -303,39 +309,77 @@ impl Agent {
         {
             return Ok(Reply::Answer(invalid(lang).into()));
         }
-        if !matches(
-            r"(?i)\bhow (?:many|much|often)\b|\bcan (?:i|you) see\b|قديش|كم (?:مرة|عدد)",
-            question,
-        ) && (!requests_write(question)
-            || matches(r"(?i)\b(how|steps|guide)\b|كيف|شلون", question))
+        let today = intent::damascus_date(chrono::Utc::now());
+        let subject = intent::words(question);
+        if intent::asks_about_html(&subject) && !requests_write(question) {
+            let Ok(catalog) = turn.catalog().await else {
+                return Ok(Reply::Answer(denied(lang).into()));
+            };
+            if catalog.is_empty() {
+                return Ok(Reply::Answer(denied(lang).into()));
+            }
+            let text = if [Name::GetCourseAttendanceView, Name::ListCourses]
+                .iter()
+                .all(|name| catalog.iter().any(|tool| tool.name == *name))
+            {
+                copy::inline_report(lang, self.telegram_help)
+            } else {
+                copy::no_html(lang)
+            };
+            return Ok(Reply::Answer(text.into()));
+        }
+        if (!intent::is_attendance(&subject) || intent::guidance(&subject))
+            && !matches(
+                r"(?i)\bhow (?:many|much|often)\b|\bcan (?:i|you) see\b|قديش|كم (?:مرة|عدد)",
+                question,
+            )
+            && (!requests_write(question)
+                || matches(r"(?i)\b(how|steps|guide)\b|كيف|شلون", question))
             && let Some(text) = copy::canned(question, lang, self.telegram_help)
         {
+            context.attendance = None;
             return Ok(Reply::Answer(text.into()));
         }
         if matches(
             r"(?i)\b(password|passcode|sign.in phone|verification code)\b|كلمة (?:السر|المرور)|رقم الدخول|رمز التحقق",
             question,
         ) {
+            context.attendance = None;
             return Ok(Reply::Answer(
                 copy::account(lang, self.telegram_help).into(),
             ));
         }
         let mut next = context.clone();
         next.sanitize();
-        let available = shortlist(question, &next, &catalog);
         // Reserve time to recheck the current tool scope after inference.
         turn.deadline = deadline - Duration::from_secs(2);
         let reply = if let Some(reply) = attendance::plan(question, lang, &catalog, &mut turn).await
         {
+            next.attendance = None;
             reply
-        } else if let Some(model) = &self.model
-            && let Some(reply) = model
-                .answer(question, lang, &mut next, &available, &mut turn)
-                .await
+        } else if let Some(reply) = attendance::lookup(
+            question,
+            today,
+            lang,
+            &catalog,
+            &mut turn,
+            &mut next.attendance,
+        )
+        .await
         {
             reply
         } else {
-            attendance::fallback(question, lang, &catalog, &mut turn).await
+            next.attendance = None;
+            let available = shortlist(question, &next, &catalog);
+            if let Some(model) = &self.model
+                && let Some(reply) = model
+                    .answer(question, today, lang, &mut next, &available, &mut turn)
+                    .await
+            {
+                reply
+            } else {
+                attendance::fallback(question, lang, &catalog, &mut turn).await
+            }
         };
         turn.deadline = deadline;
         let draft = match &reply {
@@ -524,7 +568,11 @@ fn outcome(name: Name, args: &Value, result: &Value) -> Option<bool> {
 
 fn shortlist<'a>(question: &str, context: &Context, tools: &'a [Allowed]) -> Vec<&'a Allowed> {
     use Name::*;
-    let subject = format!("{} {question}", context.turns.join(" "));
+    let subject = if requests_write(question) || intent::is_attendance(&intent::words(question)) {
+        question.to_owned()
+    } else {
+        format!("{} {question}", context.turns.join(" "))
+    };
     let mut names = HashSet::from([
         ListCourses,
         FindStudents,
@@ -539,7 +587,7 @@ fn shortlist<'a>(question: &str, context: &Context, tools: &'a [Allowed]) -> Vec
         }
     };
     include(
-        r"(?i)attendance|absen|present|excused|mark|حضور|غياب|غائب|حاضر|معذور",
+        r"(?i)attend|atend|absen|present|excused|unmarked|mark|حضور|حضر|غياب|غاب|غايب|غائب|حاضر|معذور",
         &[GetCourseAttendanceView, SyncAttendance],
     );
     include(
@@ -581,7 +629,8 @@ fn shortlist<'a>(question: &str, context: &Context, tools: &'a [Allowed]) -> Vec
         .collect()
 }
 
-fn has_private_input(question: &str) -> bool {
+/// Detects private input that must be excluded from assistant processing and chat storage.
+pub fn has_private_input(question: &str) -> bool {
     if matches(
         r"(?i)(password|passcode|token|secret|كلمة (?:السر|المرور)|رمز التحقق)\s*(?:[:=]|\bis\b|ه[وي]\s)\s*\S+",
         question,
@@ -634,7 +683,7 @@ fn explicit_date(question: &str) -> Option<String> {
 }
 
 fn detect_language(question: &str, lang: Language) -> Language {
-    if matches(r"\p{Arabic}{3}", question) {
+    if matches(r"[\p{Arabic}&&\p{L}]{3}", question) {
         Language::Ar
     } else if matches(r"(?i)[a-z]{3}", question) {
         Language::En
@@ -707,8 +756,8 @@ fn denied(lang: Language) -> &'static str {
 
 fn unsupported(lang: Language) -> &'static str {
     lang.text(
-        "I can help with Wartaq questions. For other requests, ask your teacher.",
-        "فيني ساعدك بأسئلة وارتق. للطلبات الثانية اسأل معلمك.",
+        "Try rephrasing with the Wartaq record you want to check. For example, “List my courses” or “Show my attendance.”",
+        "جرّب تذكر سجل وارتق اللي بدك تشوفه. مثلاً «اعرض دوراتي» أو «ورجيني حضوري».",
     )
 }
 
