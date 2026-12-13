@@ -27,13 +27,13 @@ import {
 import { useLanguage, type TranslationKey } from './useLanguage'
 import { lazy, Suspense, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { attendanceExitDuration, AttendanceRows } from './AttendanceRows'
+import { effectiveAttendance, type AttendanceRecord } from '../shared/effectiveAttendance'
 import {
   attendanceScopeKey,
   projectEvents,
   normalizeStatus,
   normalizedNoteTags,
   statuses,
-  statusSchema,
   type Attendance,
   type LedgerEvent,
   type Payload,
@@ -489,14 +489,108 @@ function Notebook({
   }, [includeInactive, ledger.roster, query.course, selectedEnrollments, tab])
   const projected = { ...scopedProjection, students: courseStudents }
   const summary = ledger.focus?.kind === 'summary' ? ledger.focus.summary : undefined
-  const showSummaryRecords = query.view === 'notebook' && (tab === 'summary' || tab === 'charts')
-  const summaryRecords = useMemo(
-    () =>
-      showSummaryRecords
-        ? attendanceOverviewRecords(scopedProjection, courseStudents, summary)
-        : [],
-    [showSummaryRecords, scopedProjection, courseStudents, summary],
-  )
+  const pendingMarks = sessionMarks[sessionKey]
+  const overviewAttendance = useMemo(() => {
+    if (query.view === 'student') {
+      const student = ledger.roster.find(({ studentId }) => studentId === query.student)
+      if (!student) return []
+      const membership = selectedEnrollments.find(({ studentId }) => studentId === query.student)
+      const pending = membership ? pendingMarks?.[student.studentId] : undefined
+      const explicit =
+        membership && pending
+          ? overlaySessionMarks(baseProjection.attendance, [membership], query.date, pendingMarks)
+          : baseProjection.attendance
+      return effectiveAttendance(
+        explicit,
+        ledger.enrollments,
+        [student],
+        (ledger.focus?.kind === 'student' ? ledger.focus.sessionDates : undefined) ??
+          ledger.peerSessionDates,
+      ).filter(({ value }) => value.studentId === student.studentId)
+    }
+
+    const roster = query.view === 'notebook' && tab === 'roster'
+    const grades = query.view === 'courses' && query.courseView === 'grades'
+    const overview = query.view === 'notebook' && (tab === 'summary' || tab === 'charts')
+    if (!roster && !grades && !overview) return []
+    const register = roster && !query.course
+    const explicit = attendanceOverviewRecords(
+      register ? baseProjection : scopedProjection,
+      ledger.focus?.kind === 'register' && register ? ledger.focus.summary : summary,
+    )
+    const students = grades ? ledger.roster : courseStudents
+    const studentIds = new Set(students.map(({ studentId }) => studentId))
+    return effectiveAttendance(
+      explicit,
+      register ? ledger.enrollments : selectedEnrollments,
+      students,
+      ledger.peerSessionDates,
+    ).filter(({ value }) => studentIds.has(value.studentId))
+  }, [
+    baseProjection,
+    courseStudents,
+    ledger.enrollments,
+    ledger.focus,
+    ledger.peerSessionDates,
+    ledger.roster,
+    pendingMarks,
+    query.course,
+    query.courseView,
+    query.date,
+    query.student,
+    query.view,
+    scopedProjection,
+    selectedEnrollments,
+    summary,
+    tab,
+  ])
+  const sessionAttendance = useMemo(() => {
+    if (query.view !== 'notebook' || (tab !== 'dashboard' && tab !== 'attendance')) return []
+    const dashboard = tab === 'dashboard'
+    const explicit = dashboard
+      ? scopedProjection.attendance
+      : overlaySessionMarks(
+          scopedProjection.attendance.filter(({ value }) => value.date === query.date),
+          selectedEnrollments,
+          query.date,
+          pendingMarks,
+        )
+    const peerDates = ledger.peerSessionDates
+    const days = new Set(
+      dashboard
+        ? [
+            ...new Set([
+              ...explicit.map(({ value }) => value.date),
+              ...selectedEnrollments.flatMap(({ id }) => peerDates?.[id] ?? []),
+            ]),
+          ]
+            .filter((day) => day <= query.date)
+            .sort()
+            .slice(-6)
+        : [query.date],
+    )
+    return effectiveAttendance(
+      explicit.filter(({ value }) => days.has(value.date)),
+      selectedEnrollments,
+      courseStudents,
+      peerDates &&
+        Object.fromEntries(
+          selectedEnrollments.map(({ id }) => [
+            id,
+            (peerDates[id] ?? []).filter((day) => days.has(day)),
+          ]),
+        ),
+    )
+  }, [
+    courseStudents,
+    ledger.peerSessionDates,
+    pendingMarks,
+    query.date,
+    query.view,
+    scopedProjection.attendance,
+    selectedEnrollments,
+    tab,
+  ])
   const groups = [
     ...new Set(projected.students.map((student) => student.group).filter(Boolean)),
   ].sort()
@@ -536,11 +630,13 @@ function Notebook({
   )
   const sessionStudentIds = new Set(courseStudents.map((student) => student.studentId))
   const sessionCounts = { present: 0, absent: 0, excused: 0 } satisfies Record<Status, number>
-  for (const { value } of projected.attendance) {
+  for (const { value } of sessionAttendance) {
     if (value.date === query.date && sessionStudentIds.has(value.studentId))
       sessionCounts[value.status]++
   }
-  const markedToday = statuses.reduce((total, status) => total + sessionCounts[status], 0)
+  const markedToday = projected.attendance.filter(
+    ({ value }) => value.date === query.date && sessionStudentIds.has(value.studentId),
+  ).length
   const disabled =
     (ledger.busy && !ledger.offline) ||
     !!ledger.pending.length ||
@@ -881,11 +977,7 @@ function Notebook({
                 (student) => student.active && student.studentId === entry.studentId,
               ),
             )}
-            attendance={
-              ledger.focus?.kind === 'summary'
-                ? ledger.focus.summary.attendance
-                : baseProjection.attendance
-            }
+            attendance={overviewAttendance}
             refreshAfterWrite={ledger.refreshAfterWrite}
             defaultCourse={preference.defaultCourse}
             chooseDefault={preference.chooseDefault}
@@ -894,8 +986,8 @@ function Notebook({
         {query.view === 'student' && (
           <StudentDetails
             student={ledger.roster.find((student) => student.studentId === query.student)}
-            projected={query.course ? scopedProjection : baseProjection}
-            allAttendance={baseProjection.attendance}
+            projectedNotes={baseProjection.notes}
+            allAttendance={overviewAttendance}
             courses={ledger.courses}
             enrollments={ledger.enrollments}
             courseId={query.course}
@@ -907,7 +999,6 @@ function Notebook({
             save={ledger.save}
             saveStudentProfile={ledger.saveStudentProfile}
             date={query.date}
-            pendingMark={sessionMarks[sessionKey]?.[query.student]}
             onMarkAttendance={access.canWrite ? markAttendance : undefined}
             administrator={administrator}
             userId={userId}
@@ -929,7 +1020,8 @@ function Notebook({
           >
             {tab === 'dashboard' && query.view === 'notebook' && (
               <NotebookDashboard
-                projected={projected}
+                projected={{ students: courseStudents, attendance: sessionAttendance }}
+                marked={markedToday}
                 date={query.date}
                 canAdd={administrator && !ledger.offline}
                 canRecord={!disabled && selectedCourse?.open === true}
@@ -1026,13 +1118,14 @@ function Notebook({
               <AttendanceView
                 key={query.course}
                 userId={userId}
-                pendingMarks={sessionMarks[sessionKey] ?? {}}
+                pendingMarks={pendingMarks ?? {}}
                 onMark={markAttendance}
                 enrollments={activeEnrollments}
                 courseSelected={!!query.course}
                 courseName={selectedCourse?.name}
                 students={attendanceStudents}
                 projected={projected}
+                effectiveMarks={sessionAttendance}
                 disabled={disabled}
                 saveError={
                   ledger.error || ledger.storageBlocked
@@ -1054,11 +1147,7 @@ function Notebook({
                 enrollments={selectedEnrollments}
                 courses={ledger.courses}
                 allEnrollments={ledger.enrollments}
-                attendance={
-                  ledger.focus?.kind === 'summary' || ledger.focus?.kind === 'register'
-                    ? ledger.focus.summary.attendance
-                    : (query.course ? scopedProjection : baseProjection).attendance
-                }
+                attendance={overviewAttendance}
                 onOpenStudent={openStudent}
               />
             )}
@@ -1068,14 +1157,14 @@ function Notebook({
                 students={projected.students}
                 notes={projected.notes}
                 noteCounts={summary?.noteCounts}
-                records={summaryRecords}
+                records={overviewAttendance}
               />
             )}
             {tab === 'charts' && query.view === 'notebook' && (
               <AttendanceCharts
                 key={query.course}
                 students={projected.students}
-                attendance={summaryRecords}
+                attendance={overviewAttendance}
                 scope={
                   selectedCourse?.name ||
                   (language === 'ar' ? 'السجل السابق / بلا دورة' : 'Previous / no course')
@@ -1124,7 +1213,7 @@ function Notebook({
 
 function StudentDetails({
   student,
-  projected,
+  projectedNotes,
   allAttendance,
   courses,
   enrollments,
@@ -1137,7 +1226,6 @@ function StudentDetails({
   save,
   saveStudentProfile,
   date,
-  pendingMark,
   onMarkAttendance,
   administrator,
   userId,
@@ -1148,8 +1236,8 @@ function StudentDetails({
   onBack: () => void
   backLabel: string
   student: import('../shared/neon').NeonRosterStudent | undefined
-  projected: Projection
-  allAttendance: Projection['attendance']
+  projectedNotes: Projection['notes']
+  allAttendance: AttendanceRecord[]
   courses: import('../shared/neon').Course[]
   enrollments: import('../shared/neon').Enrollment[]
   courseId: string
@@ -1161,7 +1249,6 @@ function StudentDetails({
   save: Save
   saveStudentProfile: SaveStudentProfile
   date: string
-  pendingMark?: { status: Status | null }
   onMarkAttendance?: (studentId: string, status: Status | null) => Promise<boolean>
   administrator: boolean
 }) {
@@ -1172,8 +1259,10 @@ function StudentDetails({
   const [tags, setTags] = useState('')
   const [addingNote, setAddingNote] = useState(false)
   const [saving, setSaving] = useState(false)
-  const detailRecords = projected.attendance.filter(
-    ({ value }) => value.studentId === student?.studentId,
+  const memberships = enrollments.filter((entry) => entry.studentId === student?.studentId)
+  const courseMembership = memberships.find((entry) => entry.courseId === courseId)
+  const detailRecords = allAttendance.filter(
+    ({ value }) => !courseId || (!!courseMembership && value.enrollmentId === courseMembership.id),
   )
   const attendanceCourseName = (enrollmentId: string | undefined) => {
     const membership = enrollments.find((entry) => entry.id === enrollmentId)
@@ -1218,15 +1307,13 @@ function StudentDetails({
   const counts = { present: 0, absent: 0, excused: 0 }
   for (const { value } of detailRecords) counts[value.status]++
   const sessionRecords = detailRecords.filter(({ value }) => value.date === date)
-  const notes = projected.notes.filter(({ value }) => value.studentId === student.studentId)
+  const notes = projectedNotes.filter(({ value }) => value.studentId === student.studentId)
   const suggestedTags = addingNote
-    ? enteredNoteTags(projected.notes.flatMap(({ value }) => value.tags).join(', ')).sort((a, b) =>
+    ? enteredNoteTags(projectedNotes.flatMap(({ value }) => value.tags).join(', ')).sort((a, b) =>
         a.localeCompare(b, language),
       )
     : []
   const selectedTags = enteredNoteTags(tags)
-  const memberships = enrollments.filter((entry) => entry.studentId === student.studentId)
-  const courseMembership = memberships.find((entry) => entry.courseId === courseId)
   const selectedCourse = courses.find((course) => course.id === courseId)
   const activeCourses = courses.filter((course) =>
     memberships.some((entry) => entry.courseId === course.id && entry.active),
@@ -1234,7 +1321,7 @@ function StudentDetails({
   const eligible =
     student.active &&
     (!courseId ? !memberships.length : courseMembership?.active && selectedCourse?.open)
-  const sessionStatus = pendingMark ? pendingMark.status : sessionRecords[0]?.value.status
+  const sessionStatus = sessionRecords[0]?.value.status
   const editInSettings = administrator && !offline
   const editLabel = ar ? 'تعديل الطالب' : 'Edit student'
   const historyLabel = ar ? 'سجل الحضور' : 'Attendance history'
@@ -1428,8 +1515,8 @@ function StudentDetails({
               )}
               {t('Session date')} (<time dateTime={date}>{date}</time>):{' '}
               {!selectedCourse && sessionRecords.length > 1 ? (
-                sessionRecords.map(({ event, value }, index) => (
-                  <span key={event.id}>
+                sessionRecords.map(({ value }, index) => (
+                  <span key={attendanceScopeKey(value)}>
                     {index > 0 && ' · '}
                     <bdi>{attendanceCourseName(value.enrollmentId)}</bdi> ·{' '}
                     <strong className="capitalize">{t(value.status)}</strong>
@@ -1671,8 +1758,8 @@ function StudentDetails({
                   <table className="mobile-record-table role-table">
                     <TableHeader model={detailTable} />
                     <tbody>
-                      {detailTable.rows.map(({ event, value }) => (
-                        <tr key={event.id}>
+                      {detailTable.rows.map(({ value }) => (
+                        <tr key={attendanceScopeKey(value)}>
                           <td data-label={ar ? 'التاريخ' : 'Date'}>{value.date}</td>
                           <td data-label={ar ? 'الدورة' : 'Course'}>
                             {attendanceCourseName(value.enrollmentId)}
@@ -1709,6 +1796,25 @@ function studentLevel(
 
 type AttendanceMarks = Partial<Record<string, { status: Status | null }>>
 
+function overlaySessionMarks(
+  records: AttendanceRecord[],
+  enrollments: import('../shared/neon').Enrollment[],
+  date: string,
+  pendingMarks?: AttendanceMarks,
+) {
+  if (!pendingMarks || !Object.keys(pendingMarks).length) return records
+  const attendance = new Map(records.map((record) => [attendanceScopeKey(record.value), record]))
+  for (const { id: enrollmentId, studentId } of enrollments) {
+    const pending = pendingMarks[studentId]
+    if (!pending) continue
+    const scope = { studentId, enrollmentId, date }
+    const key = attendanceScopeKey(scope)
+    if (pending.status === null) attendance.delete(key)
+    else attendance.set(key, { value: { ...scope, kind: 'attendance', status: pending.status } })
+  }
+  return [...attendance.values()]
+}
+
 function enteredNoteTags(value: string) {
   const hasTags = value.split(/[,،]/).some((tag) => !['', '#'].includes(tag.trim()))
   return hasTags ? normalizedNoteTags(value) : []
@@ -1720,6 +1826,7 @@ function AttendanceView({
   onMark,
   students,
   projected,
+  effectiveMarks,
   date,
   save,
   enrollments,
@@ -1741,6 +1848,7 @@ function AttendanceView({
   courseName?: string
   enrollments: import('../shared/neon').Enrollment[]
   students: Student[]
+  effectiveMarks: AttendanceRecord[]
   projected: Projection
   date: string
   save: Save
@@ -1751,7 +1859,7 @@ function AttendanceView({
   const sortPreference = useAttendanceSortPreference(userId)
   const [rowScope, setRowScope] = useState({ date, unmarked: query.unmarked })
   const [retainedRows, setRetainedRows] = useState<
-    Partial<Record<string, { status: Status; exiting: boolean }>>
+    Partial<Record<string, { status: Status; filterStatus: Status | null; exiting: boolean }>>
   >({})
   const rowHolds = useRef(new Map<string, { timer: number | undefined }>())
   const [correction, setCorrection] = useState<{ id: string; name: string } | null>(null)
@@ -1778,6 +1886,7 @@ function AttendanceView({
       .filter(({ value }) => value.date === date)
       .map(({ value }) => [value.studentId, value.status]),
   )
+  const effective = new Map(effectiveMarks.map(({ value }) => [value.studentId, value.status]))
   const candidates = useMemo(
     () => [...students].sort((a, b) => a.name.localeCompare(b.name, language)),
     [language, students],
@@ -1798,16 +1907,9 @@ function AttendanceView({
       choices: [t('Not marked'), t('present'), t('absent'), t('excused')],
       label: language === 'ar' ? 'الحضور' : 'Attendance',
       value: (student) => {
-        const pending = pendingMarks[student.studentId]
-        const status =
-          query.unmarked && retainedRows[student.studentId]
-            ? null
-            : pending
-              ? pending.status
-              : current.get(student.studentId)
-        return status === 'present' || status === 'absent' || status === 'excused'
-          ? t(status)
-          : t('Not marked')
+        const held = retainedRows[student.studentId]
+        const status = held ? held.filterStatus : effective.get(student.studentId)
+        return t(status ?? 'Not marked')
       },
     },
   ]
@@ -1825,7 +1927,7 @@ function AttendanceView({
       return next
     })
   }
-  async function markRow(id: string, status: Status | null) {
+  async function markRow(id: string, status: 'present' | null) {
     if (!query.unmarked) {
       await onMark(id, status)
       return
@@ -1837,7 +1939,8 @@ function AttendanceView({
     }
     const hold: { timer: number | undefined } = { timer: undefined }
     rowHolds.current.set(id, hold)
-    setRetainedRows((previous) => ({ ...previous, [id]: { status, exiting: false } }))
+    const row = { status, filterStatus: effective.get(id) ?? null }
+    setRetainedRows((previous) => ({ ...previous, [id]: { ...row, exiting: false } }))
     const saved = await onMark(id, status)
     if (rowHolds.current.get(id) !== hold) return
     if (!saved) {
@@ -1845,7 +1948,7 @@ function AttendanceView({
       return
     }
     hold.timer = window.setTimeout(() => {
-      setRetainedRows((previous) => ({ ...previous, [id]: { status, exiting: true } }))
+      setRetainedRows((previous) => ({ ...previous, [id]: { ...row, exiting: true } }))
       hold.timer = window.setTimeout(() => releaseRetainedRow(id), attendanceExitDuration)
     }, 650)
   }
@@ -2007,10 +2110,7 @@ function AttendanceView({
               canCorrect={canCorrect}
               disabled={disabled}
               onOpenStudent={onOpenStudent}
-              onMark={(id, value) => {
-                const status = statusSchema.safeParse(value[0]).data
-                if (status || value.length === 0) void markRow(id, status ?? null)
-              }}
+              onMark={(id, status) => void markRow(id, status)}
               onCorrect={(id) => {
                 const record = projected.attendance.find(
                   ({ value }) => value.date === date && value.studentId === id,
@@ -2575,24 +2675,16 @@ function TeacherStudentForm({
   )
 }
 
-function attendanceOverviewRecords(
-  projected: Projection,
-  students: Student[],
-  summary?: NotebookSummary,
-) {
-  const attendance = summary
-    ? new Map(summary.attendance.map((record) => [attendanceScopeKey(record.value), record]))
-    : undefined
-  if (attendance) {
-    for (const [key, { value }] of projected.attendanceVersions) {
-      if (value) attendance.set(key, { value })
-      else attendance.delete(key)
-    }
-  }
-  const studentIds = new Set(students.map((student) => student.studentId))
-  return (attendance ? [...attendance.values()] : projected.attendance).filter(({ value }) =>
-    studentIds.has(value.studentId),
+function attendanceOverviewRecords(projected: Projection, summary?: NotebookSummary) {
+  if (!summary) return projected.attendance
+  const attendance = new Map(
+    summary.attendance.map((record) => [attendanceScopeKey(record.value), record]),
   )
+  for (const [key, { value }] of projected.attendanceVersions) {
+    if (value) attendance.set(key, { value })
+    else attendance.delete(key)
+  }
+  return [...attendance.values()]
 }
 
 function Summary({
@@ -2602,7 +2694,7 @@ function Summary({
   noteCounts,
 }: {
   students: Student[]
-  records: NotebookSummary['attendance']
+  records: AttendanceRecord[]
   notes: Projection['notes']
   noteCounts?: NotebookSummary['noteCounts']
 }) {

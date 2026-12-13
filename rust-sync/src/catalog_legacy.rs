@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use serde_json::{Value, json};
 use tokio_postgres::Transaction;
@@ -293,6 +293,23 @@ async fn close(tx: &Transaction<'_>, id: &str) -> Result<(), Error> {
         .collect::<Result<Vec<_>, _>>()
         .map_err(Error::Other)?;
     let attendance = ledger::project(&events, &HashMap::new());
+    // Every eligible student shares the course denominator, including dates
+    // established by a former member. The ledger also contains other courses.
+    let members: HashSet<&str> = entries.iter().map(|row| row.get(0)).collect();
+    let mut dates = HashSet::new();
+    let mut present = HashMap::<&str, usize>::new();
+    for mark in &attendance {
+        let Some(id) = mark["enrollmentId"]
+            .as_str()
+            .filter(|id| members.contains(id))
+        else {
+            continue;
+        };
+        dates.insert(mark["date"].as_str().ok_or(Error::Invalid)?);
+        if mark["status"] == "present" {
+            *present.entry(id).or_default() += 1;
+        }
+    }
     for entry in &entries {
         if !entry.get::<_, bool>(5) {
             continue;
@@ -303,23 +320,19 @@ async fn close(tx: &Transaction<'_>, id: &str) -> Result<(), Error> {
         let latest = history(&decisions)?
             .last()
             .and_then(|d| d["result"].as_str());
-        let marks: Vec<_> = attendance
-            .iter()
-            .filter(|v| v["enrollmentId"] == enrollment)
-            .collect();
         let passed = match latest {
             Some("pass") => true,
             Some("fail") => false,
             _ => {
-                !marks.is_empty()
+                !dates.is_empty()
                     && entry
                         .get::<_, Option<f64>>(3)
                         .is_some_and(|n| n >= practical_min)
                     && entry
                         .get::<_, Option<f64>>(4)
                         .is_some_and(|n| n >= theory_min)
-                    && marks.iter().filter(|v| v["status"] == "present").count() as f64
-                        / marks.len() as f64
+                    && present.get(enrollment).copied().unwrap_or_default() as f64
+                        / dates.len() as f64
                         * 100.0
                         >= attendance_min
             }
@@ -436,6 +449,30 @@ mod tests {
             apply(&tx, "/api/admin/enrollments/decision", "admin", conflict).await,
             Err(Error::Conflict)
         ));
+        let peer = json!({"kind":"attendance","studentId":other,"enrollmentId":other_enrollment,"date":"2026-11-19","status":"excused"});
+        tx.execute("INSERT INTO events (id, teacher_id, student_id, actor, client_time, payload, enrollment_id) VALUES (gen_random_uuid(), $1::text::uuid, $2::text::uuid, 'Test teacher', now(), $3, $4::text::uuid)", &[&teacher, &other, &peer, &other_enrollment]).await.unwrap();
+        let status = "/api/admin/courses/status";
+        apply(&tx, status, "admin", json!({"id":course,"open":false}))
+            .await
+            .unwrap();
+        let level = tx
+            .query_one(
+                "SELECT group_name FROM students WHERE id = $1::text::uuid",
+                &[&student],
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            level.get::<_, &str>(0),
+            "1",
+            "one of two recorded sessions is below the minimum"
+        );
+        apply(&tx, status, "admin", json!({"id":course,"open":true}))
+            .await
+            .unwrap();
+        let mut clear = peer;
+        clear["status"] = Value::Null;
+        tx.execute("INSERT INTO events (id, teacher_id, student_id, actor, client_time, payload, enrollment_id) VALUES (gen_random_uuid(), $1::text::uuid, $2::text::uuid, 'Test teacher', now(), $3, $4::text::uuid)", &[&teacher, &other, &clear, &other_enrollment]).await.unwrap();
         for open in [false, false, true, false] {
             apply(
                 &tx,

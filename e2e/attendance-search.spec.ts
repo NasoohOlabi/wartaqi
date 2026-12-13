@@ -22,7 +22,13 @@ test('attendance controls stay inline and the phone date has room for its value'
   })
   const date = page.getByLabel(ar ? 'تاريخ الجلسة' : 'Session date')
   await expect(correction).toBeVisible()
-  await expect(group.getByRole('button', { pressed: true })).toBeVisible()
+  const present = group.getByRole('button', { name: ar ? 'حاضر' : 'present', exact: true })
+  await expect(group.getByRole('button')).toHaveCount(1)
+  await expect(present).toHaveAttribute('aria-pressed', 'true')
+  await expect(present).toHaveAttribute('title', ar ? 'حاضر' : 'present')
+  await expect(unmarked.getByRole('button')).toHaveCount(1)
+  await expect(unmarked.getByRole('button')).toHaveAttribute('aria-pressed', 'false')
+  await expect(page.getByRole('button', { name: `${correctionLabel}: Omar` })).toHaveCount(0)
 
   for (const width of [320, 390, 430, 1280]) {
     await page.setViewportSize({ width, height: 800 })
@@ -44,10 +50,9 @@ test('attendance controls stay inline and the phone date has room for its value'
     )
 
     if (width === 320) {
-      const radius = await group.evaluate(
-        (element) => getComputedStyle(element).borderTopLeftRadius,
-      )
-      expect(Number.parseFloat(radius)).toBeGreaterThanOrEqual(marks.height / 2)
+      const target = await present.boundingBox()
+      expect(target?.width).toBeGreaterThanOrEqual(44)
+      expect(target?.height).toBeGreaterThanOrEqual(44)
       await expect(date).toHaveCSS('appearance', 'none')
       await page.screenshot({
         path: `.artifacts/verification/attendance-controls-${ar ? 'ar' : 'en'}.png`,
@@ -73,6 +78,7 @@ test('session search composes with attendance controls', async ({ page }, testIn
   )
   await mockSyntheticNotebook(page, {
     names: [
+      'Previously marked',
       'Omar',
       'Samira',
       'إبراهيم',
@@ -107,7 +113,7 @@ test('session search composes with attendance controls', async ({ page }, testIn
     page.getByLabel(`${ar ? 'الحضور للطالب' : 'Attendance for'} ${name}`)
   const firstResult = page.locator('.attendance-table tbody tr').first()
   const target = ar ? 'إبراهيم' : 'Omar'
-  const absent = ar ? 'غائب' : 'absent'
+  const present = ar ? 'حاضر' : 'present'
   await expect(
     page.getByRole('button', { name: ar ? 'عرض غير المسجلين' : 'Show unmarked' }),
   ).toHaveCount(0)
@@ -152,10 +158,10 @@ test('session search composes with attendance controls', async ({ page }, testIn
   await expect(search).toBeFocused()
   await expect(firstResult).toBeInViewport({ ratio: 1 })
   await search.fill(target)
-  const markAbsent = attendance(target).getByRole('button', { name: absent, exact: true })
-  if (ar) await markAbsent.tap()
-  else await markAbsent.click({ delay: 150 })
-  await expect(markAbsent).toHaveAttribute('aria-pressed', 'true')
+  const markPresent = attendance(target).getByRole('button', { name: present, exact: true })
+  if (ar) await markPresent.tap()
+  else await markPresent.click({ delay: 150 })
+  await expect(markPresent).toHaveAttribute('aria-pressed', 'true')
   await expect(title).toBeVisible()
   await search.fill(ar ? 'ابراهيم' : 'Omer')
   await expect(attendance(target)).toBeVisible()
@@ -172,7 +178,7 @@ test('session search composes with attendance controls', async ({ page }, testIn
   await search.blur()
   await expect(attendance('Samira')).toBeVisible()
   await expect(attendance(target).getByRole('button', { pressed: true })).toHaveAccessibleName(
-    absent,
+    present,
   )
   await filter.click()
   await expect(
@@ -192,6 +198,10 @@ test('session search composes with attendance controls', async ({ page }, testIn
     name: ar ? 'تصفية الطالب' : 'Filter Student',
   })
   await studentFilter.fill('Samira')
+  await add.selectOption({ label: ar ? 'الحضور' : 'Attendance' })
+  await menu
+    .getByLabel(ar ? 'تصفية الحضور' : 'Filter Attendance', { exact: true })
+    .selectOption({ label: ar ? 'غائب' : 'absent' })
   await expect(attendance('Samira')).toBeVisible()
   await clear.click()
   await expect(all).toHaveAttribute('aria-pressed', 'true')
@@ -256,6 +266,55 @@ test('session search composes with attendance controls', async ({ page }, testIn
   ).toBeVisible()
 })
 
+test('a session outside the visible roster counts on a restricted or focused profile', async ({
+  page,
+}, testInfo) => {
+  const role = testInfo.project.name === 'mobile' ? 'teacher' : 'administrator'
+  const [student] = await mockSyntheticNotebook(page, { role, names: ['Salma'] })
+  const date = '2021-11-12'
+  const enrollment = {
+    id: crypto.randomUUID(),
+    courseId,
+    studentId: student.studentId,
+    level: '',
+    practical: null,
+    theory: null,
+  }
+  const dates = { [enrollment.id]: [date] }
+  await page.route(/\/api\/notebook(?:\?|$)/, (route) => {
+    const focused = new URL(route.request().url()).searchParams.get('focusView') === 'student'
+    return route.fulfill({
+      json: {
+        teacher: {
+          id: '10000000-0000-4000-8000-000000000001',
+          name: 'Synthetic User',
+          role,
+          canRead: true,
+          canWrite: true,
+          expiresAt: null,
+        },
+        students: [student],
+        courses: [{ id: courseId, name: 'Synthetic course', open: true }],
+        enrollments: [enrollment],
+        events: [],
+        ...(role === 'teacher'
+          ? { peerSessionDates: dates }
+          : focused
+            ? { focus: { kind: 'student', sessionDates: dates } }
+            : {}),
+      },
+    })
+  })
+  await page.goto(
+    `/?page=app&view=student&student=${student.studentId}&course=${courseId}&date=${date}`,
+  )
+  const session = page.locator('.student-attendance-session')
+  await expect(session.getByText('absent', { exact: true })).toBeVisible()
+  await expect(session.locator('time')).toHaveAttribute('datetime', date)
+  await page.reload()
+  await expect(session.getByText('absent', { exact: true })).toBeVisible()
+})
+
 test('session summary follows marks and date across roster filters', async ({ page }, testInfo) => {
   const ar = testInfo.project.name === 'mobile'
   await page.addInitScript(
@@ -283,8 +342,8 @@ test('session summary follows marks and date across roster filters', async ({ pa
   }
   const attendance = (name: string) =>
     page.getByRole('group', { name: `${ar ? 'الحضور للطالب' : 'Attendance for'} ${name}` })
-  const absent = attendance('Omar').getByRole('button', {
-    name: ar ? 'غائب' : 'absent',
+  const present = attendance('Omar').getByRole('button', {
+    name: ar ? 'حاضر' : 'present',
     exact: true,
   })
   const samira = page.getByRole('button', { name: 'Samira', exact: true })
@@ -302,8 +361,8 @@ test('session summary follows marks and date across roster filters', async ({ pa
   const sessionDate = await date.inputValue()
 
   await expect(metric(ar ? 'الطلاب' : 'Students')).toHaveText('3')
-  await expectCounts({ marked: 1, present: 1, absent: 0, excused: 0 })
-  await absent.click()
+  await expectCounts({ marked: 1, present: 1, absent: 2, excused: 0 })
+  await present.click()
   await samira.click()
   await expect(studentAttendance.getByText('Synthetic course', { exact: true })).toBeVisible()
   await expect(studentAttendance.locator(`time[datetime="${sessionDate}"]`).first()).toBeVisible()
@@ -312,15 +371,15 @@ test('session summary follows marks and date across roster filters', async ({ pa
   await page.goBack()
   await expect(attendance('Samira').getByRole('button', { pressed: true })).toHaveCount(0)
   await expect(cue).toBeVisible()
-  await expectCounts({ marked: 3, present: 1, absent: 1, excused: 1 })
+  await expectCounts({ marked: 3, present: 2, absent: 0, excused: 1 })
 
   const search = page.getByRole('searchbox', { name: ar ? 'ابحث عن طالب' : 'Find a student' })
   await search.fill('Omar')
   await expect(attendance('ليلى')).toHaveCount(0)
   await expect(attendance('Samira')).toHaveCount(0)
-  await expectCounts({ marked: 3, present: 1, absent: 1, excused: 1 })
-  await absent.click()
-  await expectCounts({ marked: 2, present: 1, absent: 0, excused: 1 })
+  await expectCounts({ marked: 3, present: 2, absent: 0, excused: 1 })
+  await present.click()
+  await expectCounts({ marked: 2, present: 1, absent: 1, excused: 1 })
 
   await search.clear()
   const filter = ar ? 'خيارات التصفية' : 'Filter options'
@@ -332,12 +391,12 @@ test('session summary follows marks and date across roster filters', async ({ pa
   await page.keyboard.press('Escape')
   await expect(attendance('ليلى')).toHaveCount(0)
   await expect(attendance('Samira')).toHaveCount(0)
-  await expectCounts({ marked: 2, present: 1, absent: 0, excused: 1 })
+  await expectCounts({ marked: 2, present: 1, absent: 1, excused: 1 })
 
   await date.fill('2001-01-01')
   await expectCounts({ marked: 0, present: 0, absent: 0, excused: 0 })
   await date.fill(sessionDate)
-  await expectCounts({ marked: 2, present: 1, absent: 0, excused: 1 })
+  await expectCounts({ marked: 2, present: 1, absent: 1, excused: 1 })
   await page.getByRole('button', { name: filter }).click()
   await page
     .getByRole('dialog', { name: filter })
@@ -351,7 +410,9 @@ test('session summary follows marks and date across roster filters', async ({ pa
   await expect(excused).toHaveAttribute('aria-pressed', 'false')
   await page.goBack()
   await expect(attendance('Samira')).toHaveCount(0)
-  await expectCounts({ marked: 1, present: 1, absent: 0, excused: 0 })
+  await expectCounts({ marked: 1, present: 1, absent: 2, excused: 0 })
+  await attendance('ليلى').locator('.attendance-present').click()
+  await expectCounts({ marked: 0, present: 0, absent: 0, excused: 0 })
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
     ar ? 320 : 1280,
   )

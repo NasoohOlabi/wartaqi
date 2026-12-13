@@ -260,11 +260,9 @@ export function currentViewLink(attendanceAccountId?: string) {
     const tables = readTableStates(url.search)
     const attendance = tables[attendanceTableId] ?? emptyTableState
     if (!attendance.sorting.length && !attendance.unsorted) {
-      const sorting = parseSortingPreference(readSortingPreference(attendanceAccountId))
-      if (sorting.length) {
-        tables[attendanceTableId] = { ...attendance, sorting }
-        url.searchParams.set('tables', encodeTableState(JSON.stringify(tables)))
-      }
+      const saved = parseSortingPreference(readSortingPreference(attendanceAccountId))
+      tables[attendanceTableId] = { ...attendance, sorting: attendanceDefaultSorting(saved) }
+      url.searchParams.set('tables', encodeTableState(JSON.stringify(tables)))
     }
   }
   return viewLinkFrom(url)
@@ -467,6 +465,7 @@ export const attendanceColumn = {
   mark: 'attendance',
 }
 const attendanceSortColumns = new Set(Object.values(attendanceColumn))
+const teacherAscending: TableState['sorting'] = [{ id: attendanceColumn.teacher, desc: false }]
 const emptyTableState: TableState = { sorting: [], filters: [] }
 const maxTableStateLength = 10000
 
@@ -494,6 +493,10 @@ function parseSortingPreference(stored: string | null): TableState['sorting'] {
   }
 }
 
+function attendanceDefaultSorting(saved: TableState['sorting']) {
+  return saved.length ? saved : teacherAscending
+}
+
 function subscribeSortingPreference(callback: () => void) {
   window.addEventListener('storage', callback)
   window.addEventListener(sortingPreferenceEvent, callback)
@@ -507,8 +510,10 @@ export function useAttendanceSortPreference(accountId: string) {
   const stored = useSyncExternalStore(subscribeSortingPreference, () =>
     readSortingPreference(accountId),
   )
+  const saved = parseSortingPreference(stored)
   return {
-    sorting: parseSortingPreference(stored),
+    sorting: attendanceDefaultSorting(saved),
+    saved: saved.length > 0,
     write: (sorting: TableState['sorting']) => {
       const key = sortingPreferenceKey(accountId)
       try {

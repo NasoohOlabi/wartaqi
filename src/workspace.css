@@ -570,10 +570,10 @@
   width: 7rem;
 }
 .roster-attendance-column {
-  width: calc(98px + 1.6rem);
+  width: 7rem;
 }
 .roster-attendance-correction-column {
-  width: calc(146px + 1.6rem);
+  width: calc(92px + 1.6rem);
 }
 .attendance-row-controls {
   display: flex;
@@ -581,81 +581,53 @@
   justify-content: flex-end;
   gap: 4px;
 }
-.attendance-segments {
-  --attendance-track: #fbfbfb;
-  --attendance-divider: #dfe1e3;
-  display: inline-flex;
-  gap: 4px;
-  padding: 2px;
-  border: 1px solid var(--attendance-divider);
-  border-radius: 999px;
-  background: var(--attendance-track);
-  box-shadow: 0 1px 3px #00000012;
-}
 .attendance-row-controls button {
-  display: inline-grid;
+  display: grid;
   place-items: center;
   min-width: 44px;
   min-height: 44px;
   padding: 0;
   border-radius: 0.5rem;
 }
-.attendance-segment {
-  background: transparent;
-  color: var(--attendance-icon);
-}
-.attendance-segment:first-child {
-  border-start-start-radius: 22px;
-  border-end-start-radius: 22px;
-}
-.attendance-segment:last-child {
-  border-start-end-radius: 22px;
-  border-end-end-radius: 22px;
+.attendance-row-controls .attendance-present {
+  --attendance-track: #fbfbfb;
+  --attendance-divider: #879291;
+  --attendance-selected-icon: #166534;
+
+  border: 1px solid var(--attendance-divider);
+  border-radius: 50%;
+  background: var(--attendance-track);
 }
 .attendance-correct-button:hover:not(:disabled) {
   background: #0000000d;
 }
-.attendance-segment-present {
-  --attendance-icon: #68747b;
-  --attendance-selected-icon: #166534;
-}
-.attendance-segment-absent {
-  --attendance-icon: #bc5a5f;
-  --attendance-selected-icon: #b91c1c;
-}
-.attendance-excused-cue {
+.attendance-excused-cue,
+.attendance-absent-cue {
   display: block;
-  color: #a14b08;
   font-size: 0.75rem;
   font-weight: 600;
   text-transform: capitalize;
 }
-.attendance-segment[aria-pressed='true'] {
+.attendance-excused-cue {
+  color: var(--dark-excused, #a14b08);
+}
+.attendance-absent-cue {
+  color: var(--dark-absent, #b91c1c);
+}
+.attendance-row-controls .attendance-present[aria-pressed='true'] {
   color: var(--attendance-selected-icon);
-  background: color-mix(in srgb, currentColor 12%, white);
+  border-color: currentColor;
+  background: color-mix(in srgb, currentColor 12%, var(--attendance-track));
   box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 38%, var(--attendance-track));
 }
 .attendance-row-controls button:focus-visible {
   outline: 2px solid #475569;
   outline-offset: -4px;
 }
-:root[data-theme='dark'] .attendance-segments {
+:root[data-theme='dark'] .attendance-row-controls .attendance-present {
   --attendance-track: var(--dark-raised);
-  --attendance-divider: var(--dark-border);
-}
-:root[data-theme='dark'] .attendance-segment-present {
-  --attendance-icon: var(--dark-muted);
+  --attendance-divider: var(--dark-muted);
   --attendance-selected-icon: var(--dark-present);
-}
-:root[data-theme='dark'] .attendance-segment-absent {
-  --attendance-icon: var(--dark-absent);
-  --attendance-selected-icon: var(--dark-absent);
-}
-:root[data-theme='dark'] .attendance-excused-cue {
-  color: var(--dark-excused);
-}
-:root[data-theme='dark'] .attendance-segment[aria-pressed='true'] {
-  background: color-mix(in srgb, currentColor 15%, var(--attendance-track));
 }
 :root[data-theme='dark'] .attendance-row-controls button:focus-visible {
   outline-color: var(--dark-accent);
@@ -1084,6 +1056,13 @@
 }
 .student-calendar-grid td:empty {
   background: var(--calendar-surface);
+}
+/* Seven touch targets plus collapsed cell borders need 316px. */
+@container (width < 350px) {
+  .student-details .student-details-history:has(.student-calendar) {
+    margin-inline: min(0px, (100cqi - min(318px, 100vw)) / 2);
+    padding-inline: max(0px, (100cqi - 318px) / 2);
+  }
 }
 .student-calendar-day {
   display: flex;
@@ -1523,13 +1502,13 @@ button.student-calendar-day {
     z-index: 45;
   }
   .attendance-table.mobile-record-table tbody tr {
-    grid-template-columns: minmax(0, 1fr) 94px;
+    grid-template-columns: minmax(0, 1fr) 44px;
     gap: 0.25rem;
     align-items: center;
     padding: 0.15rem;
   }
   .attendance-table.mobile-record-table:has(.roster-attendance-correction-column) tbody tr {
-    grid-template-columns: minmax(0, 1fr) 142px;
+    grid-template-columns: minmax(0, 1fr) 92px;
   }
   .attendance-table.mobile-record-table tbody td::before {
     display: none;
@@ -1611,10 +1590,6 @@ button.student-calendar-day {
         width: 45%;
       }
     }
-  }
-  .attendance-segments {
-    padding: 0;
-    box-shadow: none;
   }
 }
 @media (max-width: 700px) {

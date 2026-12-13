@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use serde_json::{Value, json};
 use wartaq_common::{normalize_name, rank_by_name};
@@ -149,18 +149,48 @@ struct Mark<'a> {
 
 type MarkKey<'a> = (&'a str, &'a str, &'a str);
 
+struct Membership<'a> {
+    student: &'a str,
+    course: &'a str,
+    active: bool,
+    peer_dates: BTreeSet<&'a str>,
+}
+
+pub(crate) struct AttendanceMark<'a> {
+    pub(crate) student: &'a str,
+    pub(crate) enrollment: &'a str,
+    pub(crate) date: &'a str,
+    pub(crate) status: &'a str,
+    saved: Option<(&'a Value, &'a Value)>,
+}
+
+impl AttendanceMark<'_> {
+    fn value(&self) -> Value {
+        self.saved.map_or_else(
+            || json!({"kind":"attendance","studentId":self.student,"enrollmentId":self.enrollment,"date":self.date,"status":"absent"}),
+            |(_, value)| value.clone(),
+        )
+    }
+
+    fn event(&self) -> Option<&Value> {
+        self.saved.map(|(event, _)| event)
+    }
+}
+
 pub(crate) struct Projection<'a> {
     marks: Vec<Mark<'a>>,
     versions: HashMap<MarkKey<'a>, usize>,
     notes: Vec<&'a Value>,
+    memberships: BTreeMap<&'a str, Membership<'a>>,
+    course_dates: HashMap<&'a str, BTreeSet<&'a str>>,
 }
 
 impl<'a> Projection<'a> {
-    pub(crate) fn new(events: &'a [Value]) -> Self {
+    pub(crate) fn new(snapshot: &'a Value) -> Result<Self, &'static str> {
         let mut seen = HashMap::<&str, &str>::new();
         let mut reversed = HashSet::new();
         let mut ordered = Vec::new();
-        for event in events {
+        for event in array(snapshot, "events")? {
             let id = string(event, "id");
             if seen.contains_key(id) {
                 continue;
@@ -208,17 +238,125 @@ impl<'a> Projection<'a> {
                 _ => {}
             }
         }
-        Self {
+        let active_students: HashSet<_> = array(snapshot, "students")?
+            .iter()
+            .filter(|student| student["active"] == true)
+            .map(|student| string(student, "studentId"))
+            .collect();
+        let memberships: BTreeMap<_, _> = array(snapshot, "enrollments")?
+            .iter()
+            .map(|entry| {
+                let id = string(entry, "id");
+                let student = string(entry, "studentId");
+                let active = entry["active"] == true && active_students.contains(student);
+                let peer_dates = snapshot["peerSessionDates"][id]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .filter(|date| ledger::date(date))
+                    .collect();
+                (
+                    id,
+                    Membership {
+                        student,
+                        course: string(entry, "courseId"),
+                        active,
+                        peer_dates,
+                    },
+                )
+            })
+            .collect();
+        let mut course_dates = HashMap::<_, BTreeSet<_>>::new();
+        for (&(student, enrollment, date), &index) in &versions {
+            if marks[index].value.is_some()
+                && let Some(membership) = memberships.get(enrollment)
+                && membership.student == student
+            {
+                course_dates
+                    .entry(membership.course)
+                    .or_default()
+                    .insert(date);
+            }
+        }
+        Ok(Self {
             marks,
             versions,
             notes,
-        }
+            memberships,
+            course_dates,
+        })
     }
 
-    pub(crate) fn attendance(&self) -> impl Iterator<Item = (&Value, &Value)> {
-        self.marks
+    pub(crate) fn attendance<'b>(
+        &'b self,
+        course: Option<&'b str>,
+        student: Option<&'b str>,
+    ) -> impl Iterator<Item = AttendanceMark<'b>> + 'b {
+        let saved = self
+            .marks
             .iter()
             .filter_map(|mark| mark.value.as_ref().map(|value| (mark.event, value)))
+            .filter_map(move |(event, value)| {
+                let student_id = string(value, "studentId");
+                let enrollment = string(value, "enrollmentId");
+                let matches_course = match course {
+                    None => true,
+                    Some("none") => enrollment.is_empty(),
+                    Some(course) => self.memberships.get(enrollment).is_some_and(|membership| {
+                        membership.course == course && membership.student == student_id
+                    }),
+                };
+                (matches_course && student.is_none_or(|id| id == student_id)).then(|| {
+                    AttendanceMark {
+                        student: student_id,
+                        enrollment,
+                        date: string(value, "date"),
+                        status: string(value, "status"),
+                        saved: Some((event, value)),
+                    }
+                })
+            });
+        let inferred = self
+            .memberships
+            .iter()
+            .filter(move |(_, membership)| {
+                membership.active
+                    && course.is_none_or(|id| id == membership.course)
+                    && student.is_none_or(|id| id == membership.student)
+            })
+            .flat_map(move |(&enrollment, membership)| {
+                let dates = self.course_dates.get(membership.course);
+                let all_dates = dates.into_iter().flatten().chain(
+                    membership
+                        .peer_dates
+                        .iter()
+                        .filter(move |date| dates.is_none_or(|dates| !dates.contains(*date))),
+                );
+                all_dates.filter_map(move |&date| {
+                    self.version((membership.student, enrollment, date))
+                        .is_none_or(|mark| mark.value.is_none())
+                        .then_some(AttendanceMark {
+                            student: membership.student,
+                            enrollment,
+                            date,
+                            status: "absent",
+                            saved: None,
+                        })
+                })
+            });
+        saved.chain(inferred)
+    }
+
+    fn has_session(&self, enrollment: &str, date: &str) -> bool {
+        self.memberships.get(enrollment).is_some_and(|membership| {
+            membership.active
+                && (membership.peer_dates.contains(date)
+                    || self
+                        .course_dates
+                        .get(membership.course)
+                        .is_some_and(|dates| dates.contains(date)))
+        })
     }
 
     fn version(&self, key: MarkKey<'_>) -> Option<&Mark<'a>> {
@@ -229,10 +367,10 @@ impl<'a> Projection<'a> {
 }
 
 pub(crate) fn attendance_summary(snapshot: &Value) -> Result<Value, &'static str> {
-    let projection = Projection::new(array(snapshot, "events")?);
+    let projection = Projection::new(snapshot)?;
     let attendance: Vec<_> = projection
-        .attendance()
-        .map(|(event, value)| json!({"event":event,"value":value}))
+        .attendance(None, None)
+        .map(|mark| json!({"event":mark.event(),"value":mark.value()}))
         .collect();
     let notes: Vec<_> = projection
         .notes
@@ -284,19 +422,19 @@ pub(crate) fn student_details(snapshot: &Value, filter: &Value) -> Result<Value,
         if selected_course.is_none_or(|id| id == course_id) { course["level"] = item["level"].clone(); }
         course
     }).collect();
-    let projection = Projection::new(array(snapshot, "events")?);
+    let projection = Projection::new(snapshot)?;
     let with_id = |event: &Value, payload: &Value| {
         let mut payload = payload.clone();
         payload["eventId"] = event["id"].clone();
         payload
     };
     let attendance: Vec<_> = projection
-        .attendance()
-        .filter(|(_, value)| {
-            value["studentId"] == id
-                && selected.is_none_or(|item| value["enrollmentId"] == item["id"])
+        .attendance(selected_course, Some(id))
+        .map(|mark| {
+            let mut value = mark.value();
+            value["eventId"] = json!(mark.event().map(|event| &event["id"]));
+            value
         })
-        .map(|(event, value)| with_id(event, value))
         .collect();
     let notes: Vec<_> = projection
         .notes
@@ -371,10 +509,6 @@ pub(crate) fn attendance_view(
         .filter(|item| item["courseId"] == course_id)
         .map(|item| (string(item, "studentId"), item))
         .collect();
-    let ids: HashSet<_> = enrollments
-        .values()
-        .map(|item| string(item, "id"))
-        .collect();
     let mut students: Vec<_> = array(snapshot, "students")?
         .iter()
         .filter(|item| {
@@ -388,28 +522,54 @@ pub(crate) fn attendance_view(
     students.sort_by(|a, b| {
         compare_names(a, b).then_with(|| string(a, "studentId").cmp(string(b, "studentId")))
     });
-    let projection = Projection::new(array(snapshot, "events")?);
+    let projection = Projection::new(snapshot)?;
+    let active = || {
+        students.iter().copied().filter(|item| {
+            item["active"] == true
+                && enrollments
+                    .get(string(item, "studentId"))
+                    .is_none_or(|item| item["active"] == true)
+        })
+    };
+    let session = || {
+        let rows: Vec<_> = active().map(|student| {
+            let id = string(student, "studentId");
+            let enrollment = enrollments.get(id).copied().unwrap_or(&Value::Null);
+            let enrollment_id = string(enrollment, "id");
+            let record = projection.version((id, enrollment_id, date));
+            let saved = record.and_then(|record| record.value.as_ref());
+            let saved_status = saved.map_or("unmarked", |value| string(value, "status"));
+            let status = if saved.is_none() && projection.has_session(enrollment_id, date) {
+                "absent"
+            } else {
+                saved_status
+            };
+            json!({"studentId":id,"name":student["name"],"enrollmentId":enrollment["id"],"level":enrollment.get("level").unwrap_or(&student["group"]),"teacherId":enrollment["teacherId"],"teacherName":enrollment["teacherName"],"status":status,"savedStatus":saved_status,"eventId":record.map(|record| &record.event["id"])})
+        }).collect();
+        let marked = rows
+            .iter()
+            .filter(|row| row["savedStatus"] != "unmarked")
+            .count();
+        json!({
+            "course":course.map(|course| json!({"id":course["id"],"name":course["name"],"open":course["open"]})),
+            "date":date,"sessionCounts":{"marked":marked,"unmarked":rows.len()-marked},"session":rows
+        })
+    };
+    if view == "session" {
+        return Ok(session());
+    }
+
     let mut records = HashMap::new();
     let mut dates = BTreeMap::<_, Counts>::new();
     let mut totals: HashMap<_, Counts> = students
         .iter()
         .map(|student| (string(student, "studentId"), Counts::default()))
         .collect();
-    for (_, value) in projection.attendance().filter(|(_, value)| {
-        let enrollment_id = string(value, "enrollmentId");
-        if course_id == "none" {
-            enrollment_id.is_empty()
-        } else {
-            ids.contains(enrollment_id)
-        }
-    }) {
-        let id = string(value, "studentId");
-        let day = string(value, "date");
-        let status = string(value, "status");
-        records.insert((id, day), status);
-        if let Some(count) = totals.get_mut(id) {
-            count.record(status);
-            dates.entry(day).or_default().record(status);
+    for mark in projection.attendance(Some(course_id), None) {
+        records.insert((mark.student, mark.date), mark.status);
+        if let Some(count) = totals.get_mut(mark.student) {
+            count.record(mark.status);
+            dates.entry(mark.date).or_default().record(mark.status);
         }
     }
     if view == "chart" {
@@ -453,36 +613,9 @@ pub(crate) fn attendance_view(
             count.notes += 1;
         }
     }
-    let active: Vec<_> = students
-        .iter()
-        .copied()
-        .filter(|item| {
-            item["active"] == true
-                && enrollments
-                    .get(string(item, "studentId"))
-                    .is_none_or(|item| item["active"] == true)
-        })
-        .collect();
-    let session: Vec<_> = active.iter().map(|student| {
-        let id = string(student, "studentId");
-        let enrollment = enrollments.get(id).copied().unwrap_or(&Value::Null);
-        let record = projection.version((id, string(enrollment, "id"), date));
-        let status = record.and_then(|record| record.value.as_ref()).map_or("unmarked", |value| string(value, "status"));
-        json!({"studentId":id,"name":student["name"],"enrollmentId":enrollment["id"],"level":enrollment.get("level").unwrap_or(&student["group"]),"teacherId":enrollment["teacherId"],"teacherName":enrollment["teacherName"],"status":status,"eventId":record.map(|record| &record.event["id"])})
-    }).collect();
-    let marked = session
-        .iter()
-        .filter(|row| row["status"] != "unmarked")
-        .count();
-    let mut result = json!({
-        "course":course.map(|course| json!({"id":course["id"],"name":course["name"],"open":course["open"]})),
-        "date":date,"sessionCounts":{"marked":marked,"unmarked":session.len()-marked},"session":session
-    });
-    if view == "session" {
-        return Ok(result);
-    }
+    let mut result = session();
     let recent_dates: Vec<_> = {
-        let ordered: std::collections::BTreeSet<_> = records
+        let ordered: BTreeSet<_> = records
             .keys()
             .map(|(_, day)| *day)
             .filter(|day| *day <= date)
@@ -491,7 +624,7 @@ pub(crate) fn attendance_view(
         recent.reverse();
         recent
     };
-    let mut follow_up: Vec<_> = active.iter().filter_map(|student| {
+    let mut follow_up: Vec<_> = active().filter_map(|student| {
         let id = string(student, "studentId");
         let marks: Vec<_> = recent_dates.iter().map(|day| records.get(&(id, day)).copied().unwrap_or("unmarked")).collect();
         let absences = marks.iter().filter(|mark| **mark == "absent").count();
@@ -548,6 +681,126 @@ fn format_percent(rate: f64, ar: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn course_reads_infer_only_eligible_absences_and_keep_saved_versions() {
+        let past = "2026-01-03";
+        let cleared = "2026-01-04";
+        let reversed = "2026-01-05";
+        let future = "2030-01-01";
+        let peer_only = "2031-02-01";
+        let student = |id, name, active| json!({"studentId":id,"name":name,"active":active});
+        let entry = |id, student, course, active| json!({"id":id,"studentId":student,"courseId":course,"active":active,"level":""});
+        let mark = |id, student, enrollment, day, status: Option<&str>| json!({"id":id,"payload":{"kind":"attendance","studentId":student,"enrollmentId":enrollment,"date":day,"status":status}});
+        let snapshot = json!({
+            "courses":[{"id":"course","name":"Course","open":true},{"id":"other","name":"Other"}],
+            "students":[
+                student("source","A",true),student("unchecked","B",true),student("empty","C",true),
+                student("withdrawn","D",true),student("inactive","E",false)
+            ],
+            "enrollments":[
+                entry("a","source","course",true),entry("b","unchecked","course",true),
+                entry("c","empty","course",true),entry("d","withdrawn","course",false),
+                entry("e","inactive","course",true),entry("f","source","other",true)
+            ],
+            "events":[
+                mark("legacy","source",Some("a"),past,Some("late")),
+                mark("initial","unchecked",Some("b"),past,Some("present")),
+                mark("clear-own","unchecked",Some("b"),past,None),
+                mark("saved-excuse","withdrawn",Some("d"),past,Some("excused")),
+                mark("cleared-first","source",Some("a"),cleared,Some("present")),
+                mark("clear-last","source",Some("a"),cleared,None),
+                mark("unscoped","source",None::<&str>,cleared,Some("present")),
+                mark("reversed-first","source",Some("a"),reversed,Some("absent")),
+                json!({"id":"reverse-last","payload":{"kind":"reversal","targetId":"reversed-first"}}),
+                mark("other","source",Some("f"),reversed,Some("present")),
+                mark("future","source",Some("a"),future,Some("present"))
+            ],
+            "peerSessionDates":{"b":[past,peer_only,peer_only],"d":[peer_only],"hidden-entry":["2032-01-01"]}
+        });
+        let read = |course, date, view| {
+            attendance_view(
+                &snapshot,
+                &json!({"courseId":course,"date":date,"view":view}),
+                "https://wartaq.example",
+            )
+            .unwrap()
+        };
+        let session = read("course", past, "session");
+        assert_eq!(session["sessionCounts"], json!({"marked":1,"unmarked":2}));
+        let rows = session["session"].as_array().unwrap();
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[0]["status"], "present");
+        assert_eq!(rows[0]["eventId"], "legacy");
+        assert_eq!(rows[1]["status"], "absent");
+        assert_eq!(rows[1]["savedStatus"], "unmarked");
+        assert_eq!(rows[1]["eventId"], "clear-own");
+        assert_eq!(rows[2]["status"], "absent");
+        assert!(rows[2]["eventId"].is_null());
+
+        for day in [cleared, reversed] {
+            let session = read("course", day, "session");
+            let rows = session["session"].as_array().unwrap();
+            assert!(rows.iter().all(|row| row["status"] == "unmarked"));
+        }
+        let unscoped = read("none", cleared, "session");
+        assert_eq!(unscoped["session"][0]["status"], "present");
+        assert_eq!(unscoped["session"][1]["status"], "unmarked");
+
+        let overview = read("course", peer_only, "overview");
+        assert_eq!(overview["recentDates"], json!([past, future, peer_only]));
+        assert_eq!(overview["session"][0]["status"], "unmarked");
+        assert_eq!(overview["session"][1]["status"], "absent");
+        assert_eq!(overview["session"][2]["status"], "unmarked");
+        assert_eq!(overview["followUp"][0]["studentId"], "unchecked");
+        assert_eq!(
+            overview["followUp"][0]["marks"],
+            json!(["absent", "absent", "absent"])
+        );
+        assert_eq!(overview["totals"][1]["absent"], 3);
+        assert_eq!(overview["totals"][3]["absent"], 0);
+        assert_eq!(overview["totals"][3]["excused"], 1);
+        assert_eq!(overview["totals"][4]["absent"], 0);
+        assert!(!overview.to_string().contains("hidden-entry"));
+        let chart = read("course", past, "chart");
+        assert_eq!(chart["chart"][0]["evidence"], "100% (2/2)");
+        assert!(
+            chart["chart"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|row| row["evidence"] == "0% (0/3)")
+        );
+
+        let summary = attendance_summary(&snapshot).unwrap();
+        let marks = summary["attendance"].as_array().unwrap();
+        let checked = marks
+            .iter()
+            .find(|row| row["value"]["date"] == past && row["value"]["studentId"] == "source")
+            .unwrap();
+        assert_eq!(checked["event"]["payload"]["status"], "late");
+        assert_eq!(checked["value"]["status"], "present");
+        let inferred: Vec<_> = marks.iter().filter(|row| row["event"].is_null()).collect();
+        assert_eq!(inferred.len(), 5);
+        assert!(
+            inferred
+                .iter()
+                .all(|row| row["value"]["status"] == "absent")
+        );
+        let details = student_details(
+            &snapshot,
+            &json!({"studentId":"unchecked","courseId":"course"}),
+        )
+        .unwrap();
+        assert_eq!(details["attendance"].as_array().unwrap().len(), 3);
+        assert!(
+            details["attendance"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|row| row["status"] == "absent" && row["eventId"].is_null())
+        );
+    }
 
     #[test]
     fn course_views_keep_blank_level_and_cleared_revision() {

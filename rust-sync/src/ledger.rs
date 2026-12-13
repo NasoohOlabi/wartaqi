@@ -382,8 +382,29 @@ pub(crate) async fn student_attendance(
     for row in rows {
         courses.insert(row.try_get("id")?, row.try_get("name")?);
     }
+    let mut attendance = project(&events, &courses);
+    let recorded: HashSet<_> = attendance
+        .iter()
+        .filter_map(|entry| Some((entry["enrollmentId"].as_str()?, entry["date"].as_str()?)))
+        .collect();
+    let mut inferred = Vec::new();
+    for (enrollment_id, dates) in
+        crate::notebook_student::peer_session_dates(tx, student_id).await?
+    {
+        let Some(course) = courses.get(&enrollment_id) else {
+            continue;
+        };
+        for date in dates {
+            if !recorded.contains(&(enrollment_id.as_str(), date.as_str())) {
+                inferred.push(json!({
+                    "date": date, "status": "absent", "enrollmentId": enrollment_id, "course": course
+                }));
+            }
+        }
+    }
+    attendance.extend(inferred);
     Ok(
-        json!({"student":{"studentId":student_id,"name":name,"group":group},"attendance":project(&events,&courses)}),
+        json!({"student":{"studentId":student_id,"name":name,"group":group},"attendance":attendance}),
     )
 }
 

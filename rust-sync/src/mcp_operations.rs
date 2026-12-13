@@ -317,7 +317,14 @@ async fn execute(
         .get()
         .await
         .map_err(|error| Error::Other(error.into()))?;
-    let tx = if matches!(identity, Identity::Browser(_)) {
+    let tx = if matches!(identity, Identity::Browser(_))
+        || matches!(
+            operation.path,
+            "/api/notebook"
+                | "/api/student/attendance"
+                | "/mcp/course-workflow"
+                | "/mcp/course-report"
+        ) {
         db.build_transaction()
             .isolation_level(tokio_postgres::IsolationLevel::RepeatableRead)
             .start()

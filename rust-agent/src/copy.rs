@@ -91,8 +91,8 @@ pub(super) fn canned(question: &str, lang: Language, telegram: bool) -> Option<&
         return Some(guidance(
             r#"Open /menu, choose Take attendance and a course. Send a name and tap the match to save Present. Use Absent, Excused or Clear to correct it. Use Change date or Cancel when needed."#,
             r#"افتح /menu واختر تسجيل الحضور والدورة. أرسل اسماً واضغط النتيجة لحفظ حاضر. استخدم غائب أو معذور أو مسح للتصحيح. استخدم تغيير التاريخ أو إلغاء عند الحاجة."#,
-            "Open Attendance, choose the course and date, then select Present, Absent or Excused for the student.",
-            "افتح الحضور واختر الدورة والتاريخ، ثم سجّل الطالب حاضراً أو غائباً أو معذوراً.",
+            "Open Attendance, choose the course and date, then tap Present. Open the student’s name for Excused. Unchecked active members count as absent once the course has a mark on that date.",
+            "افتح الحضور واختر الدورة والتاريخ، ثم اضغط حاضر. اضغط اسم الطالب لتسجيله معذوراً. بعد تسجيل أول علامة في هذا التاريخ، يُحسب كل طالب نشط في الدورة بلا علامة غائباً.",
         ));
     }
     if matches(

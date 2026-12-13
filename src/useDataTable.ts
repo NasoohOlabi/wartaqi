@@ -30,7 +30,11 @@ export function useDataTable<T>(
     sortPreference,
   }: {
     filtersEnabled?: boolean
-    sortPreference?: { sorting: SortingState; write: (sorting: SortingState) => boolean }
+    sortPreference?: {
+      sorting: SortingState
+      saved: boolean
+      write: (sorting: SortingState) => boolean
+    }
   } = {},
 ) {
   const { language } = useLanguage()
@@ -123,7 +127,8 @@ export function useDataTable<T>(
     reset: () => setTableQuery(id, { sorting: [], filters: [], groupBy: state.groupBy }),
     resetSort,
     sortPreference: sortPreference && {
-      saved: sortPreference.sorting.length > 0,
+      hasDefault: sortPreference.sorting.length > 0,
+      saved: sortPreference.saved,
       save: () => {
         if (!sortPreference.write(state.sorting)) return false
         resetSort()

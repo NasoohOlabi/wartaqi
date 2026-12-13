@@ -1330,6 +1330,36 @@ integration(
       }
       const status = (open: boolean) =>
         call('/api/admin/courses/status', subjects.admin, { id: promotionCourse, open })
+      const peerDate = async (status: 'excused' | null) => {
+        const mark = makeEvent('Synthetic course teacher', {
+          kind: 'attendance',
+          studentId: promotionStudents[6],
+          enrollmentId: promotionEntries[6],
+          date: '2026-10-25',
+          status,
+        })
+        await pool.query(
+          'INSERT INTO events (id, teacher_id, student_id, actor, client_time, payload, enrollment_id) VALUES ($1, $2, $3, $4, $5, $6, $7)',
+          [
+            mark.id,
+            teacherId,
+            promotionStudents[6],
+            mark.actor,
+            mark.clientTime,
+            mark.payload,
+            promotionEntries[6],
+          ],
+        )
+      }
+      await peerDate('excused')
+      expect((await status(false)).status).toBe(200)
+      // An unchecked historical date moves attendance from 100% to 50%.
+      expect(
+        (await pool.query('SELECT group_name FROM students WHERE id=$1', [promotionStudents[0]]))
+          .rows[0].group_name,
+      ).toBe('1')
+      expect((await status(true)).status).toBe(200)
+      await peerDate(null)
       expect((await status(false)).status).toBe(200)
       expect((await status(false)).status).toBe(200)
       expect((await status(true)).status).toBe(200)

@@ -2,7 +2,12 @@
 import { z } from 'zod'
 import { accountFetch, newEditVersion } from './accountRequest'
 import { grantChangeEvent, grantStorageKey, localGrant } from './offlineAccess'
-import { neonAccountSchema, neonBatchSchema, neonSnapshotSchema } from '../shared/neon'
+import {
+  neonAccountSchema,
+  neonBatchSchema,
+  neonSnapshotSchema,
+  peerSessionDatesSchema,
+} from '../shared/neon'
 import type { LedgerEvent } from '../shared/ledger'
 import { notebookSummarySchema } from './notebookSummary'
 import { sessionChangeEvent } from './sessionChange'
@@ -64,7 +69,7 @@ const notebookViewSchema = neonSnapshotSchema.extend({
       z.object({ kind: z.literal('session'), recordedEnrollmentIds: z.array(z.uuid()) }),
       z.object({ kind: z.literal('summary'), summary: notebookSummarySchema }),
       z.object({ kind: z.literal('register'), summary: notebookSummarySchema }),
-      z.object({ kind: z.literal('student') }),
+      z.object({ kind: z.literal('student'), sessionDates: peerSessionDatesSchema.optional() }),
       z.object({ kind: z.literal('catalog') }),
       z.object({
         kind: z.literal('history'),

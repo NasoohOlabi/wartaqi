@@ -127,9 +127,20 @@ impl Status {
 struct Row {
     name: String,
     status: Status,
+    saved_status: Option<Status>,
     student_id: Option<String>,
     enrollment_id: Option<String>,
     event_id: Option<String>,
+}
+
+impl Row {
+    fn matches_filter(&self, status: Status) -> bool {
+        if status == Status::Unmarked {
+            self.saved_status.unwrap_or(self.status) == status
+        } else {
+            self.status == status
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -553,12 +564,18 @@ fn filtered_session(session: &Session, intent: &Attendance, lang: Language) -> S
         }
         return text;
     };
-    let total = count(status);
+    let rows = || {
+        session
+            .session
+            .iter()
+            .filter(|row| row.matches_filter(status))
+    };
+    let total = rows().count();
     text.push_str(&format!("\n{}: {total}", status.text(lang)));
     if !intent.count_only {
         append_session_rows(
             &mut text,
-            session.session.iter().filter(|row| row.status == status),
+            rows().map(|row| (row.name.as_str(), status)),
             lang,
         );
     }
@@ -614,7 +631,7 @@ pub(super) fn matches_source(args: &Value, raw: &Value) -> bool {
         };
         if exact.next().is_some()
             || row.get("eventId") != Some(expected)
-            || expected.is_null() && row["status"] != "unmarked"
+            || expected.is_null() && row.get("savedStatus").unwrap_or(&row["status"]) != "unmarked"
         {
             return false;
         }
@@ -653,20 +670,30 @@ fn render_session(data: &Session, lang: Language) -> String {
         text.push('\n');
         text.push_str(lang.text("No students in this session.", "لا يوجد طلاب."));
     } else {
-        append_session_rows(&mut text, data.session.iter(), lang);
+        append_session_rows(
+            &mut text,
+            data.session
+                .iter()
+                .map(|row| (row.name.as_str(), row.status)),
+            lang,
+        );
     }
     text
 }
 
-fn append_session_rows<'a>(text: &mut String, rows: impl Iterator<Item = &'a Row>, lang: Language) {
+fn append_session_rows<'a>(
+    text: &mut String,
+    rows: impl Iterator<Item = (&'a str, Status)>,
+    lang: Language,
+) {
     let notice = lang.text(
         "Open Attendance to see the rest.",
         "افتح الحضور لعرض البقية.",
     );
     let limit = ANSWER_LIMIT - notice.encode_utf16().count() - 1;
     let mut size = text.encode_utf16().count();
-    for (index, row) in rows.enumerate() {
-        let line = format!("\n{}: {}", row.name, row.status.text(lang));
+    for (index, (name, status)) in rows.enumerate() {
+        let line = format!("\n{name}: {}", status.text(lang));
         size += line.encode_utf16().count();
         if index >= MAX_SESSION_ROWS || size > limit {
             text.push('\n');

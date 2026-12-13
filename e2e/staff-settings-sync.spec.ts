@@ -110,7 +110,8 @@ test('attendance sync sends another edit while a post-save read is slow', async 
   await page.goto('/?page=app&tab=attendance')
   const first = page.getByRole('group', { name: 'Attendance for First student' })
   const second = page.getByRole('group', { name: 'Attendance for Second student' })
-  await expect(first).toBeVisible()
+  const firstPresent = first.getByRole('button', { name: 'present', exact: true })
+  await expect(firstPresent).toHaveAttribute('aria-pressed', 'true')
 
   const read = Promise.withResolvers<void>()
   const release = Promise.withResolvers<void>()
@@ -136,16 +137,13 @@ test('attendance sync sends another edit while a post-save read is slow', async 
   )
 
   try {
-    await first.getByRole('button', { name: 'absent' }).click()
+    await firstPresent.click()
     await read.promise
     const secondSave = page.waitForResponse('**/api/attendance/sync', { timeout: 3_000 })
     await second.getByRole('button', { name: 'present' }).click()
     expect((await secondSave).ok()).toBe(true)
     expect(writes).toBe(2)
-    await expect(first.getByRole('button', { name: 'absent' })).toHaveAttribute(
-      'aria-pressed',
-      'true',
-    )
+    await expect(firstPresent).toHaveAttribute('aria-pressed', 'false')
     await expect(second.getByRole('button', { name: 'present' })).toHaveAttribute(
       'aria-pressed',
       'true',
@@ -166,10 +164,7 @@ test('attendance sync sends another edit while a post-save read is slow', async 
   await page.context().setOffline(true)
   try {
     await page.reload()
-    await expect(first.getByRole('button', { name: 'absent' })).toHaveAttribute(
-      'aria-pressed',
-      'true',
-    )
+    await expect(firstPresent).toHaveAttribute('aria-pressed', 'false')
     await expect(second.getByRole('button', { name: 'present' })).toHaveAttribute(
       'aria-pressed',
       'true',
@@ -205,7 +200,8 @@ test('administrator reconnects and syncs attendance from Settings', async ({ con
   connected = false
   await context.setOffline(true)
   await expect(page.getByText('Offline', { exact: true })).toBeVisible()
-  await attendance.getByRole('button', { name: 'absent', exact: true }).click()
+  const present = attendance.getByRole('button', { name: 'present', exact: true })
+  await present.click()
   await expect(page.getByText('Offline · 1 pending changes', { exact: true })).toBeVisible()
   await page
     .getByRole('navigation', { name: 'Main navigation' })
@@ -263,10 +259,7 @@ test('administrator reconnects and syncs attendance from Settings', async ({ con
     .getByRole('navigation', { name: 'Main navigation' })
     .getByRole('button', { name: 'Attendance', exact: true })
     .click()
-  await expect(attendance.getByRole('button', { name: 'absent', exact: true })).toHaveAttribute(
-    'aria-pressed',
-    'true',
-  )
+  await expect(present).toHaveAttribute('aria-pressed', 'true')
 })
 
 test('notebook feedback groups accepted saves and shows a blocked change immediately', async ({
@@ -286,20 +279,20 @@ test('notebook feedback groups accepted saves and shows a blocked change immedia
 
   const followupRead = () =>
     page.waitForRequest((request) => new URL(request.url()).pathname === '/api/notebook')
-  const mark = (student: typeof first, name: string) =>
+  const mark = (student: typeof first) =>
     student
-      .getByRole('button', { name, exact: true })
+      .getByRole('button', { name: 'present', exact: true })
       .evaluate((button) => (button as HTMLButtonElement).click())
 
   const firstRead = followupRead()
-  await mark(first, 'absent')
+  await mark(first)
   await firstRead
   await page.clock.runFor(450)
   await expect(success).toHaveCount(0)
   await expect(waiting).toHaveCount(0)
 
   const secondRead = followupRead()
-  await mark(second, 'present')
+  await mark(second)
   await secondRead
   await page.clock.runFor(450)
   await expect(success).toHaveCount(0)
@@ -315,7 +308,7 @@ test('notebook feedback groups accepted saves and shows a blocked change immedia
       json: { outcomes: [{ id: body.records[0].event.id, kind: 'forbidden', current: null }] },
     })
   })
-  await mark(first, 'present')
+  await mark(first)
   await expect(review).toHaveCount(1)
   await expect(waiting).toHaveCount(0)
   await expect(success).toHaveCount(0)
@@ -377,11 +370,12 @@ test('a held notebook read does not block attendance delivery or clear the mark'
     await page.reload()
     await openingSeen.promise
     await expect(row).toBeVisible()
-    const absent = row.getByRole('button', { name: 'absent', exact: true })
+    const present = row.getByRole('button', { name: 'present', exact: true })
+    await expect(present).toHaveAttribute('aria-pressed', 'true')
     const posted = page.waitForResponse((response) =>
       response.url().includes('/api/attendance/sync'),
     )
-    await absent.click()
+    await present.click()
     const response = await posted
     expect(followCount).toBe(0)
     const payload = response.request().postDataJSON() as {
@@ -392,7 +386,7 @@ test('a held notebook read does not block attendance delivery or clear the mark'
     if (!eventId) throw new Error('The attendance save did not include an event id.')
     const receipt = (await response.json()) as { outcomes: { id: string; kind: string }[] }
     expect(receipt.outcomes).toEqual([expect.objectContaining({ id: eventId, kind: 'saved' })])
-    await expect(absent).toHaveAttribute('aria-pressed', 'true')
+    await expect(present).toHaveAttribute('aria-pressed', 'false')
     await expect.poll(() => storedEventIds(page)).toContain(eventId)
 
     const followUp = page.waitForRequest(
@@ -401,21 +395,18 @@ test('a held notebook read does not block attendance delivery or clear the mark'
     releaseOpening()
     await followUp
     await paint(page)
-    await expect(absent).toHaveAttribute('aria-pressed', 'true')
+    await expect(present).toHaveAttribute('aria-pressed', 'false')
     const settled = page.waitForResponse(
       (result) => new URL(result.url()).pathname === '/api/notebook' && result.ok(),
     )
     releaseFollow()
     await settled
-    await expect(absent).toHaveAttribute('aria-pressed', 'true')
+    await expect(present).toHaveAttribute('aria-pressed', 'false')
     await expect.poll(() => storedEventIds(page)).toContain(eventId)
     blockApi = true
     await page.context().setOffline(true)
     await page.reload()
-    await expect(row.getByRole('button', { name: 'absent', exact: true })).toHaveAttribute(
-      'aria-pressed',
-      'true',
-    )
+    await expect(present).toHaveAttribute('aria-pressed', 'false')
   } finally {
     releaseOpening()
     releaseFollow()
@@ -474,8 +465,9 @@ test('a late sync 401 keeps the queued mark after the local grant changes', asyn
   })
 
   try {
-    const absent = row.getByRole('button', { name: 'absent', exact: true })
-    await absent.click()
+    const present = row.getByRole('button', { name: 'present', exact: true })
+    await expect(present).toHaveAttribute('aria-pressed', 'true')
+    await present.click()
     await expect.poll(() => syncRequests).toBe(1)
     expect(queuedId).not.toBe('')
     replaceNotebook = true
@@ -497,7 +489,7 @@ test('a late sync 401 keeps the queued mark after the local grant changes', asyn
     await paint(page)
     expect(notebookReads).toBe(0)
     expect(syncRequests).toBe(1)
-    await expect(absent).toHaveAttribute('aria-pressed', 'true')
+    await expect(present).toHaveAttribute('aria-pressed', 'false')
     await expect(page.getByText('Other student', { exact: true })).toHaveCount(0)
     expect(await pendingEventIds(page)).toContain(queuedId)
     expect(
@@ -600,22 +592,20 @@ test('a saved mark stays on a focused view while another row is queued under a s
     expect(new URL((await opening).url()).searchParams.get('focusView')).toBe('session')
     const first = page.getByRole('group', { name: 'Attendance for First student' })
     const second = page.getByRole('group', { name: 'Attendance for Second student' })
-    await expect(first).toBeVisible()
+    const firstPresent = first.getByRole('button', { name: 'present', exact: true })
+    await expect(firstPresent).toHaveAttribute('aria-pressed', 'true')
     await page.evaluate(() => window.dispatchEvent(new Event('focus')))
     await staleSeen
     const posted = page.waitForResponse((response) =>
       response.url().includes('/api/attendance/sync'),
     )
-    await first.getByRole('button', { name: 'absent', exact: true }).click()
+    await firstPresent.click()
     const receipt = (await (await posted).json()) as { outcomes: { id: string; kind: string }[] }
     expect(receipt.outcomes).toEqual([expect.objectContaining({ id: savedId, kind: 'saved' })])
     await second.getByRole('button', { name: 'present', exact: true }).click()
     await secondSeen
     await paint(page)
-    await expect(first.getByRole('button', { name: 'absent', exact: true })).toHaveAttribute(
-      'aria-pressed',
-      'true',
-    )
+    await expect(firstPresent).toHaveAttribute('aria-pressed', 'false')
     await expect(second.getByRole('button', { name: 'present', exact: true })).toHaveAttribute(
       'aria-pressed',
       'true',
@@ -628,20 +618,14 @@ test('a saved mark stays on a focused view while another row is queued under a s
     releaseStale()
     await released
     await paint(page)
-    await expect(first.getByRole('button', { name: 'absent', exact: true })).toHaveAttribute(
-      'aria-pressed',
-      'true',
-    )
+    await expect(firstPresent).toHaveAttribute('aria-pressed', 'false')
     const queued = await pendingEventIds(page)
     expect(queued).not.toContain(savedId)
     expect(queued.length).toBeGreaterThan(0)
     blockApi = true
     await context.setOffline(true)
     await page.reload()
-    await expect(first.getByRole('button', { name: 'absent', exact: true })).toHaveAttribute(
-      'aria-pressed',
-      'true',
-    )
+    await expect(firstPresent).toHaveAttribute('aria-pressed', 'false')
     await expect(second.getByRole('button', { name: 'present', exact: true })).toHaveAttribute(
       'aria-pressed',
       'true',
@@ -695,6 +679,7 @@ test('a roster replace queued during outcome setup keeps the saved mark', async 
   })
   let posts = 0
   let savedId = ''
+  let conflictedId = ''
   await page.route('**/api/attendance/sync', async (route) => {
     posts += 1
     const body = route.request().postDataJSON() as { records?: { event?: { id?: string } }[] }
@@ -703,13 +688,14 @@ test('a roster replace queued during outcome setup keeps the saved mark', async 
       savedId = eventId
       return route.fallback()
     }
+    conflictedId = eventId
     await route.fulfill({
       json: {
         outcomes: [
           {
             id: eventId,
             kind: 'conflict',
-            current: { eventId: '50000000-0000-4000-8000-000000000099', status: 'present' },
+            current: { eventId: '50000000-0000-4000-8000-000000000099', status: 'absent' },
           },
         ],
       },
@@ -724,7 +710,9 @@ test('a roster replace queued during outcome setup keeps the saved mark', async 
     await page.reload()
     const first = page.getByRole('group', { name: 'Attendance for First student' })
     const second = page.getByRole('group', { name: 'Attendance for Second student' })
-    await expect(first).toBeVisible()
+    const firstPresent = first.getByRole('button', { name: 'present', exact: true })
+    const secondPresent = second.getByRole('button', { name: 'present', exact: true })
+    await expect(firstPresent).toHaveAttribute('aria-pressed', 'true')
     await expect
       .poll(() =>
         page.evaluate(() => Reflect.get(window, '__wartaqSnapshotReplaceWaiting') === true),
@@ -735,12 +723,12 @@ test('a roster replace queued during outcome setup keeps the saved mark', async 
     const posted = page.waitForResponse((response) =>
       response.url().includes('/api/attendance/sync'),
     )
-    await first.getByRole('button', { name: 'absent', exact: true }).click()
+    await firstPresent.click()
     expect((await posted).ok()).toBe(true)
     const conflicted = page.waitForResponse((response) =>
       response.url().includes('/api/attendance/sync'),
     )
-    await second.getByRole('button', { name: 'absent', exact: true }).click()
+    await secondPresent.click()
     expect((await conflicted).ok()).toBe(true)
     await expect
       .poll(() =>
@@ -748,25 +736,16 @@ test('a roster replace queued during outcome setup keeps the saved mark', async 
       )
       .toBe(true)
     await paint(page)
-    await expect(first.getByRole('button', { name: 'absent', exact: true })).toHaveAttribute(
-      'aria-pressed',
-      'true',
-    )
-    expect(await pendingEventIds(page)).not.toContain(savedId)
+    await expect(firstPresent).toHaveAttribute('aria-pressed', 'false')
+    expect(await pendingEventIds(page)).toEqual([conflictedId])
     const stored = await storedSnapshotFacts(page)
     expect(stored.eventIds).toContain(savedId)
     expect(stored.revision).toBe(revision + 1)
     blockApi = true
     await context.setOffline(true)
     await page.reload()
-    await expect(first.getByRole('button', { name: 'absent', exact: true })).toHaveAttribute(
-      'aria-pressed',
-      'true',
-    )
-    await expect(second.getByRole('button', { name: 'absent', exact: true })).toHaveAttribute(
-      'aria-pressed',
-      'true',
-    )
+    await expect(firstPresent).toHaveAttribute('aria-pressed', 'false')
+    await expect(secondPresent).toHaveAttribute('aria-pressed', 'true')
   } finally {
     releaseFollow()
     await page.evaluate(() => {
@@ -824,8 +803,9 @@ test('a late sync 401 on an unchanged grant keeps the queued mark', async ({ pag
   })
 
   try {
-    const absent = row.getByRole('button', { name: 'absent', exact: true })
-    await absent.click()
+    const present = row.getByRole('button', { name: 'present', exact: true })
+    await expect(present).toHaveAttribute('aria-pressed', 'true')
+    await present.click()
     await expect.poll(() => queuedId).not.toBe('')
     deny = true
     const denied = page.waitForResponse((response) =>
@@ -835,7 +815,7 @@ test('a late sync 401 on an unchanged grant keeps the queued mark', async ({ pag
     expect((await denied).status()).toBe(401)
     await expect.poll(() => denialReads).toBeGreaterThan(0)
     await paint(page)
-    await expect(absent).toHaveAttribute('aria-pressed', 'true')
+    await expect(present).toHaveAttribute('aria-pressed', 'false')
     await expect(page.getByText('First student', { exact: true })).toBeVisible()
     expect(await pendingEventIds(page)).toContain(queuedId)
     expect(
@@ -859,8 +839,9 @@ test('a saved mark leaves the queue before the first full offline snapshot', asy
   await page.goto('/?page=app&tab=attendance')
   const mark = page
     .getByRole('group', { name: 'Attendance for First student' })
-    .getByRole('button', { name: 'absent', exact: true })
+    .getByRole('button', { name: 'present', exact: true })
   await expect(mark).toBeEnabled()
+  await expect(mark).toHaveAttribute('aria-pressed', 'true')
   await expect
     .poll(() => storedSnapshotFacts(page).then(({ names }) => names))
     .toContain('First student')
@@ -900,12 +881,12 @@ test('a saved mark leaves the queue before the first full offline snapshot', asy
     await expect
       .poll(() => storedSnapshotFacts(page))
       .toEqual({ revision: 1, names: [], eventIds: [] })
-    await expect(mark).toHaveAttribute('aria-pressed', 'true')
+    await expect(mark).toHaveAttribute('aria-pressed', 'false')
     hold.resolve()
     await expect
       .poll(() => storedSnapshotFacts(page).then(({ eventIds }) => eventIds))
       .toContain(receipt.outcomes[0].id)
-    await expect(mark).toHaveAttribute('aria-pressed', 'true')
+    await expect(mark).toHaveAttribute('aria-pressed', 'false')
   } finally {
     hold.resolve()
   }
@@ -1051,7 +1032,8 @@ test('a notebook read started in another tab does not drop a saved mark', async 
     })
     await peer.goto('/?page=app&tab=attendance')
     const peerRow = peer.getByRole('group', { name: 'Attendance for First student' })
-    await expect(peerRow).toBeVisible()
+    const peerPresent = peerRow.getByRole('button', { name: 'present', exact: true })
+    await expect(peerPresent).toHaveAttribute('aria-pressed', 'true')
 
     let sawStale = () => {}
     const staleSeen = new Promise<void>((resolve) => {
@@ -1101,7 +1083,7 @@ test('a notebook read started in another tab does not drop a saved mark', async 
     const posted = peer.waitForResponse((response) =>
       response.url().includes('/api/attendance/sync'),
     )
-    await peerRow.getByRole('button', { name: 'absent', exact: true }).click()
+    await peerPresent.click()
     expect((await posted).ok()).toBe(true)
     await expect
       .poll(() => storedSnapshotFacts(page).then((facts) => facts.revision))
@@ -1126,8 +1108,8 @@ test('a notebook read started in another tab does not drop a saved mark', async 
     await expect(
       page
         .getByRole('group', { name: 'Attendance for First student' })
-        .getByRole('button', { name: 'absent', exact: true }),
-    ).toHaveAttribute('aria-pressed', 'true')
+        .getByRole('button', { name: 'present', exact: true }),
+    ).toHaveAttribute('aria-pressed', 'false')
   } finally {
     releaseStale()
     releasePeerReads()

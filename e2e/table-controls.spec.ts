@@ -39,14 +39,17 @@ for (const language of ['en', 'ar']) {
     context,
   }, testInfo) => {
     const ar = language === 'ar'
-    const names = ['Alpha', 'Zulu', 'Middle']
-    const initialOrder = ['Alpha', 'Middle', 'Zulu']
-    const savedOrder = ['Zulu', 'Alpha', 'Middle']
+    const names = ['Alpha', 'Zulu', 'Middle', 'Bravo', 'Echo', 'Delta']
+    const teacherNames = ['Teacher 10', 'Teacher 2', 'Teacher 2', null, 'Teacher 10', null]
+    const teacherOrder = ['Middle', 'Zulu', 'Alpha', 'Echo', 'Bravo', 'Delta']
+    const nameOrder = ['Alpha', 'Bravo', 'Delta', 'Echo', 'Middle', 'Zulu']
+    const savedOrder = ['Echo', 'Alpha', 'Zulu', 'Middle', 'Bravo', 'Delta']
     const width = testInfo.project.name === 'mobile' ? 320 : 1280
     const view = `/?page=app&view=notebook&tab=attendance&course=${courseId}`
     const sortLabel = ar ? 'خيارات الفرز' : 'Sort options'
     const rows = page.locator('.attendance-table .student-name-link')
     const sort = page.getByRole('button', { name: sortLabel, exact: true })
+    const copy = page.getByRole('button', { name: ar ? 'نسخ الرابط' : 'Copy link', exact: true })
     const menu = page.getByRole('dialog', { name: sortLabel })
     const close = menu.getByRole('button', { name: ar ? 'إغلاق' : 'Close', exact: true })
     const reset = menu.getByRole('button', {
@@ -64,20 +67,35 @@ for (const language of ['en', 'ar']) {
     const direction = menu.getByRole('button', {
       name: ar ? /^اتجاه الفرز 2:/ : /^Sort direction 2:/,
     })
+    const removeFirst = menu.getByRole('button', {
+      name: ar ? 'إزالة الفرز 1' : 'Remove sort 1',
+    })
 
     await context.grantPermissions(['clipboard-read', 'clipboard-write'])
     await page.addInitScript(
       (value) => localStorage.setItem('halaqa-language-preference', value),
       language,
     )
-    await mockSyntheticNotebook(page, { role: 'teacher', names })
+    await mockSyntheticNotebook(page, { role: 'teacher', names, teacherNames })
     await page.setViewportSize({ width, height: 800 })
     await page.goto(view)
-    await expect(rows).toHaveText(initialOrder)
+    await expect(rows).toHaveText(teacherOrder)
+    expect(new URL(page.url()).searchParams.has('tables')).toBe(false)
+    await copy.click()
+    await expect(copy).toHaveCount(0)
+    const teacherLink = await page.evaluate(() => navigator.clipboard.readText())
 
     await sort.click()
+    await expect(clear).toBeDisabled()
+    await removeFirst.click()
+    await expect(rows).toHaveText(nameOrder)
+    await page.reload()
+    await expect(rows).toHaveText(nameOrder)
+    await sort.click()
+    await reset.click()
+    await expect(rows).toHaveText(teacherOrder)
+    await menu.getByRole('button', { name: ar ? /^اتجاه الفرز 1:/ : /^Sort direction 1:/ }).click()
     const add = menu.getByLabel(ar ? 'إضافة عمود' : 'Add column', { exact: true })
-    await add.selectOption('level')
     await add.selectOption('student')
     await direction.click()
     await expect(rows).toHaveText(savedOrder)
@@ -97,11 +115,12 @@ for (const language of ['en', 'ar']) {
     )
     await page.screenshot({ path: testInfo.outputPath('attendance-default-sort.png') })
 
+    await page.goto(teacherLink)
+    await expect(rows).toHaveText(teacherOrder)
     await page.goto(view)
     await expect(rows).toHaveText(savedOrder)
     await page.reload()
     await expect(rows).toHaveText(savedOrder)
-    const copy = page.getByRole('button', { name: ar ? 'نسخ الرابط' : 'Copy link', exact: true })
     await copy.click()
     await expect(copy).toHaveCount(0)
     const savedLink = await page.evaluate(() => navigator.clipboard.readText())
@@ -113,18 +132,19 @@ for (const language of ['en', 'ar']) {
     await mockSyntheticNotebook(otherAccount, {
       role: 'teacher',
       names,
+      teacherNames,
       userId: '10000000-0000-4000-8000-000000000002',
     })
     const otherRows = otherAccount.locator('.attendance-table .student-name-link')
     await otherAccount.goto(new URL(view, savedLink).href)
-    await expect(otherRows).toHaveText(initialOrder)
+    await expect(otherRows).toHaveText(teacherOrder)
     await otherAccount.goto(savedLink)
     await expect(otherRows).toHaveText(savedOrder)
     await otherContext.close()
 
     await sort.click()
     await direction.click()
-    await expect(rows).toHaveText(['Alpha', 'Zulu', 'Middle'])
+    await expect(rows).toHaveText(['Alpha', 'Echo', 'Middle', 'Zulu', 'Bravo', 'Delta'])
     await close.click()
     const filterLabel = ar ? 'خيارات التصفية' : 'Filter options'
     const filters = page.getByRole('dialog', { name: filterLabel })
@@ -142,10 +162,10 @@ for (const language of ['en', 'ar']) {
     await expect(rows).toHaveText(savedOrder)
     await sort.click()
     await menu.getByRole('button', { name: ar ? 'إزالة الفرز 2' : 'Remove sort 2' }).click()
-    await menu.getByRole('button', { name: ar ? 'إزالة الفرز 1' : 'Remove sort 1' }).click()
+    await removeFirst.click()
     await close.click()
     await page.reload()
-    await expect(rows).toHaveText(initialOrder)
+    await expect(rows).toHaveText(nameOrder)
     await sort.click()
     await reset.click()
     await expect(rows).toHaveText(savedOrder)
@@ -154,7 +174,7 @@ for (const language of ['en', 'ar']) {
       menu.getByText(ar ? 'تم مسح الفرز الافتراضي' : 'Default sort cleared'),
     ).toBeVisible()
     await page.goto(view)
-    await expect(rows).toHaveText(initialOrder)
+    await expect(rows).toHaveText(teacherOrder)
   })
 
   test(`attendance shows and removes active filter chips in ${language}`, async ({ page }) => {
@@ -260,10 +280,15 @@ test('table filtering preserves marks on hidden students', async ({ page }, test
   await page.goto('/?page=app')
   await page.getByRole('button', { name: 'Attendance', exact: true }).click()
   await page.getByLabel('Session date').fill('2026-02-18')
+  await page.getByRole('button', { name: 'Omar', exact: true }).click()
   await page
-    .getByLabel('Attendance for Omar')
-    .getByRole('button', { name: 'absent', exact: true })
+    .getByRole('region', { name: 'Attendance', exact: true })
+    .getByRole('button', { name: 'excused', exact: true })
     .click()
+  await page.goBack()
+  const omarMarks = page.getByLabel('Attendance for Omar')
+  const omarRow = page.getByRole('row').filter({ has: omarMarks })
+  await expect(omarRow.getByText('excused', { exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'Filter options' }).first().click()
   await page.getByLabel('Add filter').selectOption({ label: 'Student' })
   const filter = page.getByLabel('Filter Student').first()
@@ -279,15 +304,17 @@ test('table filtering preserves marks on hidden students', async ({ page }, test
   await page.getByRole('button', { name: 'Filter options' }).first().click()
   await page.getByRole('button', { name: 'Clear filters' }).click()
   await page.getByRole('button', { name: 'Close' }).click()
-  await expect(
-    page.getByLabel('Attendance for Omar').getByRole('button', { pressed: true }),
-  ).toHaveAccessibleName('absent')
+  await expect(omarRow.getByText('excused', { exact: true })).toBeVisible()
+  await expect(omarMarks.getByRole('button', { name: 'present', exact: true })).toHaveAttribute(
+    'aria-pressed',
+    'false',
+  )
   await expect(
     page.getByLabel('Attendance for أحمد').getByRole('button', { pressed: true }),
   ).toHaveAccessibleName('present')
   await page.getByRole('button', { name: 'Filter options' }).first().click()
   await page.getByLabel('Add filter').selectOption({ label: 'Attendance' })
-  await page.getByLabel('Filter Attendance').first().selectOption({ label: 'absent' })
+  await page.getByLabel('Filter Attendance').first().selectOption({ label: 'excused' })
   await page.getByRole('button', { name: 'Close' }).click()
   await expect(page.getByLabel('Attendance for Omar')).toBeVisible()
   await expect(page.getByLabel('Attendance for أحمد')).toHaveCount(0)

@@ -1,6 +1,8 @@
 import { courseId, mockSyntheticNotebook, openNotebookHistory } from './syntheticNotebook'
 import { clickRecordAction } from './recordActions'
 import { clickAccountAction } from './profileActions'
+import type { Status } from '../shared/ledger'
+import { offlineAttendanceSyncSchema } from '../shared/offlineAttendance'
 import { expect, test } from '@playwright/test'
 import { mkdir } from 'node:fs/promises'
 
@@ -44,44 +46,35 @@ test('authenticated notebook supports attendance, notes and corrections', async 
   const sessionDate = await page.getByLabel('Session date').inputValue()
   const marks = page.getByLabel('Attendance for ليلى')
   const present = marks.getByRole('button', { name: 'present', exact: true })
-  const absent = marks.getByRole('button', { name: 'absent', exact: true })
-  const selected = marks.getByRole('button', { pressed: true })
-  let attendancePosts = 0
+  const submittedStatuses: (Status | null)[] = []
   page.on('request', (request) => {
-    if (request.method() === 'POST' && new URL(request.url()).pathname === '/api/attendance/sync')
-      attendancePosts++
+    if (request.method() === 'POST' && new URL(request.url()).pathname === '/api/attendance/sync') {
+      const { records } = offlineAttendanceSyncSchema.parse(request.postDataJSON())
+      submittedStatuses.push(...records.map(({ event }) => event.payload.status))
+    }
   })
-  const tileBackgrounds = new Set<string>()
-  const iconColors = new Set<string>()
-  await expect(selected).toHaveCount(0)
+  await expect(marks.getByRole('button')).toHaveCount(1)
+  await expect(present).toHaveAttribute('aria-pressed', 'false')
+  const idleBackground = await present.evaluate(
+    (button) => getComputedStyle(button).backgroundColor,
+  )
   await present.focus()
-  await page.keyboard.press('ArrowRight')
-  await expect(absent).toBeFocused()
-  await expect(selected).toHaveCount(0)
-  for (const mark of [present, absent]) {
-    await mark.press('Space')
-    await expect(mark).toHaveAttribute('aria-pressed', 'true')
-    await expect
-      .poll(async () => {
-        const color = await mark.evaluate((button) => getComputedStyle(button).backgroundColor)
-        if (color === 'rgba(0, 0, 0, 0)') return false
-        tileBackgrounds.add(color)
-        return true
-      })
-      .toBe(true)
-    iconColors.add(await mark.locator('svg').evaluate((icon) => getComputedStyle(icon).color))
+  await page.keyboard.press('Space')
+  await expect(present).toHaveAttribute('aria-pressed', 'true')
+  await expect(present).not.toHaveCSS('background-color', idleBackground)
+  await expect(present.locator('svg')).toBeVisible()
+  await expect.poll(() => submittedStatuses).toEqual(['present'])
+  await expect(present).toBeFocused()
+  await expect(present).toHaveCSS('outline-style', 'solid')
+  for (const [pressed, statuses] of [
+    [false, ['present', null]],
+    [true, ['present', null, 'present']],
+  ] as const) {
+    if (hasTouch) await present.tap()
+    else await present.click()
+    await expect(present).toHaveAttribute('aria-pressed', String(pressed))
+    await expect.poll(() => submittedStatuses).toEqual(statuses)
   }
-  expect(tileBackgrounds.size).toBe(2)
-  expect(iconColors.size).toBe(2)
-  await expect.poll(() => attendancePosts).toBe(2)
-  await expect(absent).toBeFocused()
-  await expect(absent).toHaveCSS('outline-style', 'solid')
-  for (let repeat = 0; repeat < 2; repeat++) {
-    if (hasTouch) await absent.tap()
-    else await absent.click()
-    await expect(absent).toHaveAttribute('aria-pressed', repeat === 0 ? 'false' : 'true')
-  }
-  await expect.poll(() => attendancePosts).toBe(4)
   const student = page.getByRole('button', { name: 'ليلى', exact: true })
   const studentAttendance = page.getByRole('region', { name: 'Attendance', exact: true })
   const noteSection = page.getByRole('region', { name: 'Student notes' })
@@ -89,7 +82,7 @@ test('authenticated notebook supports attendance, notes and corrections', async 
   const noteField = noteSection.getByRole('textbox', { name: 'Note', exact: true })
   await expect(page.getByRole('button', { name: /Add note/ })).toHaveCount(0)
   await student.click()
-  await expect(studentAttendance.getByText(`Session date (${sessionDate}): absent`)).toBeVisible()
+  await expect(studentAttendance.getByText(`Session date (${sessionDate}): present`)).toBeVisible()
   await addNote.click()
   await noteField.fill('Cancelled note')
   await noteSection.getByRole('button', { name: 'Cancel', exact: true }).click()
@@ -102,15 +95,14 @@ test('authenticated notebook supports attendance, notes and corrections', async 
   await expect(noteSection.getByText(newNote)).toBeVisible()
   await page.goBack()
   await expect(student).toBeFocused()
-  await expect(
-    page.getByLabel('Attendance for ليلى').getByRole('button', { pressed: true }),
-  ).toHaveAccessibleName('absent')
+  await expect(present).toHaveAttribute('aria-pressed', 'true')
   await expect(page.getByText(newNote)).toHaveCount(0)
-  expect(attendancePosts).toBe(4)
+  expect(submittedStatuses).toEqual(['present', null, 'present'])
   await expect(page.getByRole('button', { name: /Save attendance/ })).toHaveCount(0)
   await page.getByRole('button', { name: 'Summary', exact: true }).click()
   const summaryRow = page.getByRole('row', { name: /ليلى/ })
-  await expect(summaryRow.locator('td[data-label="absent"]')).toHaveText('1')
+  await expect(summaryRow.locator('td[data-label="present"]')).toHaveText('1')
+  await expect(summaryRow.locator('td[data-label="absent"]')).toHaveText('0')
   await page.getByRole('button', { name: 'Attendance', exact: true }).click()
   await page.getByLabel('Session date').fill('2001-01-01')
   await student.click()
@@ -156,11 +148,10 @@ test('authenticated notebook supports attendance, notes and corrections', async 
   await expect(page.getByText('Correction: تصحيح')).toBeVisible()
   await page.getByRole('button', { name: 'Attendance', exact: true }).click()
   await page.getByLabel('Session date').fill(sessionDate)
-  await expect(
-    page.getByLabel('Attendance for ليلى').getByRole('button', { pressed: true }),
-  ).toHaveAccessibleName('absent')
+  await expect(present).toHaveAttribute('aria-pressed', 'true')
   await page.getByRole('button', { name: 'ليلى', exact: true }).click()
   await page.reload()
+  await expect(studentAttendance.getByText(`Session date (${sessionDate}): present`)).toBeVisible()
   await expect(earlierRecord).toBeVisible()
   await expect(page.getByText(newNote)).toHaveCount(0)
   expect(external).toEqual([])
@@ -421,13 +412,19 @@ test('a signed-in view copies its own address without stray parameters', async (
   await mockSyntheticNotebook(page)
   const view = `/?page=app&view=notebook&tab=attendance&course=${courseId}`
   await page.goto(`${view}&token=secret`)
-  const expected = new URL(view, page.url()).href
+  const expected = new URL(view, page.url())
+  expected.searchParams.set(
+    'tables',
+    Buffer.from(
+      JSON.stringify({ attendance: { sorting: [{ id: 'teacher', desc: false }], filters: [] } }),
+    ).toString('base64url'),
+  )
   const copy = page.locator('.copy-view-link > button')
   const manual = page.locator('.copy-view-fallback input')
   await expect(copy).toHaveAccessibleName('Copy link')
   await copy.click()
   await expect(copy).toHaveAccessibleName('Link copied')
-  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(expected)
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(expected.href)
 
   await page.evaluate(() => {
     Object.defineProperty(navigator.clipboard, 'writeText', {
@@ -435,7 +432,7 @@ test('a signed-in view copies its own address without stray parameters', async (
     })
   })
   await copy.click()
-  await expect(manual).toHaveValue(expected)
+  await expect(manual).toHaveValue(expected.href)
   await expect(manual).toBeFocused()
   await page.goto('/')
   await expect(page.getByRole('button', { name: 'Copy link', exact: true })).toHaveCount(0)
