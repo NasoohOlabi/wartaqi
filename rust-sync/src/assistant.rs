@@ -1,5 +1,8 @@
 mod backend;
 mod chats;
+mod quality;
+
+pub(crate) use quality::expire as expire_quality;
 
 use std::{
     collections::HashMap,
@@ -54,6 +57,7 @@ struct App {
     origin: Arc<str>,
     secret: Arc<str>,
     agent: Arc<Agent>,
+    build: Option<Arc<str>>,
     requests: Arc<Semaphore>,
     management: Arc<Semaphore>,
     decisions: Arc<Semaphore>,
@@ -62,15 +66,23 @@ struct App {
     management_rates: Arc<Mutex<HashMap<String, Vec<Instant>>>>,
 }
 
-pub(crate) fn router(pool: Pool, origin: &str, secret: Arc<str>, agent: Agent) -> Router {
+pub(crate) fn router(
+    pool: Pool,
+    origin: &str,
+    secret: Arc<str>,
+    agent: Agent,
+    build: Option<Arc<str>>,
+) -> Router {
     Router::new()
         .route("/api/assistant", any(handle))
         .route("/api/assistant/chats", any(handle))
+        .route("/api/assistant/quality", any(handle))
         .with_state(App {
             pool,
             origin: origin.into(),
             secret,
             agent: Arc::new(agent),
+            build,
             requests: Arc::new(Semaphore::new(MAX_ACTIVE_REQUESTS)),
             management: Arc::new(Semaphore::new(MAX_ACTIVE_MANAGEMENT)),
             decisions: Arc::new(Semaphore::new(MAX_ACTIVE_DECISIONS)),
@@ -181,6 +193,8 @@ struct TurnOutput {
     output: Output,
     #[serde(skip_serializing_if = "Option::is_none")]
     chat: Option<chats::Summary>,
+    #[serde(rename = "feedbackId", skip_serializing_if = "Option::is_none")]
+    feedback_id: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -188,6 +202,7 @@ struct TurnOutput {
 enum ApiOutput {
     Turn(TurnOutput),
     Chats(chats::Output),
+    Quality(quality::Output),
 }
 
 #[derive(Clone, Eq, Hash, PartialEq)]
@@ -379,7 +394,9 @@ async fn handle_request(app: &App, request: Request) -> HttpResult<ApiOutput> {
         .to_owned();
     let token = session_identity::token(headers, &app.secret, app.origin.starts_with("https://"))
         .ok_or(StatusCode::UNAUTHORIZED)?;
-    let management = request.uri().path() == "/api/assistant/chats";
+    let path = request.uri().path();
+    let quality = path == "/api/assistant/quality";
+    let management = quality || path == "/api/assistant/chats";
     let semaphore = if management {
         &app.management
     } else {
@@ -395,6 +412,20 @@ async fn handle_request(app: &App, request: Request) -> HttpResult<ApiOutput> {
     .await
     .map_err(|_| StatusCode::REQUEST_TIMEOUT)?
     .map_err(|_| StatusCode::PAYLOAD_TOO_LARGE)?;
+    if quality {
+        let input: quality::Input =
+            serde_json::from_slice(&body).map_err(|_| StatusCode::BAD_REQUEST)?;
+        if !input.valid() {
+            return Err(StatusCode::BAD_REQUEST);
+        }
+        let identity = authenticate(app, token, &expected).await?;
+        limit_management(app, &identity.user_id)?;
+        let mut db = app.pool.get().await.map_err(unavailable)?;
+        let tx = db.transaction().await.map_err(unavailable)?;
+        let output = quality::manage(&tx, &identity, input).await?;
+        tx.commit().await.map_err(unavailable)?;
+        return Ok(ApiOutput::Quality(output));
+    }
     if management {
         let input: chats::Input =
             serde_json::from_slice(&body).map_err(|_| StatusCode::BAD_REQUEST)?;
@@ -404,8 +435,8 @@ async fn handle_request(app: &App, request: Request) -> HttpResult<ApiOutput> {
         let identity = authenticate(app, token, &expected).await?;
         limit_management(app, &identity.user_id)?;
         let mut db = app.pool.get().await.map_err(unavailable)?;
-        let tx = db.transaction().await.map_err(unavailable)?;
-        let output = chats::manage(&tx, &identity, input).await?;
+        let mut tx = db.transaction().await.map_err(unavailable)?;
+        let output = chats::manage(&mut tx, &identity, input).await?;
         tx.commit().await.map_err(unavailable)?;
         return Ok(ApiOutput::Chats(output));
     }
@@ -451,13 +482,13 @@ async fn handle_turn(app: &App, identity: &BrowserSession, input: Input) -> Http
     let backend = backend::Browser::new(&app.pool, &app.origin, identity, confirming);
     match input {
         Input::Ask {
+            conversation_id,
             question,
             language,
             revision,
             ..
         } => {
             let question = question.trim();
-            let language = language.for_question(question);
             let private = has_private_input(question);
             let (position, mut context) = {
                 let mut db = app.pool.get().await.map_err(unavailable)?;
@@ -466,10 +497,11 @@ async fn handle_turn(app: &App, identity: &BrowserSession, input: Input) -> Http
                 tx.commit().await.map_err(unavailable)?;
                 started
             };
+            let language = context.response_language(question, language);
             turn.invalidate()?;
-            let reply = app
+            let (reply, observation) = app
                 .agent
-                .respond(&backend, question, language, &mut context)
+                .respond_observed(&backend, question, language, &mut context)
                 .await
                 .map_err(unavailable)?;
             backend.revalidate().await?;
@@ -484,25 +516,43 @@ async fn handle_turn(app: &App, identity: &BrowserSession, input: Input) -> Http
                 )
             });
             let mut db = app.pool.get().await.map_err(unavailable)?;
-            let tx = db.transaction().await.map_err(unavailable)?;
+            let mut tx = db.transaction().await.map_err(unavailable)?;
             let saved = chat.finish_ask(&tx, position, saved).await?;
+            let feedback_id = if let Some(saved) = &saved {
+                quality::observe(
+                    &mut tx,
+                    identity,
+                    &conversation_id,
+                    saved.message_index,
+                    language,
+                    observation,
+                    app.build.as_deref(),
+                )
+                .await
+            } else {
+                None
+            };
             tx.commit().await.map_err(unavailable)?;
-            let chat = if let Some((summary, position)) = saved {
+            let chat = if let Some(saved) = saved {
                 if let Some((id, draft, slot)) = pending {
                     turn.save(Approval {
                         id,
                         draft,
                         expires: Instant::now() + APPROVAL_LIFETIME,
                         access: identity.access.clone(),
-                        position,
+                        position: saved.position,
                         _slot: slot,
                     })?;
                 }
-                Some(summary)
+                Some(saved.summary)
             } else {
                 None
             };
-            Ok(TurnOutput { output, chat })
+            Ok(TurnOutput {
+                output,
+                chat,
+                feedback_id,
+            })
         }
         Input::Confirm {
             approval_id,
@@ -545,6 +595,7 @@ async fn handle_turn(app: &App, identity: &BrowserSession, input: Input) -> Http
             Ok(TurnOutput {
                 output: Output::Answer { text },
                 chat: Some(summary),
+                feedback_id: None,
             })
         }
     }

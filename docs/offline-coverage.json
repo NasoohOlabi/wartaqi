@@ -100,6 +100,16 @@
   ],
   "excluded": [
     {
+      "kind": "online-fault",
+      "reason": "The assistant rating and dashboard tests simulate HTTP 503 with a connected browser to exercise rollback and manual recovery.",
+      "tests": [
+        "assistant.spec.ts :: assistant quality ratings toggle, roll back and reload in en",
+        "assistant.spec.ts :: assistant quality ratings toggle, roll back and reload in ar",
+        "assistant.spec.ts :: admin assistant quality shows the website trend and recovers in en",
+        "assistant.spec.ts :: admin assistant quality shows the website trend and recovers in ar"
+      ]
+    },
+    {
       "kind": "unasserted",
       "reason": "These connected assistant cases cover access, rendering, downloads and approval decisions. Only the dedicated disconnection case exercises network loss.",
       "tests": [

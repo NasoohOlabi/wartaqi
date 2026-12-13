@@ -1,6 +1,7 @@
 import {
   ArrowDown,
   ArrowUp,
+  ChartNoAxesColumnIncreasing,
   Check,
   Copy,
   Download,
@@ -9,11 +10,14 @@ import {
   PanelRightOpen,
   Sparkles,
   SquarePen,
+  ThumbsDown,
+  ThumbsUp,
   X,
 } from 'lucide-react'
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { AssistantAnswer } from './AssistantAnswer'
 import { SiteAssistantHistory } from './SiteAssistantHistory'
+import { SiteAssistantQuality } from './SiteAssistantQuality'
 import {
   ASSISTANT_QUESTION_LIMIT,
   AssistantRequestError,
@@ -21,11 +25,13 @@ import {
   changeAssistantChat,
   listAssistantChats,
   openAssistantChat,
+  rateAssistantAnswer,
   requestAssistant,
   type AssistantAction,
   type AssistantChat,
   type AssistantChatAction,
   type AssistantChatMessage,
+  type AssistantRating,
 } from './siteAssistantApi'
 import {
   assistantHistoryCopy,
@@ -68,6 +74,13 @@ const copy = {
     copyAnswer: 'Copy answer',
     copied: 'Copied',
     copyError: 'Could not copy',
+    helpful: 'Helpful answer',
+    unhelpful: 'Unhelpful answer',
+    ratingError: 'Could not save your rating. Try again.',
+    quality: 'Quality',
+    qualityTitle: 'Assistant quality',
+    qualityDisclosure:
+      'Your ratings help us improve answers. We review ratings and quality signals for 7 days without sharing chat text.',
     askError: 'The assistant could not answer.',
     cancelError: 'The cancellation could not be verified. No change was confirmed.',
     confirmError:
@@ -105,23 +118,35 @@ const copy = {
     copyAnswer: 'نسخ الإجابة',
     copied: 'تم النسخ',
     copyError: 'تعذّر النسخ',
+    helpful: 'إجابة مفيدة',
+    unhelpful: 'إجابة غير مفيدة',
+    ratingError: 'تعذّر حفظ تقييمك. حاول مجددًا.',
+    quality: 'الجودة',
+    qualityTitle: 'جودة المساعد',
+    qualityDisclosure:
+      'تقييمك يساعدنا على تحسين الإجابات. نراجع التقييمات ومؤشرات الجودة لمدة ٧ أيام دون مشاركة نص المحادثة.',
     askError: 'تعذّر على المساعد الإجابة.',
     cancelError: 'تعذّر التحقق من الإلغاء. لم يُؤكَّد التغيير.',
     confirmError: 'تعذّر التحقق من النتيجة. ربما حُفظ التغيير. راجع السجلات قبل طلبه مجددًا.',
   },
 }
 
+type AnswerMessage = { kind: 'answer'; text: string; receivedAt: Date } & Pick<
+  AssistantChatMessage,
+  'feedbackId' | 'rating'
+>
+
 type Message =
   | { kind: 'question' | 'approval' | 'proposal' | 'past-report'; text: string }
-  | { kind: 'answer'; text: string; receivedAt: Date }
+  | AnswerMessage
   | { kind: 'report'; workbook: Blob }
 
 export type AssistantRole = 'administrator' | 'teacher' | 'student'
 export type AssistantLaunchMode = 'resume' | 'new' | 'history'
 
 function fromHistory(message: AssistantChatMessage): Message {
-  const { kind, text, at } = message
-  if (kind === 'answer') return { kind, text, receivedAt: new Date(at) }
+  const { kind, text, at, feedbackId, rating } = message
+  if (kind === 'answer') return { kind, text, receivedAt: new Date(at), feedbackId, rating }
   if (kind === 'report') return { kind: 'past-report', text }
   return { kind, text }
 }
@@ -167,6 +192,8 @@ export function AssistantDialog({
   const historyId = useId()
   const dialog = useRef<HTMLDialogElement>(null)
   const heading = useRef<HTMLHeadingElement>(null)
+  const qualityTrigger = useRef<HTMLButtonElement>(null)
+  const focusQualityTrigger = useRef(false)
   const historyToggle = useRef<HTMLButtonElement>(null)
   const focusHistory = useRef(launchMode === 'history')
   const focusHeading = useRef(false)
@@ -201,6 +228,8 @@ export function AssistantDialog({
   const [pending, setPending] = useState<AssistantAction['action'] | null>(null)
   const [issue, setIssue] = useState<AssistantAction['action'] | 'limit' | null>(null)
   const [awayFromLatest, setAwayFromLatest] = useState(false)
+  const [showQuality, setShowQuality] = useState(false)
+  const qualityOpen = connected && role === 'administrator' && showQuality
   const uncertain = issue === 'confirm'
   const syncRequired = historyError === 'stale' || historyError === 'changeError'
   const chatLocked = !connected || pending !== null || reviewing || uncertain || editing
@@ -349,8 +378,16 @@ export function AssistantDialog({
     setEditing(false)
     setHistoryError(null)
     setMobileHistory(false)
+    setShowQuality(false)
     setIssue((previous) => (wasConfirming || previous === 'confirm' ? 'confirm' : null))
   }, [connected, resumeLatest])
+
+  useLayoutEffect(() => {
+    if (!qualityOpen && focusQualityTrigger.current) {
+      qualityTrigger.current?.focus({ preventScroll: true })
+      focusQualityTrigger.current = false
+    }
+  }, [qualityOpen])
 
   useEffect(() => {
     // Populate history from the account whenever the connection is established.
@@ -490,7 +527,13 @@ export function AssistantDialog({
         result.kind === 'report'
           ? { kind: 'report', workbook: assistantWorkbook(result.base64) }
           : result.kind === 'answer'
-            ? { kind: 'answer', text: result.text, receivedAt: new Date() }
+            ? {
+                kind: 'answer',
+                text: result.text,
+                receivedAt: new Date(),
+                feedbackId: result.feedbackId,
+                rating: result.rating,
+              }
             : { kind: 'approval', text: result.text }
       if (result.chat) {
         setChat(result.chat)
@@ -642,6 +685,11 @@ export function AssistantDialog({
     dialog.current?.close()
   }
 
+  function closeQuality() {
+    focusQualityTrigger.current = true
+    setShowQuality(false)
+  }
+
   function download(workbook: Blob) {
     if (!connected || !navigator.onLine) return
     const url = URL.createObjectURL(workbook)
@@ -666,12 +714,14 @@ export function AssistantDialog({
       onCancel={(event) => {
         if (event.target !== event.currentTarget) return
         event.preventDefault()
-        if (phoneLayout() && mobileHistory) backToChat()
+        if (qualityOpen) closeQuality()
+        else if (phoneLayout() && mobileHistory) backToChat()
         else close()
       }}
     >
       <div
         className="site-assistant-board"
+        inert={qualityOpen}
         data-desktop-history={connected && desktopHistory}
         data-mobile-history={connected && mobileHistory}
       >
@@ -746,6 +796,19 @@ export function AssistantDialog({
             >
               <SquarePen size={19} aria-hidden="true" />
             </button>
+            {connected && role === 'administrator' && (
+              <button
+                ref={qualityTrigger}
+                type="button"
+                className="site-assistant-quality-launch"
+                aria-label={labels.qualityTitle}
+                title={labels.qualityTitle}
+                onClick={() => setShowQuality(true)}
+              >
+                <ChartNoAxesColumnIncreasing size={17} aria-hidden="true" />
+                {labels.quality}
+              </button>
+            )}
             <button
               type="button"
               className="site-assistant-icon"
@@ -757,6 +820,7 @@ export function AssistantDialog({
               <X size={21} aria-hidden="true" />
             </button>
           </header>
+          <p className="site-assistant-quality-disclosure">{labels.qualityDisclosure}</p>
           <div className="site-assistant-timeline">
             <div
               className="site-assistant-log"
@@ -809,11 +873,7 @@ export function AssistantDialog({
                       <>
                         <span className="sr-only">{labels.shortTitle}</span>
                         <AssistantAnswer text={message.text} />
-                        <AnswerMeta
-                          language={language}
-                          text={message.text}
-                          at={message.receivedAt}
-                        />
+                        <AnswerMeta language={language} message={message} userId={userId} />
                       </>
                     )}
                     {message.kind === 'question' && (
@@ -1006,20 +1066,24 @@ export function AssistantDialog({
           )}
         </div>
       </div>
+      {qualityOpen && (
+        <SiteAssistantQuality userId={userId} language={language} onBack={closeQuality} />
+      )}
     </dialog>
   )
 }
 
 function AnswerMeta({
   language,
-  text,
-  at,
+  message,
+  userId,
 }: {
   language: keyof typeof copy
-  text: string
-  at: Date
+  message: AnswerMessage
+  userId: string
 }) {
   const labels = copy[language]
+  const { text, receivedAt: at, feedbackId, rating } = message
   const [feedback, setFeedback] = useState<'copied' | 'copyError' | null>(null)
 
   useEffect(() => {
@@ -1055,7 +1119,87 @@ function AnswerMeta({
           <Copy size={16} aria-hidden="true" />
         )}
       </button>
+      {feedbackId && (
+        <AnswerRating
+          key={feedbackId}
+          feedbackId={feedbackId}
+          userId={userId}
+          initialRating={rating ?? null}
+          labels={labels}
+        />
+      )}
       <span aria-live="polite">{feedback && labels[feedback]}</span>
     </div>
+  )
+}
+
+function AnswerRating({
+  feedbackId,
+  initialRating,
+  labels,
+  userId,
+}: {
+  feedbackId: string
+  initialRating: AssistantRating
+  labels: (typeof copy)[keyof typeof copy]
+  userId: string
+}) {
+  const request = useRef<AbortController | null>(null)
+  const [rating, setRating] = useState(initialRating)
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState(false)
+
+  useEffect(() => () => request.current?.abort(), [])
+
+  async function rate(choice: NonNullable<AssistantRating>) {
+    if (request.current) return
+    const controller = new AbortController()
+    request.current = controller
+    const next = rating === choice ? null : choice
+    setRating(next)
+    setSaving(true)
+    setError(false)
+    try {
+      await rateAssistantAnswer(userId, feedbackId, next, controller.signal)
+    } catch {
+      if (controller.signal.aborted) return
+      setRating(rating)
+      setError(true)
+    } finally {
+      request.current = null
+      if (!controller.signal.aborted) setSaving(false)
+    }
+  }
+
+  return (
+    <>
+      <button
+        className="site-assistant-icon site-assistant-rating"
+        type="button"
+        aria-label={labels.helpful}
+        title={labels.helpful}
+        aria-pressed={rating === 'up'}
+        aria-disabled={saving}
+        onClick={() => void rate('up')}
+      >
+        <ThumbsUp size={16} aria-hidden="true" />
+      </button>
+      <button
+        className="site-assistant-icon site-assistant-rating"
+        type="button"
+        aria-label={labels.unhelpful}
+        title={labels.unhelpful}
+        aria-pressed={rating === 'down'}
+        aria-disabled={saving}
+        onClick={() => void rate('down')}
+      >
+        <ThumbsDown size={16} aria-hidden="true" />
+      </button>
+      {error && (
+        <span className="site-assistant-rating-error" role="alert">
+          {labels.ratingError}
+        </span>
+      )}
+    </>
   )
 }

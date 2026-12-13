@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 use tokio_postgres::{Row, Transaction};
 use wartaq_agent::{Context, Language, has_private_input};
 
-use super::{HttpResult, STATE_LIMIT, unavailable};
+use super::{HttpResult, STATE_LIMIT, quality, unavailable};
 use crate::{ledger, mcp_operations::BrowserSession};
 
 const SAVED_CHATS_LIMIT: i64 = 128;
@@ -15,7 +15,7 @@ const TITLE_LIMIT: usize = 80;
 const PREVIEW_LIMIT: usize = 160;
 const SUMMARY: &str = r#"id::text, title, preview, pinned, archived, revision,
     to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS updated_at"#;
-const ACCESS: &str = "owner_account_id = $1 AND access_fingerprint = $2
+pub(super) const ACCESS: &str = "owner_account_id = $1 AND access_fingerprint = $2
     AND teacher_scope <@ $3::text[]::uuid[]";
 
 #[derive(Deserialize)]
@@ -134,6 +134,12 @@ impl Position {
             serial: row.get("turn_serial"),
         }
     }
+}
+
+pub(super) struct SavedAsk {
+    pub summary: Summary,
+    pub position: Position,
+    pub message_index: i32,
 }
 
 #[derive(Serialize)]
@@ -326,7 +332,7 @@ impl<'a> Chat<'a> {
         tx: &Transaction<'_>,
         position: Option<Position>,
         saved: Option<([Message; 2], &Context)>,
-    ) -> HttpResult<Option<(Summary, Position)>> {
+    ) -> HttpResult<Option<SavedAsk>> {
         self.lock(tx).await?;
         revalidate(tx, self.session).await?;
         if let Some(position) = position {
@@ -362,7 +368,7 @@ impl<'a> Chat<'a> {
                   (id, owner_user_id, owner_account_id, access_fingerprint, teacher_scope,
                    title, preview, messages, context)
                   VALUES ($4::text::uuid, $1::text::uuid, $1, $2, $3::text[]::uuid[], $5, $6, $7, $8)
-                  RETURNING {SUMMARY}, turn_serial"),
+                  RETURNING {SUMMARY}, turn_serial, jsonb_array_length(messages) - 1 AS message_index"),
                 &[&self.session.user_id, &self.fingerprint, &self.session.access.teacher_scope(),
                   &self.id, &title, &preview, &data, &context],
             )
@@ -370,7 +376,11 @@ impl<'a> Chat<'a> {
             .map_err(unavailable)?
         };
         revalidate(tx, self.session).await?;
-        Ok(Some((Summary::from(&row), Position::from_row(&row))))
+        Ok(Some(SavedAsk {
+            summary: Summary::from(&row),
+            position: Position::from_row(&row),
+            message_index: row.get("message_index"),
+        }))
     }
 
     pub(super) async fn finish_decision(
@@ -404,7 +414,7 @@ impl<'a> Chat<'a> {
                teacher_scope = $3::text[]::uuid[], revision = revision + 1
              WHERE {ACCESS} AND id = $4::text::uuid AND revision = $5 AND turn_serial = $6
                AND NOT archived
-             RETURNING {SUMMARY}, turn_serial"
+             RETURNING {SUMMARY}, turn_serial, jsonb_array_length(messages) - 1 AS message_index"
             ),
             &[
                 &self.session.user_id,
@@ -488,7 +498,7 @@ enum Mutation<'a> {
 }
 
 pub(super) async fn manage(
-    tx: &Transaction<'_>,
+    tx: &mut Transaction<'_>,
     session: &BrowserSession,
     input: Input,
 ) -> HttpResult<Output> {
@@ -520,10 +530,12 @@ pub(super) async fn manage(
                 .visible(tx, &format!("{SUMMARY}, messages"))
                 .await?
                 .ok_or(StatusCode::NOT_FOUND)?;
+            let mut messages = row.get("messages");
+            quality::attach(tx, &conversation_id, &mut messages).await;
             revalidate(tx, session).await?;
             Ok(Output::Open {
                 chat: Summary::from(&row),
-                messages: row.get("messages"),
+                messages,
             })
         }
         Input::Rename {
@@ -564,7 +576,7 @@ pub(super) async fn manage(
     }
 }
 
-async fn revalidate(tx: &Transaction<'_>, session: &BrowserSession) -> HttpResult<()> {
+pub(super) async fn revalidate(tx: &Transaction<'_>, session: &BrowserSession) -> HttpResult<()> {
     session
         .authorize(tx)
         .await

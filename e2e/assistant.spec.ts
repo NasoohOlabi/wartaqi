@@ -1,6 +1,7 @@
 import { expect, test, type Page, type Route } from '@playwright/test'
 import { readFile } from 'node:fs/promises'
 import writeExcelFile from 'write-excel-file/universal'
+import type { AssistantChatMessage, AssistantRating } from '../src/siteAssistantApi'
 import { clickAccountAction } from './profileActions'
 import { chatFixture } from './assistantHistory'
 
@@ -36,6 +37,7 @@ async function mockSite(
   answer: (call: Call, route: Route) => Promise<void>,
   credentials = {},
   history?: (route: Route) => Promise<void>,
+  quality?: (route: Route) => Promise<void>,
 ) {
   const id = identities[role]
   const account = {
@@ -108,6 +110,12 @@ async function mockSite(
         if (history) return history(route)
         expect(request.postDataJSON()).toEqual({ action: 'list' })
         return route.fulfill({ json: { chats: [] } })
+      case '/api/assistant/quality':
+        expect(request.method()).toBe('POST')
+        expect(url.search).toBe('')
+        expect(await request.headerValue('origin')).toBe(url.origin)
+        if (quality) return quality(route)
+        return route.fulfill({ status: 404 })
       case '/api/assistant': {
         expect(request.method()).toBe('POST')
         expect(url.search).toBe('')
@@ -156,12 +164,256 @@ async function expectNoOverflow(page: Page) {
         const dialog = document.querySelector('.site-assistant-dialog')
         const log = document.querySelector('.site-assistant-log')
         const history = document.querySelector('.site-assistant-history')
-        return [document.documentElement, dialog, log, history].every(
+        const quality = document.querySelector('.site-assistant-quality-scroll')
+        return [document.documentElement, dialog, log, history, quality].every(
           (element) => !element || element.scrollWidth <= element.clientWidth + 1,
         )
       }),
     )
     .toBe(true)
+}
+
+for (const language of ['en', 'ar'] as const) {
+  const ar = language === 'ar'
+  const qualityTitle = ar ? 'جودة المساعد' : 'Assistant quality'
+  const helpful = ar ? 'إجابة مفيدة' : 'Helpful answer'
+  const unhelpful = ar ? 'إجابة غير مفيدة' : 'Unhelpful answer'
+
+  test(`assistant quality ratings toggle, roll back and reload in ${language}`, async ({
+    page,
+  }, testInfo) => {
+    const fixture = chatFixture(ar)
+    const feedbackId = '46000000-0000-4000-8000-000000000001'
+    const reply = ar ? 'هناك سجل حضور واحد.' : 'There is one attendance record.'
+    const ratings: AssistantRating[] = []
+    const firstSave = Promise.withResolvers<void>()
+    let savedAnswer: AssistantChatMessage
+
+    await mockSite(
+      page,
+      ar ? 'student' : 'teacher',
+      (call, route) => {
+        const record = fixture.records.get(call.conversationId)!
+        expect(call.revision).toBe(record.chat.revision)
+        const at = new Date().toISOString()
+        savedAnswer = { kind: 'answer', text: reply, at, feedbackId }
+        record.messages.push({ kind: 'question', text: call.question!, at }, savedAnswer)
+        record.chat = {
+          ...record.chat,
+          preview: reply,
+          revision: record.chat.revision + 1,
+          updatedAt: at,
+        }
+        return route.fulfill({
+          json: { kind: 'answer', text: reply, feedbackId, chat: record.chat },
+        })
+      },
+      {},
+      fixture.history,
+      async (route) => {
+        const { rating } = route.request().postDataJSON() as { rating: AssistantRating }
+        expect(route.request().postDataJSON()).toEqual({ action: 'rate', feedbackId, rating })
+        ratings.push(rating)
+        if (ratings.length === 1) await firstSave.promise
+        if (ratings.length === 2) return route.fulfill({ status: 503 })
+        savedAnswer.rating = rating
+        return route.fulfill({ json: { ok: true } })
+      },
+    )
+    if (testInfo.project.name === 'mobile') await page.setViewportSize({ width: 320, height: 680 })
+    await page.goto('/?page=app')
+    await signIn(page)
+    if (ar) await clickAccountAction(page, 'العربية')
+    const dialog = await openAssistant(page, ar)
+    const up = dialog.getByRole('button', { name: helpful, exact: true })
+    const down = dialog.getByRole('button', { name: unhelpful, exact: true })
+    await expect(dialog.getByRole('button', { name: qualityTitle })).toHaveCount(0)
+    await expect(
+      dialog.getByText(
+        ar
+          ? 'تقييمك يساعدنا على تحسين الإجابات. نراجع التقييمات ومؤشرات الجودة لمدة ٧ أيام دون مشاركة نص المحادثة.'
+          : 'Your ratings help us improve answers. We review ratings and quality signals for 7 days without sharing chat text.',
+      ),
+    ).toBeVisible()
+    await expect(
+      dialog.getByRole('button', { name: ar ? 'نسخ الإجابة' : 'Copy answer' }),
+    ).toBeVisible()
+    await expect(up).toHaveCount(0)
+    await expect(down).toHaveCount(0)
+
+    await ask(page, ar ? 'هل سُجّل حضوري؟' : 'How many attendance records are there?', ar)
+    await expect(dialog.getByRole('log').getByText(reply, { exact: true })).toBeVisible()
+    await expect(up).toHaveAttribute('aria-pressed', 'false')
+    await expect(down).toHaveAttribute('aria-pressed', 'false')
+    for (const control of [up, down]) {
+      const box = await control.boundingBox()
+      expect(box?.width).toBeGreaterThanOrEqual(44)
+      expect(box?.height).toBeGreaterThanOrEqual(44)
+    }
+
+    await up.click()
+    await expect(up).toHaveAttribute('aria-pressed', 'true')
+    await expect(down).toBeDisabled()
+    firstSave.resolve()
+    await expect(down).toBeEnabled()
+    await down.click()
+    await expect(dialog.getByRole('alert')).toHaveText(
+      ar ? 'تعذّر حفظ تقييمك. حاول مجددًا.' : 'Could not save your rating. Try again.',
+    )
+    await expect(up).toHaveAttribute('aria-pressed', 'true')
+    await expect(down).toHaveAttribute('aria-pressed', 'false')
+
+    await up.click()
+    await expect(down).toBeEnabled()
+    await expect(up).toHaveAttribute('aria-pressed', 'false')
+    await down.click()
+    await expect(up).toBeEnabled()
+    await expect(down).toHaveAttribute('aria-pressed', 'true')
+    expect(ratings).toEqual(['up', 'down', null, 'down'])
+    await expectNoOverflow(page)
+    await page.screenshot({
+      path: testInfo.outputPath(`quality-ratings-${language}.png`),
+      scale: 'css',
+    })
+
+    await page.reload()
+    await openAssistant(page, ar)
+    await expect(down).toHaveAttribute('aria-pressed', 'true')
+    await expect(up).toHaveAttribute('aria-pressed', 'false')
+    expect(ratings).toHaveLength(4)
+  })
+
+  test(`admin assistant quality shows the website trend and recovers in ${language}`, async ({
+    page,
+  }, testInfo) => {
+    const firstRead = Promise.withResolvers<void>()
+    const daily = [2, 0, 4, 0, 1, 2, 1].map((turns, index) => ({
+      date: `2026-12-${String(index + 7).padStart(2, '0')}`,
+      turns,
+      flagged: [0, 2, 5].includes(index) ? 1 : 0,
+      up: index === 2 ? 3 : 0,
+      down: index === 5 ? 1 : 0,
+    }))
+    let reads = 0
+    await mockSite(
+      page,
+      'administrator',
+      (_call, route) => route.fulfill({ status: 404 }),
+      {},
+      chatFixture(ar).history,
+      async (route) => {
+        expect(route.request().postDataJSON()).toEqual({ action: 'summary' })
+        reads += 1
+        if (reads === 1) {
+          await firstRead.promise
+          return route.fulfill({ status: 503 })
+        }
+        if (reads === 2)
+          return route.fulfill({
+            json: {
+              days: 7,
+              turns: 10,
+              flagged: 3,
+              up: 3,
+              down: 1,
+              groups: [
+                { signal: 'provider_failure', count: 1 },
+                { signal: 'future_signal', count: 1 },
+                { signal: 'downvote', count: 1 },
+              ],
+              daily,
+            },
+          })
+        return route.fulfill({
+          json: {
+            days: 7,
+            turns: 0,
+            flagged: 0,
+            up: 0,
+            down: 0,
+            groups: [],
+            daily: daily.map(({ date }) => ({ date, turns: 0, flagged: 0, up: 0, down: 0 })),
+          },
+        })
+      },
+    )
+    const mobile = testInfo.project.name === 'mobile'
+    if (mobile) await page.setViewportSize({ width: 320, height: 680 })
+    await page.goto('/?page=app')
+    await signIn(page)
+    if (ar) await clickAccountAction(page, 'العربية')
+    const dialog = await openAssistant(page, ar)
+    const trigger = dialog.getByRole('button', { name: qualityTitle })
+    await expect(dialog.getByRole('button', { name: helpful })).toHaveCount(0)
+    expect(reads).toBe(0)
+    await trigger.click()
+    const dashboard = dialog.getByRole('region', { name: qualityTitle })
+    await expect(dashboard.getByRole('heading', { name: qualityTitle })).toBeFocused()
+    await expect(dashboard).toContainText(
+      ar
+        ? 'مساعد الموقع · آخر ٧ أيام بتوقيت دمشق'
+        : 'Website assistant · Last 7 days, Damascus time',
+    )
+    await expect(dashboard.getByRole('status')).toHaveText(
+      ar ? 'جارٍ تحميل مؤشرات جودة المساعد…' : 'Loading assistant quality…',
+    )
+    firstRead.resolve()
+    await expect(dashboard.getByRole('alert')).toHaveText(
+      ar ? 'تعذّر تحميل مؤشرات جودة المساعد.' : 'Could not load assistant quality.',
+    )
+    await dashboard.getByRole('button', { name: ar ? 'حاول مجددًا' : 'Try again' }).click()
+    const metrics = dashboard.locator('.site-assistant-quality-metrics')
+    await expect(metrics.getByRole('term')).toHaveText(
+      ar
+        ? ['جولات المحادثة', 'نسبة الجولات المرصودة', 'مفيد', 'غير مفيد']
+        : ['Turns', 'Flag rate', 'Helpful', 'Unhelpful'],
+    )
+    const count = new Intl.NumberFormat(language)
+    const percent = new Intl.NumberFormat(language, { style: 'percent' })
+    await expect(metrics.locator('dd')).toHaveText([
+      count.format(10),
+      percent.format(0.3),
+      count.format(3),
+      count.format(1),
+    ])
+    const trend = dashboard.getByRole('region', { name: ar ? 'المؤشرات اليومية' : 'Daily trend' })
+    await expect(trend.getByRole('listitem')).toHaveCount(7)
+    expect(
+      await trend
+        .locator('time')
+        .evaluateAll((days) => days.map((day) => day.getAttribute('datetime'))),
+    ).toEqual(daily.map(({ date }) => date))
+    await expect(trend.getByRole('listitem').nth(2)).toContainText(
+      ar ? `${count.format(1)} جولة مرصودة من أصل ${count.format(4)}` : '1 flagged out of 4 turns',
+    )
+    const problems = dashboard.getByRole('region', {
+      name: ar ? 'المشكلات الشائعة' : 'Common problems',
+    })
+    await expect(problems.getByRole('term')).toHaveText(
+      ar
+        ? ['تعطّل مزوّد الخدمة', 'مؤشر آخر', 'تقييم غير مفيد']
+        : ['Provider failure', 'Other signal', 'Unhelpful rating'],
+    )
+    await expectNoOverflow(page)
+    await page.screenshot({
+      path: testInfo.outputPath(`quality-dashboard-${language}.png`),
+      scale: 'css',
+    })
+
+    if (mobile)
+      await dashboard
+        .getByRole('button', { name: ar ? 'العودة إلى المحادثة' : 'Back to chat' })
+        .click()
+    else await page.keyboard.press('Escape')
+    await expect(trigger).toBeFocused()
+    await expect(dialog.getByText(ar ? 'اقتراح سابق' : 'Past proposal')).toBeVisible()
+    await trigger.click()
+    await expect(dashboard.getByRole('status')).toHaveText(
+      ar ? 'لم تُسجَّل جولات للمساعد في هذه الفترة.' : 'No assistant turns recorded in this period.',
+    )
+    await expect(trend).toHaveCount(0)
+    expect(reads).toBe(3)
+  })
 }
 
 for (const language of ['en', 'ar'] as const) {

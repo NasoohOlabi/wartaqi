@@ -237,7 +237,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         eprintln!("Assistant provider configuration unavailable; using built-in responses");
         wartaq_agent::Agent::without_model()
     });
-    let assistant_routes = assistant::router(pool.clone(), &origin, secret.clone(), assistant);
     let (hints, _) = tokio::sync::broadcast::channel(256);
     let (stop_polls, shutdown) = tokio::sync::watch::channel(());
     let push = message_push::Push::from_env()?;
@@ -263,6 +262,24 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .as_deref()
         .and_then(assets::build_version)
         .map(Arc::<str>::from);
+    let assistant_build = env::var("RAILWAY_GIT_COMMIT_SHA")
+        .ok()
+        .filter(|value| {
+            value.len() == 40
+                && value
+                    .bytes()
+                    .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+        })
+        .map(Arc::<str>::from)
+        .or_else(|| asset_version.clone());
+    let assistant_routes = assistant::router(
+        pool.clone(),
+        &origin,
+        secret.clone(),
+        assistant,
+        assistant_build,
+    );
+    let assistant_cleanup = tokio::spawn(assistant::expire_quality(pool.clone()));
     let (socket_service, io) = SocketIo::builder().max_payload(4096).build_svc();
     io.ns(
         "/",
@@ -437,6 +454,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .with_graceful_shutdown(async move {
             shutdown_signal().await;
             task.abort();
+            assistant_cleanup.abort();
             if let Some(task) = push_task {
                 task.abort();
             }
