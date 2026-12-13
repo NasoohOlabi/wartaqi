@@ -1,6 +1,10 @@
 {
   "selected": [
     {
+      "id": "assistant-model.spec.ts :: settings handle offline, rejected reads, failed saves, stale revisions and empty usage",
+      "evidence": "Disconnects before the administrator opens model settings. The panel requires a connection and makes no request. After reconnect, verifies manual recovery from failed reads, saves and revision conflicts."
+    },
+    {
       "id": "assistant.spec.ts :: uncertain confirmation is never replayed and an offline dialog cannot send",
       "evidence": "Drops a confirmation reply, verifies the warning and disconnects the browser. The assistant cannot send offline and never resubmits the decision."
     },
@@ -99,6 +103,17 @@
     }
   ],
   "excluded": [
+    {
+      "kind": "unasserted",
+      "reason": "Connected checks cover administrator options, saved selections, usage display and role gating. Disconnection has a separate case.",
+      "tests": [
+        "assistant-model.spec.ts :: admin opens shared assistant settings and saves and resets across entry points in en",
+        "assistant-model.spec.ts :: admin opens shared assistant settings and saves and resets across entry points in ar",
+        "assistant-model.spec.ts :: the editor is unavailable when the server has no environment selection",
+        "assistant-model.spec.ts :: teacher sees neither admin assistant settings entry point",
+        "assistant-model.spec.ts :: student sees neither admin assistant settings entry point"
+      ]
+    },
     {
       "kind": "online-fault",
       "reason": "The assistant rating and dashboard tests simulate HTTP 503 with a connected browser to exercise rollback and manual recovery.",

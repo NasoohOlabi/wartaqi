@@ -193,17 +193,21 @@ test('offline teacher edits reach a second signed-in student over live sync', as
       const eventCount = async () =>
         (await db.query('SELECT id FROM events WHERE student_id=$1', [studentId])).rowCount
       expect(await eventCount()).toBe(3)
-      const submitted = teacher.waitForRequest(
-        (request) => new URL(request.url()).pathname === '/api/assistant',
+      // The student can see the committed mark while the teacher's turn is
+      // still saving its receipt. A concurrent request would exercise the busy
+      // guard (429) instead of testing replay of a completed decision (409).
+      const submitted = teacher.waitForResponse(
+        (response) => new URL(response.url()).pathname === '/api/assistant',
       )
       await confirm.click()
       const confirmation = await submitted
+      expect(confirmation.status()).toBe(200)
       await expect(student.getByRole('cell', { name: 'excused', exact: true })).toBeVisible({
         timeout: 12000,
       })
       const replay = await staff.request.post('/api/assistant', {
         headers: { origin, 'x-user-id': identities[0], 'content-type': 'application/json' },
-        data: confirmation.postDataBuffer()!,
+        data: confirmation.request().postDataBuffer()!,
       })
       expect(replay.status()).toBe(409)
       await assistant.getByLabel('Your question').fill('Attendance for Sync Course on 2026-11-18')

@@ -279,7 +279,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         assistant,
         assistant_build,
     );
-    let assistant_cleanup = tokio::spawn(assistant::expire_quality(pool.clone()));
+    let assistant_cleanup = tokio::spawn(assistant::expire(pool.clone()));
     let (socket_service, io) = SocketIo::builder().max_payload(4096).build_svc();
     io.ns(
         "/",

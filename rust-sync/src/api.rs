@@ -133,6 +133,10 @@ impl Api {
             .route(TELEGRAM_TURNS_PATH, any(handle))
             .route("/api/telegram/student", any(telegram_student_request))
             .route(TELEGRAM_INGEST_PATH, any(telegram_ingest))
+            .route(
+                "/api/telegram/assistant-settings",
+                any(telegram_assistant_settings),
+            )
             .route("/api/auth/get-session", get(current_session));
         for path in WRITE_PATHS.iter().chain(admin_accounts::PATHS) {
             router = router.route(path, any(handle));
@@ -328,6 +332,15 @@ async fn telegram_student_request(State(state): State<Api>, request: Request) ->
         &state.pool,
         request,
         state.telegram_worker_secret.as_deref(),
+    )
+    .await
+}
+
+async fn telegram_assistant_settings(State(state): State<Api>, request: Request) -> Response {
+    crate::assistant::telegram_settings(
+        &state.pool,
+        state.telegram_worker_secret.as_deref(),
+        request,
     )
     .await
 }
