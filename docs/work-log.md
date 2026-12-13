@@ -3502,3 +3502,9 @@ Passed 78 Rust server tests, 36 assistant tests and 28 Telegram tests. Disposabl
 The owner asked to adopt Ashbal #187 in Wartaqi, including past dates. Replaced the web roll-call action pair with a single Present toggle. Excused stays on the student page. Saved marks drive correction actions, registration filters and Continue attendance. Effective results drive history, totals, follow-up, charts, roster rates, grades and exports. Retained the teacher sort from #321.
 
 Verified English and Arabic desktop and phone layouts with synthetic Playwright fixtures. Fixed the filtered-row height change and calendar touch targets that appeared when a previously empty profile gained history. Verified that invisible classmates can establish a date without disclosing their names. Both the Node and Rust two-browser journeys passed with disposable PostgreSQL, including offline reload, queued marks and restored absences after clearing. Physical phones and production accounts were not used. The PR records the full release checks and deployment.
+
+## 2026-12-13 20:14 Asia/Damascus - Stabilize the mobile profile refresh check
+
+Browser tests (3) on PR #322 timed out waiting for another notebook response after opening a student link. The initial read and a rapid Refresh can share one request. Check Refresh from the already open profile in English and Arabic, change the synthetic location and assert the new value appears on the same student. The direct course link still checks the student, course, layout and Back navigation.
+
+The original case passed five local repetitions, so the exact CI timing was not reproduced. The updated case passed six mobile repetitions. The previous release run passed 450 browser cases and the PostgreSQL-backed offline suite passed 41. This follow-up changes test coverage only.

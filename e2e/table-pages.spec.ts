@@ -806,6 +806,14 @@ test('compact roster opens by student name and sorts from its toolbar', async ({
       'datetime',
       '2026-11-12',
     )
+    // On a fresh navigation Refresh can share the initial notebook read.
+    // Exercise it on the open profile and verify the newly returned value.
+    await expect(location).toBeVisible()
+    profileStudent.location = ar ? 'حلب' : 'دمشق'
+    await refresh.click()
+    await expect(profile.getByText(profileStudent.location, { exact: true })).toBeVisible()
+    await expect(page).toHaveURL((url) => url.searchParams.get('student') === studentIds[0])
+    profileStudent.location = 'حمص'
     await back.click()
     await expect(open).toBeFocused()
     await sort.click()
@@ -854,11 +862,7 @@ test('compact roster opens by student name and sorts from its toolbar', async ({
   await expect(course).toHaveText('5')
   await expect(course).toBeInViewport({ ratio: 1 })
   await expect(back).toBeInViewport({ ratio: 1 })
-  const reloaded = page.waitForResponse(
-    (response) => new URL(response.url()).pathname === '/api/notebook',
-  )
-  await page.locator('.student-details').getByRole('button', { name: 'تحديث', exact: true }).click()
-  expect((await reloaded).ok()).toBe(true)
+  await expect(page.locator('.student-details .student-detail-name')).toHaveText('Zulu Family')
   await expect(page).toHaveURL((url) => url.searchParams.get('student') === studentIds[0])
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360)
   await page.screenshot({
