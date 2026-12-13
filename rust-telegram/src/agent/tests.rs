@@ -21,6 +21,40 @@ const ENROLLMENT: &str = "10000000-0000-4000-8000-000000000003";
 const OLD_EVENT: &str = "10000000-0000-4000-8000-000000000004";
 const DATE: &str = "2026-11-23";
 
+#[test]
+fn quality_event_has_only_the_shared_observation_fields() -> Result<()> {
+    let event = serde_json::to_value(QualityEvent::new(Observation {
+        provider: "none".into(),
+        model: "none".into(),
+        version: "wartaq_agent_v1".into(),
+        tools: vec!["list_courses".into()],
+        signal: "ok".into(),
+        intent: "courses".into(),
+        tokens: None,
+        elapsed_ms: 10,
+        route: "deterministic".into(),
+        features: vec!["language_en".into()],
+    }))?;
+    assert_eq!(
+        event,
+        json!({
+            "message": "wartaq_assistant_quality",
+            "channel": "telegram",
+            "provider": "none",
+            "model": "none",
+            "version": "wartaq_agent_v1",
+            "tools": ["list_courses"],
+            "signal": "ok",
+            "intent": "courses",
+            "tokens": null,
+            "elapsed_ms": 10,
+            "route": "deterministic",
+            "features": ["language_en"]
+        })
+    );
+    Ok(())
+}
+
 #[derive(Clone, Copy, Default)]
 enum ServerOutcome {
     #[default]

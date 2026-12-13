@@ -1,10 +1,15 @@
 use std::{collections::HashSet, env, time::Duration};
 
-use reqwest::{Client, header};
+use reqwest::{Client, Response, header};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::{Result, tools::Name};
+use crate::{
+    Result,
+    model::{WrongTool, check_provider_status, usage_tokens},
+    observation::Recorder,
+    tools::Name,
+};
 
 const ENDPOINT: &str = "https://api.openai.com/v1/responses";
 const DEFAULT_MODEL: &str = "gpt-6-luna";
@@ -45,6 +50,7 @@ impl OpenAi {
             .https_only(true)
             .no_proxy()
             .redirect(reqwest::redirect::Policy::none())
+            .retry(reqwest::retry::never())
             .connect_timeout(Duration::from_secs(4))
             .timeout(Duration::from_secs(15))
             .build()
@@ -56,9 +62,18 @@ impl OpenAi {
         })
     }
 
-    pub(crate) async fn propose(&self, messages: &[Value], definitions: &[Value]) -> Result<Value> {
+    pub(crate) fn name(&self) -> &str {
+        &self.model
+    }
+
+    pub(crate) async fn propose(
+        &self,
+        messages: &[Value],
+        definitions: &[Value],
+        observation: &mut Recorder,
+    ) -> Result<Value> {
         let request = response_request(&self.model, messages, definitions)?;
-        let mut response = self
+        let response = self
             .http
             .post(ENDPOINT)
             .header(header::AUTHORIZATION, self.authorization.clone())
@@ -66,28 +81,35 @@ impl OpenAi {
             .send()
             .await
             .map_err(|_| "OpenAI request failed")?;
-        if !response.status().is_success() {
-            return Err("OpenAI returned an unsuccessful status".into());
-        }
-
-        let mut body = Vec::new();
-        while let Some(chunk) = response
-            .chunk()
-            .await
-            .map_err(|_| "OpenAI response read failed")?
-        {
-            if chunk.len() > MAX_RESPONSE_BYTES - body.len() {
-                return Err("OpenAI response too large".into());
-            }
-            body.extend_from_slice(&chunk);
-        }
-
-        let response = serde_json::from_slice(&body).map_err(|_| "invalid OpenAI response JSON")?;
         let tools = request["tools"]
             .as_array()
             .ok_or("missing converted tools")?;
-        assistant_message(&response, tools)
+        response_message(response, tools, observation).await
     }
+}
+
+async fn response_message(
+    mut response: Response,
+    tools: &[Value],
+    observation: &mut Recorder,
+) -> Result<Value> {
+    check_provider_status(response.status())?;
+    let mut body = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|_| "OpenAI response read failed")?
+    {
+        if chunk.len() > MAX_RESPONSE_BYTES - body.len() {
+            return Err("OpenAI response too large".into());
+        }
+        body.extend_from_slice(&chunk);
+    }
+
+    let response: Value =
+        serde_json::from_slice(&body).map_err(|_| "invalid OpenAI response JSON")?;
+    observation.record_usage(usage_tokens(&response["usage"]));
+    assistant_message(&response, tools)
 }
 
 fn response_request(model: &str, messages: &[Value], definitions: &[Value]) -> Result<Value> {
@@ -233,7 +255,7 @@ fn assistant_message(response: &Value, tools: &[Value]) -> Result<Value> {
                     .as_str()
                     .ok_or("invalid OpenAI function name")?;
                 if !tools.iter().any(|tool| tool["name"] == name) {
-                    return Err("OpenAI requested an unavailable function".into());
+                    return Err(WrongTool.into());
                 }
                 let arguments = arguments(&item["arguments"])?;
                 call = Some(json!({
@@ -258,7 +280,43 @@ fn assistant_message(response: &Value, tools: &[Value]) -> Result<Value> {
 
 #[cfg(test)]
 mod tests {
+    use axum::{Router, http::StatusCode, routing::get};
+    use tokio::net::TcpListener;
+
     use super::*;
+    use crate::model::RateLimited;
+
+    #[tokio::test]
+    async fn distinguishes_rate_limiting_from_malformed_and_unsuccessful_responses() -> Result<()> {
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let origin = format!("http://{}", listener.local_addr()?);
+        let fixture = Router::new()
+            .route(
+                "/limit",
+                get(|| async { (StatusCode::TOO_MANY_REQUESTS, "private marker") }),
+            )
+            .route("/malformed", get(|| async { "private marker" }))
+            .route(
+                "/unavailable",
+                get(|| async { (StatusCode::SERVICE_UNAVAILABLE, "429 private marker") }),
+            );
+        let server = tokio::spawn(async move { axum::serve(listener, fixture).await.unwrap() });
+        let http = Client::builder().no_proxy().build()?;
+        for (path, limited) in [
+            ("/limit", true),
+            ("/malformed", false),
+            ("/unavailable", false),
+        ] {
+            let response = http.get(format!("{origin}{path}")).send().await?;
+            let error = response_message(response, &[], &mut Recorder::new())
+                .await
+                .unwrap_err();
+            assert_eq!(error.is::<RateLimited>(), limited);
+            assert!(!error.to_string().contains("private marker"));
+        }
+        server.abort();
+        Ok(())
+    }
 
     fn definition() -> Value {
         json!({

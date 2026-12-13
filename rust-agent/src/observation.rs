@@ -1,0 +1,754 @@
+use chrono::NaiveDate;
+use serde::Serialize;
+use tokio::time::Instant;
+
+use super::{Context, Language, Name, Reply, explicit_date, intent, matches, requests_write};
+
+/// Privacy-limited metadata about a single assistant response.
+#[derive(Debug, Serialize)]
+pub struct Observation {
+    pub provider: String,
+    pub model: String,
+    pub version: String,
+    pub tools: Vec<String>,
+    pub signal: String,
+    pub intent: String,
+    pub tokens: Option<u32>,
+    pub elapsed_ms: u32,
+    pub route: String,
+    pub features: Vec<String>,
+}
+
+// Keep this version in sync with changes to the agent's prompt.
+const VERSION: &str = "wartaq_agent_v1";
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Signal {
+    Ok,
+    Repeat,
+    LikelyDissatisfaction,
+    NoEvidence,
+    Unsupported,
+    Clarification,
+    ClarificationLoop,
+    WrongTool,
+    Unavailable,
+    ProviderFailure,
+    Invalid,
+    RateLimited,
+    Denied,
+}
+
+impl Signal {
+    fn wire(self) -> &'static str {
+        match self {
+            Self::Ok => "ok",
+            Self::Repeat => "repeat",
+            Self::LikelyDissatisfaction => "likely_dissatisfaction",
+            Self::Clarification => "clarification",
+            Self::ClarificationLoop => "clarification_loop",
+            Self::Unsupported => "unsupported",
+            Self::NoEvidence => "no_evidence",
+            Self::WrongTool => "wrong_tool",
+            Self::ProviderFailure => "provider_failure",
+            Self::RateLimited => "rate_limited",
+            Self::Unavailable => "unavailable",
+            Self::Invalid => "invalid",
+            Self::Denied => "denied",
+        }
+    }
+}
+
+pub(super) struct Recorder {
+    start: Instant,
+    provider: &'static str,
+    model: &'static str,
+    route: &'static str,
+    signal: Signal,
+    intent: &'static str,
+    tools: Vec<Name>,
+    features: Vec<&'static str>,
+    tokens: Option<u32>,
+    continuing_clarification: bool,
+    clarifying: bool,
+}
+
+impl Recorder {
+    pub(super) fn new() -> Self {
+        Self {
+            start: Instant::now(),
+            provider: "none",
+            model: "none",
+            route: "deterministic",
+            signal: Signal::Ok,
+            intent: "unknown",
+            tools: Vec::new(),
+            features: Vec::new(),
+            tokens: None,
+            continuing_clarification: false,
+            clarifying: false,
+        }
+    }
+
+    pub(super) fn language(&mut self, lang: Language) {
+        self.features.push(lang.text("language_en", "language_ar"));
+    }
+
+    pub(super) fn request(&mut self, question: &str, today: NaiveDate, context: &Context) {
+        let subject = intent::words(question);
+        let attendance = intent::is_attendance(&subject);
+        let write = requests_write(question);
+        let guidance = intent::guidance(&subject);
+        let weekday = matches(
+            r"\b(?:mon(?:day)?|tue(?:s(?:day)?)?|wed(?:nesday)?|thu(?:r(?:s(?:day)?)?)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?)\b|\b(?:ال)?(?:احد|اثنين|اتنين|تنين|ثلاثاء|ثلاثا|تلاتا|اربعاء|اربع|خميس|جمع[ةه]|سبت)\b",
+            &subject,
+        );
+        let month_name = matches(
+            r"\b(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b|\b(?:كانون (?:الاول|الثاني)|شباط|اذار|نيسان|ايار|حزيران|تموز|اب|ايلول|تشرين (?:الاول|الثاني)|يناير|فبراير|مارس|ابريل|مايو|يونيو|يوليو|اغسطس|سبتمبر|اكتوبر|نوفمبر|ديسمبر)\b",
+            &subject,
+        );
+        let correction = matches(
+            r"^(?:no|sorry|actually|rather|instead|correction|i meant|make that|لا|عفوا|قصدي|اقصد|بدل)\b|\b(?:i meant|i mean|قصدي|اقصد|بدل من)\b",
+            &subject,
+        );
+        let mixed_language =
+            matches(r"[a-z]", &subject) && matches(r"[\p{Arabic}&&\p{L}]", &subject);
+        let day = intent::exact_day(question, today).is_some();
+        let exact_date = explicit_date(question).is_some() || month_name && day;
+        let relative_date = day && !exact_date;
+        let range = attendance && intent::range(&subject);
+        let file = intent::file_requested(&subject) || matches(r"\bhtml\b", &subject);
+        let course = matches(
+            r"\b(?:courses?|classes?)\b|\b(?:[بوف]?(?:ال)?دور[ةه]|دورات|دوراتي|[بوف]?(?:ال)?حلق[ةه]|حلقات)\b",
+            &subject,
+        );
+        let student = intent::about_individual(&subject)
+            || matches(
+                r"\b(?:students?|roster)\b|\b(?:ال)?(?:طالب|طالبة|طلاب|طلاب[يه])\b",
+                &subject,
+            );
+        let previous = context.turns.last().map(|question| intent::words(question));
+        let followup = previous.is_some()
+            && (matches(
+                r"^(?:and|also|what about|how about|same|طيب|وماذا|ماذا عن|ونفس|كمان)\b",
+                &subject,
+            ) || correction
+                || intent::date_followup(question, today));
+        let report = matches(r"\b(?:reports?|exports?)\b|تقارير|تقرير|تصدير", &subject);
+        self.intent = if guidance {
+            "help"
+        } else if attendance && write {
+            "attendance_write"
+        } else if attendance && (report || file) {
+            "attendance_report"
+        } else if attendance || followup && context.attendance.is_some() {
+            "attendance_read"
+        } else if matches(
+            r"\b(?:members?|membership|enroll\w*|enrol\w*)\b|انتساب|عضوي[ةه]|ضم طالب",
+            &subject,
+        ) {
+            "enrollment"
+        } else if matches(
+            r"\b(?:grades?|scores?|exams?)\b|علام[ةهات]+|درج[ةهات]+|امتحان",
+            &subject,
+        ) {
+            "grades"
+        } else if matches(r"\b(?:notes?|history)\b|ملاحظ[ةهات]+|السجل", &subject) {
+            "notes"
+        } else if student
+            || matches(
+                r"^(?:find|search for|look up)\b|^(?:ابحث|دور) عن\b",
+                &subject,
+            )
+        {
+            "students"
+        } else if matches(
+            r"\b(?:profile|account|password|passcode|sign in|login)\b|حساب|ملف شخصي|كلمة المرور|تسجيل الدخول",
+            &subject,
+        ) {
+            "account"
+        } else if course || report {
+            "courses"
+        } else {
+            "unknown"
+        };
+        let repeated = !subject.is_empty()
+            && context
+                .turns
+                .iter()
+                .rev()
+                .any(|question| intent::words(question) == subject);
+        let dissatisfied = matches(
+            r"\b(?:you misunderstood|you got (?:it|that) wrong|that s wrong|not what i (?:asked|meant)|i already (?:said|asked)|i asked for)\b|مش (?:هيك|هاد) قصدي|مو (?:هيك|هاد) قصدي|ما فهمتني|مو هاد اللي طلبت|قلت لك|قلتلك",
+            &subject,
+        );
+        self.continuing_clarification = context.clarifying
+            && (followup
+                || repeated
+                || previous
+                    .as_deref()
+                    .is_some_and(|previous| attendance && intent::is_attendance(previous)));
+        self.features.extend(
+            [
+                (exact_date, "exact_date"),
+                (relative_date, "relative_date"),
+                (range, "date_range"),
+                (course, "course_reference"),
+                (student, "student_reference"),
+                (intent::own(&subject), "own_attendance"),
+                (
+                    matches(
+                        r"\b(?:how many|how often|counts?|totals?)\b|قديش|كم|عدد|مجموع",
+                        &subject,
+                    ),
+                    "count_requested",
+                ),
+                (file, "file_requested"),
+                (
+                    matches(
+                        r"\b(?:present|absent|excused|unmarked)\b|حاضر|غائب|غايب|معذور|غير مسجل",
+                        &subject,
+                    ),
+                    "status_requested",
+                ),
+                (previous.is_some(), "has_context"),
+                (followup, "followup"),
+                (repeated, "repeated_question"),
+                (dissatisfied, "dissatisfaction_cue"),
+                (guidance, "guidance_requested"),
+                (write, "write_requested"),
+                (weekday, "weekday"),
+                (correction, "correction"),
+                (month_name, "month_name"),
+                (mixed_language, "mixed_language"),
+            ]
+            .into_iter()
+            .filter_map(|(present, label)| present.then_some(label)),
+        );
+        if repeated {
+            self.mark(Signal::Repeat);
+        }
+        if dissatisfied {
+            self.mark(Signal::LikelyDissatisfaction);
+        }
+    }
+
+    pub(super) fn help(&mut self) {
+        self.route = "help";
+        if self.intent == "unknown" {
+            self.intent = "help";
+        }
+    }
+
+    pub(super) fn inference(&mut self, provider: &'static str, model: &'static str) {
+        self.route = "inference";
+        self.provider = provider;
+        self.model = model;
+    }
+
+    pub(super) fn record_tool(&mut self, tool: Name) {
+        if !self.tools.contains(&tool) {
+            self.tools.push(tool);
+        }
+    }
+
+    pub(super) fn record_usage(&mut self, tokens: Option<u32>) {
+        if let Some(tokens) = tokens {
+            self.tokens = Some(self.tokens.unwrap_or_default().saturating_add(tokens));
+        }
+    }
+
+    pub(super) fn mark(&mut self, signal: Signal) {
+        let signal = match signal {
+            Signal::Clarification => {
+                self.clarifying = true;
+                if self.continuing_clarification {
+                    Signal::ClarificationLoop
+                } else {
+                    signal
+                }
+            }
+            _ => signal,
+        };
+        self.signal = self.signal.max(signal);
+    }
+
+    pub(super) fn clarifying(&self) -> bool {
+        self.clarifying
+    }
+
+    pub(super) fn provider_issue(&self) -> Option<Signal> {
+        match self.signal {
+            Signal::ProviderFailure | Signal::RateLimited => Some(self.signal),
+            _ => None,
+        }
+    }
+
+    pub(super) fn intent(&self) -> &'static str {
+        self.intent
+    }
+
+    pub(super) fn is_followup(&self) -> bool {
+        self.features.contains(&"followup")
+    }
+
+    pub(super) fn finish(mut self, reply: &Reply) -> Observation {
+        match reply {
+            Reply::Approval { .. } => self.features.push("approval"),
+            Reply::Report(_) => self.features.push("report"),
+            Reply::Answer(_) => {}
+        }
+        Observation {
+            provider: self.provider.into(),
+            model: self.model.into(),
+            version: VERSION.into(),
+            tools: self.tools.iter().map(|name| name.wire().into()).collect(),
+            signal: self.signal.wire().into(),
+            intent: self.intent.into(),
+            tokens: self.tokens,
+            elapsed_ms: u32::try_from(self.start.elapsed().as_millis()).unwrap_or(u32::MAX),
+            route: self.route.into(),
+            features: self.features.into_iter().map(str::to_owned).collect(),
+        }
+    }
+}
+
+pub(super) fn false_value(value: &bool) -> bool {
+    !value
+}
+
+pub(super) fn model_label(name: &str) -> &'static str {
+    match name {
+        "gpt-6-luna" => "gpt-6-luna",
+        "gpt-4.1" => "gpt-4.1",
+        "gpt-4.1-mini" => "gpt-4.1-mini",
+        "gpt-4.1-nano" => "gpt-4.1-nano",
+        "gpt-4o" => "gpt-4o",
+        "gpt-4o-mini" => "gpt-4o-mini",
+        "gpt-5" => "gpt-5",
+        "gpt-5-mini" => "gpt-5-mini",
+        "gpt-5-nano" => "gpt-5-nano",
+        "prism-ml/bonsai-27b" => "prism-ml/bonsai-27b",
+        _ => "custom",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    use axum::{Json, Router, http::StatusCode, response::IntoResponse, routing::post};
+    use serde_json::{Value, json};
+    use tokio::{net::TcpListener, task::JoinHandle};
+
+    use super::*;
+    use crate::{Agent, Backend, Result, Tool};
+
+    struct Fixture {
+        names: &'static [&'static str],
+    }
+
+    impl Backend for Fixture {
+        fn current(&self) -> Result<()> {
+            Ok(())
+        }
+
+        async fn catalog(&self) -> Result<Vec<Tool>> {
+            let catalog: Value =
+                serde_json::from_str(include_str!("../../rust-sync/src/mcp_tool_catalog.json"))?;
+            Ok(self
+                .names
+                .iter()
+                .map(|name| serde_json::from_value(catalog[name].clone()))
+                .collect::<serde_json::Result<_>>()?)
+        }
+
+        async fn call(&self, name: &str, args: Value) -> Result<Value> {
+            assert!(self.names.contains(&name));
+            match name {
+                "list_courses" => Ok(json!([{
+                    "id": "10000000-0000-4000-8000-000000000001",
+                    "name": "Private Course Marker",
+                    "open": true,
+                }])),
+                "find_students" if args["query"] == "Unavailable" => {
+                    Err("fixture read failure".into())
+                }
+                "find_students" => Ok(json!({
+                    "students": [{"name": "Demo Student"}],
+                    "total": 1,
+                })),
+                _ => panic!("unexpected fixture call: {name}"),
+            }
+        }
+    }
+
+    async fn model(
+        responses: Vec<(StatusCode, Value)>,
+    ) -> Result<(Agent, Arc<AtomicUsize>, JoinHandle<()>)> {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let requests = calls.clone();
+        let fixture = Router::new().route(
+            "/v1/chat/completions",
+            post(move || {
+                let count = requests.fetch_add(1, Ordering::Relaxed);
+                let (status, body) = responses[count.min(responses.len() - 1)].clone();
+                async move {
+                    if let Some(raw) = body.as_str() {
+                        (status, raw.to_owned()).into_response()
+                    } else {
+                        (status, Json(body)).into_response()
+                    }
+                }
+            }),
+        );
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let url = format!("http://{}", listener.local_addr()?);
+        let agent =
+            Agent::with_lm_studio(&url, "private-model-marker".into(), "fixture-key".into())?;
+        let server = tokio::spawn(async move { axum::serve(listener, fixture).await.unwrap() });
+        Ok((agent, calls, server))
+    }
+
+    fn answer(text: &str, tokens: u32) -> (StatusCode, Value) {
+        (
+            StatusCode::OK,
+            json!({
+                "choices":[{"message":{"role":"assistant","content":text}}],
+                "usage": {"total_tokens": tokens},
+                "model": "untrusted-model-marker"
+            }),
+        )
+    }
+
+    fn call(name: &str, args: Value, tokens: u32) -> (StatusCode, Value) {
+        (
+            StatusCode::OK,
+            json!({
+                "choices":[{"message":{"role":"assistant","tool_calls":[{
+                    "id":"private-call-id","type":"function",
+                    "function":{"name":name,"arguments":args.to_string()}
+                }]}}],
+                "usage": {"total_tokens": tokens}
+            }),
+        )
+    }
+
+    #[tokio::test]
+    async fn observes_executed_tools_and_usage_without_private_content() -> Result<()> {
+        let (agent, calls, server) = model(vec![
+            call("list_courses", json!({}), 17),
+            answer("Private Answer Marker", 31),
+        ])
+        .await?;
+        let question = "List my courses, Private Question Marker";
+        let (reply, observed) = agent
+            .respond_observed(
+                &Fixture {
+                    names: &["list_courses"],
+                },
+                question,
+                Language::En,
+                &mut Context::default(),
+            )
+            .await?;
+        server.abort();
+        assert!(matches!(reply, Reply::Answer(text) if text == "Private Answer Marker"));
+        assert_eq!(calls.load(Ordering::Relaxed), 2);
+        assert_eq!(observed.route, "inference");
+        assert_eq!(observed.provider, "lm_studio");
+        assert_eq!(observed.model, "custom");
+        assert_eq!(observed.version, VERSION);
+        assert_eq!(observed.tools, ["list_courses"]);
+        assert_eq!(observed.signal, "ok");
+        assert_eq!(observed.tokens, Some(48));
+        let event = serde_json::to_string(&observed)?;
+        for value in [
+            question,
+            "Private Course Marker",
+            "Private Answer Marker",
+            "private-model-marker",
+            "untrusted-model-marker",
+            "private-call-id",
+            "fixture-key",
+            "10000000-0000-4000-8000-000000000001",
+        ] {
+            assert!(!event.contains(value));
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn flags_wrong_tools_and_provider_failure_without_recording_a_dispatch() -> Result<()> {
+        for (response, signal, usage) in [
+            (
+                call("private-function-marker", json!({}), 12),
+                "wrong_tool",
+                Some(12),
+            ),
+            (
+                (StatusCode::SERVICE_UNAVAILABLE, json!({})),
+                "provider_failure",
+                None,
+            ),
+        ] {
+            let (agent, _, server) = model(vec![response]).await?;
+            let (_, observed) = agent
+                .respond_observed(
+                    &Fixture {
+                        names: &["get_profile"],
+                    },
+                    "What is my astrological sign?",
+                    Language::En,
+                    &mut Context::default(),
+                )
+                .await?;
+            server.abort();
+            assert_eq!(observed.signal, signal);
+            assert_eq!(observed.tokens, usage);
+            assert!(observed.tools.is_empty());
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn provider_failures_are_distinct_localized_and_stop_inference() -> Result<()> {
+        for (status, question, signal, message) in [
+            (
+                StatusCode::TOO_MANY_REQUESTS,
+                "Which course has the most enrolled students?",
+                "rate_limited",
+                "The AI service has reached its limit.",
+            ),
+            (
+                StatusCode::TOO_MANY_REQUESTS,
+                "ما هي أول دورة بدأت؟",
+                "rate_limited",
+                "بلغت خدمة الذكاء الاصطناعي حدّ الاستخدام.",
+            ),
+            (
+                StatusCode::OK,
+                "Which course started first?",
+                "provider_failure",
+                "The AI service is temporarily unavailable.",
+            ),
+            (
+                StatusCode::SERVICE_UNAVAILABLE,
+                "ما هي أول دورة بدأت؟",
+                "provider_failure",
+                "خدمة الذكاء الاصطناعي غير متاحة مؤقتاً.",
+            ),
+        ] {
+            let (agent, calls, server) =
+                model(vec![(status, json!("upstream marker 429"))]).await?;
+            let (reply, observed) = agent
+                .respond_observed(
+                    &Fixture {
+                        names: &["get_my_attendance"],
+                    },
+                    question,
+                    Language::En,
+                    &mut Context::default(),
+                )
+                .await?;
+            server.abort();
+            let Reply::Answer(text) = reply else {
+                panic!("expected an answer")
+            };
+            assert!(text.starts_with(message), "{text}");
+            assert!(
+                text.ends_with("I can still check your attendance.")
+                    || text.ends_with("فيني لسه شيّك على حضورك."),
+                "{text}"
+            );
+            assert!(!text.contains("upstream marker"));
+            assert_eq!(observed.signal, signal);
+            assert_eq!(calls.load(Ordering::Relaxed), 1);
+            assert!(observed.tools.is_empty());
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn rate_limiting_keeps_verified_reads_and_never_prepares_a_write() -> Result<()> {
+        let rate_limit = (StatusCode::TOO_MANY_REQUESTS, json!({}));
+        let (agent, calls, server) = model(vec![rate_limit.clone()]).await?;
+        let backend = Fixture {
+            names: &["find_students", "update_student"],
+        };
+        for (question, text, tools) in [
+            (
+                "Find student Demo Student",
+                "Demo Student",
+                &["find_students"][..],
+            ),
+            (
+                "Find student Unavailable",
+                "You don’t need to reword your question.",
+                &["find_students"][..],
+            ),
+            ("Change a student record", "No change was saved.", &[][..]),
+        ] {
+            let (reply, observed) = agent
+                .respond_observed(&backend, question, Language::En, &mut Context::default())
+                .await?;
+            assert!(matches!(reply, Reply::Answer(answer) if answer.contains(text)));
+            assert_eq!(observed.signal, "rate_limited");
+            assert_eq!(observed.tools, tools);
+        }
+        server.abort();
+        assert_eq!(calls.load(Ordering::Relaxed), 3);
+
+        let (agent, calls, server) = model(vec![
+            call("find_students", json!({"query":"Demo Student"}), 12),
+            rate_limit,
+        ])
+        .await?;
+        let (reply, observed) = agent
+            .respond_observed(
+                &backend,
+                "Find student Demo Student",
+                Language::En,
+                &mut Context::default(),
+            )
+            .await?;
+        server.abort();
+        assert!(matches!(reply, Reply::Answer(answer) if answer.contains("Demo Student")));
+        assert_eq!(observed.signal, "rate_limited");
+        assert_eq!(observed.tokens, Some(12));
+        assert_eq!(observed.tools, ["find_students"]);
+        assert_eq!(calls.load(Ordering::Relaxed), 2);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn course_list_is_local_but_course_details_still_reach_inference() -> Result<()> {
+        let (agent, calls, server) = model(vec![
+            call("list_courses", json!({}), 12),
+            (StatusCode::TOO_MANY_REQUESTS, json!({})),
+        ])
+        .await?;
+        let backend = Fixture {
+            names: &["list_courses", "get_course_attendance_view"],
+        };
+        for (question, expected) in [
+            ("List my courses, please!", "Private Course Marker — Open"),
+            ("List courses", "Private Course Marker — Open"),
+            (
+                "Please list the available courses.",
+                "Private Course Marker — Open",
+            ),
+            ("اعرض دوراتي؟", "Private Course Marker — مفتوحة"),
+            ("اعرض الدورات", "Private Course Marker — مفتوحة"),
+        ] {
+            let (reply, observed) = agent
+                .respond_observed(&backend, question, Language::En, &mut Context::default())
+                .await?;
+            assert!(matches!(reply, Reply::Answer(answer) if answer == expected));
+            assert_eq!(observed.signal, "ok");
+            assert_eq!(observed.route, "deterministic");
+            assert_eq!(observed.tools, ["list_courses"]);
+        }
+        assert_eq!(calls.load(Ordering::Relaxed), 0);
+
+        let (reply, observed) = agent
+            .respond_observed(
+                &backend,
+                "List my courses and their schedules.",
+                Language::En,
+                &mut Context::default(),
+            )
+            .await?;
+        server.abort();
+        assert!(
+            matches!(reply, Reply::Answer(answer) if answer.contains("I can still check attendance and list your courses.") && !answer.contains("Private Course Marker"))
+        );
+        assert_eq!(observed.signal, "rate_limited");
+        assert_eq!(observed.route, "inference");
+        assert_eq!(observed.tools, ["list_courses"]);
+        assert_eq!(calls.load(Ordering::Relaxed), 2);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn clarifications_are_localized_scoped_and_exclude_untrusted_prose() -> Result<()> {
+        let (agent, calls, server) = model(vec![answer("ASK_COURSE", 9)]).await?;
+        let mut context = Context::default();
+        let question = "اعرض أعلى درجات الطلاب";
+        let authorized = Fixture {
+            names: &["get_course_workflow"],
+        };
+        let (reply, observed) = agent
+            .respond_observed(&authorized, question, Language::En, &mut context)
+            .await?;
+        assert!(matches!(reply, Reply::Answer(text) if text == "أي دورة بدك شيّك عليها؟"));
+        assert_eq!(observed.signal, "clarification");
+        assert_eq!(calls.load(Ordering::Relaxed), 1);
+        let (_, observed) = agent
+            .respond_observed(&authorized, question, Language::En, &mut context)
+            .await?;
+        assert_eq!(observed.signal, "clarification_loop");
+        assert!(
+            observed
+                .features
+                .iter()
+                .any(|label| label == "repeated_question")
+        );
+        let (reply, _) = agent
+            .respond_observed(
+                &Fixture {
+                    names: &["get_my_attendance"],
+                },
+                question,
+                Language::Ar,
+                &mut Context::default(),
+            )
+            .await?;
+        assert!(
+            matches!(reply, Reply::Answer(text) if text != "أي دورة بدك شيّك عليها؟" && !text.contains("ASK_COURSE"))
+        );
+        assert_eq!(calls.load(Ordering::Relaxed), 4);
+        server.abort();
+
+        let (agent, calls, server) = model(vec![answer("ASK_COURSE Private Prose", 12)]).await?;
+        let (reply, _) = agent
+            .respond_observed(&authorized, question, Language::Ar, &mut Context::default())
+            .await?;
+        server.abort();
+        assert!(matches!(reply, Reply::Answer(text) if !text.contains("Private Prose")));
+        assert_eq!(calls.load(Ordering::Relaxed), 2);
+        Ok(())
+    }
+
+    #[test]
+    fn calendar_followups_keep_the_discussion_language_and_fixed_features() {
+        let context = Context {
+            turns: vec!["مين حضر مبارح".into(), "6".into()],
+            ..Context::default()
+        };
+        for question in ["Dec 16", "7", "١٣"] {
+            assert!(matches!(
+                context.response_language(question, Language::En),
+                Language::Ar
+            ));
+        }
+        let context = Context {
+            turns: vec!["Who was present?".into()],
+            ..Context::default()
+        };
+        assert!(matches!(
+            context.response_language("6", Language::Ar),
+            Language::En
+        ));
+        let mut recorder = Recorder::new();
+        let today = NaiveDate::from_ymd_opt(2026, 12, 13).unwrap();
+        recorder.request("لا قصدي Tue Dec 16", today, &context);
+        let observed = recorder.finish(&Reply::Answer("Private Answer".into()));
+        for label in ["correction", "weekday", "month_name", "mixed_language"] {
+            assert!(observed.features.iter().any(|feature| feature == label));
+        }
+    }
+}

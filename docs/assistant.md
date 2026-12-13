@@ -20,7 +20,11 @@ The site saves conversations to your Wartaq account. Reopen the assistant to con
 
 Ask **Who attended yesterday?** or **مين غاب مبارح؟**. Relative dates use Damascus time. If the assistant asks which course, answer with the name or a unique course number, such as **in course 6**. The assistant uses the date and attendance filter from that conversation and reads the current records. Ask **What about 2026-11-19?** to change the date.
 
+You can correct a date conversationally, for example **Sorry, I meant Friday** or **عفواً، قصدي الجمعة**. A weekday alone means its most recent occurrence including today. **قبل مبارح** means two days ago. You can mix languages, for example **ورجيني حضور يوم Nov 18**. Month and day without a year use the current Damascus year. Conflicting dates need clarification. These shortcuts apply to lookups. Changes still need an unambiguous date and your separate confirmation.
+
 Ask for a small inline HTML attendance report to see a formatted session on the site. Wartaq builds the table from attendance records. The assistant cannot run scripts or execute arbitrary HTML.
+
+Single-session attendance and simple requests like **List courses** use live Wartaq reads without an external model. If the provider reaches a usage limit, the assistant can still answer these requests. A service-limit notice means the provider declined the request. Rephrasing it will not restore capacity.
 
 Session attendance replies show up to eight rows at first. A full table counts the records returned in the reply. Asking for a specific status such as **Who was present?** counts every matching student in the session, even when the list is shortened. Expand the list to see the rest of the returned rows. If the reply says more records are available, open **Attendance** for the full session. An unmarked student has no recorded status.
 

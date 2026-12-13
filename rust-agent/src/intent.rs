@@ -1,10 +1,11 @@
-use chrono::{DateTime, Days, FixedOffset, NaiveDate, Utc};
+use chrono::{DateTime, FixedOffset, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 
-use super::{attendance::Status, clean_words, explicit_date, matches, normalize_digits, schema};
+use super::{attendance::Status, clean_words, matches, normalize_digits, schema};
 
-const DAY_WORDS: &str = r"\b(?:(?:the )?day before (?:yesterday|yesterda)|(?:[1-9][0-9]{0,2}|one|two|three|four|five|six|seven) days? ago|yesterday|yesterda|yesterdy|yestarday|yestrday|yestreday|today|todays|tody|tomorrow|اول (?:امبارح|مبارح|امس)|قبل يومين|قبل يوم|قبل [1-9][0-9]{0,2} ايام|و?(?:مبارح|مبارحة|امبارح|البارحة|بارحة|امس|الامس|اليوم|هاليوم|بكرا|بكرة|غدا))\b";
-const ISO_WORDS: &str = r"\b[0-9]{4} [0-9]{2} [0-9]{2}\b";
+mod dates;
+use dates::Day;
+
 const COURSE_SELECTOR: &str = r"\b(?:(?:in|for|from|of) (?:the )?(?:(?:course|class)(?: (?:number|no))? )?|(?:course|class)(?: (?:number|no))? |(?:في )?(?:بالدورة|بالحلقة|بالصف|للدورة|الدورة|الحلقة|دورة|حلقة|بصف|الصف)(?: رقم)? )(.+)$";
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -48,69 +49,21 @@ pub(super) fn damascus_date(now: DateTime<Utc>) -> NaiveDate {
         .date_naive()
 }
 
-enum Day {
-    None,
-    Exact(String),
-    Unclear,
-}
-
-fn relative_day(phrase: &str, today: NaiveDate) -> Option<NaiveDate> {
-    let days = match phrase {
-        "today" | "todays" | "tody" | "اليوم" | "واليوم" | "هاليوم" | "وهاليوم" => {
-            0
-        }
-        "tomorrow" | "بكرا" | "وبكرا" | "بكرة" | "وبكرة" | "غدا" | "وغدا" =>
-        {
-            return today.succ_opt();
-        }
-        "اول امبارح" | "اول مبارح" | "اول امس" | "قبل يومين" => 2,
-        "قبل يوم" => 1,
-        phrase if phrase.contains("day before") => 2,
-        phrase if phrase.ends_with(" ago") || phrase.starts_with("قبل ") => {
-            match phrase
-                .trim_start_matches("قبل ")
-                .split_whitespace()
-                .next()?
-            {
-                "one" => 1,
-                "two" => 2,
-                "three" => 3,
-                "four" => 4,
-                "five" => 5,
-                "six" => 6,
-                "seven" => 7,
-                days => days.parse().ok()?,
-            }
-        }
-        _ => 1,
-    };
-    today.checked_sub_days(Days::new(days))
-}
-
-fn day(question: &str, normalized: &str, today: NaiveDate) -> Day {
-    let relative = schema::regex(DAY_WORDS).expect("relative date pattern");
-    let mut dates = relative.find_iter(normalized);
-    let first = dates.next();
-    let exact = explicit_date(question);
-    if dates.next().is_some()
-        || first.is_some() && exact.is_some()
-        || exact.is_none() && matches(ISO_WORDS, normalized)
-    {
-        return Day::Unclear;
-    }
-    if let Some(date) = exact {
-        return Day::Exact(date);
-    }
-    first.map_or(Day::None, |date| {
-        relative_day(date.as_str(), today).map_or(Day::Unclear, |date| Day::Exact(date.to_string()))
-    })
-}
-
 pub(super) fn exact_day(question: &str, today: NaiveDate) -> Option<String> {
-    match day(question, &words(question), today) {
-        Day::Exact(date) => Some(date),
+    match dates::parse(question, today).day {
+        Day::Exact(date) => Some(date.to_string()),
         _ => None,
     }
+}
+
+pub(super) fn date_followup(question: &str, today: NaiveDate) -> bool {
+    let parsed = dates::parse(question, today);
+    !matches!(parsed.day, Day::None)
+        && dates::date_remainder(&parsed.remainder)
+        && !matches(
+            r"^(?:(?:and|ok|okay) )?(?:what about|how about)\b",
+            &words(question),
+        )
 }
 
 pub(super) fn own(question: &str) -> bool {
@@ -209,11 +162,7 @@ fn followup(question: &str, course: Option<&str>, has_day: bool) -> (bool, bool)
     let prefix = r"^(?:(?:and|what about|how about|please|okay|ok|طيب|وماذا عن|وماذا|ماذا عن|شو عن)(?: |$))*";
     let prefix = schema::regex(prefix).expect("attendance follow-up pattern");
     let remainder = prefix.replace(question, "");
-    if has_day
-        && matches(
-            r"^(?:on|for|about|as for|بتاريخ|في تاريخ|تاريخ|ويوم|يوم|في|و)?$",
-            &remainder,
-        )
+    if has_day && dates::date_remainder(&remainder)
         || course.is_some()
             && matches(
                 r"^(?:(?:in|for|of|from|the|course|class|في|من|دورة|الدورة|بالدورة|بالحلقة|الحلقة|حلقة|الصف|بالصف|للدورة)\b)",
@@ -242,21 +191,24 @@ pub(super) fn lookup(
         || guidance(&clean)
         || historical(&clean)
         || range(&clean)
-        || about_individual(&clean)
     {
         return None;
     }
-    let day = day(question, &clean, today);
-    const CONNECTOR: &str = r"(?:\b(?:on|for|of|from|at|بتاريخ|يوم|ويوم|في|من) )?";
-    let strip_dates =
-        schema::regex(&format!("{CONNECTOR}{DAY_WORDS}(?: s\\b)?")).expect("relative date pattern");
-    let iso = schema::regex(&format!("{CONNECTOR}{ISO_WORDS}")).expect("date pattern");
-    let without_dates = strip_dates.replace_all(&clean, " ");
-    let without_dates = iso.replace_all(&without_dates, " ");
-    let without_dates = words(&without_dates);
+    let dates::Parsed {
+        day,
+        remainder,
+        corrected,
+    } = dates::parse(question, today);
+    if about_individual(&remainder) {
+        return None;
+    }
     let filler = schema::regex(r" (?:please|لو سمحت|من فضلك)$").expect("date connector pattern");
-    let without_dates = filler.replace(&without_dates, "");
+    let without_dates = filler.replace(&remainder, "");
     let course = course_query(&without_dates);
+    let partial_date = matches!(day, Day::None)
+        && previous
+            .is_some_and(|prior| !prior.own && prior.course.is_some() && prior.date.is_none())
+        && matches(r"^[0-9]{1,2}$", &without_dates);
 
     let mut bare_course = false;
     let short_status_question = matches!(day, Day::None)
@@ -270,47 +222,63 @@ pub(super) fn lookup(
             r"^(?:(?:and|what about|how about) (?:the )?(?:present|absent|excused|unmarked)(?: students| ones)?(?: (?:in|for) .+)?|(?:والغايبين|والغائبين|والحاضرين|والمعذورين)|(?:طيب|شو عن|ومين) (?:الغايبين|الغائبين|الحاضرين|المعذورين|غاب|حضر))$",
             &without_dates,
         );
-    let filter = status(&clean);
-    let mut intent = if let (Some(previous), true, Some(status)) =
-        (previous, status_followup, filter)
-    {
-        Attendance {
-            status: Some(status),
-            count_only: false,
-            ..previous.clone()
-        }
-    } else if is_attendance(&clean) {
-        Attendance {
-            own: own(&clean),
-            status: filter,
-            count_only: matches(
-                r"\b(?:how many|number of|count)\b|\b(?:كم|قديش|عدد)\b",
-                &clean,
-            ) && !matches(r"\b(?:who|which students|list)\b|\b(?:مين|اسماء)\b", &clean),
-            ..Attendance::default()
-        }
-    } else {
-        let previous = previous?;
-        let (is_followup, is_bare) =
-            followup(&without_dates, course.as_deref(), !matches!(day, Day::None));
-        if !is_followup {
-            return None;
-        }
-        if is_bare
-            && matches!(previous.course, Some(CourseRef::Selected(_)))
-            && !without_dates.bytes().all(|byte| byte.is_ascii_digit())
-        {
-            return None;
-        }
-        bare_course = is_bare;
-        previous.clone()
-    };
+    let filter = status(&without_dates);
+    let mut intent =
+        if let (Some(previous), true, Some(status)) = (previous, status_followup, filter) {
+            Attendance {
+                status: Some(status),
+                count_only: false,
+                ..previous.clone()
+            }
+        } else if is_attendance(&without_dates) {
+            let own = own(&without_dates);
+            let count_only =
+                matches(
+                    r"\b(?:how many|number of|count)\b|\b(?:كم|قديش|عدد)\b",
+                    &clean,
+                ) && !matches(r"\b(?:who|which students|list)\b|\b(?:مين|اسماء)\b", &clean);
+            let continued_course = previous
+                .filter(|prior| {
+                    own == prior.own
+                        && !matches!(day, Day::None)
+                        && (corrected
+                            || (filter == prior.status
+                                && count_only == prior.count_only
+                                && !matches(r"\bhtml\b", &clean)))
+                })
+                .and_then(|prior| prior.course.clone());
+            Attendance {
+                own,
+                course: continued_course,
+                status: filter,
+                count_only,
+                ..Attendance::default()
+            }
+        } else {
+            let previous = previous?;
+            let (is_followup, is_bare) = if partial_date {
+                (true, false)
+            } else {
+                followup(&without_dates, course.as_deref(), !matches!(day, Day::None))
+            };
+            if !is_followup {
+                return None;
+            }
+            if is_bare
+                && matches!(previous.course, Some(CourseRef::Selected(_)))
+                && !without_dates.bytes().all(|byte| byte.is_ascii_digit())
+            {
+                return None;
+            }
+            bare_course = is_bare;
+            previous.clone()
+        };
     if let Some(course) = course.or_else(|| bare_course.then(|| without_dates.to_string())) {
         intent.course = Some(CourseRef::Query(course));
     }
-    let needs_date = matches!(day, Day::Unclear);
+    let needs_date = matches!(day, Day::Unclear) || partial_date;
     match day {
-        Day::Exact(date) => intent.date = Some(date),
+        Day::Exact(date) => intent.date = Some(date.to_string()),
         Day::Unclear => intent.date = None,
         Day::None => {}
     }

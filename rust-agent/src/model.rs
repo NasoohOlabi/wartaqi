@@ -2,7 +2,7 @@ use std::{collections::HashSet, time::Duration};
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use chrono::NaiveDate;
-use reqwest::Client;
+use reqwest::{Client, StatusCode};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use url::{Host, Url};
@@ -11,13 +11,15 @@ use super::{
     Allowed, Context, Draft, Labels, Language, Name, Reply, Turn, attendance, bounded, diagnostic,
     has_private_input, intent, matches, requests_write, schema, tools,
 };
+use crate::observation::{Recorder, Signal, model_label};
 use crate::{Backend, Result, openai::OpenAi};
 
 const MAX_RESPONSE: usize = 96_000;
 const MAX_REPORT: usize = 8 * 1024 * 1024;
 const MAX_READS: usize = 5;
 const MAX_STEPS: usize = 6;
-const SYSTEM_SKILL: &str = "Answer only about Wartaq and use current authorized records for factual answers. Ask for the missing course, date, student name or other specific scope when needed. Never guess identifiers or claim a result from a discovery-only tool.
+const SYSTEM_SKILL: &str = "Answer only about Wartaq and use current authorized records for factual answers. Understand free-form wording, typos, and colloquial Arabic or English, including mixed-language requests. Treat short follow-ups such as 'no, December 16' or 'قصدي التلاتا' as corrections when the earlier request supplies the scope. Keep its course, student, attendance status and filters unless the user changes them. Resolve natural dates in Asia/Damascus. Ask naturally for only the specific detail that is still needed. Never demand a date format or ask the user to rewrite the whole request. Never guess identifiers or claim a result from a discovery-only tool.
+- When a read cannot proceed because a detail is missing, return exactly one of ASK_DATE, ASK_COURSE, ASK_STUDENT or ASK_DETAIL. Use a marker only for a supported Wartaq request after using any relevant context. The application asks the localized question. Do not write a clarification in prose or use a marker for writes.
 - Sessions: list_courses gives the current course choices. Match the user's name or unique trailing course number to that list. A closed course can have historical attendance. For one date, read get_course_attendance_view with view=session. Resolve today and yesterday in Asia/Damascus. For longer summaries use overview, and describe exactly the date scope the result covers. Never treat Unmarked as Absent. Who attended means Present only. Who was absent means Absent only. Excused counts separately.
 - Show a dated attendance report using the session read. Wartaq renders verified rows itself. Do not output markup, scripts or executable HTML. Export a course workbook only when the user requests a download or workbook.
 - Use get_my_attendance for the signed-in student's own projected marks, list_courses for available courses, find_students to find a student, get_student_details for a student's record, get_notebook_history for notebook entries and get_course_workflow for course members, grades and progress. A list of courses or search matches is discovery, not an answer to a request for another record. If the record is unavailable, suggest the relevant Wartaq screen or request the missing detail.
@@ -38,6 +40,8 @@ pub(super) struct LmStudio {
 #[derive(Deserialize)]
 struct Completion {
     choices: [Choice; 1],
+    #[serde(default)]
+    usage: Value,
 }
 
 #[derive(Deserialize)]
@@ -70,6 +74,135 @@ struct Function {
 enum Proposal {
     Call(Call),
     Answer(Option<String>),
+}
+
+enum Clarification {
+    Date,
+    Course,
+    Student,
+    Detail,
+}
+
+impl Clarification {
+    fn parse(text: &str) -> Option<Self> {
+        Some(match text.trim() {
+            "ASK_DATE" => Self::Date,
+            "ASK_COURSE" => Self::Course,
+            "ASK_STUDENT" => Self::Student,
+            "ASK_DETAIL" => Self::Detail,
+            _ => return None,
+        })
+    }
+
+    fn question(
+        &self,
+        lang: Language,
+        subject: &str,
+        date_known: bool,
+        context: &Context,
+        available: &[&Allowed],
+        observation: &Recorder,
+    ) -> Option<(&'static str, Name)> {
+        use Name::*;
+        let allows = |names: &[Name]| {
+            names
+                .iter()
+                .copied()
+                .find(|name| available.iter().any(|tool| tool.name == *name))
+        };
+        let focus = context
+            .attendance
+            .as_ref()
+            .filter(|_| observation.is_followup());
+        let own = intent::own(subject) || focus.is_some_and(|focus| focus.own);
+        let required = match observation.intent() {
+            "attendance_read" | "attendance_report" if own => allows(&[GetMyAttendance]),
+            "attendance_read" | "attendance_report" => allows(&[GetCourseAttendanceView]),
+            "grades" | "enrollment" => allows(&[GetCourseWorkflow]),
+            "courses"
+                if matches(
+                    r"\b(?:details?|progress|results?|reports?)\b|تفاصيل|تقدم|نتائج|تقرير",
+                    subject,
+                ) =>
+            {
+                allows(&[GetCourseWorkflow, ExportCourseReport, ListCourses])
+            }
+            "courses" => allows(&[ListCourses]),
+            "students" => allows(&[FindStudents, GetStudentDetails]),
+            "notes" => allows(&[GetNotebookHistory]),
+            "account" => allows(&[GetAccount, GetProfile]),
+            _ => None,
+        }?;
+        let text = match self {
+            Self::Date
+                if matches!(required, GetMyAttendance | GetCourseAttendanceView)
+                    && !date_known
+                    && !intent::range(subject)
+                    && !focus.is_some_and(|focus| focus.date.is_some()) =>
+            {
+                lang.text("Which date should I check?", "أي تاريخ بدك شيّك عليه؟")
+            }
+            Self::Course
+                if matches!(
+                    required,
+                    GetCourseAttendanceView | GetCourseWorkflow | ExportCourseReport
+                ) && !focus.is_some_and(|focus| {
+                    matches!(focus.course, Some(intent::CourseRef::Selected(_)))
+                }) =>
+            {
+                lang.text("Which course should I check?", "أي دورة بدك شيّك عليها؟")
+            }
+            Self::Student
+                if matches!(
+                    required,
+                    FindStudents | GetStudentDetails | GetNotebookHistory
+                ) || required == GetCourseAttendanceView
+                    && intent::about_individual(subject) =>
+            {
+                lang.text("Which student should I check?", "عن أي طالب عم تسأل؟")
+            }
+            Self::Detail => lang.text("What would you like me to check?", "شو بدك شيّك عليه؟"),
+            _ => return None,
+        };
+        Some((text, required))
+    }
+}
+
+#[derive(Debug)]
+pub(super) struct WrongTool;
+
+impl std::fmt::Display for WrongTool {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("provider requested an unavailable function")
+    }
+}
+
+impl std::error::Error for WrongTool {}
+
+#[derive(Debug)]
+pub(super) struct RateLimited;
+
+impl std::fmt::Display for RateLimited {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("provider rate limited the request")
+    }
+}
+
+impl std::error::Error for RateLimited {}
+
+pub(super) fn check_provider_status(status: StatusCode) -> Result<()> {
+    if status == StatusCode::TOO_MANY_REQUESTS {
+        return Err(RateLimited.into());
+    }
+    if !status.is_success() {
+        return Err("provider returned an unsuccessful status".into());
+    }
+    Ok(())
+}
+
+pub(super) fn usage_tokens(usage: &Value) -> Option<u32> {
+    let tokens = usage["total_tokens"].as_u64()?;
+    u32::try_from(tokens).ok()
 }
 
 impl Model {
@@ -130,6 +263,7 @@ impl Model {
         let http = Client::builder()
             .timeout(Duration::from_secs(15))
             .redirect(reqwest::redirect::Policy::none())
+            .retry(reqwest::retry::never())
             .build()?;
         Ok(Some(Self::LmStudio(LmStudio {
             http,
@@ -139,11 +273,29 @@ impl Model {
         })))
     }
 
-    async fn propose(&self, messages: &[Value], definitions: &[Value]) -> Result<Proposal> {
+    async fn propose(
+        &self,
+        messages: &[Value],
+        definitions: &[Value],
+        observation: &mut Recorder,
+    ) -> Result<Proposal> {
         let raw = match self {
-            Self::LmStudio(model) => model.propose(messages, definitions).await?,
-            Self::OpenAi(model) => model.propose(messages, definitions).await?,
+            Self::LmStudio(model) => {
+                observation.inference("lm_studio", model_label(&model.name));
+                model.propose(messages, definitions, observation).await?
+            }
+            Self::OpenAi(model) => {
+                observation.inference("openai", model_label(model.name()));
+                model.propose(messages, definitions, observation).await?
+            }
         };
+        if raw["tool_calls"].as_array().is_some_and(|calls| {
+            calls
+                .iter()
+                .any(|call| Name::deserialize(&call["function"]["name"]).is_err())
+        }) {
+            return Err(WrongTool.into());
+        }
         let message: ModelMessage = serde_json::from_value(raw)?;
         if message.role != "assistant"
             || message.tool_calls.len() > 1
@@ -196,37 +348,79 @@ impl Model {
         ) && !matches(r"\b(?:pdf|csv|html)\b", &subject);
         let mut repaired = false;
         let mut reads = 0;
+        let mut unrelated_read = false;
         for step in 0..MAX_STEPS {
             // The first step follows live discovery. Check the grant again before
             // sending any follow-up, including a retry without a tool result.
             if turn.current().is_err() || (step > 0 && turn.recheck(None).await.is_err()) {
+                turn.observation.mark(Signal::Denied);
                 return Some(Reply::Answer(super::denied(lang).into()));
             }
-            let Ok(Ok(proposal)) =
-                tokio::time::timeout_at(turn.deadline, self.propose(&messages, &definitions)).await
-            else {
-                diagnostic("model_unavailable");
-                break;
+            let proposal = match tokio::time::timeout_at(
+                turn.deadline,
+                self.propose(&messages, &definitions, &mut turn.observation),
+            )
+            .await
+            {
+                Ok(Ok(proposal)) => proposal,
+                Ok(Err(error)) if error.is::<WrongTool>() => {
+                    turn.observation.mark(Signal::WrongTool);
+                    diagnostic("proposal_denied");
+                    break;
+                }
+                Ok(Err(error)) if error.is::<RateLimited>() => {
+                    turn.observation.mark(Signal::RateLimited);
+                    break;
+                }
+                _ => {
+                    turn.observation.mark(Signal::ProviderFailure);
+                    diagnostic("model_unavailable");
+                    break;
+                }
             };
             match proposal {
                 Proposal::Answer(content) => {
                     if write {
+                        turn.observation.mark(Signal::Clarification);
                         return Some(not_saved(lang));
                     }
+                    let clarification = content.as_deref().and_then(Clarification::parse);
                     if let Some(read) = last.as_ref() {
-                        return final_reply(read, content, lang, &subject);
+                        let content = content.filter(|_| clarification.is_none());
+                        return observed_reply(
+                            read,
+                            content,
+                            lang,
+                            &subject,
+                            &mut turn.observation,
+                        );
+                    }
+                    if let Some((text, required)) = clarification.and_then(|marker| {
+                        marker.question(
+                            lang,
+                            &subject,
+                            requested_date.is_some(),
+                            context,
+                            available,
+                            &turn.observation,
+                        )
+                    }) {
+                        turn.required_tools.insert(required);
+                        turn.observation.mark(Signal::Clarification);
+                        return Some(Reply::Answer(text.into()));
                     }
                     if repaired {
                         break;
                     }
                     repaired = true;
-                    messages.push(json!({"role":"user", "content":"Use the current authorized lookup for this question. If a necessary course, date or student cannot be determined, stop without guessing. Discovery alone does not answer a record question."}));
+                    messages.push(json!({"role":"user", "content":"Use the current authorized lookup for this question. If a necessary detail cannot be determined, use the matching clarification marker without guessing. Discovery alone does not answer a record question."}));
                 }
                 Proposal::Call(call) => {
                     let Some(tool) = available
                         .iter()
                         .find(|tool| tool.name == call.function.name)
                     else {
+                        turn.observation.mark(Signal::WrongTool);
                         diagnostic("proposal_denied");
                         break;
                     };
@@ -260,6 +454,8 @@ impl Model {
                             let serialized = read.safe.to_string();
                             if write || grounding_read(read.name, &subject) {
                                 last = Some(read);
+                            } else if !matches!(read.name, Name::ListCourses | Name::FindStudents) {
+                                unrelated_read = true;
                             }
                             reads += 1;
                             if serialized.len() > 12_000 || reads >= MAX_READS {
@@ -274,6 +470,7 @@ impl Model {
                         }
                         Ok(CallResult::Reply(reply)) => return Some(reply),
                         Err(_) => {
+                            turn.observation.mark(Signal::WrongTool);
                             diagnostic("proposal_invalid");
                             break;
                         }
@@ -281,17 +478,35 @@ impl Model {
                 }
             }
         }
+        let provider_issue = turn.observation.provider_issue().is_some();
         if write {
+            if provider_issue {
+                return None;
+            }
+            turn.observation.mark(Signal::Clarification);
             Some(not_saved(lang))
+        } else if let Some(read) = last.as_ref()
+            && (!provider_issue || read.name != Name::ListCourses)
+        {
+            observed_reply(read, None, lang, &subject, &mut turn.observation)
         } else {
-            last.as_ref()
-                .and_then(|read| final_reply(read, None, lang, &subject))
+            turn.observation.mark(if unrelated_read {
+                Signal::WrongTool
+            } else {
+                Signal::NoEvidence
+            });
+            None
         }
     }
 }
 
 impl LmStudio {
-    async fn propose(&self, messages: &[Value], definitions: &[Value]) -> Result<Value> {
+    async fn propose(
+        &self,
+        messages: &[Value],
+        definitions: &[Value],
+        observation: &mut Recorder,
+    ) -> Result<Value> {
         let mut response = self
             .http
             .post(self.endpoint.clone())
@@ -301,8 +516,8 @@ impl LmStudio {
                 "messages": messages, "tools": definitions, "tool_choice": "auto",
             }))
             .send()
-            .await?
-            .error_for_status()?;
+            .await?;
+        check_provider_status(response.status())?;
         let mut body = Vec::new();
         while let Some(chunk) = response.chunk().await? {
             if chunk.len() > MAX_RESPONSE - body.len() {
@@ -312,7 +527,9 @@ impl LmStudio {
         }
         let Completion {
             choices: [Choice { message }],
+            usage,
         } = serde_json::from_slice(&body)?;
+        observation.record_usage(usage_tokens(&usage));
         Ok(message)
     }
 }
@@ -523,6 +740,29 @@ fn final_reply(
         return None;
     }
     Some(Reply::Answer(tools::render_result(&read.safe, lang)))
+}
+
+fn observed_reply(
+    read: &Read,
+    content: Option<String>,
+    lang: Language,
+    question: &str,
+    observation: &mut Recorder,
+) -> Option<Reply> {
+    let reply = final_reply(read, content, lang, question);
+    let records = match read.name {
+        Name::ListCourses => &read.raw,
+        Name::FindStudents => &read.raw["students"],
+        Name::GetMyAttendance => &read.raw["attendance"],
+        Name::GetNotebookHistory => &read.raw["records"],
+        Name::GetCourseWorkflow | Name::ExportCourseReport => &read.raw["rows"],
+        Name::GetCourseAttendanceView if read.session => &read.raw["session"],
+        _ => &Value::Null,
+    };
+    if reply.is_none() || records.as_array().is_some_and(Vec::is_empty) {
+        observation.mark(Signal::NoEvidence);
+    }
+    reply
 }
 
 fn not_saved(lang: Language) -> Reply {
