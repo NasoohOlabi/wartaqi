@@ -15,6 +15,7 @@ export async function mockSyntheticNotebook(
     role = 'administrator',
     details = [],
     courses = [course],
+    teacherNames = [],
     sessionDate = today(),
     userId = '10000000-0000-4000-8000-000000000001',
   }: {
@@ -22,6 +23,7 @@ export async function mockSyntheticNotebook(
     courses?: (typeof course)[]
     names?: string[]
     role?: 'administrator' | 'teacher'
+    teacherNames?: (string | null)[]
     sessionDate?: string
     userId?: string
   } = {},
@@ -43,10 +45,11 @@ export async function mockSyntheticNotebook(
     active: true,
   }))
   const firstCourseId = courses[0]?.id ?? ''
-  const enrollments = students.map((student) => ({
+  const enrollments = students.map((student, index) => ({
     id: crypto.randomUUID(),
     courseId: firstCourseId,
     studentId: student.studentId,
+    teacherName: teacherNames[index] ?? null,
     level: student.group,
     practical: null,
     theory: null,

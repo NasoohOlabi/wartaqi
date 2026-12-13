@@ -3484,3 +3484,9 @@ The release gate passed on 87f700f with 436 browser checks and 10 skips, 184 uni
 The owner wanted a single compact T3-style picker in English on both English and Arabic pages. Replaced the three dropdowns with a searchable model list, compatible reasoning levels and mode buttons. The picker reads left to right and stacks on narrow phones. The language switcher and localized usage chart are unchanged. Saving remains explicit.
 
 Focused tests passed for both admin entry points on desktop and emulated phones, including 320px Arabic layout, keyboard dismissal, search, save and reset. The full npm run verify:release passed with 448 browser tests and 10 skips, 184 unit tests and 25 optional skips, 10 collector tests, artifact checks, secret scans and the dependency audit. Used synthetic settings with inference disabled. No physical phone, live OpenAI request or production settings change.
+
+## 2026-12-13 19:23 Asia/Damascus - Sort session attendance by teacher by default
+
+The owner asked for the Attendance Session list to open in teacher order. The built-in order uses teacher name, then student name within each teacher's rows, with unassigned students last. Personal defaults and explicit sorts in copied links still take precedence.
+
+Passed 14 focused Chromium checks on desktop and emulated phones, covering the English and Arabic Attendance views, personal defaults, reset, filters and copied links. The full release gate passed with 184 unit tests, 10 collector tests, 448 browser tests, 25 optional unit skips, 10 browser skips, artifact checks, secret scans and the dependency audit. Physical phones and live authenticated records were outside these checks. The PR records the Railway deployment verification.

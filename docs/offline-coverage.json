@@ -358,7 +358,7 @@
         "attendance-search.spec.ts :: attendance controls stay inline and the phone date has room for its value",
         "attendance-search.spec.ts :: session search composes with attendance controls",
         "attendance-search.spec.ts :: session summary follows marks and date across roster filters",
-        "dashboard.spec.ts :: dashboard charts and alphabetic attendance reflect immediate marks",
+        "dashboard.spec.ts :: dashboard and attendance reflect immediate marks",
         "dashboard.spec.ts :: dashboard fits the session controls and add-student icon in both directions",
         "dashboard.spec.ts :: follow-up uses recorded absences through the selected date",
         "dashboard.spec.ts :: session date steppers update the dashboard and attendance across a leap day",

@@ -325,14 +325,17 @@ test('whole decimal levels display consistently and retain raw edit values', asy
 
 test('every staff table column sorts and filters without writes', async ({ page }, testInfo) => {
   const { writes } = await syntheticTables(page)
+  const unsortedAttendance = encodeURIComponent(
+    JSON.stringify({ attendance: { sorting: [], filters: [], unsorted: true } }),
+  )
   for (const [query, columns, actions] of [
     ['view=courses', 2, true],
     [`view=courses&course=${courseId}&courseView=students`, 6, false],
     [`view=courses&course=${courseId}&courseView=grades`, 8, true],
     ['tab=roster', 8, true],
     [`view=student&student=${studentIds[0]}`, 3, false],
-    [`tab=attendance&course=${courseId}`, 4, false],
-    [`tab=attendance&course=${courseId}&q=Alpha`, 4, false],
+    [`tab=attendance&course=${courseId}&tables=${unsortedAttendance}`, 4, false],
+    [`tab=attendance&course=${courseId}&q=Alpha&tables=${unsortedAttendance}`, 4, false],
     [`tab=summary&course=${courseId}`, 5, false],
   ] satisfies [string, number, boolean][]) {
     await page.goto(`/?page=app&${query}`)
@@ -881,7 +884,7 @@ test('compact attendance shows teachers on badges and inline when space allows',
   })
   await page.goto(`/?page=app&tab=attendance&course=${courseId}`)
   const table = page.getByRole('region', { name: /Attendance list|قائمة الحضور/ })
-  const row = table.locator('tbody tr').first()
+  const row = table.getByRole('row').filter({ hasText: 'Alpha Family' })
   const toolbar = page.locator('.table-toolbar')
   const popup = page.locator('.attendance-teacher-popup')
   const zulu = table.getByRole('row').filter({ hasText: 'Zulu Family' })

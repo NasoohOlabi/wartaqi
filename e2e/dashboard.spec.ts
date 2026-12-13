@@ -138,9 +138,7 @@ test('session date steppers update the dashboard and attendance across a leap da
   await expect(date).toHaveValue(currentDate)
 })
 
-test('dashboard charts and alphabetic attendance reflect immediate marks', async ({
-  page,
-}, testInfo) => {
+test('dashboard and attendance reflect immediate marks', async ({ page }, testInfo) => {
   await mockSyntheticNotebook(page)
   await page.goto('/?page=app')
   await expect(page.getByRole('button', { name: /Continue attendance/i })).toBeVisible()
@@ -154,16 +152,18 @@ test('dashboard charts and alphabetic attendance reflect immediate marks', async
   await clickAccountAction(page, 'English')
   await page.getByRole('button', { name: /Continue attendance/i }).click()
   await expect(page.locator('details.attendance-group')).toHaveCount(0)
-  const names = await page
-    .getByRole('region', { name: 'Attendance list' })
-    .locator('tbody tr td:first-child')
-    .allTextContents()
-  expect(names).toEqual([...names].sort((a, b) => a.localeCompare(b, 'en')))
-  await expect(
-    page
-      .getByRole('region', { name: 'Attendance list' })
-      .locator('thead th > button.table-sort, thead th:not(:has(button.table-sort))'),
-  ).toHaveText(['Student', 'Level', 'Teacher', 'Attendance'])
+  const table = page.getByRole('region', { name: 'Attendance list' })
+  await expect(table.locator('.student-name-link')).toHaveText(['Omar'])
+  await expect(table.locator('thead th[aria-label="Teacher"]')).toHaveAttribute(
+    'aria-sort',
+    'ascending',
+  )
+  await expect(table.locator('thead .table-sort-label')).toHaveText([
+    'Student',
+    'Level',
+    'Teacher',
+    'Attendance',
+  ])
   const mark = page.getByRole('group', { name: 'Attendance for Omar' })
   const absent = mark.getByRole('button', { name: 'absent', exact: true })
   await expect(mark.getByRole('button')).toHaveCount(2)

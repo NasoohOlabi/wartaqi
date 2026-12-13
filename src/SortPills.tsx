@@ -97,13 +97,18 @@ export function SortPills({
   resetSort: () => void
   ar: boolean
   filtersEnabled: boolean
-  sortPreference?: { saved: boolean; save: () => boolean; clear: () => boolean }
+  sortPreference?: {
+    hasDefault: boolean
+    saved: boolean
+    save: () => boolean
+    clear: () => boolean
+  }
 }) {
   const helpId = useId()
   const popupId = useId()
   const [feedback, setFeedback] = useState<'saved' | 'cleared' | 'error'>()
   const available = columns.filter((column) => !sorting.some((item) => item.id === column.id))
-  const clearSortAndFilters = sortPreference?.saved
+  const clearSortAndFilters = sortPreference?.hasDefault
     ? ar
       ? 'إعادة ضبط الفرز ومسح التصفية'
       : 'Reset sort and clear filters'
