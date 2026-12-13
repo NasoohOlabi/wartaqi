@@ -2,6 +2,7 @@ import { expect, test, type Page, type Route } from '@playwright/test'
 import { readFile } from 'node:fs/promises'
 import writeExcelFile from 'write-excel-file/universal'
 import { clickAccountAction } from './profileActions'
+import { chatFixture } from './assistantHistory'
 
 test.use({ trace: 'off' })
 
@@ -24,6 +25,7 @@ type Call = {
   action: 'ask' | 'confirm' | 'cancel'
   language: 'en' | 'ar'
   conversationId: string
+  revision: number
   question?: string
   approvalId?: string
 }
@@ -33,6 +35,7 @@ async function mockSite(
   role: Role,
   answer: (call: Call, route: Route) => Promise<void>,
   credentials = {},
+  history?: (route: Route) => Promise<void>,
 ) {
   const id = identities[role]
   const account = {
@@ -95,6 +98,13 @@ async function mockSite(
         return route.fulfill({
           json: { student: { studentId: id, name: account.name, group: '' }, attendance: [] },
         })
+      case '/api/assistant/chats':
+        expect(request.method()).toBe('POST')
+        expect(url.search).toBe('')
+        expect(await request.headerValue('origin')).toBe(url.origin)
+        if (history) return history(route)
+        expect(request.postDataJSON()).toEqual({ action: 'list' })
+        return route.fulfill({ json: { chats: [] } })
       case '/api/assistant': {
         expect(request.method()).toBe('POST')
         expect(url.search).toBe('')
@@ -137,13 +147,187 @@ async function expectNoOverflow(page: Page) {
       page.evaluate(() => {
         const dialog = document.querySelector('.site-assistant-dialog')
         const log = document.querySelector('.site-assistant-log')
-        return [document.documentElement, dialog, log].every(
+        const history = document.querySelector('.site-assistant-history')
+        return [document.documentElement, dialog, log, history].every(
           (element) => !element || element.scrollWidth <= element.clientWidth + 1,
         )
       }),
     )
     .toBe(true)
 }
+
+for (const language of ['en', 'ar'] as const) {
+  test(`saved chats can be found, resumed, organized and deleted in ${language}`, async ({
+    page,
+  }, testInfo) => {
+    const ar = language === 'ar'
+    const mobile = testInfo.project.name === 'mobile'
+    const fixture = chatFixture(ar)
+    const renamed = ar ? 'أرشيف الدورات السابقة' : 'Spring teaching plan'
+    const reply = ar ? 'توجد دورتان.' : 'There are two courses.'
+    const calls = await mockSite(
+      page,
+      'administrator',
+      (call, route) => {
+        const saved = fixture.records.get(call.conversationId)!
+        expect(saved.chat.title).toBe(fixture.older)
+        expect(call.revision).toBe(saved.chat.revision)
+        const at = new Date().toISOString()
+        saved.messages.push(
+          { kind: 'question', text: call.question!, at },
+          { kind: 'answer', text: reply, at },
+        )
+        saved.chat = {
+          ...saved.chat,
+          preview: reply,
+          revision: saved.chat.revision + 1,
+          updatedAt: at,
+        }
+        return route.fulfill({ json: { kind: 'answer', text: reply, chat: saved.chat } })
+      },
+      {},
+      fixture.history,
+    )
+    await page.setViewportSize(mobile ? { width: 320, height: 680 } : { width: 1400, height: 850 })
+    await page.goto('/?page=app')
+    await signIn(page)
+    await expect(page.getByRole('button', { name: launcher, exact: true })).toBeVisible()
+    if (ar) await clickAccountAction(page, 'العربية')
+    const dialog = await openAssistant(page, ar)
+    const log = dialog.getByRole('log')
+    const history = dialog.getByTestId('assistant-chat-history')
+    const button = (name: string) => dialog.getByRole('button', { name, exact: true })
+    const showHistory = async () => {
+      if (!(await history.isVisible())) await button(ar ? 'المحادثات' : 'Chat history').click()
+      await expect(history).toBeVisible()
+    }
+    const row = (title: string) => history.getByRole('button', { name: title, exact: true })
+    const manage = async (title: string, operation: string) => {
+      await showHistory()
+      await button(ar ? `إجراءات المحادثة: ${title}` : `Chat actions: ${title}`).click()
+      await dialog.getByText(operation, { exact: true }).click()
+    }
+    await expect(log).toContainText(ar ? 'تغيير سابق' : 'Previous proposal')
+    await expect(button(ar ? 'تأكيد التغيير' : 'Confirm change')).toHaveCount(0)
+    await expect(button(ar ? 'تنزيل تقرير إكسل' : 'Download Excel report')).toHaveCount(0)
+    await showHistory()
+    await expect(row(fixture.older)).toBeVisible()
+    await expect(row(fixture.recent)).toBeVisible()
+    await expectNoOverflow(page)
+    await page.screenshot({ path: testInfo.outputPath(`history-${language}.png`), scale: 'css' })
+    const search = history.getByLabel(ar ? 'البحث في المحادثات' : 'Search chats')
+    const box = await search.locator('..').boundingBox()
+    expect(box?.height).toBeLessThan(56)
+    await search.fill(ar ? 'السابق' : 'last term')
+    await expect(row(fixture.recent)).toHaveCount(0)
+    await search.clear()
+    await row(fixture.older).click()
+    await expect(log).toContainText(fixture.response)
+    await expect(log).not.toContainText(fixture.recent)
+    await ask(page, ar ? 'كم دورة؟' : 'How many courses?', ar)
+    await expect(log).toContainText(reply)
+    await manage(fixture.older, ar ? 'إلغاء التثبيت' : 'Unpin')
+    await manage(fixture.older, ar ? 'تثبيت' : 'Pin')
+    await manage(fixture.older, ar ? 'إعادة تسمية' : 'Rename')
+    await dialog.getByLabel(ar ? 'عنوان المحادثة' : 'Chat title', { exact: true }).fill(renamed)
+    await button(ar ? 'حفظ' : 'Save').click()
+    await manage(renamed, ar ? 'أرشفة المحادثة' : 'Archive chat')
+    await showHistory()
+    await expect(row(renamed)).toHaveCount(0)
+    await button(ar ? 'الأرشيف' : 'Archive').click()
+    await row(renamed).click()
+    await expect(log).toContainText(reply)
+    await expect(button(ar ? 'إرسال السؤال' : 'Send question')).toHaveCount(0)
+    await manage(renamed, ar ? 'استعادة المحادثة' : 'Restore chat')
+    await showHistory()
+    await history.getByRole('button', { name: ar ? 'المحادثات' : 'Chats', exact: true }).click()
+    await manage(renamed, ar ? 'حذف المحادثة' : 'Delete chat')
+    await button(ar ? 'إلغاء' : 'Cancel').click()
+    expect(fixture.records.size).toBe(2)
+    await manage(renamed, ar ? 'حذف المحادثة' : 'Delete chat')
+    await button(ar ? 'حذف نهائي' : 'Delete permanently').click()
+    await expect.poll(() => fixture.records.size).toBe(1)
+    await showHistory()
+    await expect(row(renamed)).toHaveCount(0)
+    expect(fixture.changes).toEqual(['pin', 'pin', 'rename', 'archive', 'archive', 'delete'])
+    expect(calls.map((call) => call.action)).toEqual(['ask'])
+    expect(
+      await page.evaluate(() => JSON.stringify({ ...localStorage, ...sessionStorage })),
+    ).not.toContain(renamed)
+    await expectNoOverflow(page)
+  })
+}
+
+test('a late history response cannot overwrite a new conversation', async ({ page }) => {
+  const fixture = chatFixture(false)
+  const started = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  const returned = Promise.withResolvers<void>()
+  const calls = await mockSite(
+    page,
+    'teacher',
+    (_call, route) => route.fulfill({ json: { kind: 'answer', text: 'New conversation answer' } }),
+    {},
+    async (route) => {
+      if (route.request().postDataJSON().action !== 'open') return fixture.history(route)
+      started.resolve()
+      await release.promise
+      await fixture.history(route).catch(() => {}) // The browser may have aborted the read.
+      returned.resolve()
+    },
+  )
+  await page.goto('/?page=app')
+  await signIn(page)
+  const dialog = await openAssistant(page)
+  const log = dialog.getByRole('log')
+  try {
+    await started.promise
+    await dialog.getByRole('button', { name: 'New chat', exact: true }).click()
+    await ask(page, 'Check current courses')
+    await expect(log).toContainText('New conversation answer')
+  } finally {
+    release.resolve()
+  }
+  await returned.promise
+  await expect(log).not.toContainText('Previous proposal')
+  await expect(log).toContainText('New conversation answer')
+  expect(calls).toHaveLength(1)
+  expect(calls[0].revision).toBe(0)
+  expect(fixture.records.has(calls[0].conversationId)).toBe(false)
+})
+
+test('a stale saved chat requires a fresh read without replaying the question', async ({
+  page,
+}) => {
+  const fixture = chatFixture(false)
+  const [recent] = fixture.records.values()
+  const calls = await mockSite(
+    page,
+    'teacher',
+    (_call, route) => {
+      recent.chat.revision += 1
+      recent.messages.push({
+        kind: 'answer',
+        text: 'A newer answer on another device',
+        at: new Date().toISOString(),
+      })
+      return route.fulfill({ status: 409 })
+    },
+    {},
+    fixture.history,
+  )
+  await page.goto('/?page=app')
+  await signIn(page)
+  const dialog = await openAssistant(page)
+  const log = dialog.getByRole('log')
+  await expect(log).toContainText('Previous proposal')
+  await ask(page, 'Previously open question')
+  await expect(dialog.getByRole('button', { name: 'Send question' })).toHaveCount(0)
+  await dialog.getByRole('button', { name: 'Reload chats' }).last().click()
+  await expect(log).toContainText('A newer answer on another device')
+  await expect(log).not.toContainText('Previously open question')
+  expect(calls).toHaveLength(1)
+})
 
 test('teacher previews, cancels and confirms once each', async ({ page }) => {
   const decision = Promise.withResolvers<void>()
@@ -197,7 +381,12 @@ test('teacher previews, cancels and confirms once each', async ({ page }) => {
   await expect(dialog.getByText('Change saved.')).toBeVisible()
   await expect(confirm).toHaveCount(0)
   const conversationId = calls[0].conversationId
-  expect(calls).toEqual([
+  expect(
+    calls.map(({ revision, ...call }) => {
+      expect(revision).toBe(0)
+      return call
+    }),
+  ).toEqual([
     { action: 'ask', language: 'en', conversationId, question: 'Propose a synthetic change' },
     { action: 'cancel', language: 'en', conversationId, approvalId },
     {
@@ -302,7 +491,14 @@ test('session replies keep names, marks and date readable in both directions', a
     })
     const title = ar ? 'دورة التجويد' : 'Recitation practice'
     const notice = ar ? 'افتح الحضور لعرض البقية.' : 'Open Attendance to see the rest.'
-    const text = [`${title} — 2026-12-12`, ...rows, notice].join('\n')
+    const text =
+      call.question === (ar ? 'مين حضر؟' : 'Who attended?')
+        ? [
+            `${title} — 2026-12-12`,
+            `${marks[0]}: 8`,
+            ...rows.filter((_, index) => index % 4 === 0),
+          ].join('\n')
+        : [`${title} — 2026-12-12`, ...rows, notice].join('\n')
     return route.fulfill({ json: { kind: 'answer', text } })
   })
   await page.addInitScript(() => localStorage.setItem('halaqa-theme', 'system'))
@@ -313,7 +509,10 @@ test('session replies keep names, marks and date readable in both directions', a
     await page.emulateMedia({ colorScheme: ar ? 'light' : 'dark' })
     await expect(page.locator('html')).toHaveAttribute('data-theme', ar ? 'light' : 'dark')
     const dialog = await openAssistant(page, ar)
-    await expect(dialog.getByRole('textbox')).toHaveCSS('direction', ar ? 'rtl' : 'ltr')
+    await expect(dialog.getByRole('textbox', { name: ar ? 'سؤالك' : 'Your question' })).toHaveCSS(
+      'direction',
+      ar ? 'rtl' : 'ltr',
+    )
     if (ar) await page.screenshot({ path: testInfo.outputPath('welcome-ar.png'), scale: 'css' })
     const question = ar
       ? 'كيف كان حضور دورة التجويد البارحة؟'
@@ -349,6 +548,11 @@ test('session replies keep names, marks and date readable in both directions', a
     await expectNoOverflow(page)
     await dialog.getByRole('button', { name: ar ? 'عرض أقل' : 'Show fewer' }).click()
     await expect(table.locator('tbody tr')).toHaveCount(8)
+    await ask(page, ar ? 'مين حضر؟' : 'Who attended?', ar)
+    await expect(table).toHaveCount(2)
+    await expect(table.last().locator('tbody tr')).toHaveCount(8)
+    await expect(table.last().locator('td [data-status="present"]')).toHaveCount(8)
+    await expectNoOverflow(page)
     await page.keyboard.press('Escape')
     await expect(dialog).toHaveCount(0)
     if (phoneLayout) await page.setViewportSize({ width: 390, height: 844 })

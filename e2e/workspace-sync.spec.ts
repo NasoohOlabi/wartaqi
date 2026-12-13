@@ -24,6 +24,8 @@ test('offline teacher edits reach a second signed-in student over live sync', as
   const studentId = crypto.randomUUID()
   const courseId = crypto.randomUUID()
   const enrollmentId = crypto.randomUUID()
+  const secondCourseId = crypto.randomUUID()
+  const secondEnrollmentId = crypto.randomUUID()
   const password = randomBytes(24).toString('hex')
   const phonePrefix = '+1202' + randomInt(100000, 999999)
   const teacherPhone = phonePrefix + '1'
@@ -204,6 +206,73 @@ test('offline teacher edits reach a second signed-in student over live sync', as
       const session = assistant.getByRole('table', { name: 'Session attendance' })
       await expect(session.getByRole('row', { name: /Sync Student/ })).toContainText('Excused')
       await expect(assistant.locator('time[datetime="2026-11-18"]')).toHaveText('2026-11-18')
+      await teacher.reload()
+      await teacher.getByRole('button', { name: 'Site assistant' }).click()
+      await expect(session.getByRole('row', { name: /Sync Student/ })).toContainText('Excused')
+      await expect(assistant.getByRole('button', { name: 'Confirm change' })).toHaveCount(0)
+      const history = await staff.request.post('/api/assistant/chats', {
+        headers: { origin, 'x-user-id': identities[0] },
+        data: { action: 'list' },
+      })
+      expect(history.ok()).toBe(true)
+      expect(history.headers()['cache-control']).toContain('no-store')
+      const { chats } = await history.json()
+      expect(chats).toHaveLength(1)
+      const other = await learner.request.post('/api/assistant/chats', {
+        headers: { origin, 'x-user-id': identities[1] },
+        data: { action: 'open', conversationId: chats[0].id },
+      })
+      expect(other.status()).toBe(404)
+      // Check the follow-up context is restored, not just the rendered transcript.
+      await assistant.getByLabel('Your question').fill('What about 2026-11-19?')
+      await assistant.getByRole('button', { name: 'Send question' }).click()
+      await expect(assistant.locator('time[datetime="2026-11-19"]')).toHaveText('2026-11-19')
+      await expect(session.last().getByRole('row', { name: /Sync Student/ })).toContainText(
+        'Unmarked',
+      )
+      // Reproduce the report and course clarification with live, scoped MCP reads.
+      const ask = async (question: string) => {
+        await assistant.getByLabel('Your question').fill(question)
+        await assistant.getByRole('button', { name: 'Send question' }).click()
+      }
+      const chat = assistant.getByRole('log')
+      await assistant.getByRole('button', { name: 'New chat' }).click()
+      await ask('give me small html report of yesterday attendance')
+      await expect(session.getByRole('row', { name: /Sync Student/ })).toBeVisible()
+      const yesterday = await chat
+        .locator('time[datetime]')
+        .filter({ hasText: /^\d{4}-\d{2}-\d{2}$/ })
+        .innerText()
+      await db.query('INSERT INTO courses (id, name) VALUES ($1,$2)', [secondCourseId, 'تجريبي 6'])
+      await db.query(
+        'INSERT INTO course_enrollments (id, student_id, course_id) VALUES ($1,$2,$3)',
+        [secondEnrollmentId, studentId, secondCourseId],
+      )
+      await assistant.getByRole('button', { name: 'New chat' }).click()
+      await ask('do you have access to inline html tool?')
+      await expect(chat).toContainText('inline table')
+      await ask('which students attended yesterda')
+      await expect(chat).toContainText(`Which course should I check for ${yesterday}?`)
+      await expect(chat).toContainText('تجريبي 6')
+      await teacher.reload()
+      await teacher.getByRole('button', { name: 'Site assistant' }).click()
+      await expect(chat).toContainText('Which course')
+      await ask('in course 6')
+      await expect(chat).toContainText(`تجريبي 6 — ${yesterday}`)
+      await expect(chat).toContainText('Present: 0')
+      await expect(chat).toContainText('Unmarked: 1')
+      await expect(chat).not.toContainText('Sync Student')
+      const actions = assistant.getByRole('button', {
+        name: 'Chat actions: do you have access to inline html tool?',
+      })
+      await actions.click()
+      await assistant.getByText('Delete chat', { exact: true }).click()
+      await assistant.getByRole('button', { name: 'Delete permanently' }).click()
+      await expect(actions).toHaveCount(0)
+      await teacher.reload()
+      await teacher.getByRole('button', { name: 'Site assistant' }).click()
+      await expect(session.getByRole('row', { name: /Sync Student/ })).toBeVisible()
+      await expect(actions).toHaveCount(0)
       expect(await eventCount()).toBe(4)
     }
     expect(telemetryRequests).toEqual([])
@@ -212,8 +281,10 @@ test('offline teacher edits reach a second signed-in student over live sync', as
     await server.close()
     await db.query('DELETE FROM events WHERE student_id=$1', [studentId])
     await db.query('DELETE FROM app_accounts WHERE auth_user_id=ANY($1::text[])', [identities])
-    await db.query('DELETE FROM course_enrollments WHERE id=$1', [enrollmentId])
-    await db.query('DELETE FROM courses WHERE id=$1', [courseId])
+    await db.query('DELETE FROM course_enrollments WHERE id=ANY($1::uuid[])', [
+      [enrollmentId, secondEnrollmentId],
+    ])
+    await db.query('DELETE FROM courses WHERE id=ANY($1::uuid[])', [[courseId, secondCourseId]])
     await db.query('DELETE FROM students WHERE id=$1', [studentId])
     await db.query('DELETE FROM teachers WHERE id=$1', [teacherId])
     await db.query('DELETE FROM neon_auth."user" WHERE id=ANY($1::uuid[])', [identities])

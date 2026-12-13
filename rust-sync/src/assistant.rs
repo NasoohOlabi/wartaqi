@@ -1,4 +1,5 @@
 mod backend;
+mod chats;
 
 use std::{
     collections::HashMap,
@@ -18,8 +19,11 @@ use base64::{Engine as _, engine::general_purpose};
 use deadpool_postgres::Pool;
 use ring::rand::{SecureRandom, SystemRandom};
 use serde::{Deserialize, Serialize};
-use tokio::{sync::Semaphore, time::timeout};
-use wartaq_agent::{Agent, Context, Draft, Language, Reply};
+use tokio::{
+    sync::{OwnedSemaphorePermit, Semaphore},
+    time::timeout,
+};
+use wartaq_agent::{Agent, Draft, Language, Reply, has_private_input};
 
 use crate::{
     ledger, mcp_http,
@@ -29,14 +33,16 @@ use crate::{
 
 const BODY_LIMIT: usize = 8 * 1024;
 const MAX_ACTIVE_REQUESTS: usize = 12;
+const MAX_ACTIVE_MANAGEMENT: usize = 8;
+// Confirmations reserve one connection to serialize chat mutations. They may
+// also need a second connection for normal Wartaq operations (pool size five).
+const MAX_ACTIVE_DECISIONS: usize = 2;
 const REQUEST_TIME: Duration = Duration::from_secs(50);
 const RATE_WINDOW: Duration = Duration::from_secs(60);
 const MAX_REQUESTS_PER_ACCOUNT: usize = 16;
+const MAX_MANAGEMENT_PER_ACCOUNT: usize = 60;
 const MAX_ACCOUNTS: usize = 1024;
-const MAX_CONVERSATIONS: usize = 256;
-const MAX_CONVERSATIONS_PER_ACCOUNT: usize = 8;
-const MAX_TURNS: usize = 24;
-const CONVERSATION_IDLE: Duration = Duration::from_secs(15 * 60);
+const MAX_APPROVALS: usize = 256;
 const APPROVAL_LIFETIME: Duration = Duration::from_secs(120);
 const STATE_LIMIT: usize = 48 * 1024;
 const TEXT_LIMIT: usize = 16 * 1024;
@@ -49,19 +55,28 @@ struct App {
     secret: Arc<str>,
     agent: Arc<Agent>,
     requests: Arc<Semaphore>,
+    management: Arc<Semaphore>,
+    decisions: Arc<Semaphore>,
+    approval_slots: Arc<Semaphore>,
     memory: Arc<Mutex<Memory>>,
+    management_rates: Arc<Mutex<HashMap<String, Vec<Instant>>>>,
 }
 
 pub(crate) fn router(pool: Pool, origin: &str, secret: Arc<str>, agent: Agent) -> Router {
     Router::new()
         .route("/api/assistant", any(handle))
+        .route("/api/assistant/chats", any(handle))
         .with_state(App {
             pool,
             origin: origin.into(),
             secret,
             agent: Arc::new(agent),
             requests: Arc::new(Semaphore::new(MAX_ACTIVE_REQUESTS)),
+            management: Arc::new(Semaphore::new(MAX_ACTIVE_MANAGEMENT)),
+            decisions: Arc::new(Semaphore::new(MAX_ACTIVE_DECISIONS)),
+            approval_slots: Arc::new(Semaphore::new(MAX_APPROVALS)),
             memory: Arc::default(),
+            management_rates: Arc::default(),
         })
 }
 
@@ -77,17 +92,27 @@ enum Input {
         language: Language,
         conversation_id: String,
         question: String,
+        #[serde(default, deserialize_with = "present_revision")]
+        revision: Option<i32>,
     },
     Confirm {
         language: Language,
         conversation_id: String,
         approval_id: String,
+        #[serde(default, deserialize_with = "present_revision")]
+        revision: Option<i32>,
     },
     Cancel {
         language: Language,
         conversation_id: String,
         approval_id: String,
+        #[serde(default, deserialize_with = "present_revision")]
+        revision: Option<i32>,
     },
+}
+
+fn present_revision<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Option<i32>, D::Error> {
+    i32::deserialize(input).map(Some)
 }
 
 impl Input {
@@ -108,11 +133,28 @@ impl Input {
     fn valid(&self) -> bool {
         ledger::valid_uuid(self.conversation_id())
             && match self {
-                Self::Ask { question, .. } => {
-                    !question.trim().is_empty() && question.encode_utf16().count() <= 1000
+                Self::Ask {
+                    question, revision, ..
+                } => {
+                    !question.trim().is_empty()
+                        && question.encode_utf16().count() <= 1000
+                        && !question
+                            .chars()
+                            .any(|ch| ch.is_control() && !matches!(ch, '\r' | '\n' | '\t'))
+                        && revision.is_none_or(|revision| revision >= 0)
                 }
-                Self::Confirm { approval_id, .. } | Self::Cancel { approval_id, .. } => {
-                    approval_id.len() == 43
+                Self::Confirm {
+                    approval_id,
+                    revision,
+                    ..
+                }
+                | Self::Cancel {
+                    approval_id,
+                    revision,
+                    ..
+                } => {
+                    revision.is_none_or(|revision| revision > 0)
+                        && approval_id.len() == 43
                         && approval_id
                             .bytes()
                             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
@@ -133,6 +175,21 @@ enum Output {
     Report { base64: String },
 }
 
+#[derive(Serialize)]
+struct TurnOutput {
+    #[serde(flatten)]
+    output: Output,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    chat: Option<chats::Summary>,
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+enum ApiOutput {
+    Turn(TurnOutput),
+    Chats(chats::Output),
+}
+
 #[derive(Clone, Eq, Hash, PartialEq)]
 struct ConversationKey {
     session: String,
@@ -144,14 +201,9 @@ struct Approval {
     id: String,
     draft: Draft,
     expires: Instant,
-}
-
-struct Conversation {
     access: BrowserAccess,
-    context: Context,
-    approval: Option<Approval>,
-    expires: Instant,
-    turns: usize,
+    position: chats::Position,
+    _slot: OwnedSemaphorePermit,
 }
 
 #[derive(Default)]
@@ -162,7 +214,7 @@ struct AccountLimit {
 
 #[derive(Default)]
 struct Memory {
-    conversations: HashMap<ConversationKey, Conversation>,
+    approvals: HashMap<ConversationKey, Approval>,
     limits: HashMap<String, AccountLimit>,
 }
 
@@ -181,16 +233,7 @@ impl<'a> Turn<'a> {
     ) -> HttpResult<Self> {
         let now = Instant::now();
         let mut state = memory.lock().map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
-        state.conversations.retain(|_, entry| {
-            if entry
-                .approval
-                .as_ref()
-                .is_some_and(|approval| now >= approval.expires)
-            {
-                entry.approval = None;
-            }
-            now < entry.expires
-        });
+        state.approvals.retain(|_, approval| now < approval.expires);
         state.limits.retain(|_, limit| {
             limit
                 .requests
@@ -216,83 +259,51 @@ impl<'a> Turn<'a> {
         })
     }
 
-    fn ask(&self, access: &BrowserAccess) -> HttpResult<Context> {
+    fn invalidate(&self) -> HttpResult<()> {
         let mut state = self
             .memory
             .lock()
             .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
-        let conversations = &mut state.conversations;
-        if conversations
-            .get(&self.key)
-            .is_some_and(|entry| &entry.access != access)
-        {
-            conversations.remove(&self.key);
-        }
-        if !conversations.contains_key(&self.key)
-            && (conversations.len() >= MAX_CONVERSATIONS
-                || conversations
-                    .keys()
-                    .filter(|key| key.account == self.key.account)
-                    .count()
-                    >= MAX_CONVERSATIONS_PER_ACCOUNT)
-        {
-            return Err(StatusCode::TOO_MANY_REQUESTS);
-        }
-        let now = Instant::now();
-        let entry = conversations
-            .entry(self.key.clone())
-            .or_insert_with(|| Conversation {
-                access: access.clone(),
-                context: Context::default(),
-                approval: None,
-                expires: now + CONVERSATION_IDLE,
-                turns: 0,
-            });
-        entry.approval = None;
-        if entry.turns >= MAX_TURNS {
-            return Err(StatusCode::TOO_MANY_REQUESTS);
-        }
-        entry.turns += 1;
-        entry.expires = now + CONVERSATION_IDLE;
-        Ok(entry.context.clone())
-    }
-
-    fn save(&self, context: Context, approval: Option<Approval>) -> HttpResult<()> {
-        let mut state = self
-            .memory
-            .lock()
-            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
-        let entry = state
-            .conversations
-            .get_mut(&self.key)
-            .ok_or(StatusCode::CONFLICT)?;
-        entry.context = context;
-        entry.approval = approval;
+        state.approvals.retain(|key, _| {
+            key.account != self.key.account || key.conversation != self.key.conversation
+        });
         Ok(())
     }
 
-    fn consume(&self, id: &str, access: &BrowserAccess) -> HttpResult<Draft> {
+    fn save(&self, approval: Approval) -> HttpResult<()> {
         let mut state = self
             .memory
             .lock()
             .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
-        let entry = state
-            .conversations
-            .get_mut(&self.key)
-            .ok_or(StatusCode::CONFLICT)?;
-        if &entry.access != access {
-            state.conversations.remove(&self.key);
-            return Err(StatusCode::CONFLICT);
-        }
-        if entry
-            .approval
-            .as_ref()
-            .is_none_or(|approval| Instant::now() >= approval.expires || approval.id != id)
+        state.approvals.insert(self.key.clone(), approval);
+        Ok(())
+    }
+
+    fn consume(
+        &self,
+        id: &str,
+        access: &BrowserAccess,
+        position: chats::Position,
+    ) -> HttpResult<Draft> {
+        let mut state = self
+            .memory
+            .lock()
+            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+        let entry = state.approvals.get(&self.key).ok_or(StatusCode::CONFLICT)?;
+        if &entry.access != access || entry.position != position || Instant::now() >= entry.expires
         {
+            state.approvals.remove(&self.key);
             return Err(StatusCode::CONFLICT);
         }
-        // Consume while holding the registry lock and before making any asynchronous call.
-        Ok(entry.approval.take().ok_or(StatusCode::CONFLICT)?.draft)
+        if entry.id != id {
+            return Err(StatusCode::CONFLICT);
+        }
+        // Consume under the registry lock before dispatch.
+        Ok(state
+            .approvals
+            .remove(&self.key)
+            .ok_or(StatusCode::CONFLICT)?
+            .draft)
     }
 }
 
@@ -341,7 +352,7 @@ async fn handle(State(app): State<App>, request: Request) -> Response {
     response
 }
 
-async fn handle_request(app: &App, request: Request) -> HttpResult<Output> {
+async fn handle_request(app: &App, request: Request) -> HttpResult<ApiOutput> {
     let headers = request.headers();
     if request.method() != Method::POST {
         return Err(StatusCode::METHOD_NOT_ALLOWED);
@@ -368,8 +379,13 @@ async fn handle_request(app: &App, request: Request) -> HttpResult<Output> {
         .to_owned();
     let token = session_identity::token(headers, &app.secret, app.origin.starts_with("https://"))
         .ok_or(StatusCode::UNAUTHORIZED)?;
-    let _request_slot = app
-        .requests
+    let management = request.uri().path() == "/api/assistant/chats";
+    let semaphore = if management {
+        &app.management
+    } else {
+        &app.requests
+    };
+    let _request_slot = semaphore
         .try_acquire()
         .map_err(|_| StatusCode::TOO_MANY_REQUESTS)?;
     let body = timeout(
@@ -379,107 +395,216 @@ async fn handle_request(app: &App, request: Request) -> HttpResult<Output> {
     .await
     .map_err(|_| StatusCode::REQUEST_TIMEOUT)?
     .map_err(|_| StatusCode::PAYLOAD_TOO_LARGE)?;
+    if management {
+        let input: chats::Input =
+            serde_json::from_slice(&body).map_err(|_| StatusCode::BAD_REQUEST)?;
+        if !input.valid() {
+            return Err(StatusCode::BAD_REQUEST);
+        }
+        let identity = authenticate(app, token, &expected).await?;
+        limit_management(app, &identity.user_id)?;
+        let mut db = app.pool.get().await.map_err(unavailable)?;
+        let tx = db.transaction().await.map_err(unavailable)?;
+        let output = chats::manage(&tx, &identity, input).await?;
+        tx.commit().await.map_err(unavailable)?;
+        return Ok(ApiOutput::Chats(output));
+    }
     let input: Input = serde_json::from_slice(&body).map_err(|_| StatusCode::BAD_REQUEST)?;
     if !input.valid() {
         return Err(StatusCode::BAD_REQUEST);
     }
-    let identity = BrowserSession::authenticate(&app.pool, token, &expected)
+    let identity = authenticate(app, token, &expected).await?;
+    handle_turn(app, &identity, input)
         .await
-        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
-        .ok_or(StatusCode::UNAUTHORIZED)?;
-    let turn = Turn::start(&app.memory, &identity, input.conversation_id())?;
+        .map(ApiOutput::Turn)
+}
+
+async fn authenticate(app: &App, token: String, expected: &str) -> HttpResult<BrowserSession> {
+    BrowserSession::authenticate(&app.pool, token, expected)
+        .await
+        .map_err(unavailable)?
+        .ok_or(StatusCode::UNAUTHORIZED)
+}
+
+fn limit_management(app: &App, account: &str) -> HttpResult<()> {
+    let now = Instant::now();
+    let mut rates = app.management_rates.lock().map_err(unavailable)?;
+    rates.retain(|_, requests| {
+        requests.retain(|time| now.duration_since(*time) < RATE_WINDOW);
+        !requests.is_empty()
+    });
+    if !rates.contains_key(account) && rates.len() >= MAX_ACCOUNTS {
+        return Err(StatusCode::TOO_MANY_REQUESTS);
+    }
+    let requests = rates.entry(account.to_owned()).or_default();
+    if requests.len() >= MAX_MANAGEMENT_PER_ACCOUNT {
+        return Err(StatusCode::TOO_MANY_REQUESTS);
+    }
+    requests.push(now);
+    Ok(())
+}
+
+async fn handle_turn(app: &App, identity: &BrowserSession, input: Input) -> HttpResult<TurnOutput> {
+    let turn = Turn::start(&app.memory, identity, input.conversation_id())?;
+    let chat = chats::Chat::new(identity, input.conversation_id());
     let confirming = matches!(input, Input::Confirm { .. });
-    let backend = backend::Browser::new(&app.pool, &app.origin, &identity, confirming);
-    let failed = |_| StatusCode::SERVICE_UNAVAILABLE;
-    let output = match input {
+    let backend = backend::Browser::new(&app.pool, &app.origin, identity, confirming);
+    match input {
         Input::Ask {
-            question, language, ..
+            question,
+            language,
+            revision,
+            ..
         } => {
-            let mut context = turn.ask(&identity.access)?;
+            let question = question.trim();
+            let language = language.for_question(question);
+            let private = has_private_input(question);
+            let (position, mut context) = {
+                let mut db = app.pool.get().await.map_err(unavailable)?;
+                let tx = db.transaction().await.map_err(unavailable)?;
+                let started = chat.start(&tx, revision, private).await?;
+                tx.commit().await.map_err(unavailable)?;
+                started
+            };
+            turn.invalidate()?;
             let reply = app
                 .agent
-                .respond(&backend, question.trim(), language, &mut context)
+                .respond(&backend, question, language, &mut context)
                 .await
-                .map_err(failed)?;
-            let (output, approval) = match reply {
-                Reply::Answer(text) => (answer(text)?, None),
-                Reply::Approval { text, draft } => {
-                    if text.len() > TEXT_LIMIT || encoded_size(&draft)? > STATE_LIMIT {
-                        return Err(StatusCode::SERVICE_UNAVAILABLE);
-                    }
-                    let mut random = [0; 32];
-                    SystemRandom::new()
-                        .fill(&mut random)
-                        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
-                    let id = general_purpose::URL_SAFE_NO_PAD.encode(random);
-                    (
-                        Output::Approval {
-                            text,
-                            approval_id: id.clone(),
-                        },
-                        Some(Approval {
-                            id,
-                            draft,
-                            expires: Instant::now() + APPROVAL_LIFETIME,
-                        }),
-                    )
-                }
-                Reply::Report(bytes)
-                    if bytes.len() <= REPORT_LIMIT && bytes.starts_with(b"PK\x03\x04") =>
-                {
-                    (
-                        Output::Report {
-                            base64: general_purpose::STANDARD.encode(bytes),
-                        },
-                        None,
-                    )
-                }
-                Reply::Report(_) => return Err(StatusCode::SERVICE_UNAVAILABLE),
-            };
-            if encoded_size(&context)? > STATE_LIMIT {
-                context = Context::default();
-            }
+                .map_err(unavailable)?;
             backend.revalidate().await?;
-            turn.save(context, approval)?;
-            return Ok(output);
+            let (output, message, pending) = prepare_reply(&app.approval_slots, language, reply)?;
+            let saved = (!private).then(|| {
+                (
+                    [
+                        chats::Message::display(chats::Kind::Question, question, language),
+                        message,
+                    ],
+                    &context,
+                )
+            });
+            let mut db = app.pool.get().await.map_err(unavailable)?;
+            let tx = db.transaction().await.map_err(unavailable)?;
+            let saved = chat.finish_ask(&tx, position, saved).await?;
+            tx.commit().await.map_err(unavailable)?;
+            let chat = if let Some((summary, position)) = saved {
+                if let Some((id, draft, slot)) = pending {
+                    turn.save(Approval {
+                        id,
+                        draft,
+                        expires: Instant::now() + APPROVAL_LIFETIME,
+                        access: identity.access.clone(),
+                        position,
+                        _slot: slot,
+                    })?;
+                }
+                Some(summary)
+            } else {
+                None
+            };
+            Ok(TurnOutput { output, chat })
         }
         Input::Confirm {
             approval_id,
             language,
+            revision,
+            ..
+        }
+        | Input::Cancel {
+            approval_id,
+            language,
+            revision,
             ..
         } => {
-            let draft = turn.consume(&approval_id, &identity.access)?;
-            answer(
+            let _slot = app
+                .decisions
+                .try_acquire()
+                .map_err(|_| StatusCode::TOO_MANY_REQUESTS)?;
+            let mut db = app.pool.get().await.map_err(unavailable)?;
+            let tx = db.transaction().await.map_err(unavailable)?;
+            let position = chat.begin_decision(&tx, revision).await.map_err(|status| {
+                if revision.is_none() && status == StatusCode::NOT_FOUND {
+                    StatusCode::CONFLICT
+                } else {
+                    status
+                }
+            })?;
+            let draft = turn.consume(&approval_id, &identity.access, position)?;
+            let text = if confirming {
                 app.agent
                     .confirm(&backend, draft, language)
                     .await
-                    .map_err(failed)?,
-            )?
+                    .map_err(unavailable)?
+            } else {
+                language.text("Change cancelled.", "أُلغي التغيير.").into()
+            };
+            backend.revalidate().await?;
+            let message = chats::Message::display(chats::Kind::Answer, &text, language);
+            let summary = chat.finish_decision(&tx, position, message).await?;
+            tx.commit().await.map_err(unavailable)?;
+            Ok(TurnOutput {
+                output: Output::Answer { text },
+                chat: Some(summary),
+            })
         }
-        Input::Cancel {
-            approval_id,
-            language,
-            ..
-        } => {
-            turn.consume(&approval_id, &identity.access)?;
-            answer(language.text("Change cancelled.", "أُلغي التغيير.").into())?
-        }
-    };
-    backend.revalidate().await?;
-    Ok(output)
-}
-
-fn encoded_size(value: &impl Serialize) -> HttpResult<usize> {
-    serde_json::to_vec(value)
-        .map(|data| data.len())
-        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)
-}
-
-fn answer(text: String) -> HttpResult<Output> {
-    if text.len() > TEXT_LIMIT {
-        return Err(StatusCode::SERVICE_UNAVAILABLE);
     }
-    Ok(Output::Answer { text })
+}
+
+type Pending = (String, Draft, OwnedSemaphorePermit);
+
+fn prepare_reply(
+    approval_slots: &Arc<Semaphore>,
+    language: Language,
+    reply: Reply,
+) -> HttpResult<(Output, chats::Message, Option<Pending>)> {
+    use chats::{Kind, Message};
+
+    match reply {
+        Reply::Answer(text) if text.len() <= TEXT_LIMIT => {
+            let message = Message::display(Kind::Answer, &text, language);
+            Ok((Output::Answer { text }, message, None))
+        }
+        Reply::Approval { text, draft }
+            if text.len() <= TEXT_LIMIT
+                && serde_json::to_vec(&draft).map_err(unavailable)?.len() <= STATE_LIMIT =>
+        {
+            let slot = approval_slots
+                .clone()
+                .try_acquire_owned()
+                .map_err(|_| StatusCode::TOO_MANY_REQUESTS)?;
+            let mut random = [0; 32];
+            SystemRandom::new().fill(&mut random).map_err(unavailable)?;
+            let id = general_purpose::URL_SAFE_NO_PAD.encode(random);
+            let message = Message::display(Kind::Proposal, &text, language);
+            Ok((
+                Output::Approval {
+                    text,
+                    approval_id: id.clone(),
+                },
+                message,
+                Some((id, draft, slot)),
+            ))
+        }
+        Reply::Report(bytes) if bytes.len() <= REPORT_LIMIT && bytes.starts_with(b"PK\x03\x04") => {
+            let message = Message::display(
+                Kind::Report,
+                language.text("Workbook generated.", "تم إنشاء ملف التقرير."),
+                language,
+            );
+            Ok((
+                Output::Report {
+                    base64: general_purpose::STANDARD.encode(bytes),
+                },
+                message,
+                None,
+            ))
+        }
+        _ => Err(StatusCode::SERVICE_UNAVAILABLE),
+    }
+}
+
+fn unavailable(_: impl std::fmt::Debug) -> StatusCode {
+    StatusCode::SERVICE_UNAVAILABLE
 }
 
 #[cfg(test)]

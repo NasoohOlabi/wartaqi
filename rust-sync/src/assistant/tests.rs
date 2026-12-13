@@ -1,7 +1,7 @@
 use axum::{body::Body, http};
 use serde_json::{Value, json};
 use tower::ServiceExt;
-use wartaq_agent::Backend;
+use wartaq_agent::{Backend, Context};
 
 use super::*;
 use crate::{api, auth_get_session};
@@ -33,7 +33,11 @@ fn cookie(token: &str) -> String {
 }
 
 fn request(body: &Value, token: &str, user: &str) -> Request {
-    Request::post("/api/assistant")
+    request_at("/api/assistant", body, token, user)
+}
+
+fn request_at(path: &str, body: &Value, token: &str, user: &str) -> Request {
+    Request::post(path)
         .header(header::HOST, HOST)
         .header(header::ORIGIN, ORIGIN)
         .header(header::CONTENT_TYPE, "application/json")
@@ -60,7 +64,26 @@ async fn send(route: &Router, request: Request, status: StatusCode) -> Value {
 }
 
 fn ask(question: &str) -> Value {
-    json!({"action":"ask","language":"en","conversationId":CONVERSATION,"question":question})
+    ask_for(CONVERSATION, question)
+}
+
+fn ask_for(id: &str, question: &str) -> Value {
+    json!({"action":"ask","language":"en","conversationId":id,"question":question})
+}
+
+async fn history(
+    route: &Router,
+    body: Value,
+    token: &str,
+    user: &str,
+    status: StatusCode,
+) -> Value {
+    send(
+        route,
+        request_at("/api/assistant/chats", &body, token, user),
+        status,
+    )
+    .await
 }
 
 #[tokio::test]
@@ -121,6 +144,28 @@ async fn rejects_cross_origin_missing_credentials_and_unexpected_arguments_befor
         StatusCode::BAD_REQUEST,
     )
     .await;
+    for body in [
+        json!({"action":"list","messages":[]}),
+        json!({"action":"delete","conversationId":CONVERSATION,"revision":0}),
+        json!({"action":"rename","conversationId":CONVERSATION,"revision":1,"title":"Password: synthetic-fixture"}),
+    ] {
+        history(
+            &route,
+            body,
+            "fixture",
+            CONVERSATION,
+            StatusCode::BAD_REQUEST,
+        )
+        .await;
+    }
+    let mut manage = request_at(
+        "/api/assistant/chats",
+        &json!({"action":"list"}),
+        "fixture",
+        CONVERSATION,
+    );
+    manage.headers_mut().remove(header::ORIGIN);
+    send(&route, manage, StatusCode::FORBIDDEN).await;
 }
 
 #[tokio::test]
@@ -132,7 +177,7 @@ async fn migrated_database_scopes_approvals_to_the_session_and_dispatches_once()
     let db = pool.get().await.unwrap();
     let ids: Vec<String> = db
         .query(
-            "SELECT gen_random_uuid()::text FROM generate_series(1, 6)",
+            "SELECT gen_random_uuid()::text FROM generate_series(1, 9)",
             &[],
         )
         .await
@@ -147,10 +192,14 @@ async fn migrated_database_scopes_approvals_to_the_session_and_dispatches_once()
         course,
         enrollment,
         second_token,
+        conversation,
+        secondary_chat,
+        second_student,
     ] = ids.as_slice()
     else {
         panic!("missing fixture identifiers");
     };
+    let ask = |question: &str| ask_for(conversation, question);
     for (user, name) in [
         (teacher, "Assistant Teacher"),
         (student_user, "Assistant Learner"),
@@ -278,15 +327,139 @@ async fn migrated_database_scopes_approvals_to_the_session_and_dispatches_once()
     .unwrap();
 
     let approval = || send(&route, request(&proposal, teacher, teacher), StatusCode::OK);
-    let pending = approval().await;
+    let mut first = proposal.clone();
+    first["revision"] = json!(0);
+    let pending = send(&route, request(&first, teacher, teacher), StatusCode::OK).await;
     assert_eq!(pending["kind"], "approval", "{pending}");
+    assert_eq!(pending["chat"]["revision"], 1);
+    assert_eq!(pending["chat"]["title"], proposal["question"]);
     let id = pending["approvalId"].as_str().unwrap();
     assert_eq!(
         general_purpose::URL_SAFE_NO_PAD.decode(id).unwrap().len(),
         32
     );
     let confirm = |action: &str, conversation_id: &str, id: &str| json!({"action":action,"language":"en","conversationId":conversation_id,"approvalId":id});
-    let correct = confirm("confirm", CONVERSATION, id);
+    let correct = confirm("confirm", conversation, id);
+    let restarted = router(
+        pool.clone(),
+        ORIGIN,
+        Arc::from(SECRET),
+        Agent::without_model(),
+    );
+    let open = || json!({"action":"open","conversationId":conversation});
+    let list = || json!({"action":"list"});
+    let opened = history(&restarted, open(), second_token, teacher, StatusCode::OK).await;
+    assert_eq!(opened["chat"], pending["chat"]);
+    assert_eq!(opened["messages"][0]["kind"], "question");
+    assert_eq!(opened["messages"][1]["kind"], "proposal");
+    assert!(ledger::iso_datetime(
+        opened["messages"][0]["at"].as_str().unwrap()
+    ));
+    assert!(!opened.to_string().contains(id));
+    assert!(opened["messages"][1].get("approvalId").is_none());
+    assert!(opened.get("context").is_none());
+    let other = history(
+        &restarted,
+        list(),
+        student_user,
+        student_user,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(other["chats"], json!([]));
+    history(
+        &restarted,
+        open(),
+        student_user,
+        student_user,
+        StatusCode::NOT_FOUND,
+    )
+    .await;
+    send(
+        &restarted,
+        request(&first, student_user, student_user),
+        StatusCode::NOT_FOUND,
+    )
+    .await;
+    send(
+        &restarted,
+        request(&correct, teacher, teacher),
+        StatusCode::CONFLICT,
+    )
+    .await;
+    let context_before: Value = db
+        .query_one(
+            "SELECT context FROM assistant_chats WHERE id = $1::text::uuid",
+            &[conversation],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    assert!(
+        context_before["turns"]
+            .as_array()
+            .is_some_and(|turns| !turns.is_empty())
+    );
+    assert!(!context_before.to_string().contains(id));
+    let mut resumed_db = pool.get().await.unwrap();
+    let resumed_tx = resumed_db.transaction().await.unwrap();
+    let resumed_identity = BrowserSession::authenticate(&pool, second_token.clone(), teacher)
+        .await
+        .unwrap()
+        .unwrap();
+    let (_, resumed) = chats::Chat::new(&resumed_identity, conversation)
+        .start(&resumed_tx, Some(1), false)
+        .await
+        .unwrap();
+    assert_eq!(serde_json::to_value(resumed).unwrap(), context_before);
+    resumed_tx.rollback().await.unwrap();
+    drop(resumed_db);
+
+    let mut private = ask("My password is synthetic-fixture");
+    private["revision"] = json!(1);
+    let private_answer = send(
+        &restarted,
+        request(&private, second_token, teacher),
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(private_answer["kind"], "answer");
+    assert!(private_answer.get("chat").is_none());
+    let after_private = history(&restarted, open(), teacher, teacher, StatusCode::OK).await;
+    assert_eq!(after_private, opened);
+    let after_context: Value = db
+        .query_one(
+            "SELECT context FROM assistant_chats WHERE id = $1::text::uuid",
+            &[conversation],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(after_context, context_before);
+    send(
+        &route,
+        request(&correct, teacher, teacher),
+        StatusCode::CONFLICT,
+    )
+    .await;
+
+    let mut private_new = ask_for(secondary_chat, "My password is synthetic-fixture");
+    private_new["revision"] = json!(0);
+    let reply = send(
+        &restarted,
+        request(&private_new, second_token, teacher),
+        StatusCode::OK,
+    )
+    .await;
+    assert!(reply.get("chat").is_none());
+    history(
+        &restarted,
+        json!({"action":"open","conversationId":secondary_chat}),
+        teacher,
+        teacher,
+        StatusCode::NOT_FOUND,
+    )
+    .await;
     send(
         &route,
         request(&correct, second_token, teacher),
@@ -332,7 +505,7 @@ async fn migrated_database_scopes_approvals_to_the_session_and_dispatches_once()
     send(
         &route,
         request(
-            &confirm("cancel", CONVERSATION, replacement_id),
+            &confirm("cancel", conversation, replacement_id),
             teacher,
             teacher,
         ),
@@ -342,7 +515,7 @@ async fn migrated_database_scopes_approvals_to_the_session_and_dispatches_once()
     send(
         &route,
         request(
-            &confirm("confirm", CONVERSATION, replacement_id),
+            &confirm("confirm", conversation, replacement_id),
             teacher,
             teacher,
         ),
@@ -354,7 +527,7 @@ async fn migrated_database_scopes_approvals_to_the_session_and_dispatches_once()
     let approved = approval().await;
     let confirm_once = confirm(
         "confirm",
-        CONVERSATION,
+        conversation,
         approved["approvalId"].as_str().unwrap(),
     );
     let saved = send(
@@ -364,6 +537,10 @@ async fn migrated_database_scopes_approvals_to_the_session_and_dispatches_once()
     )
     .await;
     assert_eq!(saved["kind"], "answer");
+    assert_eq!(
+        saved["chat"]["revision"].as_i64().unwrap(),
+        approved["chat"]["revision"].as_i64().unwrap() + 1,
+    );
     assert_eq!(event_count().await, 1, "{saved}");
     send(
         &route,
@@ -382,27 +559,197 @@ async fn migrated_database_scopes_approvals_to_the_session_and_dispatches_once()
         panic!("attendance change should generate a draft");
     };
     let memory = Mutex::new(Memory::default());
+    let mut staging_db = pool.get().await.unwrap();
+    let staging_tx = staging_db.transaction().await.unwrap();
+    let position = chats::Chat::new(&session, conversation)
+        .begin_decision(&staging_tx, None)
+        .await
+        .unwrap();
+    staging_tx.rollback().await.unwrap();
+    drop(staging_db);
     {
-        let turn = Turn::start(&memory, &session, CONVERSATION).unwrap();
+        let turn = Turn::start(&memory, &session, conversation).unwrap();
         assert!(matches!(
             Turn::start(&memory, &session, OTHER_CONVERSATION),
             Err(StatusCode::TOO_MANY_REQUESTS)
         ));
-        let context = turn.ask(&session.access).unwrap();
-        turn.save(
-            context,
-            Some(Approval {
-                id: "expired".into(),
-                draft,
-                expires: Instant::now(),
-            }),
-        )
+        turn.save(Approval {
+            id: "expired".into(),
+            draft,
+            expires: Instant::now(),
+            access: session.access.clone(),
+            position,
+            _slot: Arc::new(Semaphore::new(1)).try_acquire_owned().unwrap(),
+        })
         .unwrap();
         assert!(matches!(
-            turn.consume("expired", &session.access),
+            turn.consume("expired", &session.access, position),
             Err(StatusCode::CONFLICT)
         ));
     }
+
+    db.execute(
+        "INSERT INTO students (id, name, teacher_id, group_name)
+         VALUES ($1::text::uuid, 'Second Assistant Learner', $2::text::uuid, 'Fixture')",
+        &[second_student, teacher],
+    )
+    .await
+    .unwrap();
+    history(&restarted, open(), second_token, teacher, StatusCode::OK).await;
+    let mut second_ask = ask_for(secondary_chat, "Hello");
+    second_ask["revision"] = json!(0);
+    let second = send(
+        &restarted,
+        request(&second_ask, second_token, teacher),
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(second["chat"]["revision"], 1);
+    let listed = history(&restarted, list(), second_token, teacher, StatusCode::OK).await;
+    assert_eq!(listed["chats"][0]["id"], **secondary_chat);
+    let pinned = history(
+        &restarted,
+        json!({"action":"pin","conversationId":conversation,"revision":saved["chat"]["revision"],"pinned":true}),
+        second_token, teacher, StatusCode::OK,
+    ).await;
+    assert_eq!(pinned["chat"]["updatedAt"], saved["chat"]["updatedAt"]);
+    assert_eq!(
+        history(&restarted, list(), second_token, teacher, StatusCode::OK).await["chats"][0]["id"],
+        **conversation
+    );
+    let renamed = history(
+        &restarted,
+        json!({"action":"rename","conversationId":secondary_chat,"revision":1,"title":" New title "}),
+        second_token, teacher, StatusCode::OK,
+    ).await;
+    assert_eq!(renamed["chat"]["title"], "New title");
+    assert_eq!(renamed["chat"]["updatedAt"], second["chat"]["updatedAt"]);
+    history(
+        &restarted,
+        json!({"action":"archive","conversationId":secondary_chat,"revision":1,"archived":true}),
+        second_token,
+        teacher,
+        StatusCode::CONFLICT,
+    )
+    .await;
+    let archived = history(
+        &restarted,
+        json!({"action":"archive","conversationId":secondary_chat,"revision":2,"archived":true}),
+        second_token,
+        teacher,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(archived["chat"]["archived"], true);
+    assert!(
+        history(&restarted, list(), second_token, teacher, StatusCode::OK).await["chats"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|chat| chat["id"] == **secondary_chat && chat["archived"] == true)
+    );
+    second_ask["revision"] = json!(3);
+    send(
+        &restarted,
+        request(&second_ask, second_token, teacher),
+        StatusCode::CONFLICT,
+    )
+    .await;
+    let restored = history(
+        &restarted,
+        json!({"action":"archive","conversationId":secondary_chat,"revision":3,"archived":false}),
+        second_token,
+        teacher,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(restored["chat"]["archived"], false);
+    db.execute(
+        "UPDATE students SET teacher_id = NULL WHERE id = $1::text::uuid",
+        &[second_student],
+    )
+    .await
+    .unwrap();
+    history(&restarted, open(), second_token, teacher, StatusCode::OK).await;
+    history(
+        &restarted,
+        json!({"action":"open","conversationId":secondary_chat}),
+        second_token,
+        teacher,
+        StatusCode::NOT_FOUND,
+    )
+    .await;
+    db.execute(
+        "UPDATE students SET teacher_id = $2::text::uuid WHERE id = $1::text::uuid",
+        &[second_student, teacher],
+    )
+    .await
+    .unwrap();
+    let wider_identity = BrowserSession::authenticate(&pool, second_token.clone(), teacher)
+        .await
+        .unwrap()
+        .unwrap();
+    let mut stale_db = pool.get().await.unwrap();
+    let starting = stale_db.transaction().await.unwrap();
+    let resumable = chats::Chat::new(&wider_identity, secondary_chat);
+    let (stale_position, stale_context) = resumable.start(&starting, Some(4), false).await.unwrap();
+    starting.commit().await.unwrap();
+    let deleted = history(
+        &restarted,
+        json!({"action":"delete","conversationId":secondary_chat,"revision":4}),
+        second_token,
+        teacher,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(deleted, json!({"deleted":true}));
+    let finishing = stale_db.transaction().await.unwrap();
+    let messages = [
+        chats::Message::display(chats::Kind::Question, "Hello", Language::En),
+        chats::Message::display(chats::Kind::Answer, "Hi", Language::En),
+    ];
+    assert!(matches!(
+        resumable
+            .finish_ask(&finishing, stale_position, Some((messages, &stale_context)))
+            .await,
+        Err(StatusCode::NOT_FOUND)
+    ));
+    finishing.rollback().await.unwrap();
+    drop(stale_db);
+    for revision in [json!(0), json!(4)] {
+        second_ask["revision"] = revision;
+        send(
+            &restarted,
+            request(&second_ask, second_token, teacher),
+            StatusCode::NOT_FOUND,
+        )
+        .await;
+    }
+    second_ask.as_object_mut().unwrap().remove("revision");
+    send(
+        &restarted,
+        request(&second_ask, second_token, teacher),
+        StatusCode::NOT_FOUND,
+    )
+    .await;
+    let deleted_contents: bool = db
+        .query_one(
+            "SELECT access_fingerprint IS NULL AND cardinality(teacher_scope) = 0 AND
+         title = '' AND preview = '' AND context IS NULL AND messages = '[]'::jsonb
+         FROM assistant_chats WHERE id = $1::text::uuid",
+            &[secondary_chat],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    assert!(deleted_contents);
+    db.execute(
+        "DELETE FROM students WHERE id = $1::text::uuid",
+        &[second_student],
+    )
+    .await
+    .unwrap();
+
     let request_change = send(
         &route,
         request(&ask(question), teacher, teacher),
@@ -411,7 +758,7 @@ async fn migrated_database_scopes_approvals_to_the_session_and_dispatches_once()
     .await;
     let stale = confirm(
         "confirm",
-        CONVERSATION,
+        conversation,
         request_change["approvalId"].as_str().unwrap(),
     );
     db.execute(
@@ -421,6 +768,26 @@ async fn migrated_database_scopes_approvals_to_the_session_and_dispatches_once()
     .await
     .unwrap();
     assert_eq!(backend.revalidate().await, Err(StatusCode::UNAUTHORIZED));
+    history(
+        &restarted,
+        open(),
+        second_token,
+        teacher,
+        StatusCode::NOT_FOUND,
+    )
+    .await;
+    assert_eq!(
+        history(&restarted, list(), second_token, teacher, StatusCode::OK).await["chats"],
+        json!([])
+    );
+    let mut explicit_stale = stale.clone();
+    explicit_stale["revision"] = request_change["chat"]["revision"].clone();
+    send(
+        &route,
+        request(&explicit_stale, teacher, teacher),
+        StatusCode::NOT_FOUND,
+    )
+    .await;
     send(
         &route,
         request(&stale, teacher, teacher),
@@ -435,7 +802,7 @@ async fn migrated_database_scopes_approvals_to_the_session_and_dispatches_once()
         &proposal,
         &ask("Hello"),
         &stale,
-        &confirm("cancel", CONVERSATION, id),
+        &confirm("cancel", conversation, id),
     ] {
         send(
             &route,
@@ -492,6 +859,75 @@ async fn migrated_database_scopes_approvals_to_the_session_and_dispatches_once()
         .decode(report["blob"].as_str().unwrap())
         .unwrap();
     assert!(workbook.starts_with(b"PK\x03\x04"));
+    let (delivery, display, pending) = prepare_reply(
+        &Arc::new(Semaphore::new(1)),
+        Language::En,
+        Reply::Report(workbook),
+    )
+    .unwrap();
+    assert!(pending.is_none());
+    let Output::Report { base64 } = delivery else {
+        panic!("missing workbook response")
+    };
+    assert_eq!(base64, report["blob"]);
+    let report_id: String = db
+        .query_one("SELECT gen_random_uuid()::text", &[])
+        .await
+        .unwrap()
+        .get(0);
+    let mut report_db = pool.get().await.unwrap();
+    let report_tx = report_db.transaction().await.unwrap();
+    let report_messages = [
+        chats::Message::display(
+            chats::Kind::Question,
+            "Export course attendance",
+            Language::En,
+        ),
+        display,
+    ];
+    chats::Chat::new(&admin, &report_id)
+        .finish_ask(
+            &report_tx,
+            None,
+            Some((report_messages, &Context::default())),
+        )
+        .await
+        .unwrap();
+    report_tx.commit().await.unwrap();
+    drop(report_db);
+    let report_open = || json!({"action":"open","conversationId":report_id});
+    let history_report = history(
+        &restarted,
+        report_open(),
+        second_token,
+        teacher,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(history_report["messages"][1]["kind"], "report");
+    assert_eq!(history_report["messages"][1]["text"], "Workbook generated.");
+    assert!(history_report["messages"][1].get("base64").is_none());
+    assert!(!history_report.to_string().contains(&base64));
+    db.execute(
+        "UPDATE teachers SET access_mode = 'read_only' WHERE id = $1::text::uuid",
+        &[teacher],
+    )
+    .await
+    .unwrap();
+    history(
+        &restarted,
+        report_open(),
+        second_token,
+        teacher,
+        StatusCode::NOT_FOUND,
+    )
+    .await;
+    db.execute(
+        "UPDATE teachers SET access_mode = 'read_write' WHERE id = $1::text::uuid",
+        &[teacher],
+    )
+    .await
+    .unwrap();
 
     // Both discovery and final revalidation must distinguish an outage from revocation.
     // The existing fixture connection remains available for cleanup.
@@ -518,8 +954,23 @@ async fn migrated_database_scopes_approvals_to_the_session_and_dispatches_once()
         .await
         .unwrap();
     db.execute(
-        "DELETE FROM app_accounts WHERE auth_user_id IN ($1, $2)",
-        &[teacher, student_user],
+        "DELETE FROM app_accounts WHERE auth_user_id = $1",
+        &[teacher],
+    )
+    .await
+    .unwrap();
+    let kept_chats: i64 = db
+        .query_one(
+            "SELECT count(*) FROM assistant_chats WHERE owner_account_id = $1",
+            &[teacher],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(kept_chats, 0);
+    db.execute(
+        "DELETE FROM app_accounts WHERE auth_user_id = $1",
+        &[student_user],
     )
     .await
     .unwrap();
@@ -535,4 +986,158 @@ async fn migrated_database_scopes_approvals_to_the_session_and_dispatches_once()
     )
     .await
     .unwrap();
+}
+
+#[tokio::test]
+async fn migrated_history_survives_switching_chats_and_rate_limits_without_eviction() {
+    let Ok(url) = std::env::var("TEST_RAILWAY_DATABASE_URL") else {
+        return;
+    };
+    let (pool, route) = app(&url);
+    let db = pool.get().await.unwrap();
+    let ids: Vec<String> = db
+        .query(
+            "SELECT gen_random_uuid()::text FROM generate_series(1, 14)",
+            &[],
+        )
+        .await
+        .unwrap()
+        .iter()
+        .map(|row| row.get(0))
+        .collect();
+    let (user, student, first_chat) = (&ids[0], &ids[1], &ids[2]);
+    db.execute(
+        r#"INSERT INTO neon_auth."user" (id, name, email) VALUES ($1::text::uuid, 'Fixture Learner', $2)"#,
+        &[user, &format!("{user}@example.test")],
+    ).await.unwrap();
+    db.execute(
+        r#"INSERT INTO neon_auth.session ("userId", token, "expiresAt")
+           VALUES ($1::text::uuid, $1, now() + interval '1 hour')"#,
+        &[user],
+    )
+    .await
+    .unwrap();
+    db.execute(
+        "INSERT INTO students (id, name) VALUES ($1::text::uuid, 'Fixture Learner')",
+        &[student],
+    )
+    .await
+    .unwrap();
+    db.execute(
+        "INSERT INTO app_accounts (auth_user_id, role, student_id) VALUES ($1, 'student', $2::text::uuid)",
+        &[user, student],
+    ).await.unwrap();
+
+    for id in &ids[2..11] {
+        let mut question = ask_for(id, "Hello");
+        question["revision"] = json!(0);
+        send(&route, request(&question, user, user), StatusCode::OK).await;
+    }
+    let open = || json!({"action":"open","conversationId":first_chat});
+    let list = || json!({"action":"list"});
+    let listed = history(&route, list(), user, user, StatusCode::OK).await;
+    assert_eq!(listed["chats"].as_array().unwrap().len(), 9);
+    let mut revision = 1;
+    let mut follow = ask_for(first_chat, "Hello");
+    for requests in [7, 16, 3] {
+        let resumed = if requests == 7 {
+            route.clone()
+        } else {
+            router(
+                pool.clone(),
+                ORIGIN,
+                Arc::from(SECRET),
+                Agent::without_model(),
+            )
+        };
+        for _ in 0..requests {
+            follow["revision"] = json!(revision);
+            let reply = send(&resumed, request(&follow, user, user), StatusCode::OK).await;
+            revision += 1;
+            assert_eq!(reply["chat"]["revision"], revision);
+        }
+        let persisted = history(&resumed, open(), user, user, StatusCode::OK).await;
+        assert_eq!(
+            persisted["messages"].as_array().unwrap().len(),
+            2 * revision as usize
+        );
+    }
+    follow["revision"] = json!(revision);
+    send(
+        &route,
+        request(&follow, user, user),
+        StatusCode::TOO_MANY_REQUESTS,
+    )
+    .await;
+    assert_eq!(
+        history(&route, open(), user, user, StatusCode::OK).await["chat"]["revision"],
+        27
+    );
+
+    db.execute(
+        "INSERT INTO assistant_chats
+           (id, owner_user_id, owner_account_id, access_fingerprint, title, context)
+         SELECT gen_random_uuid(), owner_user_id, owner_account_id, access_fingerprint, 'Fixture', context
+         FROM assistant_chats CROSS JOIN generate_series(1, 118) WHERE id = $1::text::uuid",
+        &[first_chat],
+    ).await.unwrap();
+    let resumed = router(
+        pool.clone(),
+        ORIGIN,
+        Arc::from(SECRET),
+        Agent::without_model(),
+    );
+    // Two replicas race to use the same last slot for different conversations.
+    let another = router(
+        pool.clone(),
+        ORIGIN,
+        Arc::from(SECRET),
+        Agent::without_model(),
+    );
+    let (a, b) = tokio::join!(
+        resumed
+            .clone()
+            .oneshot(request(&ask_for(&ids[12], "Hello"), user, user)),
+        another.oneshot(request(&ask_for(&ids[13], "Hello"), user, user))
+    );
+    let mut statuses = [a.unwrap().status(), b.unwrap().status()];
+    statuses.sort();
+    assert_eq!(statuses, [StatusCode::OK, StatusCode::TOO_MANY_REQUESTS]);
+    let mut overflow = ask_for(&ids[11], "Hello");
+    overflow["revision"] = json!(0);
+    send(
+        &resumed,
+        request(&overflow, user, user),
+        StatusCode::TOO_MANY_REQUESTS,
+    )
+    .await;
+    assert_eq!(
+        history(&resumed, list(), user, user, StatusCode::OK).await["chats"]
+            .as_array()
+            .unwrap()
+            .len(),
+        128
+    );
+
+    db.execute(
+        r#"DELETE FROM neon_auth."user" WHERE id = $1::text::uuid"#,
+        &[user],
+    )
+    .await
+    .unwrap();
+    let remaining: i64 = db
+        .query_one(
+            "SELECT count(*) FROM assistant_chats WHERE owner_account_id = $1",
+            &[user],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(remaining, 0);
+    db.execute("DELETE FROM app_accounts WHERE auth_user_id = $1", &[user])
+        .await
+        .unwrap();
+    db.execute("DELETE FROM students WHERE id = $1::text::uuid", &[student])
+        .await
+        .unwrap();
 }

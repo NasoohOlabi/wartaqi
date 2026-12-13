@@ -3,14 +3,49 @@ import { AccessDeniedEvent } from './neon'
 import type { Language } from './useLanguage'
 
 export const ASSISTANT_QUESTION_LIMIT = 1000
+export const ASSISTANT_CHAT_TITLE_LIMIT = 80
 
-const assistantAnswerSchema = z.object({ kind: z.literal('answer'), text: z.string().min(1) })
-const assistantApprovalSchema = z.object({
+const assistantTimestamp = z.iso.datetime({ offset: true })
+const assistantChatSchema = z.object({
+  id: z.uuid(),
+  title: z.string(),
+  preview: z.string(),
+  updatedAt: assistantTimestamp,
+  pinned: z.boolean(),
+  archived: z.boolean(),
+  revision: z.number().int().positive(),
+})
+const assistantChatMessageSchema = z.object({
+  kind: z.enum(['question', 'answer', 'proposal', 'report']),
+  text: z.string(),
+  at: assistantTimestamp,
+})
+const assistantChatListSchema = z.object({ chats: z.array(assistantChatSchema) })
+const assistantChatChangeSchema = z.object({ chat: assistantChatSchema })
+const assistantChatOpenSchema = assistantChatChangeSchema.extend({
+  messages: z.array(assistantChatMessageSchema),
+})
+const assistantChatDeleteSchema = z.object({ deleted: z.literal(true) })
+
+export type AssistantChat = z.infer<typeof assistantChatSchema>
+export type AssistantChatMessage = z.infer<typeof assistantChatMessageSchema>
+export type AssistantChatAction =
+  | { action: 'rename'; title: string }
+  | { action: 'pin'; pinned: boolean }
+  | { action: 'archive'; archived: boolean }
+  | { action: 'delete' }
+
+const assistantSavedTurnSchema = z.object({ chat: assistantChatSchema.optional() })
+const assistantAnswerSchema = assistantSavedTurnSchema.extend({
+  kind: z.literal('answer'),
+  text: z.string().min(1),
+})
+const assistantApprovalSchema = assistantSavedTurnSchema.extend({
   kind: z.literal('approval'),
   text: z.string().min(1),
   approvalId: z.string().min(1),
 })
-const assistantReportSchema = z.object({
+const assistantReportSchema = assistantSavedTurnSchema.extend({
   kind: z.literal('report'),
   base64: z.base64().min(8),
 })
@@ -23,20 +58,81 @@ const assistantResponseSchema = z.discriminatedUnion('kind', [
 export type AssistantAction =
   { action: 'ask'; question: string } | { action: 'confirm' | 'cancel'; approvalId: string }
 
+export class AssistantRequestError extends Error {
+  constructor(readonly status: number) {
+    super('Assistant request failed')
+  }
+}
+
 export async function requestAssistant(
   userId: string,
   conversationId: string,
+  revision: number,
   language: Language,
   action: AssistantAction,
   signal: AbortSignal,
 ) {
-  const response = await fetch('/api/assistant', {
+  return assistantResponseSchema.parse(
+    await postAssistant(
+      '/api/assistant',
+      userId,
+      { ...action, language, conversationId, revision },
+      signal,
+    ),
+  )
+}
+
+export async function listAssistantChats(userId: string, signal: AbortSignal) {
+  const data = await postAssistant('/api/assistant/chats', userId, { action: 'list' }, signal)
+  return assistantChatListSchema.parse(data).chats
+}
+
+export async function openAssistantChat(userId: string, id: string, signal: AbortSignal) {
+  const data = await postAssistant(
+    '/api/assistant/chats',
+    userId,
+    { action: 'open', conversationId: id },
+    signal,
+  )
+  const result = assistantChatOpenSchema.parse(data)
+  if (result.chat.id !== id) throw new Error('Unexpected assistant conversation')
+  return result
+}
+
+export async function changeAssistantChat(
+  userId: string,
+  chat: AssistantChat,
+  action: AssistantChatAction,
+  signal: AbortSignal,
+) {
+  const data = await postAssistant(
+    '/api/assistant/chats',
+    userId,
+    { ...action, conversationId: chat.id, revision: chat.revision },
+    signal,
+  )
+  if (action.action === 'delete') {
+    assistantChatDeleteSchema.parse(data)
+    return null
+  }
+  const result = assistantChatChangeSchema.parse(data).chat
+  if (result.id !== chat.id) throw new Error('Unexpected assistant conversation')
+  return result
+}
+
+async function postAssistant(
+  path: '/api/assistant' | '/api/assistant/chats',
+  userId: string,
+  body: object,
+  signal: AbortSignal,
+): Promise<unknown> {
+  const response = await fetch(path, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
       'X-User-Id': userId,
     },
-    body: JSON.stringify({ ...action, language, conversationId }),
+    body: JSON.stringify(body),
     credentials: 'same-origin',
     cache: 'no-store',
     redirect: 'error',
@@ -44,8 +140,8 @@ export async function requestAssistant(
   })
   signal.throwIfAborted()
   if (response.status === 401) window.dispatchEvent(new AccessDeniedEvent(userId, 401))
-  if (!response.ok) throw new Error('Assistant request failed')
-  const result = assistantResponseSchema.parse(await response.json())
+  if (!response.ok) throw new AssistantRequestError(response.status)
+  const result: unknown = await response.json()
   signal.throwIfAborted()
   return result
 }

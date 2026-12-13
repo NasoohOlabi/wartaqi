@@ -1,4 +1,5 @@
 use deadpool_postgres::Pool;
+use ring::digest::{SHA256, digest};
 use serde_json::{Value, json};
 use tokio_postgres::Transaction;
 
@@ -23,7 +24,27 @@ pub(crate) struct BrowserAccess {
     roster_id: String,
     read: bool,
     write: bool,
-    assignments: Option<Vec<u8>>,
+    expires_at: Option<String>,
+    assignments: Vec<String>,
+}
+
+impl BrowserAccess {
+    pub(crate) fn chat_fingerprint(&self) -> Vec<u8> {
+        let role = match self.role {
+            Role::Administrator => "administrator",
+            Role::Teacher => "teacher",
+            Role::Student => "student",
+        };
+        // A versioned encoding of permission values only, independent of login and signing key.
+        let scope = json!([1, role, self.roster_id, self.read, self.write]);
+        digest(&SHA256, scope.to_string().as_bytes())
+            .as_ref()
+            .to_vec()
+    }
+
+    pub(crate) fn teacher_scope(&self) -> &[String] {
+        &self.assignments
+    }
 }
 
 pub(crate) struct BrowserSession {
@@ -76,19 +97,22 @@ impl BrowserSession {
         // A change in the Teacher's roster invalidates draft and conversation data read
         // with earlier permissions, even when the Teacher's application role is unchanged.
         let assignments = if role == Role::Teacher {
-            Some(tx.query_one(
-                "SELECT sha256(convert_to(coalesce(string_agg(id::text, ',' ORDER BY id), ''), 'UTF8'))
+            tx.query_one(
+                "SELECT coalesce(array_agg(id::text ORDER BY id), '{}'::text[])
                  FROM students WHERE active AND teacher_id = $1::text::uuid",
                 &[&grant.id()],
-            ).await?.get(0))
+            )
+            .await?
+            .get(0)
         } else {
-            None
+            Vec::new()
         };
         Ok(Some(BrowserAccess {
             role,
             roster_id: grant.id().to_owned(),
             read: grant.can_read(),
             write: grant.can_write(),
+            expires_at: grant.expires_at().map(str::to_owned),
             assignments,
         }))
     }
@@ -106,7 +130,7 @@ impl BrowserSession {
         ).await?.map(|row| row.get(0)))
     }
 
-    async fn authorize(&self, tx: &Transaction<'_>) -> Result<Option<Grant>, Error> {
+    pub(crate) async fn authorize(&self, tx: &Transaction<'_>) -> Result<Option<Grant>, Error> {
         let Some(grant) = access::load(tx, &self.user_id).await? else {
             return Ok(None);
         };
