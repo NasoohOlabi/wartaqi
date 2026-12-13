@@ -2,6 +2,8 @@
 
 The website and Telegram run the [same Rust harness](assistant.md). Telegram owns its chat bindings, encrypted state and delivery. The harness selects either OpenAI or LM Studio from server configuration.
 
+For supported OpenAI models the signed-in worker reads [the administrator's selection](assistant.md#choose-the-model-and-review-usage) from the site's private worker endpoint before each turn. The selection applies for that turn only. If the read fails or the override is empty, the service uses its environment default. The worker reports OpenAI attempts and token counts with the effective model, without a chat ID, question or reply. The worker credential cannot change the settings. Keep the existing worker secret configured on both services. The help-only path, built-in answers, LM Studio and custom models outside the picker do not contribute OpenAI usage to the chart.
+
 Users can ask Wartaq in Arabic or English, refer to the records from a recent answer, and inspect or change the same authorized notebook records they use on the site. Common help and essential navigation are available when the local model is offline. Keep the existing menus accessible with `/menu`.
 
 ## Conversation

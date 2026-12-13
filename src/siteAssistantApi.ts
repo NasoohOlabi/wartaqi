@@ -77,8 +77,52 @@ const qualitySummarySchema = qualityCounts.extend({
   daily: z.array(qualityCounts.extend({ date: z.iso.date() })).length(7),
 })
 
+const assistantSelectionSchema = z.object({
+  model: z.string().min(1),
+  effort: z.string().min(1),
+  mode: z.string().min(1),
+})
+const assistantModelOptionSchema = z.object({
+  model: assistantSelectionSchema.shape.model,
+  efforts: z.array(assistantSelectionSchema.shape.effort),
+  modes: z.array(assistantSelectionSchema.shape.mode),
+})
+const assistantUsageSchema = z.object({
+  date: z.iso.date(),
+  channel: z.enum(['site', 'telegram']),
+  model: assistantSelectionSchema.shape.model,
+  requests: z.number().int().nonnegative(),
+  meteredRequests: z.number().int().nonnegative(),
+  inputTokens: z.number().int().nonnegative(),
+  outputTokens: z.number().int().nonnegative(),
+  reasoningTokens: z.number().int().nonnegative(),
+})
+const assistantSettingsSchema = z.object({
+  revision: z.number().int().nonnegative(),
+  defaultSelection: assistantSelectionSchema.nullable(),
+  selection: assistantSelectionSchema.nullable(),
+  options: z.array(assistantModelOptionSchema),
+  usage: z.array(assistantUsageSchema),
+  today: z.iso.date(),
+})
+const readSettingsSchema = z.object({ action: z.literal('read') })
+const saveSettingsSchema = assistantSettingsSchema
+  .pick({ revision: true, selection: true })
+  .extend({
+    action: z.literal('save'),
+  })
+const assistantSettingsActionSchema = z.discriminatedUnion('action', [
+  readSettingsSchema,
+  saveSettingsSchema,
+])
+
 export type AssistantRating = z.infer<typeof assistantRatingSchema>
 export type AssistantQualitySummary = z.infer<typeof qualitySummarySchema>
+export type AssistantSelection = z.infer<typeof assistantSelectionSchema>
+export type AssistantModelOption = z.infer<typeof assistantModelOptionSchema>
+export type AssistantSettings = z.infer<typeof assistantSettingsSchema>
+export type AssistantUsage = z.infer<typeof assistantUsageSchema>
+export type AssistantSettingsAction = z.infer<typeof assistantSettingsActionSchema>
 
 export type AssistantAction =
   { action: 'ask'; question: string } | { action: 'confirm' | 'cancel'; approvalId: string }
@@ -132,6 +176,20 @@ export async function readAssistantQuality(userId: string, signal: AbortSignal) 
   return qualitySummarySchema.parse(data)
 }
 
+export async function requestAssistantSettings(
+  userId: string,
+  action: AssistantSettingsAction,
+  signal: AbortSignal,
+) {
+  const data = await postAssistant(
+    '/api/assistant/settings',
+    userId,
+    assistantSettingsActionSchema.parse(action),
+    signal,
+  )
+  return assistantSettingsSchema.parse(data)
+}
+
 export async function openAssistantChat(userId: string, id: string, signal: AbortSignal) {
   const data = await postAssistant(
     '/api/assistant/chats',
@@ -166,7 +224,11 @@ export async function changeAssistantChat(
 }
 
 async function postAssistant(
-  path: '/api/assistant' | '/api/assistant/chats' | '/api/assistant/quality',
+  path:
+    | '/api/assistant'
+    | '/api/assistant/chats'
+    | '/api/assistant/quality'
+    | '/api/assistant/settings',
   userId: string,
   body: object,
   signal: AbortSignal,

@@ -7,6 +7,7 @@ use super::*;
 use crate::{api, auth_get_session};
 
 mod quality;
+mod settings;
 
 const ORIGIN: &str = "http://assistant.test";
 const HOST: &str = "assistant.test";

@@ -1,7 +1,4 @@
-use std::time::Duration;
-
 use axum::http::StatusCode;
-use deadpool_postgres::Pool;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio_postgres::{Row, Transaction, types::ToSql};
@@ -312,14 +309,3 @@ pub(super) const EXPIRE_SQL: &str = "
     )
     DELETE FROM public.assistant_quality_events q USING expired
     WHERE q.feedback_id = expired.feedback_id";
-
-pub(crate) async fn expire(pool: Pool) {
-    let mut timer = tokio::time::interval(Duration::from_secs(15 * 60));
-    timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-    loop {
-        timer.tick().await;
-        if let Ok(db) = pool.get().await {
-            let _ = db.execute(EXPIRE_SQL, &[]).await;
-        }
-    }
-}

@@ -1,5 +1,6 @@
 import { ArrowLeft, ArrowRight } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { AssistantSettings } from './AssistantSettings'
 import { readAssistantQuality, type AssistantQualitySummary } from './siteAssistantApi'
 import type { Language } from './useLanguage'
 import './siteAssistantQuality.css'
@@ -114,6 +115,7 @@ export function SiteAssistantQuality({
       <div className="site-assistant-quality-scroll">
         <div className="site-assistant-quality-content">
           <p className="site-assistant-quality-scope">{labels.scope}</p>
+          <AssistantSettings userId={userId} language={language} />
           <QualitySummary
             key={attempt}
             language={language}

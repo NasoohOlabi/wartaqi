@@ -2,6 +2,8 @@
 
 Use synthetic accounts and records. Keep traces off for real authentication. The model tests use fixture responses. Leave provider credentials out of the test environment.
 
+- Apply migration 037 twice after 036. Check both administrator entry points to Assistant settings in English and Arabic on desktop and a 320 px viewport. Select GPT-6.2 Sol with Low reasoning, save and reload. Check model-specific effort and mode options, stale-save handling, reset, invalid combinations, role denials and a Telegram worker read. Verify a seven-day chart with empty days, both channels and an unmetered request. Count reasoning tokens only once. Use a disposable database for changes and avoid sending actual conversations to a provider.
+
 - Rate an answer up and down, remove the rating, fail a save and reload. Check the improvement hint, 44 px controls, and seven-day administrator dashboard in both languages on desktop and a 320 px viewport. Deny a different chat owner and an account whose access has narrowed. Only administrators may read the aggregate summary. Confirm the summary has seven Damascus dates and no chat contents.
 - Apply migration 036 twice after 035. Run the signed-in Rust browser test with feedback persistence, Arabic date corrections across reload, and a mixed-language month followed by a bare course number. Check expired and deleted feedback, failure isolation and no disclosure of user text in the review. Exercise the [quality CLI](../../../../docs/assistant-quality.md) with synthetic data before collecting live metadata.
 

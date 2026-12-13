@@ -12,7 +12,10 @@ use super::{
     has_private_input, intent, matches, requests_write, schema, tools,
 };
 use crate::observation::{Recorder, Signal, model_label};
-use crate::{Backend, Result, openai::OpenAi};
+use crate::{
+    Backend, Result,
+    openai::{OpenAi, Replay},
+};
 
 const MAX_RESPONSE: usize = 96_000;
 const MAX_REPORT: usize = 8 * 1024 * 1024;
@@ -277,6 +280,7 @@ impl Model {
         &self,
         messages: &[Value],
         definitions: &[Value],
+        replay: &mut Replay,
         observation: &mut Recorder,
     ) -> Result<Proposal> {
         let raw = match self {
@@ -286,7 +290,9 @@ impl Model {
             }
             Self::OpenAi(model) => {
                 observation.inference("openai", model_label(model.name()));
-                model.propose(messages, definitions, observation).await?
+                model
+                    .propose(messages, definitions, replay, observation)
+                    .await?
             }
         };
         if raw["tool_calls"].as_array().is_some_and(|calls| {
@@ -330,6 +336,7 @@ impl Model {
         turn: &mut Turn<'_, impl Backend>,
     ) -> Option<Reply> {
         let mut messages = messages(question, today, lang, context);
+        let mut replay = Replay::new();
         let mut current_labels = Labels::new();
         let mut current_courses = HashSet::new();
         let mut last = None;
@@ -358,7 +365,7 @@ impl Model {
             }
             let proposal = match tokio::time::timeout_at(
                 turn.deadline,
-                self.propose(&messages, &definitions, &mut turn.observation),
+                self.propose(&messages, &definitions, &mut replay, &mut turn.observation),
             )
             .await
             {

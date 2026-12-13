@@ -15,6 +15,7 @@ use crate::{
     worker::{Action, Language},
 };
 
+mod settings;
 #[cfg(test)]
 mod tests;
 
@@ -335,13 +336,24 @@ impl Agent {
             epoch_key,
             epoch: &epoch,
         };
+        // Keep the environment-configured harness when the settings route is unavailable.
+        let configured = if self.0.openai_selection().is_some() {
+            settings::read(auth)
+                .await
+                .and_then(|selection| self.0.with_openai_selection(&selection).ok())
+        } else {
+            None
+        };
+        let harness = configured.as_ref().unwrap_or(&self.0);
         let mut context = load_context(auth, chat, &grant)?;
         let lang = context.response_language(question, lang);
         let original = context.clone();
-        let (reply, observation) = self
-            .0
+        let (reply, observation) = harness
             .respond_observed(&backend, question, lang, &mut context)
             .await?;
+        if let Some(selection) = harness.openai_selection() {
+            settings::report_usage(auth, &selection, &observation);
+        }
         let _guard = STATE.lock().map_err(|_| "agent state lock failed")?;
         backend.finish()?;
         if !wartaq_agent::has_private_input(question) {
