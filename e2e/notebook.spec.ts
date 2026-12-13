@@ -421,13 +421,19 @@ test('a signed-in view copies its own address without stray parameters', async (
   await mockSyntheticNotebook(page)
   const view = `/?page=app&view=notebook&tab=attendance&course=${courseId}`
   await page.goto(`${view}&token=secret`)
-  const expected = new URL(view, page.url()).href
+  const expected = new URL(view, page.url())
+  expected.searchParams.set(
+    'tables',
+    Buffer.from(
+      JSON.stringify({ attendance: { sorting: [{ id: 'teacher', desc: false }], filters: [] } }),
+    ).toString('base64url'),
+  )
   const copy = page.locator('.copy-view-link > button')
   const manual = page.locator('.copy-view-fallback input')
   await expect(copy).toHaveAccessibleName('Copy link')
   await copy.click()
   await expect(copy).toHaveAccessibleName('Link copied')
-  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(expected)
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(expected.href)
 
   await page.evaluate(() => {
     Object.defineProperty(navigator.clipboard, 'writeText', {
@@ -435,7 +441,7 @@ test('a signed-in view copies its own address without stray parameters', async (
     })
   })
   await copy.click()
-  await expect(manual).toHaveValue(expected)
+  await expect(manual).toHaveValue(expected.href)
   await expect(manual).toBeFocused()
   await page.goto('/')
   await expect(page.getByRole('button', { name: 'Copy link', exact: true })).toHaveCount(0)
