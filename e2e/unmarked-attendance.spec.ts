@@ -32,7 +32,7 @@ test('marking the final student shows completion and Show all restores the marks
   await expect(attendance('Maya')).toHaveCount(0)
   await expect(completion).toHaveCount(0)
   await attendance('Omar')
-    .getByRole('button', { name: ar ? 'غائب' : 'absent', exact: true })
+    .getByRole('button', { name: ar ? 'حاضر' : 'present', exact: true })
     .click()
   await expect(completion).toBeVisible()
   await expect(attendance('Omar')).toHaveCount(0)
@@ -44,7 +44,7 @@ test('marking the final student shows completion and Show all restores the marks
     ar ? 'حاضر' : 'present',
   )
   await expect(attendance('Omar').getByRole('button', { pressed: true })).toHaveAccessibleName(
-    ar ? 'غائب' : 'absent',
+    ar ? 'حاضر' : 'present',
   )
 })
 
@@ -152,9 +152,9 @@ test('Show unmarked confirms the mark and removes rows without a scroll jump', a
 
   // The final row used to clamp the document scroll when the list shrank in one frame.
   const last = attendance(23)
-  const absent = last.getByRole('button', { name: ar ? 'غائب' : 'absent' })
-  await absent.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
-  const bottom = await absent.evaluate(async (button) => {
+  const lastPresent = last.getByRole('button', { name: ar ? 'حاضر' : 'present' })
+  await lastPresent.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
+  const bottom = await lastPresent.evaluate(async (button) => {
     if (!(button instanceof HTMLButtonElement)) throw new Error('Missing attendance button')
     const started = performance.now()
     const scroll = window.scrollY

@@ -42,7 +42,7 @@ import {
   type Enrollment,
   type EnrollmentAssignment,
 } from '../shared/neon'
-import type { Attendance } from '../shared/ledger'
+import type { AttendanceRecord } from '../shared/effectiveAttendance'
 import { courseAttendance, missingCourseScores, savedGradeResult } from '../shared/courseGrading'
 import { applyGradeChanges, gradeValuesSchema, type GradeValues } from '../shared/gradeSync'
 import { gradeAcceptedEvent, gradeScope, queueGradeEdit, useGradeQueue } from './gradeSync'
@@ -573,7 +573,7 @@ export function Courses({
   courses: Course[]
   enrollments: Enrollment[]
   gradeEnrollments: Enrollment[]
-  attendance: { value: Attendance }[]
+  attendance: AttendanceRecord[]
   refreshAfterWrite: () => Promise<boolean>
   defaultCourse: string
   chooseDefault: (course: string) => void
@@ -1394,7 +1394,7 @@ function GradePage({
   exportEntries: Enrollment[]
   students: Board['students']
   accounts: Board['accounts']
-  attendance: { value: Attendance }[]
+  attendance: AttendanceRecord[]
   busy: boolean
   offline: boolean
   ar: boolean
@@ -1697,8 +1697,8 @@ function GradePage({
       </div>
       <p>
         {ar
-          ? 'الحضور = الحاضر / (الحاضر + الغائب + المعذور). الأيام غير المسجلة مستبعدة.'
-          : 'Attendance = Present / (Present + Absent + Excused). Unmarked days are excluded.'}
+          ? 'نسبة الحضور هي عدد مرات الحضور من مجموع الجلسات المسجلة. في الجلسة المسجلة يُحسب الطالب النشط غائبًا إذا لم تُسجّل له حالة.'
+          : 'Attendance is the share of recorded sessions marked Present. Active members with no mark on a recorded session count as absent.'}
       </p>
       {saveError && (
         <p className="form-error" role="alert">

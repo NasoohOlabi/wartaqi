@@ -280,10 +280,15 @@ test('table filtering preserves marks on hidden students', async ({ page }, test
   await page.goto('/?page=app')
   await page.getByRole('button', { name: 'Attendance', exact: true }).click()
   await page.getByLabel('Session date').fill('2026-02-18')
+  await page.getByRole('button', { name: 'Omar', exact: true }).click()
   await page
-    .getByLabel('Attendance for Omar')
-    .getByRole('button', { name: 'absent', exact: true })
+    .getByRole('region', { name: 'Attendance', exact: true })
+    .getByRole('button', { name: 'excused', exact: true })
     .click()
+  await page.goBack()
+  const omarMarks = page.getByLabel('Attendance for Omar')
+  const omarRow = page.getByRole('row').filter({ has: omarMarks })
+  await expect(omarRow.getByText('excused', { exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'Filter options' }).first().click()
   await page.getByLabel('Add filter').selectOption({ label: 'Student' })
   const filter = page.getByLabel('Filter Student').first()
@@ -299,15 +304,17 @@ test('table filtering preserves marks on hidden students', async ({ page }, test
   await page.getByRole('button', { name: 'Filter options' }).first().click()
   await page.getByRole('button', { name: 'Clear filters' }).click()
   await page.getByRole('button', { name: 'Close' }).click()
-  await expect(
-    page.getByLabel('Attendance for Omar').getByRole('button', { pressed: true }),
-  ).toHaveAccessibleName('absent')
+  await expect(omarRow.getByText('excused', { exact: true })).toBeVisible()
+  await expect(omarMarks.getByRole('button', { name: 'present', exact: true })).toHaveAttribute(
+    'aria-pressed',
+    'false',
+  )
   await expect(
     page.getByLabel('Attendance for أحمد').getByRole('button', { pressed: true }),
   ).toHaveAccessibleName('present')
   await page.getByRole('button', { name: 'Filter options' }).first().click()
   await page.getByLabel('Add filter').selectOption({ label: 'Attendance' })
-  await page.getByLabel('Filter Attendance').first().selectOption({ label: 'absent' })
+  await page.getByLabel('Filter Attendance').first().selectOption({ label: 'excused' })
   await page.getByRole('button', { name: 'Close' }).click()
   await expect(page.getByLabel('Attendance for Omar')).toBeVisible()
   await expect(page.getByLabel('Attendance for أحمد')).toHaveCount(0)

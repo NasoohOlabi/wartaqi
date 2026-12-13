@@ -2560,11 +2560,26 @@ test('grades, attendance, and withdrawal preserve course history', async ({ page
   if (testInfo.project.name === 'mobile')
     await expect(attendanceRow.getByRole('button', { name: /Teacher: Admin$/ })).toBeVisible()
   else await expect(attendanceRow.getByRole('cell').nth(2)).toHaveText('Admin')
-  await page
+  const courseBPresent = page
     .getByLabel('Attendance for Synthetic Student')
-    .getByRole('button', { name: 'absent', exact: true })
-    .click()
-  await expect.poll(() => events.length).toBe(2)
+    .getByRole('button', { name: 'present', exact: true })
+  await expect(courseBPresent).toHaveAttribute('aria-pressed', 'false')
+  await courseBPresent.click()
+  await expect(courseBPresent).toHaveAttribute('aria-pressed', 'true')
+  await expect
+    .poll(() => events[1]?.payload)
+    .toMatchObject({
+      kind: 'attendance',
+      studentId,
+      enrollmentId: enrollB,
+      date,
+      status: 'present',
+    })
+  await courseBPresent.click()
+  await expect(courseBPresent).toHaveAttribute('aria-pressed', 'false')
+  await expect
+    .poll(() => events[2]?.payload)
+    .toMatchObject({ kind: 'attendance', studentId, enrollmentId: enrollB, date, status: null })
   await makeCurrent(page, 'Course A')
   await expect(
     page.getByLabel('Attendance for Synthetic Student').getByRole('button', { pressed: true }),

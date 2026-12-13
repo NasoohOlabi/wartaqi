@@ -1,8 +1,7 @@
 import { DirectionProvider } from '@base-ui/react/direction-provider'
 import { Popover } from '@base-ui/react/popover'
 import { Toggle } from '@base-ui/react/toggle'
-import { ToggleGroup } from '@base-ui/react/toggle-group'
-import { Check, X, Pencil } from 'lucide-react'
+import { Check, Pencil } from 'lucide-react'
 import { useLayoutEffect, useRef, type ReactNode } from 'react'
 import type { Status } from '../shared/ledger'
 import { useLanguage } from './useLanguage'
@@ -28,7 +27,7 @@ function AttendanceRow({
         (sibling) => sibling && !sibling.hasAttribute('data-attendance-exiting'),
       )
       const nextFocus =
-        neighbor?.querySelector<HTMLButtonElement>('.attendance-segment[tabindex="0"]') ??
+        neighbor?.querySelector<HTMLButtonElement>('.attendance-present:enabled') ??
         row.closest('section')?.querySelector<HTMLButtonElement>('.attendance-filter-trigger')
       nextFocus?.focus({ preventScroll: true })
     }
@@ -82,7 +81,7 @@ export function AttendanceRows({
   canCorrect: boolean
   disabled?: boolean
   onOpenStudent: (id: string, element: HTMLElement) => void
-  onMark: (id: string, value: string[]) => void
+  onMark: (id: string, status: 'present' | null) => void
   onCorrect: (id: string) => void
   exitingRows?: ReadonlySet<string>
 }) {
@@ -144,6 +143,9 @@ export function AttendanceRows({
                         </button>
                         {status === 'excused' && (
                           <span className="attendance-excused-cue">{t('excused')}</span>
+                        )}
+                        {status === 'absent' && (
+                          <span className="attendance-absent-cue">{t('absent')}</span>
                         )}
                       </div>
                       <span className="attendance-mobile-badge">
@@ -209,28 +211,22 @@ export function AttendanceRows({
                               <Pencil size={16} aria-hidden="true" />
                             </button>
                           )}
-                          <ToggleGroup
-                            className="attendance-segments"
-                            aria-label={`${t('Attendance for')} ${row.name}`}
-                            value={status === 'present' || status === 'absent' ? [status] : []}
-                            disabled={disabled}
-                            onValueChange={(value) => onMark(row.id, value)}
-                          >
-                            {(['present', 'absent'] as const).map((status) => {
-                              const Icon = status === 'present' ? Check : X
-                              return (
-                                <Toggle
-                                  key={status}
-                                  value={status}
-                                  className={`attendance-segment attendance-segment-${status}`}
-                                  aria-label={t(status)}
-                                  title={t(status)}
-                                >
-                                  <Icon size={18} aria-hidden="true" />
-                                </Toggle>
-                              )
-                            })}
-                          </ToggleGroup>
+                          <div role="group" aria-label={`${t('Attendance for')} ${row.name}`}>
+                            <Toggle
+                              className="attendance-present"
+                              aria-label={t('present')}
+                              title={t('present')}
+                              pressed={status === 'present'}
+                              disabled={disabled}
+                              onPressedChange={(pressed) =>
+                                onMark(row.id, pressed ? 'present' : null)
+                              }
+                            >
+                              {status === 'present' && (
+                                <Check size={22} strokeWidth={2.5} aria-hidden="true" />
+                              )}
+                            </Toggle>
+                          </div>
                         </div>
                       </div>
                     </div>

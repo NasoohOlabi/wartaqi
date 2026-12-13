@@ -157,6 +157,7 @@ export function useLedger(
   const [roster, setRoster] = useState<NeonRosterStudent[]>([])
   const [courses, setCourses] = useState<Course[]>([])
   const [enrollments, setEnrollments] = useState<Enrollment[]>([])
+  const [peerSessionDates, setPeerSessionDates] = useState<NeonSnapshot['peerSessionDates']>()
   const [pending, setPending] = useState<LedgerEvent[]>([])
   const [storageBlocked, setStorageBlocked] = useState(() =>
     !navigator.locks ? locksUnavailableMessage : '',
@@ -236,6 +237,7 @@ export function useLedger(
     setRoster(snapshot.students)
     setCourses(snapshot.courses)
     setEnrollments(snapshot.enrollments)
+    setPeerSessionDates(snapshot.peerSessionDates)
     setLoaded(true)
   }, [])
   useEffect(() => {
@@ -1167,6 +1169,7 @@ export function useLedger(
     roster,
     courses,
     enrollments,
+    peerSessionDates,
     snapshotTeacher,
     pending,
     storageBlocked,

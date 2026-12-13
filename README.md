@@ -20,7 +20,7 @@ An administrator sends an invitation. The recipient signs in with their verified
 
 ## From a class session to follow-up
 
-Open **Attendance**, choose an open course and a session date, then tap **Present**, **Absent**, or **Excused**. Each tap saves on the device. Tap the selected status again to clear it. You can add a tagged student note from the same row, even if you leave attendance unmarked.
+Open **Attendance**, choose an open course and date, then tap **Present** for each student who attended. Tap again to clear. Open a student's name to mark **Excused** or add a tagged note. Once anyone has a saved mark, unchecked active members count as **Absent** on that course date. This includes past dates. Dates with no remaining marks do not count.
 
 ```mermaid
 flowchart TD

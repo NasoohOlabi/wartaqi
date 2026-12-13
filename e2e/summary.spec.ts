@@ -230,7 +230,7 @@ test('summary counts all dates for the selected course and ignores saved filters
   await expectSummaryLayout(page, false, wide)
   const row = page.getByRole('row', { name: /Synthetic Student/ })
   await expect(row).toContainText('Synthetic Student')
-  await expect(row.locator('td')).toHaveText(['2', '0', '0', '2'])
+  await expect(row.locator('td')).toHaveText(['2', '1', '0', '2'])
   await expect(row.locator('td').first()).toHaveCSS('text-align', wide ? 'center' : 'start')
   await expect(page.getByRole('row', { name: /Former Student/ }).locator('td')).toHaveText([
     '0',
@@ -238,9 +238,11 @@ test('summary counts all dates for the selected course and ignores saved filters
     '1',
     '0',
   ])
-  await expect(page.getByText('No explicit absences recorded.')).toBeVisible()
-  await page.getByText('2026-11-01 \u00b7 Absent: 0, Excused: 1, Recorded: 1').click()
-  await expect(page.getByText('Former Student', { exact: true }).first()).toBeVisible()
+  const absence = page.getByText(/^2026-11-01 · Absent: 1, Excused: 1/)
+  await absence.click()
+  const absenceDetails = absence.locator('..')
+  await expect(absenceDetails.getByText('Former Student', { exact: true })).toBeVisible()
+  await expect(absenceDetails.getByText('Synthetic Student', { exact: true })).toBeVisible()
   await expect(page.getByLabel('Find a student')).toBeHidden()
   await expect(page.locator('label').filter({ hasText: 'All groups' })).toBeHidden()
   await expect(page.getByLabel('From', { exact: true })).toHaveCount(0)
@@ -248,14 +250,14 @@ test('summary counts all dates for the selected course and ignores saved filters
   await expect(page.getByRole('alert')).toHaveCount(0)
   await expect(page.getByRole('img', { name: /Attendance chart/i })).toHaveCount(0)
   await page.reload()
-  await expect(row.locator('td')).toHaveText(['2', '0', '0', '2'])
+  await expect(row.locator('td')).toHaveText(['2', '1', '0', '2'])
   await mkdir('.artifacts/verification', { recursive: true })
   await page.screenshot({
     path: `.artifacts/verification/summary-absences-${testInfo.project.name}-en.png`,
     fullPage: true,
   })
   await clickAccountAction(page, '\u0627\u0644\u0639\u0631\u0628\u064a\u0629')
-  await expect(row.locator('td')).toHaveText(['2', '0', '0', '2'])
+  await expect(row.locator('td')).toHaveText(['2', '1', '0', '2'])
   await expectSummaryLayout(page, true, wide)
   await expect(
     page
@@ -324,7 +326,7 @@ test('a direct Charts link uses the focused all-date attendance summary', async 
   await openSummary(page, 'administrator', 'charts')
   await expect(page.getByRole('heading', { level: 1, name: 'Charts' })).toBeVisible()
   const data = page.getByRole('list', { name: 'Chart data' })
-  await expect(data).toContainText('2/2')
+  await expect(data).toContainText('2/3')
   await expect(data).toContainText('0/1')
   await expect(page.getByRole('link', { name: 'Download chart 1 as PNG' })).toBeVisible()
 })
@@ -361,11 +363,11 @@ test('read-only teacher opens all attendance charts and downloads or shares any 
   const data = page.getByRole('list', { name: 'Chart data' })
   await expect(charts).toHaveCount(4)
   await expect(data).toHaveCount(4)
-  await expect(data.first()).toContainText('100%')
-  await expect(data.first()).toContainText('2/2')
+  await expect(data.first()).toContainText('42.9%')
+  await expect(data.first()).toContainText('2/7')
   await expect(data.first()).toContainText('0/1')
   await expect(data.last()).toContainText('Student 24')
-  await expect(data.last()).toContainText('No records')
+  await expect(data.last()).toContainText('0/7')
   for (const list of await data.all())
     await expect(list).not.toContainText(/Former Student|Synthetic Student|Peer \d+/)
   await expect(page.getByLabel('Highlight one student by name')).toHaveCount(0)

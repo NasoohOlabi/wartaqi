@@ -92,18 +92,22 @@ export async function mockDashboardAbsences(page: Page) {
     )
   }
   for (const date of missedDates) {
-    mark('Ahmad', date, 'present')
-    for (const name of sharedAbsenceNames) mark(name, date, 'absent')
+    for (const name of ['Ahmad', 'Earlier absence', 'Future absence']) mark(name, date, 'present')
+    // Saved absences and unchecked students with the same dates share a group.
+    mark('Omar', date, 'absent')
   }
-  for (const date of missedDates.slice(1)) {
-    mark('Bilal', date, 'absent')
-    mark('Dana', date, 'absent')
-  }
+  mark('Bilal', missedDates[0], 'present')
   mark('Dana', missedDates[0], 'excused')
-  for (const [index, name] of patterns.entries()) {
-    for (const [dayIndex, date] of missedDates.entries()) {
-      if (dayIndex !== index + 1) mark(name, date, 'absent')
-    }
+  for (const [index, name] of patterns.entries()) mark(name, missedDates[index + 1], 'present')
+  for (const name of [
+    'Ahmad',
+    ...sharedAbsenceNames,
+    'Bilal',
+    'Dana',
+    ...patterns,
+    'Future absence',
+  ]) {
+    mark(name, earlierDate, 'present')
   }
   mark('Earlier absence', earlierDate, 'absent')
   mark('Future absence', '2026-12-13', 'absent')
