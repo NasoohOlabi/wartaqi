@@ -134,12 +134,14 @@ export const courseBoardSchema = z.object({
 })
 export type Course = z.infer<typeof courseSchema>
 export type Enrollment = z.infer<typeof enrollmentSchema>
+export const peerSessionDatesSchema = z.record(z.uuid(), z.array(z.iso.date()))
 export const neonSnapshotSchema = z.object({
   teacher: neonTeacherSchema,
   students: z.array(neonStudentSchema),
   events: z.array(eventSchema),
   courses: z.array(courseSchema).default([]),
   enrollments: z.array(enrollmentSchema).default([]),
+  peerSessionDates: peerSessionDatesSchema.optional(),
 })
 export const neonBatchSchema = z.object({ events: z.array(eventSchema).min(1).max(500) })
 export const neonErrorSchema = z.object({ error: z.string() })

@@ -332,7 +332,7 @@ impl Backend for Sessions {
                     .unwrap();
                 json!({"course":course,"date":args["date"],"session":[
                     {"name":"Demo Nour","status":"present"},
-                    {"name":"Demo Lina","status":"absent"},
+                    {"name":"Demo Lina","status":"absent","savedStatus":"unmarked"},
                     {"name":"Demo Sami","status":"excused"},
                     {"name":"Demo Amal","status":"unmarked"},
                 ]})
@@ -401,6 +401,11 @@ async fn website_prompts_use_the_same_verified_session_path_with_or_without_a_pr
             absent,
             format!("اسم 6 — {yesterday}\nAbsent: 1\nDemo Lina: Absent")
         );
+        let unmarked = ask(&agent, &backend, "what about unmarked?", &mut context).await?;
+        assert_eq!(
+            unmarked,
+            format!("اسم 6 — {yesterday}\nUnmarked: 2\nDemo Lina: Unmarked\nDemo Amal: Unmarked")
+        );
 
         let new_report = ask(
             &agent,
@@ -425,6 +430,7 @@ async fn website_prompts_use_the_same_verified_session_path_with_or_without_a_pr
         assert_eq!(
             backend.session_calls(),
             [
+                json!({"courseId":COURSE,"date":yesterday,"view":"session","language":"en"}),
                 json!({"courseId":COURSE,"date":yesterday,"view":"session","language":"en"}),
                 json!({"courseId":COURSE,"date":yesterday,"view":"session","language":"en"}),
                 json!({"courseId":COURSE,"date":yesterday,"view":"session","language":"en"}),
@@ -575,7 +581,7 @@ async fn model_needs_relevant_evidence_for_complex_attendance_answers() -> Resul
         let prompt = request["messages"][0]["content"].as_str().unwrap();
         assert!(definitions.contains("get_course_attendance_view"));
         assert!(!definitions.contains("sync_attendance"));
-        assert!(prompt.contains("Never treat Unmarked as Absent"));
+        assert!(prompt.contains("status absent and savedStatus unmarked"));
         assert!(prompt.contains("Asia/Damascus"));
     }
     server.abort();
@@ -1035,4 +1041,23 @@ fn live_schemas_validate_versions_and_fail_closed_on_unlisted_fields() -> Result
     assert!(has_private_input("041 111 1111"));
     assert!(has_private_input("student@example.invalid"));
     Ok(())
+}
+
+#[test]
+fn inferred_absence_does_not_replace_the_saved_write_version() {
+    let cleared = "10000000-0000-4000-8000-000000000005";
+    let mut source = json!({
+        "course":{"id":COURSE,"name":"Demo Course","open":true},"date":DATE,
+        "session":[{"name":"Demo Student","studentId":STUDENT,"enrollmentId":ENROLLMENT,
+            "status":"absent","savedStatus":"unmarked","eventId":null}]
+    });
+    let mut draft = json!({"records":[{
+        "event":{"payload":{"kind":"attendance","studentId":STUDENT,"enrollmentId":ENROLLMENT,"date":DATE,"status":"present"}},
+        "expectedEventId":null
+    }]});
+    assert!(attendance::matches_source(&draft, &source));
+    source["session"][0]["eventId"] = json!(cleared);
+    assert!(!attendance::matches_source(&draft, &source));
+    draft["records"][0]["expectedEventId"] = json!(cleared);
+    assert!(attendance::matches_source(&draft, &source));
 }

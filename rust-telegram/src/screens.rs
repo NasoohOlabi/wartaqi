@@ -235,6 +235,8 @@ struct Notebook {
     students: Vec<Student>,
     enrollments: Vec<Enrollment>,
     events: Vec<Event>,
+    #[serde(default, rename = "peerSessionDates")]
+    peer_session_dates: HashMap<String, Vec<NaiveDate>>,
 }
 
 #[derive(Deserialize)]
@@ -831,6 +833,43 @@ fn projected_marks(events: &[Event]) -> HashMap<MarkKey<'_>, Mark<'_>> {
         .collect()
 }
 
+fn recorded_dates(
+    notebook: &Notebook,
+    course: &str,
+    marks: &HashMap<MarkKey<'_>, Mark<'_>>,
+) -> HashSet<NaiveDate> {
+    let members: HashSet<_> = notebook
+        .enrollments
+        .iter()
+        .filter(|entry| entry.course_id == course)
+        .map(|entry| entry.id.as_str())
+        .collect();
+    marks
+        .iter()
+        .filter_map(|((_, enrollment, day), (_, status))| {
+            (status.is_some() && members.contains(enrollment.as_ref()?)).then_some(*day)
+        })
+        .collect()
+}
+
+#[test]
+fn summary_combines_visible_marks_with_dates_outside_the_roster() {
+    let notebook: Notebook = serde_json::from_value(json!({
+        "courses": [{"id":"c","name":"Course","open":true}],
+        "students": [{"studentId":"s","name":"Salma","active":true,"group":""}],
+        "enrollments": [{"id":"e","courseId":"c","studentId":"s","active":true}],
+        "events": [{"id":"mark","payload":{"kind":"attendance","studentId":"s","enrollmentId":"e","date":"2026-01-03","status":"present"}}],
+        "peerSessionDates": {"e":["2026-01-01","2026-01-03"]}
+    })).unwrap();
+    let page = summary(
+        Language::En,
+        &Action::new("nb.summary.course").arg("courseId", "c"),
+        &notebook,
+        false,
+    );
+    assert!(page.text.contains("Present 1 · Absent 1 · Excused 0"));
+}
+
 fn summary(
     lang: Language,
     action: &Action,
@@ -864,17 +903,20 @@ fn summary(
                     .students
                     .iter()
                     .find(|s| s.student_id == entry.student_id)
-                    .map(|student| (student, Some(entry.id.as_str())))
+                    .map(|student| (student, Some(entry)))
             })
             .collect()
     };
     let marks = projected_marks(&notebook.events);
+    let dates = recorded_dates(notebook, course_id, &marks);
     let index = page(action);
     let mut lines = vec![short(heading, 200)];
     for (student, enrollment) in entries.iter().skip(index * PAGE).take(PAGE) {
         let mut counts = [0; 3];
         for (&(student_id, enrollment_id, _), &(_, status)) in &marks {
-            if student_id == student.student_id && enrollment_id == *enrollment {
+            if student_id == student.student_id
+                && enrollment_id == enrollment.map(|e| e.id.as_str())
+            {
                 match status {
                     Some(Status::Present) => counts[0] += 1,
                     Some(Status::Absent) => counts[1] += 1,
@@ -882,6 +924,13 @@ fn summary(
                     None => {}
                 }
             }
+        }
+        if let Some(entry) = enrollment.filter(|e| e.active && student.active) {
+            let mut sessions = dates.clone();
+            if let Some(peers) = notebook.peer_session_dates.get(&entry.id) {
+                sessions.extend(peers);
+            }
+            counts[1] = sessions.len().saturating_sub(counts[0] + counts[2]);
         }
         lines.push(format!(
             "{}: {} {} · {} {} · {} {}",

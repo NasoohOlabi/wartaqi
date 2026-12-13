@@ -1,3 +1,4 @@
+import { effectiveAttendance } from '../../shared/effectiveAttendance'
 import {
   neonSnapshotSchema,
   neonStudentAttendanceSchema,
@@ -230,9 +231,15 @@ export async function attendanceWorkflow(ctx: BotContext, snapshot: NeonSnapshot
       ? snapshot.students.map((s) => ({ id: '', studentId: s.studentId }))
       : snapshot.enrollments.filter((e) => e.courseId === course?.id)
     const index = page(args.page)
+    const attendance = effectiveAttendance(
+      projection.attendance,
+      snapshot.enrollments,
+      snapshot.students,
+      snapshot.peerSessionDates,
+    )
     const lines = entries.slice(index * pageSize, (index + 1) * pageSize).map((e) => {
       const name = snapshot.students.find((s) => s.studentId === e.studentId)?.name ?? '—'
-      const marks = projection.attendance.filter((a) =>
+      const marks = attendance.filter((a) =>
         previous
           ? a.value.studentId === e.studentId && !a.value.enrollmentId
           : a.value.enrollmentId === e.id,

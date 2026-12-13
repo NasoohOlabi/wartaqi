@@ -356,6 +356,141 @@ parity(
         ],
       })
 
+      const peer = uuid()
+      const peerEnrollment = uuid()
+      const peerWithdrawnCourse = uuid()
+      const past = '2025-11-12'
+      const portal = '/api/student/attendance'
+      const insertPeerEvent = async (payload: object, enrollment: string | null = null) => {
+        const id = uuid()
+        const row = await pool.query(
+          "INSERT INTO events (id,teacher_id,student_id,enrollment_id,actor,client_time,payload) VALUES ($1,$2,$3,$4,'Private peer teacher',now(),$5) RETURNING payload_packed",
+          [id, teacherId, peer, enrollment, payload],
+        )
+        return { id, packed: row.rows[0].payload_packed }
+      }
+      const peerMark = (day: string, status: 'late' | null, enrollmentId?: string) =>
+        insertPeerEvent(
+          { kind: 'attendance', studentId: peer, date: day, status, enrollmentId },
+          enrollmentId,
+        )
+      const reverse = (target: { id: string }) =>
+        insertPeerEvent({ kind: 'reversal', targetId: target.id, reason: 'Undo peer mark' })
+      try {
+        await pool.query("INSERT INTO students (id,name,active) VALUES ($1,'Private peer',false)", [
+          peer,
+        ])
+        await pool.query(
+          'INSERT INTO course_enrollments (id,course_id,student_id,active) VALUES ($1,$2,$3,false),($4,$5,$3,true)',
+          [peerEnrollment, courseIds[0], peer, peerWithdrawnCourse, courseIds[2]],
+        )
+        const initialPortal = await fetch(`${rust.origin}${portal}`, { headers: student })
+        const firstTag = z.string().parse(initialPortal.headers.get('etag'))
+        const explicit = await initialPortal.json()
+        const historical = await insertPeerEvent(
+          {
+            kind: 'attendance',
+            studentId: peer,
+            date: past,
+            status: 'late',
+            enrollmentId: peerEnrollment,
+            legacyField: true,
+          },
+          peerEnrollment,
+        )
+        const current = await peerMark(date, 'late', peerEnrollment)
+        expect(historical.packed).toBe(false)
+        expect(current.packed).toBe(true)
+        expect((await peerMark(past, 'late')).packed).toBe(false)
+        await peerMark(past, 'late', peerWithdrawnCourse)
+        const inferred = (day: string) => ({
+          date: day,
+          status: 'absent',
+          enrollmentId: enrollmentIds[0],
+          course: 'algebra',
+        })
+        const bothDates = {
+          ...explicit,
+          attendance: [...explicit.attendance, inferred(past), inferred(date)],
+        }
+        const conditional = await fetch(`${rust.origin}${portal}`, {
+          headers: { ...student, 'if-none-match': firstTag },
+        })
+        expect(conditional.status).toBe(200)
+        expect(conditional.headers.get('etag')).not.toBe(firstTag)
+        expect(await conditional.json()).toEqual(bothDates)
+        expect(await same(portal, 200, { headers: student })).toEqual(bothDates)
+        const { token } = z
+          .object({ token: z.string() })
+          .parse(
+            await (
+              await fetch(
+                `${origin}/api/telegram/student`,
+                ingest({ action: 'login', phone: '+12025550183' }),
+              )
+            ).json(),
+          )
+        telegramGrants.push(
+          `wartaq:telegram:${createHash('sha256').update(token).digest('hex')}:${users[2]}`,
+        )
+        expect(
+          await same('/api/telegram/student', 200, ingest({ action: 'attendance', token })),
+        ).toEqual(bothDates)
+
+        const teacherView = neonSnapshotSchema.parse(
+          await same('/api/notebook', 200, { headers: teacher }),
+        )
+        expect(teacherView.peerSessionDates).toEqual({ [enrollmentIds[0]]: [past, date] })
+        expect(teacherView.students.map(({ studentId }) => studentId)).not.toContain(peer)
+        expect(teacherView.enrollments.map(({ id }) => id)).not.toContain(peerEnrollment)
+        expect(teacherView.events.map(({ id }) => id)).toEqual(events.map(({ id }) => id))
+        const replay = await same(
+          '/api/events',
+          200,
+          jsonPost(teacher, {
+            events: [{ ...teacherView.events[0], clientTime: '2026-11-20T06:05:04.123456Z' }],
+          }),
+        )
+        expect(neonSnapshotSchema.parse(replay)).toEqual(teacherView)
+
+        await pool.query(
+          `INSERT INTO events (id,teacher_id,student_id,actor,client_time,payload)
+           SELECT gen_random_uuid(),$1::uuid,$2::uuid,'Synthetic teacher',now(),
+                  jsonb_build_object('kind','contact_receipt','fingerprint',repeat('a',64))
+           FROM generate_series(1,8001)`,
+          [teacherId, peer],
+        )
+        const focused = await fetch(
+          `${rust.origin}/api/notebook?focusView=student&focusStudent=${studentId}`,
+          { headers: admin },
+        )
+        expect(focused.status).toBe(200)
+        const focusedBody = await focused.json()
+        expect(focusedBody.focus).toEqual({
+          kind: 'student',
+          sessionDates: { [enrollmentIds[0]]: [past, date] },
+        })
+        expect(neonSnapshotSchema.parse(focusedBody).events).toEqual(teacherView.events)
+
+        const clear = await peerMark(date, null, peerEnrollment)
+        expect(await same(portal, 200, { headers: student })).toEqual({
+          ...explicit,
+          attendance: [...explicit.attendance, inferred(past)],
+        })
+        await reverse(clear)
+        expect(await same(portal, 200, { headers: student })).toEqual(bothDates)
+        await reverse(current)
+        await reverse(historical)
+        expect(await same(portal, 200, { headers: student })).toEqual(explicit)
+        expect(
+          neonSnapshotSchema.parse(await same('/api/notebook', 200, { headers: teacher })).events,
+        ).toEqual(teacherView.events)
+      } finally {
+        await pool.query('DELETE FROM events WHERE student_id=$1', [peer])
+        await pool.query('DELETE FROM course_enrollments WHERE student_id=$1', [peer])
+        await pool.query('DELETE FROM students WHERE id=$1', [peer])
+      }
+
       const post = (headers: typeof teacher, body: unknown): RequestInit => ({
         method: 'POST',
         headers: { ...headers, 'Content-Type': 'application/json' },

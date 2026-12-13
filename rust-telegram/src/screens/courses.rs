@@ -728,10 +728,7 @@ fn grades(state: &CourseScreen<'_>, input: Option<&str>) -> Result<Screen> {
 
 fn readiness(state: &CourseScreen<'_>, notebook: &Notebook, enrollments: &[Value]) -> Screen {
     let records = projected_marks(&notebook.events);
-    let attended: HashSet<_> = records
-        .iter()
-        .filter_map(|((_, id, _), (_, mark))| if mark.is_some() { *id } else { None })
-        .collect();
+    let has_session = !recorded_dates(notebook, state.id, &records).is_empty();
     let mut total = 0;
     let mut missing = [0; 3];
     let mut low = [0; 2];
@@ -760,7 +757,7 @@ fn readiness(state: &CourseScreen<'_>, notebook: &Notebook, enrollments: &[Value
                 }
             }
         }
-        if !attended.contains(string(enrollment, "id")) {
+        if !has_session {
             missing[2] += 1;
         }
     }

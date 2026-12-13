@@ -5,7 +5,9 @@ use serde_json::{Value, json};
 
 use crate::{
     ledger,
-    mcp_notebook::{Projection, array, choice, integer, optional_uuid, rank_students, string},
+    mcp_notebook::{
+        AttendanceMark, Projection, array, choice, integer, optional_uuid, rank_students, string,
+    },
     mcp_operations::text,
 };
 
@@ -156,7 +158,7 @@ impl<'a> Dataset<'a> {
             .iter()
             .filter(|entry| entry["courseId"] == course_id)
             .collect();
-        let projection = Projection::new(array(notebook, "events")?);
+        let projection = Projection::new(notebook)?;
         Ok(Self {
             course,
             entries,
@@ -165,12 +167,13 @@ impl<'a> Dataset<'a> {
         })
     }
 
-    fn marks_by_enrollment(&self) -> HashMap<&str, Vec<&Value>> {
+    fn marks_by_enrollment(&self) -> HashMap<&str, Vec<AttendanceMark<'_>>> {
         let mut marks = HashMap::<_, Vec<_>>::new();
-        for (_, value) in self.projection.attendance() {
-            if let Some(id) = value["enrollmentId"].as_str() {
-                marks.entry(id).or_default().push(value);
-            }
+        for mark in self
+            .projection
+            .attendance(Some(string(self.course, "id")), None)
+        {
+            marks.entry(mark.enrollment).or_default().push(mark);
         }
         marks
     }
@@ -185,19 +188,10 @@ struct Attendance {
 }
 
 impl Attendance {
-    fn from_marks(marks: &[&Value]) -> Self {
-        let present = marks
-            .iter()
-            .filter(|value| value["status"] == "present")
-            .count();
-        let absent = marks
-            .iter()
-            .filter(|value| value["status"] == "absent")
-            .count();
-        let excused = marks
-            .iter()
-            .filter(|value| value["status"] == "excused")
-            .count();
+    fn from_marks(marks: &[AttendanceMark<'_>]) -> Self {
+        let present = marks.iter().filter(|mark| mark.status == "present").count();
+        let absent = marks.iter().filter(|mark| mark.status == "absent").count();
+        let excused = marks.iter().filter(|mark| mark.status == "excused").count();
         let total = marks.len();
         let ratio = (total > 0).then(|| present as f64 / total as f64 * 100.0);
         Self {
@@ -239,7 +233,7 @@ fn absent_scores(entry: &Value) -> bool {
     entry["active"] == true && (entry["practical"].is_null() || entry["theory"].is_null())
 }
 
-fn readiness(course: &Value, entry: &Value, marks: &[&Value]) -> [bool; 5] {
+fn readiness(course: &Value, entry: &Value, marks: &[AttendanceMark<'_>]) -> [bool; 5] {
     let theory = entry["theory"].as_f64();
     let practical = entry["practical"].as_f64();
     [
@@ -450,7 +444,7 @@ pub(crate) fn export(data: &Value, filter: &Value) -> Result<Value, &'static str
         if filter["result"] != "all" && filter["result"] != result {
             continue;
         }
-        let row = |mark: &Value| {
+        let row = |mark: Option<&AttendanceMark<'_>>| {
             columns
                 .iter()
                 .map(|value| match value.as_str().unwrap_or_default() {
@@ -471,8 +465,8 @@ pub(crate) fn export(data: &Value, filter: &Value) -> Result<Value, &'static str
                     "total" => json!(attendance.total),
                     "ratio" => json!(attendance.ratio),
                     "result" => json!(label(result, ar)),
-                    "date" => json!(string(mark, "date")),
-                    "mark" => json!(label(string(mark, "status"), ar)),
+                    "date" => json!(mark.map_or("", |mark| mark.date)),
+                    "mark" => json!(label(mark.map_or("", |mark| mark.status), ar)),
                     "rosterLevel" => json!(string(student, "group")),
                     "studentActive" => json!(if student.is_null() {
                         ""
@@ -489,20 +483,16 @@ pub(crate) fn export(data: &Value, filter: &Value) -> Result<Value, &'static str
                 .collect::<Vec<_>>()
         };
         if report == "attendance" {
-            for mark in marks.iter().copied().filter(|mark| {
-                mark["studentId"] == id
-                    && filter["from"]
-                        .as_str()
-                        .is_none_or(|from| string(mark, "date") >= from)
-                    && filter["to"]
-                        .as_str()
-                        .is_none_or(|to| string(mark, "date") <= to)
-                    && (filter["mark"] == "all" || filter["mark"] == mark["status"])
+            for mark in marks.iter().filter(|mark| {
+                mark.student == id
+                    && filter["from"].as_str().is_none_or(|from| mark.date >= from)
+                    && filter["to"].as_str().is_none_or(|to| mark.date <= to)
+                    && (filter["mark"] == "all" || filter["mark"] == mark.status)
             }) {
-                rows.push(row(mark));
+                rows.push(row(Some(mark)));
             }
         } else {
-            rows.push(row(&Value::Null));
+            rows.push(row(None));
         }
     }
     if filter["format"] == "rows" {
@@ -558,4 +548,59 @@ pub(crate) fn export(data: &Value, filter: &Value) -> Result<Value, &'static str
     Ok(
         json!({"content":[{"type":"resource","resource":{"uri":format!("wartaq://courses/{course_id}/{report}.xlsx"),"mimeType":"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet","blob":blob}}]}),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn grades_readiness_and_exports_include_inferred_absences() {
+        let course = "10000000-0000-4000-8000-000000000001";
+        let students = [
+            json!({"studentId":"one","name":"A","active":true}),
+            json!({"studentId":"two","name":"B","active":true}),
+            json!({"studentId":"historical","name":"C","active":true}),
+        ];
+        let enrollment = |id, student, active| json!({"id":id,"studentId":student,"courseId":course,"active":active,"theory":90,"practical":90,"level":""});
+        let data = json!({
+            "notebook":{
+                "courses":[{"id":course,"open":true,"attendanceMinimum":70}],
+                "students":students,
+                "enrollments":[enrollment("a","one",true),enrollment("b","two",true),enrollment("c","historical",false)],
+                "events":[
+                    {"id":"past","payload":{"kind":"attendance","studentId":"one","enrollmentId":"a","date":"2026-01-03","status":"present"}},
+                    {"id":"future","payload":{"kind":"attendance","studentId":"historical","enrollmentId":"c","date":"2030-01-01","status":"present"}}
+                ]
+            },
+            "admin":{"students":students,"accounts":[]}
+        });
+        let filter = workflow_filter(&json!({"courseId":course})).unwrap();
+        let grades = workflow(&data, &filter).unwrap();
+        assert_eq!(
+            grades["rows"][0]["attendance"],
+            json!({"present":1,"absent":1,"excused":0,"total":2,"ratio":50.0})
+        );
+        assert_eq!(grades["rows"][0]["calculatedResult"], "fail");
+        assert_eq!(grades["rows"][1]["attendance"]["absent"], 2);
+        assert_eq!(grades["rows"][1]["calculatedResult"], "fail");
+        assert_eq!(grades["rows"][2]["calculatedResult"], "pass");
+        assert_eq!(grades["rows"][2]["attendance"]["absent"], 0);
+
+        let filter = workflow_filter(&json!({"courseId":course,"view":"readiness"})).unwrap();
+        let readiness = workflow(&data, &filter).unwrap();
+        assert_eq!(readiness["readiness"]["missingAttendance"], 0);
+        assert_eq!(readiness["readiness"]["total"], 2);
+
+        let filter = export_filter(&json!({
+            "courseId":course,"report":"attendance","mark":"absent","from":"2030-01-01","columns":["firstName","date","mark"]
+        })).unwrap();
+        let export = export(&data, &filter).unwrap();
+        let report: Value =
+            serde_json::from_str(export["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(
+            report["rows"],
+            json!([["A", "2030-01-01", "Absent"], ["B", "2030-01-01", "Absent"]])
+        );
+    }
 }

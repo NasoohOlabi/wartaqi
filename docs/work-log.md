@@ -3490,3 +3490,9 @@ Focused tests passed for both admin entry points on desktop and emulated phones,
 The owner asked for the Attendance Session list to open in teacher order. The built-in order uses teacher name, then student name within each teacher's rows, with unassigned students last. Personal defaults and explicit sorts in copied links still take precedence.
 
 Passed 14 focused Chromium checks on desktop and emulated phones, covering the English and Arabic Attendance views, personal defaults, reset, filters and copied links. The full release gate passed with 184 unit tests, 10 collector tests, 448 browser tests, 25 optional unit skips, 10 browser skips, artifact checks, secret scans and the dependency audit. Physical phones and live authenticated records were outside these checks. The PR records the Railway deployment verification.
+
+## 2026-12-13 19:54 Asia/Damascus - Count unchecked active students on recorded course dates
+
+The owner chose Ashbal's attendance rule for current and historical dates. Derive absences from surviving course marks while retaining explicit events, clear versions and correction targets. Include dates established outside the visible roster without exposing classmates' records. Apply the rule to private student reads, assistant and Telegram reports, exports, grades and automatic promotion. An explicit grade decision still wins. No backfill or schema change.
+
+Passed 78 Rust server tests, 36 assistant tests and 28 Telegram tests. Disposable PostgreSQL 17 checks passed for the Node course and notebook handlers, Rust and Node HTTP parity, MCP and Telegram. The first combined run timed out with an unoptimized build and left synthetic rows behind. Reran on fresh databases with separate Node and Rust servers and optimized password hashing. Verified corrections, past dates, permissions and course closure. Synthetic records only. Browser and release verification continue with the roll-call changes.

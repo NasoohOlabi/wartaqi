@@ -60,6 +60,7 @@ import {
 } from '../shared/offlineStudent'
 import { validateAssignedPayloads } from '../shared/roster'
 import { courseAttendance, effectiveGradeResult } from '../shared/courseGrading'
+import { effectiveAttendance } from '../shared/effectiveAttendance'
 import { gradeOperationSchema, gradePath, gradeRecoverySchema } from '../shared/gradeSync'
 
 const teacherRow = z.object({
@@ -146,10 +147,57 @@ async function courseBoard(
   return board
 }
 
+async function peerSessionDates(db: PoolClient, id: string, scope: 'student' | 'teacher') {
+  const recipient = scope === 'student' ? 's.id = $1' : 's.teacher_id = $1'
+  const peer =
+    scope === 'student' ? 's.id <> $1' : '(s.teacher_id IS DISTINCT FROM $1 OR NOT s.active)'
+  // Both storage layouts keep date and status in the payload. Resolve clears before filtering.
+  const { rows } = await db.query(
+    `WITH recipients AS MATERIALIZED (
+       SELECT ce.id, ce.course_id FROM course_enrollments ce JOIN students s ON s.id=ce.student_id
+       WHERE ce.active AND s.active AND ${recipient}
+     ), latest AS (
+       SELECT DISTINCT ON (ce.id, e.payload->>'date')
+         ce.course_id, e.payload->>'date' AS day, e.payload->>'status' AS status
+       FROM (SELECT DISTINCT course_id FROM recipients) courses
+       JOIN course_enrollments ce ON ce.course_id=courses.course_id
+       JOIN students s ON s.id=ce.student_id
+       JOIN events e ON e.enrollment_id=ce.id AND e.student_id=ce.student_id
+       WHERE ${peer} AND e.payload->>'kind'='attendance'
+         AND (e.payload_packed OR e.payload->>'studentId'=e.student_id::text)
+         AND NOT EXISTS (
+           SELECT 1 FROM events r WHERE r.student_id=e.student_id
+             AND r.payload->>'kind'='reversal' AND r.payload->>'targetId'=e.id::text
+             AND r.sequence > e.sequence
+         )
+       ORDER BY ce.id, e.payload->>'date', e.sequence DESC
+     ), session_days AS (
+       SELECT DISTINCT course_id, day FROM latest
+       WHERE status IN ('present','absent','excused','early','late')
+     )
+     SELECT recipients.id AS enrollment_id, session_days.day
+     FROM recipients JOIN session_days USING (course_id)
+     ORDER BY 1, 2`,
+    [id],
+  )
+  const schema = z.array(z.object({ enrollment_id: z.uuid(), day: z.string().nullable() }))
+  const isoDate = z.iso.date()
+  const dates = new Map<string, string[]>()
+  for (const { enrollment_id, day } of schema.parse(rows)) {
+    const parsed = isoDate.safeParse(day)
+    if (!parsed.success) continue
+    const days = dates.get(enrollment_id)
+    if (days) days.push(parsed.data)
+    else dates.set(enrollment_id, [parsed.data])
+  }
+  return dates
+}
+
 async function snapshot(
   db: PoolClient,
   teacher: z.infer<typeof neonTeacherSchema>,
   includeInactiveStudents = false,
+  includePeerDates = false,
 ) {
   const scope =
     teacher.role === 'administrator'
@@ -207,11 +255,16 @@ async function snapshot(
         payload: e.payload,
       }),
     )
+  const peerDates =
+    includePeerDates && teacher.role === 'teacher'
+      ? await peerSessionDates(db, teacher.id, 'teacher')
+      : undefined
   return neonSnapshotSchema.parse({
     teacher,
     students,
     events,
     ...(await courseBoard(db, teacher, includeInactiveStudents)),
+    ...(peerDates?.size ? { peerSessionDates: Object.fromEntries(peerDates) } : {}),
   })
 }
 
@@ -577,7 +630,11 @@ async function manage(db: PoolClient, path: string, body: unknown, subject: stri
             payload: event.payload,
           }),
         )
-        const attendance = projectEvents(events).attendance
+        const attendance = effectiveAttendance(
+          projectEvents(events).attendance,
+          entries,
+          students.map(({ id, active }) => ({ studentId: id, active })),
+        )
         for (const entry of entries.filter((item) => item.active)) {
           if (
             effectiveGradeResult(course, entry, courseAttendance(attendance, entry).ratio) !==
@@ -934,16 +991,26 @@ async function studentAttendance(db: PoolClient, student: z.infer<typeof student
         )
       ).rows,
     )
-  const attendance = projectEvents(events).attendance.map(({ value }) => ({
-    date: value.date,
-    status: value.status,
-    ...(value.enrollmentId
-      ? {
-          enrollmentId: value.enrollmentId,
-          course: courseRows.find((entry) => entry.id === value.enrollmentId)?.name ?? null,
-        }
-      : {}),
-  }))
+  const courseNames = new Map(courseRows.map(({ id, name }) => [id, name]))
+  const projected = projectEvents(events)
+  const attendance: z.infer<typeof neonStudentAttendanceSchema>['attendance'] =
+    projected.attendance.map(({ value }) => ({
+      date: value.date,
+      status: value.status,
+      ...(value.enrollmentId
+        ? { enrollmentId: value.enrollmentId, course: courseNames.get(value.enrollmentId) ?? null }
+        : {}),
+    }))
+  const peerDates = await peerSessionDates(db, student.id, 'student')
+  for (const [enrollmentId, dates] of peerDates) {
+    const course = courseNames.get(enrollmentId)
+    if (course === undefined) continue
+    for (const date of dates) {
+      const key = attendanceScopeKey({ studentId: student.id, enrollmentId, date })
+      if (!projected.attendanceVersions.get(key)?.value)
+        attendance.push({ date, status: 'absent', enrollmentId, course })
+    }
+  }
   return neonStudentAttendanceSchema.parse({
     student: { studentId: student.id, name: student.name, group: student.group_name },
     attendance,
@@ -1128,7 +1195,11 @@ export function createHandler(
           await db.query('COMMIT')
           return reply(response)
         }
-        await db.query('BEGIN')
+        await db.query(
+          path === '/api/student/attendance' || path === '/api/notebook'
+            ? 'BEGIN ISOLATION LEVEL REPEATABLE READ'
+            : 'BEGIN',
+        )
         const editTime = request.headers.get('x-edit-time')
         const editId = request.headers.get('x-edit-id')
         if (editTime !== null || editId !== null) {
@@ -1617,7 +1688,7 @@ export function createHandler(
             ...(savedProfile ? { profile: savedProfile } : {}),
           })
         }
-        const current = await snapshot(db, teacher, !batch && !sync)
+        const current = await snapshot(db, teacher, !batch && !sync, path === '/api/notebook')
         if (sync) {
           const outcomes = []
           for (const { event, expectedEventId, expectedRevision, editTime } of sync.records) {
@@ -1790,7 +1861,7 @@ export function createHandler(
           batch && !teacher.canRead
             ? { saved: batch.events.length }
             : batch
-              ? await snapshot(db, teacher, true)
+              ? await snapshot(db, teacher, true, true)
               : current
         await db.query('COMMIT')
         return reply(response)
