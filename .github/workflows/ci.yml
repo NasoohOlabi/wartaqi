@@ -49,7 +49,7 @@ jobs:
             git diff --quiet --no-renames "$BASE_SHA" HEAD
             full_status=$?
             git diff --quiet --no-renames "$BASE_SHA" HEAD -- \
-              rust-telegram rust-common telegram/Dockerfile telegram/Dockerfile.dockerignore \
+              rust-telegram rust-common rust-agent telegram/Dockerfile telegram/Dockerfile.dockerignore \
               .dockerignore .github/workflows/ci.yml
             image_status=$?
             git diff --quiet --no-renames "$BASE_SHA" HEAD -- \
@@ -152,6 +152,7 @@ jobs:
         run: |
           cargo test --locked --manifest-path rust-sync/Cargo.toml
           cargo test --locked --manifest-path rust-sync/Cargo.toml -p wartaq-common
+          cargo test --locked --manifest-path rust-agent/Cargo.toml
 
   web-image:
     name: Production web image

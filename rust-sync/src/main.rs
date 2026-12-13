@@ -2,6 +2,7 @@ mod access;
 mod admin_accounts;
 mod api;
 mod assets;
+mod assistant;
 mod auth_browser;
 mod auth_get_session;
 mod auth_invitation_profile;
@@ -232,6 +233,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     )?;
     let routes = api.router();
     let pool = api.pool().clone();
+    let assistant = wartaq_agent::Agent::from_env().unwrap_or_else(|_| {
+        eprintln!("Assistant provider configuration unavailable; using built-in responses");
+        wartaq_agent::Agent::without_model()
+    });
+    let assistant_routes = assistant::router(pool.clone(), &origin, secret.clone(), assistant);
     let (hints, _) = tokio::sync::broadcast::channel(256);
     let (stop_polls, shutdown) = tokio::sync::watch::channel(());
     let push = message_push::Push::from_env()?;
@@ -286,7 +292,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let listener = tokio::net::TcpListener::bind(("0.0.0.0", port)).await?;
     let address = listener.local_addr()?;
     let task = tokio::spawn(listen(database_url, io.clone(), hints));
-    let mut app = Router::new().merge(routes).merge(message_routes);
+    let mut app = Router::new()
+        .merge(routes)
+        .merge(message_routes)
+        .merge(assistant_routes);
     let oauth_routes = oauth::router(
         pool.clone(),
         origin.parse()?,

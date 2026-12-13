@@ -3390,3 +3390,23 @@ The unchanged phone-link and administrator role journeys passed on desktop and m
 After #311 merged at `c61501e`, Railway skipped deployment because the English 320px Accounts check failed on main. The check could accidentally measure the temporary loading heading. Wait for the first account before measuring so it always checks the loaded toolbar. Give the Accounts and Students panels 8px more usable width at 22rem and below while preserving the original touch targets.
 
 The revised check reproduced the wrap on the earlier build in Linux Chromium. Eight targeted desktop and phone checks passed after the fix. Both mobile account journeys also passed three repeated runs and a separate run without web fonts. Inspected English and Arabic screenshots with synthetic data. Removed the temporary Linux browser containers. The full `npm run verify:release` passed, including 398 browser checks with 10 skips. Live sign-in and physical devices were not exercised.
+
+## 2026-12-13 13:23 Asia/Damascus - Share the restricted Wartaq assistant
+
+The owner wanted a bilingual assistant on the site and Telegram with only Wartaq MCP tools. Moved the Rust agent into one shared crate, added a server-only OpenAI Responses provider, and kept LM Studio and built-in help. Both channels limit tools to the current grant and an explicit allowlist. The model cannot select endpoints, run a shell, handle credentials or approve a write. Each service holds the draft, shows its own preview, rechecks access and consumes a separate confirmation once. The web adapter uses signed same-origin sessions. Telegram keeps encrypted state and its existing OAuth and phone grants.
+
+Added an English and Arabic dialog, manual administrator report downloads and explicit handling for lost confirmations. Updated both runtime images, CI, provider setup, security guidance and the offline inventory. No database changes. The sandbox is an application-level capability restriction within each service.
+
+Locked tests passed for the shared agent (12), Telegram (21) and web (71). Three MCP and Telegram integration cases passed with disposable PostgreSQL 17 at their original time limits after optimizing password hashing in the local Windows GNU build. The initial debug build had timed out in two cases. Checked English and Arabic desktop and emulated phone layouts. The release gate passed with 169 tests and 25 skips, 412 browser checks and 10 skips, artifact checks, secret scans and the dependency audit. The offline suite passed 38 checks with two skips.
+
+Used synthetic data for every record check. A live OpenAI read and follow-up succeeded. After clarifying the draft instruction, a natural-language request produced an attendance preview with no write before confirmation. Confirmation saved one event and replay returned 409. Two signed-in Chromium sessions separately verified delivery of the confirmed change from teacher to student through the Rust server. Removed the disposable database.
+
+Configured OpenAI privately for both Railway services for the next rollout. Both track main with Wait for CI. Provider response storage is disabled. Organization retention controls, physical phones and live Telegram delivery were outside these checks. Exact deployment and production health verification follow the merge.
+
+## 2026-12-13 13:39 Asia/Damascus - Require a current Wartaq login for chat
+
+The owner limited the assistant to signed-in users on both channels. Check access before built-in replies, before sending a follow-up to inference and before returning results or saving context. Telegram checks phone or OAuth access against Wartaq in both assistant modes. A phone login requires an active account. A roster-only student can still use the attendance menu. The private student check returns only the access decision. Sign-in commands remain available.
+
+The release suite passed with 169 tests and 25 skips, 412 browser checks and 10 skips, artifact checks, secret scans and the dependency audit. Locked Rust tests passed for the shared harness (14), web (71) and Telegram (24). Three MCP and Telegram integration cases passed. A synthetic HTTP check on the Rust server verified anonymous denial, a signed-in greeting and rejection after sign-out. It also checked the roster restriction, an account-bound phone login and immediate withdrawal. Two signed-in Chromium clients verified confirmation and student delivery. Removed the disposable PostgreSQL fixtures.
+
+The worker tests simulated private chats and a model call interrupted by revocation. They verified no second inference request, no answer delivery and no transcript. Live Telegram delivery and physical devices were not exercised. Deployment verification follows the merge.

@@ -29,11 +29,11 @@ Teacher phone sign-in uses the same classroom tools and assignment permissions a
 
 ## Ask about Wartaq
 
-Type a question directly in the private bot chat, such as **How do I take attendance?** or **كيف أسجّل الحضور؟**. You can get sign-in and menu help before linking your account. Once signed in, ask for a record you can access, then ask a follow-up. For example, ask who was absent from a course on one date and then ask **What about the next day?**
+Sign in to an active Wartaq account with `/linkaccount` or your verified account phone number. A roster match alone gives access to **My attendance** through the menu only. While signed out, use `/start` for sign-in instructions. Once signed in, type a question in the private chat, such as **How do I take attendance?** or **كيف أسجّل الحضور؟**. For example, ask who was absent from a course on one date and then ask **What about the next day?**
 
 When the bot can make a change, it shows what it will save with **Confirm** and **Cancel**. Review the target, date and values before tapping. If the outcome is uncertain, check the record in `/menu` before trying again. Account security changes and private invitation messages use the existing menus and browser steps. Use `/cancel` to clear the current request or `/menu` to open the notebook.
 
-The agent sends questions and selected record details to the Wartaq operator's local LM Studio host. It keeps short-lived context encrypted, and uses the current account's permissions each time it reads or writes a record. Leave passwords, link codes and phone numbers out of questions. Existing sign-in, menus and written help remain available during an inference outage. See the [production agent specification](telegram-agent.md) for tool access and testing details.
+The [shared Rust assistant](assistant.md) sends questions and selected record details to the configured provider, OpenAI or LM Studio. Telegram keeps short-lived context encrypted and checks the current account's permissions each time it reads or writes a record. Leave passwords, link codes and phone numbers out of questions. Existing sign-in, menus and written help remain available during an inference outage. See the [production agent specification](telegram-agent.md) for tool access and testing details.
 
 ## Headless assistant lab
 
@@ -71,7 +71,7 @@ powershell -NoProfile -File scripts/verify-telegram-agent-headless.ps1 -Question
 
 The comparison uses disposable synthetic data and captures replies to Telegram-shaped updates. It needs no Telegram account, bot token or production database access.
 
-Set `TELEGRAM_LANGGRAPH_ENABLED=1` to turn on the production graph. Browser-linked users with an expired token can open `/menu` to refresh it. Set the flag to `0` to return to the original help-only assistant. In that mode, Wartaq Administrators can review retained help exchanges for three days.
+Set `TELEGRAM_LANGGRAPH_ENABLED=1` to use the shared Rust agent. Browser-linked users with an expired token can open `/menu` to refresh it. Set the flag to `0` to return to the original help-only assistant. In that mode, Wartaq Administrators can review retained help exchanges for three days.
 
 ## Editing a conversation
 
@@ -112,7 +112,8 @@ stateDiagram-v2
 | Invitations, roster edits or account management     | `rust-telegram/src/screens/admin.rs`   |
 | Button delivery, commands or callback page          | `rust-telegram/src/worker.rs`          |
 | Browser linking, credential refresh or phone grants | `rust-telegram/src/auth.rs`            |
-| Assistant tools, decisions and approval receipts    | `rust-telegram/src/agent/`             |
+| Assistant tools and decisions                       | `rust-agent/src/`                      |
+| Telegram grants, context and approval receipts      | `rust-telegram/src/agent.rs`           |
 
 Register new destinations in the native screen dispatcher. Check the caller's available MCP tools before an action, and verify the real button or prompt through its side effect. Stored buttons from an older release can survive for fifteen minutes. Removed destinations expire.
 
@@ -144,7 +145,7 @@ To restore the Telegram command menu and both public descriptions, run `node --i
 
 ### Assistant setup and diagnostics
 
-Configure `LM_STUDIO_BASE_URL` with the inference tunnel's HTTPS URL ending in `/v1`, `LM_STUDIO_MODEL` with `prism-ml/bonsai-27b`, and `LM_STUDIO_API_KEY` with the proxy bearer token. Set them on `wartaq-telegram` in `production`. Pass the token through Railway's private variable input. The Windows host must be online with LM Studio and the tunnel running. Removing the three variables disables inference.
+See [shared provider settings](assistant.md#configuration-and-recovery) for OpenAI and the no-inference mode. For LM Studio, configure `LM_STUDIO_BASE_URL` with the inference tunnel's HTTPS URL ending in `/v1`, `LM_STUDIO_MODEL` with `prism-ml/bonsai-27b`, and `LM_STUDIO_API_KEY` with the proxy bearer token. Set them on `wartaq-telegram` in `production`. Pass the token through Railway's private variable input. The Windows host must be online with LM Studio and the tunnel running for this provider. The original help-only mode also requires a signed-in account. Its smoke probe uses the LM Studio settings independently of the shared agent.
 
 Administrators open **Settings → Telegram** on the website to browse recent conversations. Select a conversation to read its questions, replies and delivery status. The worker groups exchanges under an opaque identifier that it derives from the private chat. It stores the assistant exchange with backend trace metadata and masks recognizable contact details, URLs and credential values. Commands, forwarded messages, contact sharing, sign-in replies and notebook prompt replies are excluded. Exchange capture is best effort and the Telegram reply is sent first. The web service hides exchanges after three days and removes expired rows hourly. Selective notebook transfers omit them. Full infrastructure backups follow the provider's retention lifecycle.
 

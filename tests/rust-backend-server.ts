@@ -15,6 +15,10 @@ export async function startRustBackend(
   const child = spawn(binary, [], {
     env: {
       ...process.env,
+      // Integration fixtures must never send even synthetic records to a live provider.
+      WARTAQ_AGENT_PROVIDER: 'none',
+      OPENAI_API_KEY: undefined,
+      LM_STUDIO_API_KEY: undefined,
       PORT: publicWeb ? (fixtureOrigin.port ?? '0') : '0',
       BETTER_AUTH_URL: publicWeb ? workspaceOrigin : undefined,
       ...(publicWeb && { ASSET_DIR: 'dist' }),

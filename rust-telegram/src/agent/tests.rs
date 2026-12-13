@@ -41,8 +41,11 @@ fn catalog() -> Value {
     serde_json::from_str(include_str!("../../../rust-sync/src/mcp_tool_catalog.json")).unwrap()
 }
 
-fn turn(agent: &Agent, auth: &Auth, question: &str) -> impl Future<Output = Result<Screen>> {
-    agent.respond(auth, CHAT, question, Language::En, WORKER_EPOCH)
+async fn turn(agent: &Agent, auth: &Auth, question: &str) -> Result<Screen> {
+    let verified = AssistantAccess::verify(auth, CHAT).await?;
+    agent
+        .respond(auth, CHAT, question, Language::En, WORKER_EPOCH, verified)
+        .await
 }
 
 fn selected(name: &str, args: Value) -> Json<Value> {
@@ -134,7 +137,12 @@ async fn fake_mcp(State(fake): State<Arc<Mutex<Fake>>>, Json(request): Json<Valu
                 let records = args["records"].as_array().unwrap();
                 assert_eq!(records.len(), 1);
                 assert_eq!(records[0]["expectedEventId"], OLD_EVENT);
-                assert!(schema::uuid(records[0]["event"]["id"].as_str().unwrap()));
+                let id = records[0]["event"]["id"].as_str().unwrap();
+                assert!(
+                    regex::Regex::new(r"^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$")
+                        .unwrap()
+                        .is_match(id)
+                );
                 match fake.outcome {
                     ServerOutcome::Lost => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
                     ServerOutcome::Conflict => {
@@ -156,12 +164,16 @@ async fn fake_student(
     State(fake): State<Arc<Mutex<Fake>>>,
     Json(request): Json<Value>,
 ) -> Json<Value> {
-    assert_eq!(request["action"], "attendance");
     assert_eq!(request["token"], "synthetic-student-grant");
+    let action = request["action"].as_str().unwrap();
     fake.lock()
         .unwrap()
         .requests
-        .push(("student".into(), Value::Null));
+        .push((action.into(), Value::Null));
+    if action == "assistant-access" {
+        return Json(json!({"ok":true}));
+    }
+    assert_eq!(action, "attendance");
     Json(
         json!({"student":{"name":"Demo Lina"},"attendance":[{"course":"Demo Recitation","date":DATE,"status":"excused"}]}),
     )
@@ -187,10 +199,10 @@ async fn server() -> Result<(Auth, Agent, Arc<Mutex<Fake>>, tokio::task::JoinHan
         .set("teacher:101", &json!("synthetic-teacher-grant"), 0)?;
     auth.store
         .set("assistant-epoch:101", &json!(WORKER_EPOCH), 0)?;
-    let agent = Agent {
-        model: model::Model::configured(origin.as_str(), "synthetic".into(), "synthetic".into())?,
-    };
-    assert!(agent.model.is_some());
+    let agent = Agent(
+        Harness::with_lm_studio(origin.as_str(), "synthetic".into(), "synthetic".into())?
+            .for_telegram(),
+    );
     Ok((auth, agent, fake, task))
 }
 
@@ -274,7 +286,7 @@ async fn attendance_approval_survives_reload_and_consumes_exact_draft_once() -> 
     assert!(replay.text.contains("expired"));
     assert_eq!(
         fake.lock().unwrap().writes.as_slice(),
-        &[pending.draft.args]
+        &[serde_json::to_value(pending.draft)?["args"].clone()]
     );
 
     let review = turn(&agent, &auth, request).await?;
@@ -350,7 +362,7 @@ async fn student_tool_scope_and_report_delivery_keep_documents_and_grants_privat
             .iter()
             .map(|(name, _)| name.as_str())
             .collect::<Vec<_>>(),
-        vec!["student"]
+        vec!["assistant-access", "attendance", "assistant-access"]
     );
     server.abort();
     Ok(())
@@ -361,13 +373,11 @@ async fn legacy_approvals_bind_the_original_message_and_keep_uncertain_receipts(
     let (auth, agent, fake, server) = server().await?;
     let old_handle = "abcdefghijklmnopqrstuvwx";
     let callback = format!("agent:c:{old_handle}");
-    let original = tools::prepare(
-        Name::SyncAttendance,
-        json!({"records":[{
-            "event":{"payload":{"kind":"attendance","studentId":STUDENT,"enrollmentId":ENROLLMENT,"date":DATE,"status":"present"}},
-            "expectedEventId":OLD_EVENT
-        }]}),
-    )?;
+    let original = json!({"records":[{
+        "event":{"id":"10000000-0000-4000-8000-000000000005","clientTime":"2026-11-23T12:00:00.000Z",
+            "payload":{"kind":"attendance","studentId":STUDENT,"enrollmentId":ENROLLMENT,"date":DATE,"status":"present"}},
+        "expectedEventId":OLD_EVENT
+    }]});
     let grant = fingerprint(&auth.current_access(CHAT)?.unwrap());
     auth.store.set(
         &legacy_key("epoch", CHAT),
@@ -381,8 +391,13 @@ async fn legacy_approvals_bind_the_original_message_and_keep_uncertain_receipts(
     auth.store.set(&legacy_key("context", CHAT), &json!({
         "grant":grant,"context":{"turns":[{"question":"Legacy question about Demo Recitation"}],"labels":{COURSE:"Demo Recitation"}}
     }), now()? + CONTEXT_TTL)?;
-    assert_eq!(load_context(&auth, CHAT, &grant)?.turns.len(), 1);
-    assert!(load_context(&auth, CHAT, "other")?.turns.is_empty());
+    let saved = serde_json::to_value(load_context(&auth, CHAT, &grant)?)?;
+    assert_eq!(
+        saved["turns"],
+        json!(["Legacy question about Demo Recitation"])
+    );
+    let other = serde_json::to_value(load_context(&auth, CHAT, "other")?)?;
+    assert_eq!(other["turns"], json!([]));
     let wrong = agent
         .legacy_callback(&auth, CHAT, 101, 8, &callback, Language::En)
         .await?;
@@ -399,44 +414,5 @@ async fn legacy_approvals_bind_the_original_message_and_keep_uncertain_receipts(
     assert_eq!(replay.text, uncertain.text);
     assert_eq!(fake.lock().unwrap().writes.as_slice(), &[original]);
     server.abort();
-    Ok(())
-}
-
-#[test]
-fn live_schemas_validate_versions_and_fail_closed_on_unlisted_fields() -> Result<()> {
-    let catalog = catalog();
-    for (name, definition) in catalog.as_object().unwrap() {
-        if serde_json::from_value::<Name>(json!(name)).is_ok() {
-            let tool = Allowed::from_tool(serde_json::from_value(definition.clone())?);
-            assert!(
-                tool.is_some(),
-                "{name} schema does not fit the native agent"
-            );
-        }
-    }
-    let attendance =
-        Allowed::from_tool(serde_json::from_value(catalog["sync_attendance"].clone())?).unwrap();
-    let args = tools::prepare(
-        Name::SyncAttendance,
-        json!({"records":[{
-            "event":{"payload":{"kind":"attendance","studentId":STUDENT,"enrollmentId":ENROLLMENT,"date":DATE,"status":"present"}},
-            "expectedEventId":null
-        }]}),
-    )?;
-    attendance.validate(&args)?;
-    let mut unversioned = args.clone();
-    unversioned["records"][0]
-        .as_object_mut()
-        .unwrap()
-        .remove("expectedEventId");
-    assert!(attendance.validate(&unversioned).is_err());
-    let mut inject = args.clone();
-    inject["records"][0]["role"] = json!("administrator");
-    assert!(attendance.validate(&inject).is_err());
-    assert!(!has_private_input("Show records for ٢٠٢٦-١١-٢٣"));
-    assert!(has_private_input("password: 2026-11-23"));
-    assert!(has_private_input("+2026-11-23"));
-    assert!(has_private_input("041 111 1111"));
-    assert!(has_private_input("student@example.invalid"));
     Ok(())
 }

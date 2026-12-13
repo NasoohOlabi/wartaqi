@@ -30,7 +30,7 @@ use url::Url;
 #[path = "worker_tests.rs"]
 mod tests;
 
-use crate::agent::Agent;
+use crate::agent::{Agent, AssistantAccess, SignInRequired};
 use crate::assistant::{ActiveQuestions, HelpModel};
 use crate::screens::{Screen, render};
 use crate::{
@@ -115,23 +115,10 @@ pub struct Worker {
     assistant: Arc<HelpModel>,
     agent: Option<Arc<Agent>>,
     active_questions: Arc<ActiveQuestions>,
+    busy_notices: Arc<ActiveQuestions>,
 }
 
-#[derive(Clone, Copy, Deserialize, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub(crate) enum Language {
-    En,
-    Ar,
-}
-
-impl Language {
-    pub(crate) fn text<'a>(self, en: &'a str, ar: &'a str) -> &'a str {
-        match self {
-            Self::En => en,
-            Self::Ar => ar,
-        }
-    }
-}
+pub(crate) use wartaq_agent::Language;
 
 #[derive(Clone, Deserialize, Serialize)]
 pub(crate) struct Action {
@@ -185,6 +172,13 @@ enum AssistantAction {
     Legacy { data: String, message: MessageId },
 }
 
+enum AssistantRequest {
+    Help,
+    Navigation,
+    Busy,
+    Question { text: String, forwarded: bool },
+}
+
 #[derive(Clone, Copy)]
 struct PrivateChat {
     id: ChatId,
@@ -221,11 +215,12 @@ impl Worker {
                 .transpose()?
                 .map(Arc::new),
             active_questions: Arc::default(),
+            busy_notices: Arc::default(),
         })
     }
 
     pub async fn run(self, listener: tokio::net::TcpListener) -> Result<()> {
-        if self.assistant.configured() {
+        if self.agent.is_none() && self.assistant.configured() {
             let model = self.assistant.clone();
             tokio::spawn(async move {
                 let _ = model.smoke("startup").await;
@@ -764,30 +759,9 @@ impl Worker {
                     self.say(chat, text).await
                 }
             }
-            "/help" => {
-                let commands = lang.text(
-                    "/menu opens the menu, /linkaccount links through your browser, /sharephone shares your phone, /cancel cancels, /language changes language, /unlink disconnects.",
-                    "/menu القائمة، /linkaccount ربط الحساب عبر المتصفح، /sharephone مشاركة رقم الهاتف، /cancel إلغاء، /language اللغة، /unlink إلغاء الربط.",
-                );
-                let help = if self.agent.is_some() {
-                    lang.text(
-                        "Try asking “Show my attendance”. Type your question directly and leave out personal information.",
-                        "جرّب «أرني سجل حضوري». اكتب سؤالك مباشرة وتجنّب المعلومات الشخصية.",
-                    )
-                } else {
-                    lang.text(
-                        "Type a question directly for help. Administrators may review assistant questions and replies for three days; leave out personal information.",
-                        "اكتب سؤالك مباشرة للمساعدة. يمكن لمسؤولي وارتق مراجعة أسئلتك للمساعد وردوده لمدة ثلاثة أيام. تجنّب إرسال المعلومات الشخصية في أسئلتك.",
-                    )
-                };
-                self.say(chat, format!("{commands} {help}")).await
-            }
+            "/help" => self.queue_assistant(chat, lang, AssistantRequest::Help),
             _ if text.starts_with('/') => {
-                self.say(
-                    chat,
-                    lang.text("Use /menu to open the menu.", "استخدم /menu لفتح القائمة."),
-                )
-                .await
+                self.queue_assistant(chat, lang, AssistantRequest::Navigation)
             }
             _ => {
                 if let Some(prompt) = self.auth.get::<Prompt>(&chat.key("prompt"))? {
@@ -803,77 +777,86 @@ impl Worker {
                         return self.show(chat, prompt.action, Some(text), None).await;
                     }
                 }
-                self.ask(chat, lang, &message, text).await
+                self.queue_assistant(
+                    chat,
+                    lang.for_question(text),
+                    AssistantRequest::Question {
+                        text: text.into(),
+                        forwarded: message.forward_origin().is_some(),
+                    },
+                )
             }
         }
     }
 
-    async fn ask(
+    fn queue_assistant(
         &self,
         chat: PrivateChat,
         lang: Language,
-        message: &Message,
-        text: &str,
+        request: AssistantRequest,
     ) -> Result<()> {
-        if message.forward_origin().is_some()
-            || text.is_empty()
-            || text.encode_utf16().count() > 1000
-            || crate::assistant::sensitive(text)
-        {
-            return self
-                .say(
-                    chat,
-                    lang.text(
-                        "Send a short question. Leave out personal information.",
-                        "أرسل سؤالك مباشرة دون معلومات شخصية.",
-                    ),
-                )
-                .await;
-        }
-        if self.auth.pending(&chat.name())? || self.auth.exchanging(&chat.name())? {
-            return self
-                .say(
-                    chat,
-                    lang.text(
-                        "Finish signing in or use /cancel, then send your question.",
-                        "أكمل تسجيل الدخول أو استخدم /cancel، ثم أرسل سؤالك.",
-                    ),
-                )
-                .await;
-        }
-        let Some(active) = self.active_questions.claim(chat.id.0)? else {
-            return self
-                .say(
-                    chat,
-                    lang.text(
-                        "The assistant is busy. Try again shortly.",
-                        "المساعد مشغول الآن. حاول بعد قليل.",
-                    ),
-                )
-                .await;
-        };
-        let epoch = nonce::<18>()?;
         let key = chat.key("assistant-epoch");
-        self.clear(chat, &["agent-generation"])?;
-        self.auth
-            .store
-            .set(&key, &json!(epoch), now()? + PHONE_TTL)?;
+        let (active, request, epoch) =
+            if let Some(active) = self.active_questions.claim(chat.id.0)? {
+                let epoch = nonce::<18>()?;
+                self.auth
+                    .store
+                    .set(&key, &json!(epoch), now()? + PHONE_TTL)?;
+                (active, request, Some(epoch))
+            } else {
+                let Some(active) = self.busy_notices.claim(chat.id.0)? else {
+                    return Ok(());
+                };
+                (active, AssistantRequest::Busy, self.auth.get(&key)?)
+            };
         let worker = self.clone();
-        let question = text.to_owned();
         tokio::spawn(async move {
             let _active = active;
-            if let Some(agent) = &worker.agent {
-                let screen = agent
-                    .respond(&worker.auth, &chat.name(), &question, lang, &epoch)
-                    .await;
-                if worker.auth.get::<String>(&key).ok().flatten().as_deref() != Some(epoch.as_str())
-                {
-                    return;
-                }
-                if let Ok(screen) = screen {
-                    if worker.deliver(chat, screen, None).await.is_err() {
-                        let _ = worker.invalidate_assistant(chat);
+            let chat_name = chat.name();
+            let current = || {
+                worker
+                    .auth
+                    .get::<String>(&key)
+                    .is_ok_and(|saved| saved == epoch)
+            };
+            let pending = worker
+                .auth
+                .pending(&chat_name)
+                .and_then(|pending| Ok(pending || worker.auth.exchanging(&chat_name)?));
+            let verified =
+                match pending {
+                    Ok(true) => {
+                        if current() {
+                            let _ = worker.say(chat, lang.text(
+                            "Finish signing in or use /cancel, then send your question.",
+                            "أكمل تسجيل الدخول أو استخدم /cancel، ثم أرسل سؤالك.",
+                        )).await;
+                        }
+                        return;
                     }
+                    Ok(false) => AssistantAccess::verify(&worker.auth, &chat_name).await,
+                    Err(error) => Err(error),
+                };
+            if !current() {
+                return;
+            }
+            let result = match verified {
+                Ok(verified) => {
+                    worker
+                        .reply_to_assistant(chat, lang, epoch.as_deref(), request, verified)
+                        .await
+                }
+                Err(error) => Err(error),
+            };
+            if let Err(error) = result
+                && current()
+            {
+                if error.is::<SignInRequired>() {
+                    let _ = worker.invalidate_assistant(chat);
+                    let _ = worker.say(chat, lang.text(
+                        "Sign in to Wartaq to use the assistant. Use /linkaccount or /sharephone. If a link already exists, use /unlink first.",
+                        "سجّل الدخول إلى وارتق لاستخدام المساعد. استخدم /linkaccount أو /sharephone. إذا كان الحساب مرتبطاً، استخدم /unlink أولاً.",
+                    )).await;
                 } else {
                     let _ = worker
                         .say(
@@ -885,25 +868,124 @@ impl Worker {
                         )
                         .await;
                 }
-                return;
-            }
-            if let Ok(turn) = worker.assistant.request(&question, lang, "telegram").await {
-                if worker.auth.get::<String>(&key).ok().flatten().as_deref() != Some(epoch.as_str())
-                {
-                    return;
-                }
-                let reply = turn.answer.as_deref().unwrap_or_else(|| {
-                    lang.text(
-                        "The assistant is unavailable. Try later or ask your teacher.",
-                        "المساعد غير متاح حالياً. حاول لاحقاً أو اسأل معلّمك.",
-                    )
-                });
-                let sent = worker.say(chat, reply).await.is_ok();
-                turn.delivered(&worker.auth, &chat.name(), &question, reply, sent)
-                    .await;
             }
         });
         Ok(())
+    }
+
+    fn assistant_current(&self, chat: PrivateChat, epoch: &str) -> bool {
+        self.auth
+            .get::<String>(&chat.key("assistant-epoch"))
+            .ok()
+            .flatten()
+            .as_deref()
+            == Some(epoch)
+    }
+
+    async fn reply_to_assistant(
+        &self,
+        chat: PrivateChat,
+        lang: Language,
+        epoch: Option<&str>,
+        request: AssistantRequest,
+        verified: AssistantAccess,
+    ) -> Result<()> {
+        let chat_name = chat.name();
+        let (text, forwarded) = match request {
+            AssistantRequest::Help => return self.say(chat, self.assistant_help(lang)).await,
+            AssistantRequest::Navigation => {
+                return self
+                    .say(
+                        chat,
+                        lang.text("Use /menu to open the menu.", "استخدم /menu لفتح القائمة."),
+                    )
+                    .await;
+            }
+            AssistantRequest::Busy => {
+                return self
+                    .say(
+                        chat,
+                        lang.text(
+                            "The assistant is busy. Try again shortly.",
+                            "المساعد مشغول الآن. حاول بعد قليل.",
+                        ),
+                    )
+                    .await;
+            }
+            AssistantRequest::Question { text, forwarded } => (text, forwarded),
+        };
+        if forwarded
+            || text.is_empty()
+            || text.encode_utf16().count() > 1000
+            || crate::assistant::sensitive(&text)
+        {
+            return self
+                .say(
+                    chat,
+                    lang.text(
+                        "Send a short question. Leave out personal information.",
+                        "أرسل سؤالك مباشرة دون معلومات شخصية.",
+                    ),
+                )
+                .await;
+        }
+        let epoch = epoch.ok_or("assistant question missing its epoch")?;
+        self.clear(chat, &["agent-generation"])?;
+        if let Some(agent) = &self.agent {
+            let screen = agent
+                .respond(&self.auth, &chat_name, &text, lang, epoch, verified)
+                .await?;
+            if self.assistant_current(chat, epoch) {
+                let delivered = self.deliver(chat, screen, None).await;
+                if delivered.is_err() && self.assistant_current(chat, epoch) {
+                    self.invalidate_assistant(chat)?;
+                }
+                return delivered;
+            }
+            return Ok(());
+        }
+        let turn = self.assistant.request(&text, lang, "telegram").await?;
+        if !self.assistant_current(chat, epoch) {
+            return Ok(());
+        }
+        verified.recheck(&self.auth, &chat_name).await?;
+        if !self.assistant_current(chat, epoch) {
+            return Ok(());
+        }
+        let reply = turn.answer.as_deref().unwrap_or_else(|| {
+            lang.text(
+                "The assistant is unavailable. Try later or ask your teacher.",
+                "المساعد غير متاح حالياً. حاول لاحقاً أو اسأل معلّمك.",
+            )
+        });
+        let sent = self.say(chat, reply).await.is_ok();
+        if self.assistant_current(chat, epoch)
+            && verified.recheck(&self.auth, &chat_name).await.is_ok()
+            && self.assistant_current(chat, epoch)
+        {
+            turn.delivered(&self.auth, &chat_name, &text, reply, sent)
+                .await;
+        }
+        Ok(())
+    }
+
+    fn assistant_help(&self, lang: Language) -> String {
+        let commands = lang.text(
+            "/menu opens the menu, /linkaccount links through your browser, /sharephone shares your phone, /cancel cancels, /language changes language, /unlink disconnects.",
+            "/menu القائمة، /linkaccount ربط الحساب عبر المتصفح، /sharephone مشاركة رقم الهاتف، /cancel إلغاء، /language اللغة، /unlink إلغاء الربط.",
+        );
+        let help = if self.agent.is_some() {
+            lang.text(
+                "Try asking “Show my attendance”. Type your question directly and leave out personal information.",
+                "جرّب «أرني سجل حضوري». اكتب سؤالك مباشرة وتجنّب المعلومات الشخصية.",
+            )
+        } else {
+            lang.text(
+                "Type a question directly for help. Administrators may review assistant questions and replies for three days; leave out personal information.",
+                "اكتب سؤالك مباشرة للمساعدة. يمكن لمسؤولي وارتق مراجعة أسئلتك للمساعد وردوده لمدة ثلاثة أيام. تجنّب إرسال المعلومات الشخصية في أسئلتك.",
+            )
+        };
+        format!("{commands} {help}")
     }
 
     async fn assistant_callback(&self, chat: PrivateChat, action: AssistantAction) -> Result<()> {

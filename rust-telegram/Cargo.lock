@@ -1924,6 +1924,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "wartaq-agent"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "chrono",
+ "regex",
+ "reqwest",
+ "ring",
+ "serde",
+ "serde_json",
+ "tokio",
+ "unicode-normalization",
+ "url",
+]
+
+[[package]]
 name = "wartaq-common"
 version = "0.1.0"
 dependencies = [
@@ -1947,6 +1963,7 @@ dependencies = [
  "tokio",
  "unicode-normalization",
  "url",
+ "wartaq-agent",
  "wartaq-common",
 ]
 

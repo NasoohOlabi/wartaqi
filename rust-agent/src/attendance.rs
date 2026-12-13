@@ -5,10 +5,10 @@ use serde_json::{Value, json};
 use unicode_normalization::UnicodeNormalization;
 
 use super::{
-    Allowed, Draft, Labels, Language, Name, Reply, Turn, WRITE_INTENT, bounded, explicit_date,
-    matches, normalize_digits, schema, tools, unavailable, unsupported,
+    Allowed, Draft, Labels, Language, Name, Reply, Turn, bounded, explicit_date, matches,
+    normalize_digits, requests_write, schema, tools, unavailable, unsupported,
 };
-use crate::auth::Result;
+use crate::{Backend, Result};
 
 #[derive(Deserialize)]
 struct Course {
@@ -72,7 +72,7 @@ impl Session {
 }
 
 fn valid_name(name: &str) -> bool {
-    !name.trim().is_empty() && name.chars().count() <= 200 && !name.contains(char::is_control)
+    tools::safe_label(name)
 }
 
 fn normalized(value: &str) -> String {
@@ -93,7 +93,7 @@ fn tool(tools: &[Allowed], name: Name) -> Option<&Allowed> {
     tools.iter().find(|tool| tool.name == name)
 }
 
-async fn courses(catalog: &[Allowed], turn: &mut Turn<'_>) -> Result<Vec<Course>> {
+async fn courses(catalog: &[Allowed], turn: &mut Turn<'_, impl Backend>) -> Result<Vec<Course>> {
     let list = tool(catalog, Name::ListCourses).ok_or("list courses unavailable")?;
     let courses: Vec<Course> = serde_json::from_value(turn.read(list, json!({})).await?)?;
     if courses.len() > 10_000
@@ -135,10 +135,10 @@ pub(super) async fn plan(
     question: &str,
     lang: Language,
     catalog: &[Allowed],
-    turn: &mut Turn<'_>,
+    turn: &mut Turn<'_, impl Backend>,
 ) -> Option<Reply> {
     let en = schema::regex(
-        r"(?i)^mark\s+(.+?)\s+(present|absent|excused)\s+in\s+(.+?)(?:\s+on\s+([0-9]{4}-[0-9]{2}-[0-9]{2}))?[.!]?$",
+        r"(?i)^(?:please\s+)?mark\s+(.+?)\s+(?:as\s+)?(present|absent|excused)\s+in\s+(.+?)(?:\s+on\s+([0-9]{4}-[0-9]{2}-[0-9]{2}))?[.!]?$",
     )?;
     let ar = schema::regex(
         r"^(?:سجل|سجّل|حط)\s+(.+?)\s+(حاضر|حاضرة|غائب|غائبة|غايب|معذور)\s+في\s+(?:دورة\s+)?(.+?)(?:\s+(?:في|بتاريخ|يوم)\s+([0-9]{4}-[0-9]{2}-[0-9]{2}))?[.!؟]?$",
@@ -170,8 +170,8 @@ pub(super) async fn plan(
     ) else {
         return Some(reply(
             lang,
-            "No change saved. Attendance access is unavailable; use /menu.",
-            "لم يُحفظ أي تغيير. صلاحية الحضور غير متاحة؛ استخدم /menu.",
+            "No change saved. Attendance access is unavailable.",
+            "لم يُحفظ أي تغيير. صلاحية الحضور غير متاحة.",
         ));
     };
     let result = async {
@@ -213,8 +213,8 @@ pub(super) async fn plan(
     Some(result.unwrap_or_else(|_| {
         reply(
             lang,
-            "No change saved. Could not verify the current attendance; try again or use /menu.",
-            "لم يُحفظ أي تغيير. تعذر التحقق من الحضور؛ حاول مجدداً أو استخدم /menu.",
+            "No change saved. Could not verify the current attendance. Try again or check Attendance.",
+            "لم يُحفظ أي تغيير. تعذر التحقق من الحضور. حاول مجدداً أو افتح الحضور.",
         )
     }))
 }
@@ -302,8 +302,11 @@ pub(super) fn render(raw: &Value, lang: Language) -> Option<String> {
     }
     if data.session.len() > 30 {
         lines.push(
-            lang.text("Open /menu to see the rest.", "افتح /menu لعرض البقية.")
-                .into(),
+            lang.text(
+                "Open Attendance to see the rest.",
+                "افتح الحضور لعرض البقية.",
+            )
+            .into(),
         );
     }
     Some(bounded(&lines.join("\n"), 3500))
@@ -376,17 +379,17 @@ pub(super) async fn fallback(
     question: &str,
     lang: Language,
     catalog: &[Allowed],
-    turn: &mut Turn<'_>,
+    turn: &mut Turn<'_, impl Backend>,
 ) -> Reply {
     let attendance = matches(
         r"(?i)\b(attendance|absent|absence|present|excused)\b|حضور|غائب|غياب|حاضر|معذور",
         question,
     );
-    if matches(WRITE_INTENT, question) {
+    if requests_write(question) {
         return reply(
             lang,
-            "No change was saved. Clarify the record and change, or use /menu.",
-            "لم يُحفظ أي تغيير. وضّح السجل والتغيير المطلوب أو استخدم /menu.",
+            "No change was saved. Clarify the record and change.",
+            "لم يُحفظ أي تغيير. وضّح السجل والتغيير المطلوب.",
         );
     }
     let result = async {
@@ -394,7 +397,7 @@ pub(super) async fn fallback(
             && matches(r"(?i)\b(my (?:attendance|absences?)|was i|am i|have i)\b|حضوري|غيابي|كنت حاضر|كنت غايب", question)
         {
             if explicit_date(question).is_some() || matches(r"(?i)\b(today|yesterday|tomorrow|week|month|course|class|on|for)\b|اليوم|أمس|امس|أسبوع|شهر|دورة", question) {
-                return Ok(reply(lang, "Open /menu, then My attendance, to check the full record for that course or date.", "افتح /menu ثم حضوري لعرض السجل حسب الدورة أو التاريخ."));
+                return Ok(reply(lang, "Open My attendance to check the full record for that course or date.", "افتح حضوري لعرض السجل حسب الدورة أو التاريخ."));
             }
             return own_result(turn.read(own, json!({})).await?, lang);
         }
@@ -404,7 +407,7 @@ pub(super) async fn fallback(
         {
             let selected = courses(catalog, turn).await?;
             let Some(course) = one_course(&selected, &captures[1]).map(|index| &selected[index]) else {
-                return Ok(reply(lang, "Could not find one matching course. Open /menu and select the course.", "لم أجد دورة مطابقة واحدة. افتح /menu واختر الدورة."));
+                return Ok(reply(lang, "Could not find one matching course. Open Courses and select the course.", "لم أجد دورة مطابقة واحدة. افتح الدورات واختر الدورة."));
             };
             let args = args(course, &captures[2], lang);
             let raw = turn.read(view, args.clone()).await?;
@@ -422,7 +425,7 @@ pub(super) async fn fallback(
             let mut lines = results.iter().take(30).map(|course| format!("{} — {}", course.name,
                 if course.open { lang.text("Open", "مفتوحة") } else { lang.text("Closed", "مغلقة") })).collect::<Vec<_>>();
             if results.len() > 30 {
-                lines.push(lang.text("Open /menu to see the rest.", "افتح /menu لعرض البقية.").into());
+                lines.push(lang.text("Open Courses to see the rest.", "افتح الدورات لعرض البقية.").into());
             }
             return Ok(Reply::Answer(lines.join("\n")));
         }
@@ -433,7 +436,7 @@ pub(super) async fn fallback(
             let raw = turn.read(find, json!({"query":captures[1].trim(),"status":"all","offset":0,"limit":20})).await?;
             let safe = tools::safe_result(&raw).ok_or("invalid student result")?;
             if safe["students"].as_array().is_some_and(Vec::is_empty) {
-                return Ok(reply(lang, "No students found. Try another name or open /menu.", "لم أجد طلاباً بهذا الاسم. جرّب اسماً آخر أو افتح /menu."));
+                return Ok(reply(lang, "No students found. Try another name or open Students.", "لم أجد طلاباً بهذا الاسم. جرّب اسماً آخر أو افتح الطلاب."));
             }
             return Ok(Reply::Answer(tools::render_result(&safe, lang)));
         }

@@ -119,6 +119,7 @@ impl Auth {
             origin,
             http: Client::builder()
                 .redirect(reqwest::redirect::Policy::none())
+                .retry(reqwest::retry::never())
                 .timeout(Duration::from_secs(15))
                 .build()?,
             secret,

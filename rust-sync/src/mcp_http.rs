@@ -155,7 +155,7 @@ async fn serve(request: Request, context: Context<'_>) -> Response {
     rpc(request, &context, &session).await
 }
 
-fn same_site(origin: &str, request: &Request) -> bool {
+pub(crate) fn same_site(origin: &str, request: &Request) -> bool {
     let Ok(expected) = Url::parse(origin) else {
         return false;
     };

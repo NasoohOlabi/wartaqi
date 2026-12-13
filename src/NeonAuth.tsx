@@ -334,6 +334,16 @@ export function NeonAuth({
       {
         name: offlineSession.value.name,
         image: null,
+        assistant:
+          offlineSession.value.invitationProfile?.requiresSetup ||
+          offlineSession.value.temporaryPasswordLogin
+            ? undefined
+            : {
+                userId: offlineSession.userId,
+                accountId: offlineSession.value.id,
+                available: false,
+                canWrite: offlineSession.value.canWrite,
+              },
         update: async () => {
           throw new Error('Connect to Wartaq to edit your profile.')
         },
@@ -456,6 +466,15 @@ export function NeonAuth({
           }
         : undefined,
       accounts: { currentUserId: userId, add: addAccount },
+      assistant:
+        invitation?.requiresSetup || temporaryPasswordLogin
+          ? undefined
+          : {
+              userId,
+              accountId: account.value.id,
+              available: true,
+              canWrite: account.value.canWrite,
+            },
       updateInvitation: invitation ? updateInvitation : undefined,
       name: session.data?.user.name ?? '',
       image: session.data?.user.image ?? null,

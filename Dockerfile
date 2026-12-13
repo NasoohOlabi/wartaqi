@@ -14,14 +14,16 @@ RUN npm exec -- vite build && node scripts/precompress-assets.mjs
 FROM rust:1.93-bookworm AS rust-build
 WORKDIR /app/rust-sync
 COPY rust-common/Cargo.toml ../rust-common/Cargo.toml
+COPY rust-agent/Cargo.toml ../rust-agent/Cargo.toml
 COPY rust-sync/Cargo.toml rust-sync/Cargo.lock ./
 # Keep the dependency layer reusable when only application source changes.
-RUN mkdir -p src ../rust-common/src && \
+RUN mkdir -p src ../rust-common/src ../rust-agent/src && \
     printf 'fn main() {}\n' > src/main.rs && \
-    touch ../rust-common/src/lib.rs && \
+    touch ../rust-common/src/lib.rs ../rust-agent/src/lib.rs && \
     cargo build --release --locked && \
-    cargo clean --release --locked --package wartaq-workspace-relay --package wartaq-common
+    cargo clean --release --locked --package wartaq-workspace-relay --package wartaq-common --package wartaq-agent
 COPY rust-common/src ../rust-common/src
+COPY rust-agent/src ../rust-agent/src
 COPY rust-sync/src ./src
 RUN cargo build --release --locked && \
     cp target/release/wartaq-workspace-relay /tmp/wartaq-web

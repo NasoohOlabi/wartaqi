@@ -5,5 +5,6 @@ dist/
 .artifacts/
 rust-sync/target/
 rust-common/target/
+rust-agent/target/
 rust-telegram/target/
 .husky/_/

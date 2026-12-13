@@ -1,15 +1,13 @@
 use std::collections::BTreeMap;
 
 use chrono::{SecondsFormat, Utc};
+use ring::rand::{SecureRandom, SystemRandom};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::{
-    auth::{Result, random},
-    mcp::Tool,
-};
+use crate::{Result, Tool};
 
-use super::{Language, bounded, has_private_input, matches, schema};
+use super::{Language, MAX_LABELS, bounded, has_private_input, matches, schema};
 
 pub(super) type Labels = BTreeMap<String, String>;
 
@@ -270,14 +268,6 @@ impl Allowed {
         })
     }
 
-    pub(super) fn student() -> Self {
-        Self {
-            name: Name::GetMyAttendance,
-            description: "View your own attendance".into(),
-            schema: json!({"type": "object", "properties": {}, "additionalProperties": false}),
-        }
-    }
-
     pub(super) fn validate(&self, args: &Value) -> Result<()> {
         if !args.is_object()
             || args.to_string().len() > 16_000
@@ -404,13 +394,16 @@ fn safe_write(value: &Value, depth: usize) -> bool {
                     key,
                 ) && safe_write(item, depth + 1)
             }),
-            Value::String(value) => value.chars().count() <= 2000,
+            Value::String(value) => value.chars().count() <= 2000 && single_line(value),
             _ => true,
         }
 }
 
 pub(super) fn uuid() -> Result<String> {
-    let mut bytes = random::<16>()?;
+    let mut bytes = [0; 16];
+    SystemRandom::new()
+        .fill(&mut bytes)
+        .map_err(|_| "agent random generation failed")?;
     bytes[6] = (bytes[6] & 15) | 64;
     bytes[8] = (bytes[8] & 63) | 128;
     let hex: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
@@ -581,6 +574,26 @@ pub(super) fn prepare_proposal(
     Ok(args)
 }
 
+// A model-supplied value must not be able to insert or reorder review fields.
+fn single_line(value: &str) -> bool {
+    !value.chars().any(|ch| {
+        ch.is_control()
+            || matches!(ch,
+        '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+    })
+}
+
+pub(super) fn safe_label(value: &str) -> bool {
+    !value.trim().is_empty()
+        && value.encode_utf16().count() <= 200
+        && single_line(value)
+        && !has_private_input(value)
+        && !matches(
+            r"(?i)/(?:menu|cancel|linkaccount|sharephone|unlink|language)\b",
+            value,
+        )
+}
+
 pub(super) fn safe_result(raw: &Value) -> Option<Value> {
     fn visit(value: &Value, depth: usize, key: &str) -> Value {
         if depth > 8 {
@@ -618,7 +631,7 @@ pub(super) fn safe_result(raw: &Value) -> Option<Value> {
                         Value::Null
                     };
                 }
-                if !(has_private_input(value) || matches(r"(?i)https?://|www\.", value)) {
+                if safe_label(value) {
                     return json!(bounded(value, 200));
                 }
                 Value::Null
@@ -635,7 +648,7 @@ pub(super) fn collect_labels(
     depth: usize,
     parent_course: &str,
 ) {
-    if depth > 8 || labels.len() >= 100 {
+    if depth > 8 || labels.len() >= MAX_LABELS {
         return;
     }
     if let Some(items) = value.as_array() {
@@ -665,7 +678,7 @@ pub(super) fn collect_labels(
         .find(|name| !name.trim().is_empty() && !name.contains(char::is_control));
         if let Some(name) = name {
             for key in ["id", "studentId", "enrollmentId", "courseId", "eventId"] {
-                if labels.len() >= 100 {
+                if labels.len() >= MAX_LABELS {
                     break;
                 }
                 if key == "courseId" && course.is_empty()
@@ -684,7 +697,7 @@ pub(super) fn collect_labels(
                     });
                 }
             }
-            if labels.len() < 100
+            if labels.len() < MAX_LABELS
                 && let Some(id) = value["enrollment"]["id"]
                     .as_str()
                     .filter(|id| schema::uuid(id))
@@ -698,7 +711,7 @@ pub(super) fn collect_labels(
                 });
             }
         }
-        if labels.len() < 100
+        if labels.len() < MAX_LABELS
             && let (Some(id), Some(name)) =
                 (value["teacherId"].as_str(), value["teacherName"].as_str())
             && schema::uuid(id)
@@ -710,7 +723,7 @@ pub(super) fn collect_labels(
                 .or_insert_with(|| bounded(name, 200));
         }
         let payload = value.get("payload").unwrap_or(value);
-        if labels.len() < 100
+        if labels.len() < MAX_LABELS
             && value["undone"] != true
             && let (Some(id), Some(kind), Some(date)) = (
                 value["id"].as_str().or_else(|| value["eventId"].as_str()),
@@ -740,12 +753,13 @@ pub(super) fn collect_labels(
     }
 }
 
-fn display(value: &Value, lang: Language) -> String {
+fn display(key: &str, value: &Value, lang: Language) -> String {
     match value {
         Value::Null => lang.text("Blank", "فارغ").into(),
         Value::Bool(true) => lang.text("Yes", "نعم").into(),
         Value::Bool(false) => lang.text("No", "لا").into(),
-        Value::String(value) => field(value, lang).replace(['\r', '\n', '\t'], " "),
+        Value::String(value) if matches!(key, "status" | "kind") => field(value, lang).into(),
+        Value::String(value) => value.clone(),
         _ => value.to_string(),
     }
 }
@@ -769,9 +783,11 @@ pub(super) fn render_result(value: &Value, lang: Language) -> String {
                 }
             }
             Value::Null => {}
-            _ if !key.is_empty() => {
-                lines.push(format!("{}: {}", field(key, lang), display(value, lang)))
-            }
+            _ if !key.is_empty() => lines.push(format!(
+                "{}: {}",
+                field(key, lang),
+                display(key, value, lang)
+            )),
             _ => {}
         }
     }
@@ -835,9 +851,11 @@ pub(super) fn preview(name: Name, args: &Value, lang: Language, labels: &Labels)
                 let label = labels.get(id).ok_or("unresolved agent target")?;
                 lines.push(format!("{}: {label}", field(key, lang)));
             }
-            _ if key != "id" => {
-                lines.push(format!("{}: {}", field(key, lang), display(value, lang)))
-            }
+            _ if key != "id" => lines.push(format!(
+                "{}: {}",
+                field(key, lang),
+                display(key, value, lang)
+            )),
             _ => {}
         }
         Ok(())

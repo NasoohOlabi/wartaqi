@@ -21,6 +21,14 @@ struct Fixtures {
     stall_edit: AtomicBool,
     stall_save_course: AtomicBool,
     agent_catalog: AtomicBool,
+    student_roster_only: AtomicBool,
+    revoked_grant: AtomicBool,
+    empty_catalog: AtomicBool,
+    access_outage: AtomicBool,
+    stall_access: AtomicBool,
+    release_access: tokio::sync::Notify,
+    stall_model: AtomicBool,
+    release_model: tokio::sync::Notify,
 }
 
 const SECRET: &str = "synthetic-secret-that-is-over-32-characters";
@@ -91,7 +99,7 @@ async fn student(
     State(mock): State<Arc<Fixtures>>,
     headers: axum::http::HeaderMap,
     Json(body): Json<Value>,
-) -> Json<Value> {
+) -> Response {
     assert_eq!(headers["authorization"], format!("Bearer {SECRET}"));
     let action = body["action"].as_str().unwrap();
     mock.record(action, body.clone());
@@ -100,8 +108,24 @@ async fn student(
             assert_eq!(body["phone"], "+963912345678");
             json!({"token": "synthetic-student", "role": "student"})
         }
+        "assistant-access" => {
+            assert_eq!(body["token"], "synthetic-student");
+            if mock.stall_access.swap(false, Ordering::Relaxed) {
+                mock.release_access.notified().await;
+            }
+            if mock.access_outage.load(Ordering::Relaxed) {
+                return StatusCode::SERVICE_UNAVAILABLE.into_response();
+            }
+            if mock.revoked_grant.load(Ordering::Relaxed) {
+                return StatusCode::UNAUTHORIZED.into_response();
+            }
+            json!({"ok": !mock.student_roster_only.load(Ordering::Relaxed)})
+        }
         "attendance" => {
             assert_eq!(body["token"], "synthetic-student");
+            if mock.revoked_grant.load(Ordering::Relaxed) {
+                return StatusCode::UNAUTHORIZED.into_response();
+            }
             json!({
                 "student": {"studentId": STUDENT, "name": "Synthetic Student", "group": ""},
                 "attendance": [{"date": "2026-11-23", "course":"Synthetic Course", "status":"excused"}],
@@ -110,14 +134,14 @@ async fn student(
         "unlink" => json!({"ok": true}),
         _ => panic!("unexpected phone request"),
     };
-    Json(value)
+    Json(value).into_response()
 }
 
 async fn mcp(
     State(mock): State<Arc<Fixtures>>,
     headers: axum::http::HeaderMap,
     Json(body): Json<Value>,
-) -> Json<Value> {
+) -> Response {
     let teacher = headers.contains_key("x-telegram-grant");
     if teacher {
         assert_eq!(headers["authorization"], format!("Bearer {SECRET}"));
@@ -125,8 +149,16 @@ async fn mcp(
     } else {
         assert_eq!(headers["authorization"], "Bearer synthetic-access");
     }
+    if mock.revoked_grant.load(Ordering::Relaxed) {
+        mock.record("revoked-mcp", Value::Null);
+        return StatusCode::FORBIDDEN.into_response();
+    }
     let result = match body["method"].as_str().unwrap() {
         "tools/list" => {
+            if mock.empty_catalog.load(Ordering::Relaxed) {
+                return Json(json!({"jsonrpc":"2.0","id":body["id"],"result":{"tools":[]}}))
+                    .into_response();
+            }
             let mut names = vec!["get_account", "get_notebook", "sync_attendance"];
             if !teacher {
                 names.extend(["get_admin_board", "save_course"]);
@@ -204,7 +236,27 @@ async fn mcp(
         }
         _ => panic!("unexpected MCP method"),
     };
-    Json(json!({"jsonrpc":"2.0","id":body["id"],"result":result}))
+    Json(json!({"jsonrpc":"2.0","id":body["id"],"result":result})).into_response()
+}
+
+async fn model(State(mock): State<Arc<Fixtures>>, Json(body): Json<Value>) -> Json<Value> {
+    mock.record("model", body);
+    if mock.stall_model.swap(false, Ordering::Relaxed) {
+        mock.release_model.notified().await;
+    }
+    Json(
+        json!({"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"Synthetic model reply"}}]}),
+    )
+}
+
+async fn transcript(
+    State(mock): State<Arc<Fixtures>>,
+    headers: axum::http::HeaderMap,
+    Json(body): Json<Value>,
+) -> StatusCode {
+    assert_eq!(headers["authorization"], format!("Bearer {SECRET}"));
+    mock.record("transcript", body);
+    StatusCode::CREATED
 }
 
 fn private(id: u64) -> Value {
@@ -358,6 +410,7 @@ async fn stalled_callback_ack_does_not_prevent_attendance_or_the_next_chat() -> 
     mock.update(message(2, 10, "/help"));
     let mut poller = Poller::new(&worker.telegram, &worker.auth.store);
     tokio::time::timeout(Duration::from_secs(6), poll(&worker, &mut poller)).await??;
+    settle_assistant(&worker, 10).await?;
     assert_eq!(mock.count("AnswerCallbackQuery"), 1);
     assert_eq!(mock.count("sync_attendance"), 1);
     assert_eq!(
@@ -820,23 +873,18 @@ async fn help_mode_discloses_capture_and_redacts_transcripts_even_without_model(
     let mock = Arc::new(Fixtures::default());
     let server = Router::new()
         .route("/bottest/{method}", post(telegram))
-        .route(
-            "/api/telegram/conversations",
-            post(
-                |State(mock): State<Arc<Fixtures>>,
-                 headers: axum::http::HeaderMap,
-                 Json(body): Json<Value>| async move {
-                    assert_eq!(headers["authorization"], format!("Bearer {SECRET}"));
-                    mock.record("transcript", body);
-                    StatusCode::CREATED
-                },
-            ),
-        );
+        .route("/api/telegram/student", post(student))
+        .route("/api/telegram/conversations", post(transcript));
     let (url, server_task) = spawn(server.with_state(mock.clone())).await?;
     let worker = test_worker(&url, &url)?;
+    worker
+        .auth
+        .store
+        .set("student:1", &json!("synthetic-student"), 0)?;
     let mut poller = Poller::new(&worker.telegram, &worker.auth.store);
     mock.update(message(1, 1, "/help"));
     poll(&worker, &mut poller).await?;
+    settle_assistant(&worker, 1).await?;
     assert!(
         mock.last("SendMessage")["text"]
             .as_str()
@@ -848,6 +896,7 @@ async fn help_mode_discloses_capture_and_redacts_transcripts_even_without_model(
     forwarded["message"]["forward_date"] = json!(1);
     mock.update(forwarded);
     poll(&worker, &mut poller).await?;
+    settle_assistant(&worker, 1).await?;
     assert!(
         mock.last("SendMessage")["text"]
             .as_str()
@@ -857,12 +906,7 @@ async fn help_mode_discloses_capture_and_redacts_transcripts_even_without_model(
     assert_eq!(mock.count("transcript"), 0);
     mock.update(message(3, 1, "Will q@synthetic.example help me sign in?"));
     poll(&worker, &mut poller).await?;
-    tokio::time::timeout(std::time::Duration::from_secs(2), async {
-        while mock.count("transcript") == 0 {
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        }
-    })
-    .await?;
+    settle_assistant(&worker, 1).await?;
     let transcript = mock.last("transcript");
     assert_eq!(transcript["outcome"], "unconfigured");
     assert_eq!(transcript["delivery"], "sent");
@@ -875,6 +919,279 @@ async fn help_mode_discloses_capture_and_redacts_transcripts_even_without_model(
             .contains("The assistant is unavailable.")
     );
     server_task.abort();
+    Ok(())
+}
+
+#[tokio::test]
+async fn assistant_denies_unlinked_expired_and_revoked_chats_before_any_reply_or_inference()
+-> Result<()> {
+    for shared_agent in [false, true] {
+        let mock = Arc::new(Fixtures::default());
+        mock.agent_catalog.store(true, Ordering::Relaxed);
+        let (worker, task) = assistant_worker(mock.clone(), shared_agent).await?;
+        let mut poller = Poller::new(&worker.telegram, &worker.auth.store);
+        worker.auth.store.set("lang:1", &json!("ar"), 0)?;
+        worker
+            .auth
+            .store
+            .set("student:2", &json!("synthetic-student"), 0)?;
+        worker
+            .auth
+            .store
+            .set("native-agent-context:2", &json!({}), 0)?;
+        worker.auth.store.set("agent-context:2", &json!({}), 0)?;
+        worker
+            .auth
+            .store
+            .set("teacher:3", &json!("synthetic-teacher"), 0)?;
+        worker.auth.store.set(
+            "credentials:4",
+            &json!({
+                "access_token":"synthetic-access", "refresh_token":"synthetic-refresh",
+                "client":"synthetic-client", "expires":now()? + 3_600_000,
+            }),
+            0,
+        )?;
+        worker
+            .auth
+            .store
+            .set("student:5", &json!("synthetic-student"), now()? - 1)?;
+        mock.revoked_grant.store(true, Ordering::Relaxed);
+        for (index, chat, text) in [
+            (1, 1, "/help"),
+            (2, 1, "مرحبا"),
+            (3, 2, "Hello"),
+            (4, 2, "What should I review this week?"),
+            (5, 3, "/help"),
+            (6, 4, "Hello"),
+            (7, 5, "What should I review this week?"),
+        ] {
+            mock.update(message(index, chat, text));
+            poll(&worker, &mut poller).await?;
+            settle_assistant(&worker, chat as i64).await?;
+            let response = mock.last("SendMessage");
+            assert_eq!(response["chat_id"], chat);
+            assert!(
+                response["text"]
+                    .as_str()
+                    .unwrap()
+                    .starts_with(if chat == 1 {
+                        "سجّل الدخول إلى وارتق"
+                    } else {
+                        "Sign in to Wartaq"
+                    })
+            );
+            assert!(
+                worker
+                    .auth
+                    .store
+                    .get(&format!("native-agent-context:{chat}"))?
+                    .is_none()
+            );
+            assert!(
+                worker
+                    .auth
+                    .store
+                    .get(&format!("agent-context:{chat}"))?
+                    .is_none()
+            );
+        }
+        assert_eq!(mock.count("SendMessage"), 7);
+        assert_eq!(mock.count("assistant-access"), 2);
+        assert_eq!(mock.count("revoked-mcp"), 2);
+        assert_eq!(mock.count("attendance"), 0);
+        assert_eq!(mock.count("model"), 0);
+        assert_eq!(mock.count("transcript"), 0);
+
+        mock.revoked_grant.store(false, Ordering::Relaxed);
+        mock.student_roster_only.store(true, Ordering::Relaxed);
+        mock.update(message(8, 2, "/help"));
+        poll(&worker, &mut poller).await?;
+        settle_assistant(&worker, 2).await?;
+        assert!(
+            mock.last("SendMessage")["text"]
+                .as_str()
+                .unwrap()
+                .starts_with("Sign in to Wartaq")
+        );
+        mock.update(message(9, 2, "/menu"));
+        poll(&worker, &mut poller).await?;
+        assert_eq!(mock.count("attendance"), 1);
+        assert!(
+            mock.last("SendMessage")["text"]
+                .as_str()
+                .unwrap()
+                .contains("Synthetic Student")
+        );
+        mock.student_roster_only.store(false, Ordering::Relaxed);
+
+        let mut group = message(10, 2, "Hello");
+        group["message"]["chat"] = json!({"id":-120,"type":"group","title":"Synthetic"});
+        let mut mismatched = message(11, 2, "Hello");
+        mismatched["message"]["chat"] = private(1);
+        mock.update(group);
+        mock.update(mismatched);
+        poll(&worker, &mut poller).await?;
+        assert_eq!(mock.count("SendMessage"), 9);
+        assert_eq!(mock.count("assistant-access"), 3);
+
+        mock.update(message(12, 2, "/help"));
+        poll(&worker, &mut poller).await?;
+        settle_assistant(&worker, 2).await?;
+        assert!(
+            mock.last("SendMessage")["text"]
+                .as_str()
+                .unwrap()
+                .contains(if shared_agent {
+                    "Type your question"
+                } else {
+                    "Type a question"
+                })
+        );
+        assert_eq!(mock.count("assistant-access"), 4);
+        assert_eq!(mock.count("model"), 0);
+        assert_eq!(mock.count("transcript"), 0);
+        if shared_agent {
+            mock.update(message(13, 2, "Hello"));
+            poll(&worker, &mut poller).await?;
+            settle_assistant(&worker, 2).await?;
+            assert!(
+                mock.last("SendMessage")["text"]
+                    .as_str()
+                    .unwrap()
+                    .contains("Wartaq")
+            );
+            assert_eq!(mock.count("assistant-access"), 5);
+            mock.update(message(14, 2, "Show my attendance"));
+            poll(&worker, &mut poller).await?;
+            settle_assistant(&worker, 2).await?;
+            assert!(
+                mock.last("SendMessage")["text"]
+                    .as_str()
+                    .unwrap()
+                    .contains("Excused: 1")
+            );
+            assert_eq!(mock.count("attendance"), 2);
+            assert_eq!(mock.count("assistant-access"), 8);
+        } else {
+            mock.update(message(13, 2, "What should I review this week?"));
+            poll(&worker, &mut poller).await?;
+            settle_assistant(&worker, 2).await?;
+            assert_eq!(mock.last("SendMessage")["text"], "Synthetic model reply");
+            assert_eq!(mock.count("model"), 1);
+            assert_eq!(mock.count("transcript"), 1);
+        }
+        task.abort();
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn assistant_discards_in_flight_answers_after_revocation_and_other_chats_can_sign_in()
+-> Result<()> {
+    for shared_agent in [false, true] {
+        let mock = Arc::new(Fixtures::default());
+        mock.stall_access.store(true, Ordering::Relaxed);
+        mock.stall_model.store(true, Ordering::Relaxed);
+        let (worker, task) = assistant_worker(mock.clone(), shared_agent).await?;
+        worker
+            .auth
+            .store
+            .set("student:1", &json!("synthetic-student"), 0)?;
+        let mut poller = Poller::new(&worker.telegram, &worker.auth.store);
+        mock.update(message(1, 1, "What should I review this week?"));
+        tokio::time::timeout(Duration::from_secs(2), poll(&worker, &mut poller)).await??;
+        wait_for_calls(&mock, "assistant-access", 1).await?;
+        assert_eq!(mock.count("model"), 0);
+        mock.update(message(2, 2, "/start"));
+        poll(&worker, &mut poller).await?;
+        assert_eq!(mock.last("SendMessage")["chat_id"], 2);
+        assert!(
+            mock.last("SendMessage")["text"]
+                .as_str()
+                .unwrap()
+                .contains("Type your phone number")
+        );
+        mock.release_access.notify_one();
+        wait_for_calls(&mock, "model", 1).await?;
+        mock.update(message(3, 1, "Hello"));
+        poll(&worker, &mut poller).await?;
+        wait_for_calls(&mock, "SendMessage", 2).await?;
+        assert!(
+            mock.last("SendMessage")["text"]
+                .as_str()
+                .unwrap()
+                .contains("busy")
+        );
+
+        mock.revoked_grant.store(true, Ordering::Relaxed);
+        mock.release_model.notify_one();
+        settle_assistant(&worker, 1).await?;
+        assert_eq!(mock.last("SendMessage")["chat_id"], 1);
+        assert!(
+            mock.last("SendMessage")["text"]
+                .as_str()
+                .unwrap()
+                .starts_with("Sign in to Wartaq")
+        );
+        assert_eq!(mock.count("SendMessage"), 3);
+        assert_eq!(mock.count("model"), 1);
+        assert_eq!(mock.count("transcript"), 0);
+        assert!(worker.auth.store.get("native-agent-context:1")?.is_none());
+        task.abort();
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn help_mode_rejects_empty_catalog_and_waits_for_sign_in_without_hiding_outages() -> Result<()>
+{
+    let mock = Arc::new(Fixtures::default());
+    let (worker, task) = assistant_worker(mock.clone(), false).await?;
+    let mut poller = Poller::new(&worker.telegram, &worker.auth.store);
+    worker
+        .auth
+        .store
+        .set("teacher:1", &json!("synthetic-teacher"), 0)?;
+    worker
+        .auth
+        .store
+        .set("student:2", &json!("synthetic-student"), 0)?;
+    worker
+        .auth
+        .store
+        .set("student:3", &json!("synthetic-student"), 0)?;
+    worker
+        .auth
+        .store
+        .set("oauth-active:3", &json!("in-flight-state"), 0)?;
+    worker
+        .auth
+        .store
+        .set("student:4", &json!("synthetic-student"), 0)?;
+    worker.auth.store.set("link:4", &json!(true), 0)?;
+    mock.empty_catalog.store(true, Ordering::Relaxed);
+    mock.access_outage.store(true, Ordering::Relaxed);
+    for (chat, expected) in [
+        (1, "Sign in to Wartaq"),
+        (2, "The assistant is unavailable"),
+        (3, "Finish signing in"),
+        (4, "Finish signing in"),
+    ] {
+        mock.update(message(chat as i32, chat, "/help"));
+        poll(&worker, &mut poller).await?;
+        settle_assistant(&worker, chat as i64).await?;
+        assert!(
+            mock.last("SendMessage")["text"]
+                .as_str()
+                .unwrap()
+                .starts_with(expected)
+        );
+    }
+    assert_eq!(mock.count("assistant-access"), 1);
+    assert_eq!(mock.count("model"), 0);
+    assert_eq!(mock.count("transcript"), 0);
+    task.abort();
     Ok(())
 }
 
@@ -933,6 +1250,36 @@ async fn wait_for_calls(mock: &Fixtures, method: &str, count: usize) -> Result<(
     Ok(())
 }
 
+async fn settle_assistant(worker: &Worker, chat: i64) -> Result<()> {
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while worker.active_questions.claim(chat)?.is_none() {
+            tokio::task::yield_now().await;
+        }
+        Ok(())
+    })
+    .await?
+}
+
+async fn assistant_worker(
+    mock: Arc<Fixtures>,
+    shared_agent: bool,
+) -> Result<(Worker, tokio::task::JoinHandle<()>)> {
+    let server = Router::new()
+        .route("/bottest/{method}", post(telegram))
+        .route("/api/telegram/student", post(student))
+        .route("/api/telegram/teacher-mcp", post(mcp))
+        .route("/mcp", post(mcp))
+        .route("/api/telegram/conversations", post(transcript))
+        .route("/v1/chat/completions", post(model));
+    let (url, task) = spawn(server.with_state(mock)).await?;
+    let mut worker = test_worker(&url, &url)?;
+    worker.assistant = Arc::new(HelpModel::with_fixture(&url)?);
+    if shared_agent {
+        worker.agent = Some(Arc::new(Agent::with_fixture(&url)?));
+    }
+    Ok((worker, task))
+}
+
 fn test_worker(telegram: &Url, origin: &Url) -> Result<Worker> {
     let auth = Auth::new(
         Arc::new(Storage::open(":memory:", &STANDARD.encode([71; 32]))?),
@@ -946,6 +1293,7 @@ fn test_worker(telegram: &Url, origin: &Url) -> Result<Worker> {
         assistant: Arc::new(HelpModel::unconfigured()?),
         agent: None,
         active_questions: Arc::default(),
+        busy_notices: Arc::default(),
     })
 }
 

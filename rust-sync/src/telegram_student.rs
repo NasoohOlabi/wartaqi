@@ -27,6 +27,8 @@ enum Input {
     LoginPhone { phone: String },
     #[serde(rename = "attendance")]
     Attendance { token: String },
+    #[serde(rename = "assistant-access")]
+    AssistantAccess { token: String },
     #[serde(rename = "unlink")]
     Unlink { token: String },
 }
@@ -187,9 +189,15 @@ async fn login(
     ))
 }
 
-async fn attendance(
+enum StudentRequest {
+    Attendance,
+    AssistantAccess,
+}
+
+async fn student_request(
     tx: &Transaction<'_>,
     token: &str,
+    request: StudentRequest,
 ) -> Result<Response, Box<dyn std::error::Error + Send + Sync>> {
     let prefix = format!("{PREFIX}{}:", hash(token.as_bytes()));
     let Some(credential) = tx.query_opt("SELECT identifier, value FROM neon_auth.verification WHERE starts_with(identifier, $1) AND \"expiresAt\" > now()", &[&prefix]).await? else { return Ok(unavailable()); };
@@ -202,6 +210,11 @@ async fn attendance(
         return Ok(unavailable());
     }
     let student = if roster.is_some() {
+        // A roster match grants only the existing attendance menu. Chat requires
+        // a phone login bound to an active Wartaq user account.
+        if matches!(request, StudentRequest::AssistantAccess) {
+            return Ok(unavailable());
+        }
         let Some(row) = tx.query_opt("SELECT id::text, name, group_name, whatsapp FROM students WHERE id = $1::text::uuid AND active", &[&subject]).await? else { return Ok(unavailable()); };
         let Some(number) = row
             .get::<_, Option<String>>(3)
@@ -233,6 +246,9 @@ async fn attendance(
         let Some(row) = tx.query_opt("SELECT id::text, name, group_name, whatsapp FROM students WHERE id = $1::text::uuid AND active FOR SHARE", &[&id]).await? else { return Ok(unavailable()); };
         row
     };
+    if matches!(request, StudentRequest::AssistantAccess) {
+        return Ok(reply(StatusCode::OK, json!({"ok":true})));
+    }
     let result =
         ledger::student_attendance(tx, student.get(0), student.get(1), student.get(2)).await?;
     Ok(reply(StatusCode::OK, result))
@@ -275,10 +291,19 @@ pub(crate) async fn handle(
     let result = match input {
         Input::Login { phone } => login(&tx, &phone, false).await,
         Input::LoginPhone { phone } => login(&tx, &phone, true).await,
-        Input::Attendance { token } | Input::Unlink { token } if !valid_token(&token) => {
+        Input::Attendance { token }
+        | Input::AssistantAccess { token }
+        | Input::Unlink { token }
+            if !valid_token(&token) =>
+        {
             return StatusCode::BAD_REQUEST.into_response();
         }
-        Input::Attendance { token } => attendance(&tx, &token).await,
+        Input::Attendance { token } => {
+            student_request(&tx, &token, StudentRequest::Attendance).await
+        }
+        Input::AssistantAccess { token } => {
+            student_request(&tx, &token, StudentRequest::AssistantAccess).await
+        }
         Input::Unlink { token } => {
             let prefix = format!("{PREFIX}{}:", hash(token.as_bytes()));
             tx.execute(
@@ -339,7 +364,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn roster_grant_round_trip_in_disposable_database() {
+    async fn roster_attendance_and_account_only_assistant_access_in_disposable_database() {
         let Ok(database_url) = std::env::var("TEST_RAILWAY_DATABASE_URL") else {
             return;
         };
@@ -388,6 +413,78 @@ mod tests {
             serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
         assert_eq!(attendance["student"]["studentId"], student);
         assert_eq!(attendance["attendance"], json!([]));
+        let access = |token: &str| {
+            handle(
+                &pool,
+                request(json!({"action":"assistant-access", "token":token})),
+                Some("synthetic-secret"),
+            )
+        };
+        assert_eq!(access(token).await.status(), StatusCode::FORBIDDEN);
+        let user: String = db
+            .query_one(
+                r#"INSERT INTO neon_auth."user" (id, name, email)
+               SELECT id, 'Synthetic Student', id::text || '@example.invalid'
+               FROM (SELECT gen_random_uuid() id) v RETURNING id::text"#,
+                &[],
+            )
+            .await
+            .unwrap()
+            .get(0);
+        db.execute(
+            "INSERT INTO app_accounts (auth_user_id, role, student_id, verified_phone)
+             VALUES ($1, 'student', $2::text::uuid, $3)",
+            &[&user, &student, &phone],
+        )
+        .await
+        .unwrap();
+        // Creating an account cannot upgrade a pre-existing roster credential.
+        assert_eq!(access(token).await.status(), StatusCode::FORBIDDEN);
+        let response = handle(
+            &pool,
+            request(json!({"action":"login-phone", "phone":phone})),
+            Some("synthetic-secret"),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let account: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+        let account_token = account["token"].as_str().unwrap();
+        let response = access(account_token).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let body: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+        assert_eq!(body, json!({"ok":true}));
+        db.execute(
+            "UPDATE app_accounts SET active = false WHERE auth_user_id = $1",
+            &[&user],
+        )
+        .await
+        .unwrap();
+        assert_eq!(access(account_token).await.status(), StatusCode::FORBIDDEN);
+        db.execute(
+            "UPDATE app_accounts SET active = true WHERE auth_user_id = $1",
+            &[&user],
+        )
+        .await
+        .unwrap();
+        let response = handle(
+            &pool,
+            request(json!({"action":"unlink", "token":account_token})),
+            Some("synthetic-secret"),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(access(account_token).await.status(), StatusCode::FORBIDDEN);
+        db.execute("DELETE FROM app_accounts WHERE auth_user_id = $1", &[&user])
+            .await
+            .unwrap();
+        db.execute(
+            r#"DELETE FROM neon_auth."user" WHERE id = $1::text::uuid"#,
+            &[&user],
+        )
+        .await
+        .unwrap();
         let response = handle(
             &pool,
             request(json!({"action":"unlink", "token":token})),

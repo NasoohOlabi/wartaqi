@@ -1,29 +1,16 @@
 use std::collections::HashSet;
 
 use reqwest::Client;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::{Value, json};
 use url::Url;
+use wartaq_agent::Tool;
 
 use crate::{
     auth::{Access, Result, nonce, response},
     polling::WRITE_RECEIPT,
     storage::Storage,
 };
-
-#[derive(Clone, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct Tool {
-    pub(crate) name: String,
-    #[serde(default)]
-    pub(crate) description: String,
-    #[serde(default = "default_input_schema")]
-    pub(crate) input_schema: Value,
-}
-
-fn default_input_schema() -> Value {
-    json!({"type":"object"})
-}
 
 #[derive(Deserialize)]
 struct Catalog {
