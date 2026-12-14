@@ -60,7 +60,6 @@
 :root[data-theme='dark'] .grade-dialog,
 :root[data-theme='dark'] .profile-panel,
 :root[data-theme='dark'] .table-control-popup,
-:root[data-theme='dark'] .sort-help-popover,
 :root[data-theme='dark'] .dashboard-actions,
 :root[data-theme='dark'] .grade-table-scroll thead th,
 :root[data-theme='dark'] input:not([type='checkbox']),
@@ -114,14 +113,12 @@
 :root[data-theme='dark'] .home-header nav a,
 :root[data-theme='dark'] .home-footer .language-switch button,
 :root[data-theme='dark'] .dashboard-actions h2,
-:root[data-theme='dark'] .attendance-group summary,
-:root[data-theme='dark'] .sort-toolbar-label {
+:root[data-theme='dark'] .attendance-group summary {
   color: var(--dark-text);
 }
 :root[data-theme='dark'] .home-kicker,
 :root[data-theme='dark'] .role-heading > div > span,
 :root[data-theme='dark'] .role-manage,
-:root[data-theme='dark'] .sort-pill-number,
 :root[data-theme='dark'] .table-sort-priority {
   color: var(--dark-accent);
 }
@@ -129,7 +126,6 @@
 :root[data-theme='dark'] .home-curriculum,
 :root[data-theme='dark'] .skip-link,
 :root[data-theme='dark'] .role-editor,
-:root[data-theme='dark'] .sort-pill,
 :root[data-theme='dark'] .roster-course-badge,
 :root[data-theme='dark'] .dashboard-mark {
   background: var(--dark-card);
@@ -144,8 +140,7 @@
 :root[data-theme='dark'] .profile-panel button,
 :root[data-theme='dark'] .table-control-popup button,
 :root[data-theme='dark'] .sort-toolbar button,
-:root[data-theme='dark'] .sort-add,
-:root[data-theme='dark'] .sort-help {
+:root[data-theme='dark'] .sort-add {
   color: var(--dark-text);
 }
 :root[data-theme='dark'] .icon-button:hover:not(:disabled),
@@ -172,7 +167,6 @@
 :root[data-theme='dark'] .role-table td,
 :root[data-theme='dark'] .mobile-record-table tbody tr,
 :root[data-theme='dark'] .table-popup-header,
-:root[data-theme='dark'] .sort-pill,
 :root[data-theme='dark'] .profile-panel .preference-group,
 :root[data-theme='dark'] .home-details article,
 :root[data-theme='dark'] .home-outcomes article,

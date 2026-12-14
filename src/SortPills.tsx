@@ -5,13 +5,15 @@ import {
   type DragOverEvent,
   type DragEndEvent,
 } from '@dnd-kit/dom'
-import { isSortable } from '@dnd-kit/react/sortable'
-import { useId, useState } from 'react'
-import { useSortable } from '@dnd-kit/react/sortable'
+import { isSortable, useSortable } from '@dnd-kit/react/sortable'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import { move } from '@dnd-kit/helpers'
 import {
   ArrowDown,
+  ArrowLeft,
+  ArrowRight,
   ArrowUp,
+  Ellipsis,
   FilterX,
   GripVertical,
   HelpCircle,
@@ -23,6 +25,8 @@ import {
 import type { SortingState } from '@tanstack/react-table'
 
 type Column = { id: string; label: string }
+type SortView = 'list' | 'options' | 'help'
+type SortFeedback = 'saved' | 'cleared' | 'error' | 'resetAndClear' | 'clearAll'
 
 function Pill({
   item,
@@ -52,12 +56,11 @@ function Pill({
       >
         <GripVertical size={16} aria-hidden="true" />
       </button>
-      <span className="sort-pill-label">
-        <span className="sort-pill-number">{index + 1}</span>
-        {label}
-      </span>
+      <span className="sort-pill-number">{index + 1}</span>
+      <span className="sort-pill-label">{label}</span>
       <button
         type="button"
+        className="sort-direction"
         aria-label={`${ar ? 'اتجاه الفرز' : 'Sort direction'} ${index + 1}: ${direction}`}
         title={direction}
         onClick={change}
@@ -67,6 +70,7 @@ function Pill({
         ) : (
           <ArrowUp size={16} aria-hidden="true" />
         )}
+        <span>{direction}</span>
       </button>
       <button
         type="button"
@@ -104,10 +108,49 @@ export function SortPills({
     clear: () => boolean
   }
 }) {
-  const helpId = useId()
   const popupId = useId()
-  const [feedback, setFeedback] = useState<'saved' | 'cleared' | 'error'>()
+  const helpId = useId()
+  const [view, setView] = useState<SortView>('list')
+  const [feedback, setFeedback] = useState<{ kind: SortFeedback }>()
+  const moreButton = useRef<HTMLButtonElement>(null)
+  const backButton = useRef<HTMLButtonElement>(null)
+  const helpButton = useRef<HTMLButtonElement>(null)
+  const nextFocus = useRef<RefObject<HTMLButtonElement | null> | null>(null)
+
+  useLayoutEffect(() => {
+    nextFocus.current?.current?.focus()
+    nextFocus.current = null
+  }, [view])
+
+  useEffect(() => {
+    if (!feedback) return
+    const timeout = window.setTimeout(() => setFeedback(undefined), 3000)
+    return () => window.clearTimeout(timeout)
+  }, [feedback])
+
+  function showView(nextView: SortView, focus: RefObject<HTMLButtonElement | null>) {
+    nextFocus.current = focus
+    setView(nextView)
+  }
+
+  function goBack() {
+    if (view === 'help') showView('options', helpButton)
+    else showView('list', moreButton)
+  }
+
+  function finishAction(kind: SortFeedback) {
+    setFeedback({ kind })
+    showView('list', moreButton)
+  }
+
   const available = columns.filter((column) => !sorting.some((item) => item.id === column.id))
+  const moreLabel = ar ? 'المزيد من خيارات الفرز' : 'More sort options'
+  const helpLabel = ar ? 'مساعدة الفرز' : 'Sort help'
+  const sortLabel = ar ? 'الفرز' : 'Sort'
+  const backLabel = ar ? 'رجوع' : 'Back'
+  const closeLabel = ar ? 'إغلاق' : 'Close'
+  const addLabel = ar ? 'إضافة عمود' : 'Add column'
+  const resetLabel = ar ? 'إعادة ضبط الفرز' : 'Reset sort'
   const clearSortAndFilters = sortPreference?.hasDefault
     ? ar
       ? 'إعادة ضبط الفرز ومسح التصفية'
@@ -115,6 +158,18 @@ export function SortPills({
     : ar
       ? 'مسح الفرز والتصفية'
       : 'Clear sort and filters'
+  const feedbackText =
+    feedback &&
+    {
+      saved: ar ? 'تم حفظ الفرز الافتراضي' : 'Default sort saved',
+      cleared: ar ? 'تم مسح الفرز الافتراضي' : 'Default sort cleared',
+      error: ar
+        ? 'تعذّر تغيير الفرز الافتراضي في هذا المتصفح'
+        : 'Could not change the default sort in this browser',
+      resetAndClear: ar ? 'تمت إعادة ضبط الفرز ومسح التصفية' : 'Sort reset and filters cleared',
+      clearAll: ar ? 'تم مسح الفرز والتصفية' : 'Sort and filters cleared',
+    }[feedback.kind]
+
   return (
     <div className="sort-toolbar">
       <button
@@ -131,25 +186,67 @@ export function SortPills({
         id={popupId}
         popover="auto"
         role="dialog"
-        className="table-control-popup"
+        className="table-control-popup sort-popup"
         aria-label={ar ? 'خيارات الفرز' : 'Sort options'}
-        onToggle={(event) => {
-          if (event.target === event.currentTarget && event.newState === 'closed')
+        onBeforeToggle={(event) => {
+          if (event.target === event.currentTarget && event.newState === 'closed') {
+            nextFocus.current = null
+            setView('list')
             setFeedback(undefined)
+          }
+        }}
+        onKeyDown={(event) => {
+          if (event.key === 'Escape' && view !== 'list' && !event.defaultPrevented) {
+            event.preventDefault()
+            goBack()
+          }
         }}
       >
-        <div className="table-popup-header">
-          <strong>{ar ? 'الفرز' : 'Sort'}</strong>
+        <div className="table-popup-header sort-popup-header">
+          {view !== 'list' && (
+            <button
+              ref={backButton}
+              type="button"
+              aria-label={backLabel}
+              aria-describedby={view === 'help' ? helpId : undefined}
+              title={backLabel}
+              onClick={goBack}
+            >
+              {ar ? (
+                <ArrowRight size={18} aria-hidden="true" />
+              ) : (
+                <ArrowLeft size={18} aria-hidden="true" />
+              )}
+            </button>
+          )}
+          <strong>
+            {view === 'help' ? helpLabel : view === 'options' ? moreLabel : sortLabel}
+          </strong>
+          {view === 'list' && (
+            <button
+              ref={moreButton}
+              type="button"
+              aria-label={moreLabel}
+              title={moreLabel}
+              onClick={() => {
+                setFeedback(undefined)
+                showView('options', backButton)
+              }}
+            >
+              <Ellipsis size={18} aria-hidden="true" />
+            </button>
+          )}
           <button
             type="button"
             popoverTarget={popupId}
             popoverTargetAction="hide"
-            aria-label={ar ? 'إغلاق' : 'Close'}
+            aria-label={closeLabel}
+            title={closeLabel}
           >
             <X size={18} aria-hidden="true" />
           </button>
         </div>
-        <div className="sort-popup-content">
+        <div hidden={view !== 'list'}>
           <DragDropProvider
             key={ar ? 'ar' : 'en'}
             plugins={(defaults) =>
@@ -203,98 +300,95 @@ export function SortPills({
               />
             ))}
           </DragDropProvider>
-          {available.length > 0 && (
-            <label className="sort-add" title={ar ? 'إضافة عمود' : 'Add column'}>
-              <Plus size={16} aria-hidden="true" />
-              <span>{ar ? 'إضافة عمود' : 'Add column'}</span>
-              <select
-                aria-label={ar ? 'إضافة عمود' : 'Add column'}
-                value=""
-                onChange={(event) => {
-                  if (event.target.value)
-                    setSorting([...sorting, { id: event.target.value, desc: false }])
-                }}
-              >
-                <option value="" disabled>
-                  {ar ? 'إضافة عمود' : 'Add column'}
-                </option>
-                {available.map((column) => (
-                  <option key={column.id} value={column.id}>
-                    {column.label}
+          <div className="sort-footer">
+            {available.length > 0 && (
+              <label className="sort-add" title={addLabel}>
+                <Plus size={16} aria-hidden="true" />
+                <span>{addLabel}</span>
+                <select
+                  aria-label={addLabel}
+                  value=""
+                  onChange={(event) => {
+                    if (event.target.value)
+                      setSorting([...sorting, { id: event.target.value, desc: false }])
+                  }}
+                >
+                  <option value="" disabled>
+                    {addLabel}
                   </option>
-                ))}
-              </select>
-            </label>
-          )}
-          <button
-            className="sort-tool"
-            type="button"
-            aria-label={ar ? 'إعادة ضبط الفرز' : 'Reset sort'}
-            title={ar ? 'إعادة ضبط الفرز' : 'Reset sort'}
-            onClick={resetSort}
-          >
-            <RotateCcw size={16} aria-hidden="true" />
-          </button>
-          {filtersEnabled && (
+                  {available.map((column) => (
+                    <option key={column.id} value={column.id}>
+                      {column.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
             <button
-              className="sort-tool"
+              className="sort-reset"
               type="button"
-              aria-label={clearSortAndFilters}
-              title={clearSortAndFilters}
-              onClick={reset}
+              aria-label={resetLabel}
+              title={resetLabel}
+              onClick={resetSort}
             >
-              <FilterX size={16} aria-hidden="true" />
+              <RotateCcw size={16} aria-hidden="true" />
+              <span>{ar ? 'إعادة الضبط' : 'Reset'}</span>
             </button>
-          )}
-          <button
-            className="sort-help"
-            type="button"
-            popoverTarget={helpId}
-            aria-label={ar ? 'مساعدة الفرز' : 'Sort help'}
-            title={ar ? 'مساعدة الفرز' : 'Sort help'}
-          >
-            <HelpCircle size={16} aria-hidden="true" />
-          </button>
-          <div id={helpId} popover="auto" className="sort-help-popover">
-            {ar
-              ? 'اسحب لتغيير الأولوية. انقر عنوان العمود للفرز واستخدم Shift لإضافة عمود. لوحة المفاتيح: مسافة للإمساك والإفلات، والأسهم للتحريك، وEscape للإلغاء.'
-              : 'Drag to change priority. Click a heading to sort; Shift-click to add a column. Keyboard: Space to grab and drop, arrows to move, Escape to cancel.'}
-            {filtersEnabled &&
-              (ar
-                ? ' تتقاطع فلاتر الأعمدة معاً؛ النص يطابق جزءاً من القيمة والخيارات تطابقها تماماً.'
-                : ' Filters combine (AND). Text matches part of a value; choices match exactly.')}
           </div>
         </div>
-        {sortPreference && (
-          <>
-            <div className="sort-default-actions">
-              <button
-                type="button"
-                disabled={!sorting.length}
-                onClick={() => setFeedback(sortPreference.save() ? 'saved' : 'error')}
-              >
-                {ar ? 'حفظ كفرز افتراضي' : 'Save as default'}
-              </button>
-              <button
-                type="button"
-                disabled={!sortPreference.saved}
-                onClick={() => setFeedback(sortPreference.clear() ? 'cleared' : 'error')}
-              >
-                {ar ? 'مسح الفرز الافتراضي' : 'Clear default'}
+        <div hidden={view === 'list'}>
+          {view === 'help' ? (
+            <p id={helpId} className="sort-help-text">
+              {ar
+                ? 'اسحب لتغيير الأولوية. انقر عنوان العمود للفرز واستخدم Shift لإضافة عمود. لوحة المفاتيح: مسافة للإمساك والإفلات، والأسهم للتحريك، وEscape للإلغاء.'
+                : 'Drag to change priority. Click a heading to sort; Shift-click to add a column. Keyboard: Space to grab and drop, arrows to move, Escape to cancel.'}
+              {filtersEnabled &&
+                (ar
+                  ? ' تتقاطع فلاتر الأعمدة معاً؛ النص يطابق جزءاً من القيمة والخيارات تطابقها تماماً.'
+                  : ' Filters combine (AND). Text matches part of a value; choices match exactly.')}
+            </p>
+          ) : (
+            <div className="sort-secondary-actions">
+              {sortPreference && (
+                <>
+                  <button
+                    type="button"
+                    disabled={!sorting.length}
+                    onClick={() => finishAction(sortPreference.save() ? 'saved' : 'error')}
+                  >
+                    {ar ? 'حفظ كفرز افتراضي' : 'Save as default'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!sortPreference.saved}
+                    onClick={() => finishAction(sortPreference.clear() ? 'cleared' : 'error')}
+                  >
+                    {ar ? 'مسح الفرز الافتراضي' : 'Clear default'}
+                  </button>
+                </>
+              )}
+              {filtersEnabled && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    reset()
+                    finishAction(sortPreference?.hasDefault ? 'resetAndClear' : 'clearAll')
+                  }}
+                >
+                  <FilterX size={16} aria-hidden="true" />
+                  <span>{clearSortAndFilters}</span>
+                </button>
+              )}
+              <button ref={helpButton} type="button" onClick={() => showView('help', backButton)}>
+                <HelpCircle size={16} aria-hidden="true" />
+                <span>{helpLabel}</span>
               </button>
             </div>
-            <p role="status" className="sort-default-status">
-              {feedback &&
-                {
-                  saved: ar ? 'تم حفظ الفرز الافتراضي' : 'Default sort saved',
-                  cleared: ar ? 'تم مسح الفرز الافتراضي' : 'Default sort cleared',
-                  error: ar
-                    ? 'تعذّر تغيير الفرز الافتراضي في هذا المتصفح'
-                    : 'Could not change the default sort in this browser',
-                }[feedback]}
-            </p>
-          </>
-        )}
+          )}
+        </div>
+        <p role="status" className="sort-status">
+          {feedbackText}
+        </p>
       </div>
     </div>
   )
