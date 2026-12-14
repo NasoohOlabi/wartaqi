@@ -68,7 +68,12 @@ async fn catalog_replay_acknowledges_commits_and_rejects_stale_or_divergent_edit
     assert_eq!(first.unwrap().status(), ok);
     assert_eq!(duplicate.unwrap().status(), ok);
     assert_eq!(post(memberships, &add, 2, 1).await.unwrap().status(), ok);
-    assert_eq!(post(memberships, &add, 2, 1).await.unwrap().status(), ok);
+    let mut reordered = add.clone();
+    reordered.sort_all_objects();
+    assert_eq!(
+        post(memberships, &reordered, 2, 1).await.unwrap().status(),
+        ok
+    );
     assert_eq!(
         post(memberships, &add_other, 2, 2).await.unwrap().status(),
         ok

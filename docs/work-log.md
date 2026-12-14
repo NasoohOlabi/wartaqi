@@ -3508,3 +3508,9 @@ Verified English and Arabic desktop and phone layouts with synthetic Playwright 
 Browser tests (3) on PR #322 timed out waiting for another notebook response after opening a student link. The initial read and a rapid Refresh can share one request. Check Refresh from the already open profile in English and Arabic, change the synthetic location and assert the new value appears on the same student. The direct course link still checks the student, course, layout and Back navigation.
 
 The original case passed five local repetitions, so the exact CI timing was not reproduced. The updated case passed six mobile repetitions. The previous release run passed 450 browser cases and the PostgreSQL-backed offline suite passed 41. This follow-up changes test coverage only.
+
+## 2026-12-14 05:45 Asia/Damascus - Keep existing JSON identities across the assistant SDK update
+
+The requested agent SDK enables insertion-ordered JSON across the Rust server. The packed attendance equivalence test caught a byte-order change. Sort the canonical event and version-one catalog edit receipt input explicitly so older clients and retries keep their original identities. No stored events or receipts changed.
+
+All 81 locked web tests passed against disposable PostgreSQL with the SDK installed, including packed attendance and an enrollment retry with reordered fields. The signed-in teacher and student browser journey passed against the Rust server. No production records were used.
