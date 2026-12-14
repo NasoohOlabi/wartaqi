@@ -13,8 +13,13 @@ const design = z.enum(['a', 'b']).safeParse(entryQuery.get('design')).data
 const search = sanitizedSearch(window.location.search)
 if (design) search.set('design', design)
 const fragment = new URLSearchParams(window.location.hash.slice(1))
+const courseIds = fragment.getAll('course')
 const invitation = fragment.has('invite')
-  ? { code: invitationCodeSchema.safeParse(fragment.get('invite')).data ?? null }
+  ? {
+      code: invitationCodeSchema.safeParse(fragment.get('invite')).data ?? null,
+      courseId:
+        courseIds.length === 1 ? z.uuid().safeParse(courseIds[0]).data?.toLowerCase() : undefined,
+    }
   : undefined
 const hash = invitation || fragment.has('access') ? '' : window.location.hash
 const historyState = window.history.state

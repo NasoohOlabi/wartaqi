@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import type { ChangeEvent } from 'react'
 import { UserRound } from 'lucide-react'
 import { useLanguage } from './useLanguage'
 import { returnToParent } from './queryState'
@@ -6,26 +7,12 @@ import type { Profile } from './ProfileMenu'
 import { WorkspaceNavigation } from './WorkspaceNavigation'
 import { WorkspacePageHeader } from './WorkspacePageHeader'
 import { InitialPasswordForm, InvitationProfileForm } from './InvitationProfile'
-
-async function prepareImage(file: File) {
-  if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type) || file.size > 8 * 1024 * 1024)
-    throw new Error('invalid')
-  const bitmap = await createImageBitmap(file)
-  try {
-    const canvas = document.createElement('canvas')
-    const scale = Math.min(1, 256 / Math.max(bitmap.width, bitmap.height))
-    canvas.width = Math.max(1, Math.round(bitmap.width * scale))
-    canvas.height = Math.max(1, Math.round(bitmap.height * scale))
-    const context = canvas.getContext('2d')
-    if (!context) throw new Error('invalid')
-    context.drawImage(bitmap, 0, 0, canvas.width, canvas.height)
-    const image = canvas.toDataURL('image/jpeg', 0.8)
-    if (image.length > 120_000) throw new Error('invalid')
-    return image
-  } finally {
-    bitmap.close()
-  }
-}
+import { ProfilePhotoEditor } from './ProfilePhotoEditor'
+import {
+  decodeCurrentProfilePhoto,
+  decodeProfilePhotoFile,
+  profilePhotoTypes,
+} from './profilePhotoCrop'
 
 export function ProfileSettings({
   profile,
@@ -48,13 +35,64 @@ export function ProfileSettings({
   const [busy, setBusy] = useState(false)
   const [preparing, setPreparing] = useState(false)
   const [failedImage, setFailedImage] = useState<string | null>(null)
-  const imageGeneration = useRef(0)
+  const [editor, setEditor] = useState<{ bitmap: ImageBitmap; trigger: HTMLElement } | null>(null)
+  const photoRequest = useRef<AbortController | null>(null)
+  const photoSource = useRef<ImageBitmap | null>(null)
   useEffect(
     () => () => {
-      imageGeneration.current++
+      photoRequest.current?.abort()
+      photoSource.current?.close()
     },
     [],
   )
+  function closeEditor() {
+    photoSource.current?.close()
+    photoSource.current = null
+    setEditor(null)
+  }
+  async function openEditor(source: File | string, trigger: HTMLElement) {
+    photoRequest.current?.abort()
+    const request = new AbortController()
+    photoRequest.current = request
+    setError('')
+    setPreparing(true)
+    try {
+      const bitmap =
+        typeof source === 'string'
+          ? await decodeCurrentProfilePhoto(source, request.signal)
+          : await decodeProfilePhotoFile(source)
+      if (request.signal.aborted) {
+        bitmap.close()
+        return
+      }
+      photoSource.current = bitmap
+      setEditor({ bitmap, trigger })
+    } catch {
+      if (!request.signal.aborted) {
+        setSaved(false)
+        setError(
+          typeof source === 'string'
+            ? ar
+              ? 'تعذر تعديل هذه الصورة. اختر صورة جديدة أو التقطها.'
+              : 'This photo could not be edited. Choose or take a new photo.'
+            : ar
+              ? 'اختر صورة PNG أو JPEG أو WebP بحجم لا يتجاوز ٨ ميغابايت.'
+              : 'Choose a PNG, JPEG or WebP image up to 8 MB.',
+        )
+      }
+    } finally {
+      if (!request.signal.aborted) {
+        photoRequest.current = null
+        setPreparing(false)
+      }
+    }
+  }
+  function selectImage({ currentTarget }: ChangeEvent<HTMLInputElement>) {
+    const file = currentTarget.files?.[0]
+    currentTarget.value = ''
+    if (file && !busy && !editor) void openEditor(file, currentTarget)
+  }
+  const editLabel = ar ? 'تعديل الصورة' : 'Edit photo'
   const form = (
     <section className="profile-settings panel">
       {setInitialPassword && (
@@ -71,7 +109,7 @@ export function ProfileSettings({
       <form
         onSubmit={async (event) => {
           event.preventDefault()
-          if (busy || preparing) return
+          if (busy || preparing || editor) return
           setBusy(true)
           setError('')
           setSaved(false)
@@ -103,40 +141,41 @@ export function ProfileSettings({
               <input
                 disabled={busy}
                 type="file"
-                accept="image/png,image/jpeg,image/webp"
-                onChange={async (event) => {
-                  const file = event.target.files?.[0]
-                  event.target.value = ''
-                  if (!file) return
-                  const generation = ++imageGeneration.current
-                  setError('')
-                  setSaved(false)
-                  setPreparing(true)
-                  try {
-                    const result = await prepareImage(file)
-                    if (imageGeneration.current === generation) setImage(result)
-                  } catch {
-                    if (imageGeneration.current === generation)
-                      setError(
-                        ar
-                          ? 'اختر صورة PNG أو JPEG أو WebP بحجم لا يتجاوز ٨ ميغابايت.'
-                          : 'Choose a PNG, JPEG or WebP image up to 8 MB.',
-                      )
-                  } finally {
-                    if (imageGeneration.current === generation) setPreparing(false)
-                  }
-                }}
+                accept={profilePhotoTypes}
+                onChange={selectImage}
               />
             </label>
+            <label className="secondary profile-upload">
+              {ar ? 'التقاط صورة' : 'Take photo'}
+              <input
+                disabled={busy}
+                type="file"
+                accept="image/*"
+                capture="user"
+                onChange={selectImage}
+              />
+            </label>
+            {image && (
+              <button
+                type="button"
+                className="secondary"
+                disabled={busy}
+                onClick={(event) => void openEditor(image, event.currentTarget)}
+              >
+                {editLabel}
+              </button>
+            )}
             {(image || preparing) && (
               <button
                 type="button"
                 className="secondary"
                 disabled={busy}
                 onClick={() => {
-                  imageGeneration.current++
+                  photoRequest.current?.abort()
+                  photoRequest.current = null
                   setPreparing(false)
                   setImage(null)
+                  setError('')
                   setSaved(false)
                 }}
               >
@@ -162,7 +201,11 @@ export function ProfileSettings({
         </label>
         {error && <p role="alert">{error}</p>}
         {saved && <p role="status">{ar ? 'تم حفظ الملف الشخصي.' : 'Profile saved.'}</p>}
-        <button type="submit" className="primary" disabled={busy || preparing || !name.trim()}>
+        <button
+          type="submit"
+          className="primary"
+          disabled={busy || preparing || !!editor || !name.trim()}
+        >
           {busy || preparing ? t('Please wait…') : t('Save changes')}
         </button>
       </form>
@@ -205,6 +248,20 @@ export function ProfileSettings({
           }
         />
         {form}
+        {editor && (
+          <ProfilePhotoEditor
+            photo={editor.bitmap}
+            trigger={editor.trigger}
+            ar={ar}
+            title={editLabel}
+            onCancel={closeEditor}
+            onApply={(crop) => {
+              setImage(crop)
+              setSaved(false)
+              closeEditor()
+            }}
+          />
+        )}
       </main>
     </div>
   )

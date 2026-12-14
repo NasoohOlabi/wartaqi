@@ -3509,6 +3509,30 @@ Browser tests (3) on PR #322 timed out waiting for another notebook response aft
 
 The original case passed five local repetitions, so the exact CI timing was not reproduced. The updated case passed six mobile repetitions. The previous release run passed 450 browser cases and the PostgreSQL-backed offline suite passed 41. This follow-up changes test coverage only.
 
+## 2026-12-14 05:35 Asia/Damascus - Frame profile photos before saving
+
+The owner asked for the Ashbal photo editor. Staff and students can adjust a new, captured or existing image by zooming and dragging or using the keyboard. Apply stages a bounded JPEG. Save changes updates the profile. Cancel returns to the previous picture.
+
+Five focused crop tests and all 12 desktop and mobile profile cases passed, including Arabic controls and all three roles. Camera capture used synthetic image input on emulated devices. Live photos were not used.
+
+## 2026-12-14 05:37 Asia/Damascus - Protect student registration and combine enrollment with attendance
+
+The owner requested duplicate detection and fast enrollment during roll call. Check new students against active and historical records, request the father?s name and then birth year on matching names, and reject matching identities. Migration 038 adds a nullable field and lookup functions. Selective backup 18 preserves the field. Connected administrators can activate a course membership and save Present in a single transaction with retry protection.
+
+A disposable PostgreSQL 17 run passed the student name and backup transfer tests. The initial enrollment test missed a required access mode in its fixture. After correcting that fixture, all three enrollment and identity cases passed with the Node and Rust services available. All 79 Rust web tests passed against the migrated database. No live student records used. Migration 038 must precede rollout.
+
+## 2026-12-14 05:42 Asia/Damascus - Resolve matching names and offer a course on teacher invitations
+
+The owner requested duplicate detection and an optional course for teacher links. Keep registration drafts and phone confirmation through name checks, add father and year fields for conflicts, distinguish matching records and allow administrators to correct a father?s name. Offer an open course on new and reissued links. Verify the signed-in teacher and live catalog before saving the personal browser preference. No permission or teacher assignment changes.
+
+The 14 desktop and emulated mobile identity and invitation cases passed. The cross-runtime fixture used the same synthetic identity twice for unrelated registrations. Gave the fixtures distinct names and added explicit duplicate rejection on both servers. Seven PostgreSQL cross-runtime cases passed. CI now runs the enrollment test against the shipping Rust executable. No live links sent.
+
+## 2026-12-14 05:47 Asia/Damascus - Protect attendance dates and show course attendance patterns
+
+The owner requested Ashbal?s date check, enrollment from roll call, adaptive search, teacher actions and attendance analytics. The main shortcut uses today in Damascus. Other dates require confirmation. Search learns locally from choices by account and course. A teacher can open a student or add a note on the dashboard. Administrators can enroll from search. Summary shows trends, exact-day filters, recent absences of regular attendees, observed weekday averages and three PNG exports. Keep teacher groups and existing sorting. No weekdays are hardcoded.
+
+All 47 selected offline browser cases passed with the Rust server available, including two-browser sync. One project duplicate skipped. Ten date checks and 26 combined enrollment, identity and analytics cases passed. The first release run found a test expecting the old number input, which rejects Arabic-Indic digits. Stopped the stale run and verified the numeric keyboard hint, localized digits and invalid-year rejection. Eight focused desktop and phone cases passed. Fixed clearing a private phone lookup and deferred search learning until the attendance date is confirmed. Migration 038 applied twice on disposable PostgreSQL 18. Eight database integration tests passed there. The PR records release verification and rollout. No physical devices or real student records used.
+
 ## 2026-12-14 05:45 Asia/Damascus - Keep existing JSON identities across the assistant SDK update
 
 The requested agent SDK enables insertion-ordered JSON across the Rust server. The packed attendance equivalence test caught a byte-order change. Sort the canonical event and version-one catalog edit receipt input explicitly so older clients and retries keep their original identities. No stored events or receipts changed.
@@ -3519,6 +3543,10 @@ All 81 locked web tests passed against disposable PostgreSQL with the SDK instal
 
 The owner reported that multi-step questions stopped at a course list and asked for an established OpenAI-compatible harness with reports in chat. Integrated the community Rust port of the OpenAI Agents SDK for site and Telegram. It can select among the signed-in account's Wartaq tools, combine current reads, recover from invalid calls and use recent context. Added bounded projections, full-session attendance counts and a regression for stopping after course discovery. Private account operations stay outside the assistant. Writes still need separate confirmation.
 
-The site validates generated HTML in Rust, renders an allowlisted set of React elements, and restores reports with copy and feedback in saved chats. Telegram keeps plain text. Migration 038 extends the metadata tool list for both versions during rollout.
+The site validates generated HTML in Rust, renders an allowlisted set of React elements, and restores reports with copy and feedback in saved chats. Telegram keeps plain text. Migration 039 extends the metadata tool list for both versions during rollout.
 
-The release gate passed with 233 unit tests, 11 quality tests and 454 browser cases. It skipped 25 optional unit tests and 10 browser cases. The locked GNU suites passed with 67 agent, 81 web, 28 Telegram and one common test. Replayed migration 038 on disposable PostgreSQL. Verified the Rust browser sync journey separately. A signed-in synthetic teacher requested an Arabic comparison through the real Rust server and a loopback model. The assistant read both dates, rendered a table and percentage meter, and reopened the report from history. No paid provider requests, real chat content or physical devices were used for testing. Production checks follow the merge.
+The release gate passed with 233 unit tests, 11 quality tests and 454 browser cases. It skipped 25 optional unit tests and 10 browser cases. The locked GNU suites passed with 67 agent, 81 web, 28 Telegram and one common test. Replayed migration 039 on disposable PostgreSQL. Verified the Rust browser sync journey separately. A signed-in synthetic teacher requested an Arabic comparison through the real Rust server and a loopback model. The assistant read both dates, rendered a table and percentage meter, and reopened the report from history. No paid provider requests, real chat content or physical devices were used for testing. Production checks follow the merge.
+
+## 2026-12-14 08:37 Asia/Damascus - Reconcile assistant rollout with the student registration release
+
+The new main branch had already assigned 038 to student identity. Renumbered the assistant constraint to 039, kept the SQL byte-identical to the migration already applied on Railway and preserved both sets of setup instructions. Checked the merged documentation and migration ordering. No repeat production write is needed.

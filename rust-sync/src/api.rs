@@ -29,6 +29,7 @@ const WRITE_PATHS: &[&str] = &[
     "/api/events",
     "/api/events/correct",
     "/api/attendance/sync",
+    crate::attendance_enrollment::PATH,
     "/api/student/update",
     "/api/student/sync",
     "/api/admin/courses",
@@ -366,6 +367,7 @@ fn write_error(problem: Error) -> Response {
         Error::Invalid => (StatusCode::BAD_REQUEST, "Invalid request"),
         Error::Forbidden => (StatusCode::FORBIDDEN, "Forbidden"),
         Error::Conflict => (StatusCode::CONFLICT, "Conflict"),
+        Error::StudentIdentity(conflict) => (StatusCode::CONFLICT, conflict.code()),
         Error::NotFound => (StatusCode::NOT_FOUND, "Server error"),
         Error::TooLarge => (StatusCode::PAYLOAD_TOO_LARGE, "Request too large"),
         Error::Other(problem) if problem.is::<ledger::InvalidData>() => {
@@ -760,7 +762,9 @@ async fn authorized(
                 return Err(Error::Forbidden);
             }
             let input = input?;
-            if admin_accounts::PATHS.contains(&path) {
+            if path == crate::attendance_enrollment::PATH {
+                crate::attendance_enrollment::save(&tx, &grant, input).await?
+            } else if admin_accounts::PATHS.contains(&path) {
                 admin_accounts::apply(
                     &tx,
                     path,

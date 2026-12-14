@@ -157,7 +157,7 @@ impl From<Error> for Problem {
             Error::Forbidden => Self::Forbidden,
             Error::Conflict => Self::Conflict,
             Error::TooLarge => Self::TooLarge,
-            Error::NotFound | Error::Other(_) => Self::Unavailable,
+            Error::NotFound | Error::StudentIdentity(_) | Error::Other(_) => Self::Unavailable,
         }
     }
 }

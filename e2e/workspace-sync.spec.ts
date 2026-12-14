@@ -1,4 +1,5 @@
 import { randomBytes, randomInt } from 'node:crypto'
+import { confirmAttendanceDate } from './confirmAttendanceDate'
 import { test, expect, type Browser } from '@playwright/test'
 import { Pool } from 'pg'
 import { createIdentity } from '../tests/integration-identity'
@@ -161,6 +162,7 @@ test('offline teacher edits reach a second signed-in student over live sync', as
     await expect(absenceCount).toHaveText('1')
     await expect(teacher.getByText('Private classmate')).toHaveCount(0)
     await mark.click()
+    await confirmAttendanceDate(teacher, '2026-11-18')
     await expect(teacher.getByText('Offline · 1 pending changes', { exact: true })).toBeVisible()
     await teacher.reload()
     await expect(mark).toHaveAttribute('aria-pressed', 'true')
@@ -191,6 +193,7 @@ test('offline teacher edits reach a second signed-in student over live sync', as
     await teacher.reload()
     await expect(mark).toHaveAttribute('aria-pressed', 'true')
     await mark.click()
+    await confirmAttendanceDate(teacher, '2026-11-18')
     await expect(teacher.getByText('Offline · 1 pending changes', { exact: true })).toBeVisible()
     await teacher.reload()
     await expect(mark).toHaveAttribute('aria-pressed', 'false')
@@ -209,6 +212,7 @@ test('offline teacher edits reach a second signed-in student over live sync', as
     await teacher.reload()
     await expect(mark).toHaveAttribute('aria-pressed', 'false')
     await mark.click()
+    await confirmAttendanceDate(teacher, '2026-11-18')
     await expect(student.getByRole('cell', { name: 'present', exact: true })).toBeVisible({
       timeout: 12000,
     })

@@ -4,7 +4,9 @@ Railway replaces Neon hosting, managed Auth and Postgres. The web container serv
 
 ## Deployment
 
-Apply [migration 038](../neon/038-assistant-tool-coverage.sql) after 037 in a single transaction on private Railway Postgres before deploying the new assistant runner. It extends the existing quality metadata constraint with three read names. It accepts both releases during rollout. Keep the constraint on rollback. Check anonymous access denial, both service health endpoints and the metadata collector with `node scripts/assistant-quality.mjs --check-live`.
+Apply [migration 039](../neon/039-assistant-tool-coverage.sql) after 038 in a single transaction on private Railway Postgres before deploying the new assistant runner. It extends the existing quality metadata constraint with three read names. It accepts both releases during rollout. Keep the constraint on rollback. Check anonymous access denial, both service health endpoints and the metadata collector with `node scripts/assistant-quality.mjs --check-live`.
+
+Before deploying [student identity checks](student-identity.md), apply [migration 038](../neon/038-student-father-name.sql) after 037 on private Railway Postgres using `psql -X -1 -v ON_ERROR_STOP=1`. Verify the nullable column, lookup index and conflict function. Existing roster IDs, assignments and attendance stay unchanged. Keep these additions if the app rolls back.
 
 Before deploying [assistant model settings](assistant.md#choose-the-model-and-review-usage), apply [migration 037](../neon/037-assistant-model.sql) after 036 on private Railway Postgres in one transaction using `psql -X -1 -v ON_ERROR_STOP=1`. The singleton starts with no override. The two services keep their existing OpenAI credentials. The shared Telegram worker reads the override and reports anonymous counters through the web service using its existing worker secret. If that read fails the worker uses its environment setting. Verify both deployments, denial of anonymous settings requests and a worker read. An older build ignores the two new tables. Keep them on rollback.
 

@@ -2,6 +2,8 @@
 
 ## Sub-features
 
+Run `e2e/identity-invitations.spec.ts` with the PostgreSQL identity tests. Check a matching student outside the visible roster, required father's name, birth year on matching names and rejection of an exact duplicate. Keep the course, phone and level through retries. Verify the optional course on a new and replacement teacher link. Closed, missing and mismatched links leave the browser default alone.
+
 Administrators manage assignments in Settings. Teachers see their assigned roster.
 
 In the notebook **Students** list, verify distinct Student, Level, Active and Actions columns on desktop. With no course selected, Level shows the roster group value. With a course selected, it shows only the matching enrollment level. A blank enrollment shows an em dash on desktop and omits the level badge on compact rows. Use one synthetic student with different roster, Course A and Course B levels, switch courses and reload, and verify the exact Level cell and Open student action.

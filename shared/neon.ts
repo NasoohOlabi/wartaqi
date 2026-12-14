@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { invitationProfileSchema } from './invitations'
 import { eventSchema, statusSchema } from './ledger'
+import { studentBirthYearSchema, studentFatherNameSchema } from './studentIdentity'
 
 export const neonTeacherSchema = z.object({
   role: z.enum(['teacher', 'administrator']).default('teacher'),
@@ -19,6 +20,7 @@ export const neonStudentSchema = z.object({
   active: z.boolean(),
   firstName: z.string().trim().min(1).max(200).optional(),
   lastName: z.string().trim().max(200).optional(),
+  fatherName: z.string().nullable().optional(),
   whatsapp: z.string().trim().max(40).nullable().optional(),
   location: z.string().nullable().optional(),
   birthYear: z.number().int().nullable().optional(),
@@ -219,7 +221,8 @@ const studentFields = {
   active: z.boolean(),
   whatsapp: z.string().trim().max(40).nullable().optional(),
   location: z.string().trim().max(200).nullable().optional(),
-  birthYear: z.number().int().min(1900).max(new Date().getFullYear()).nullable().optional(),
+  birthYear: studentBirthYearSchema,
+  fatherName: studentFatherNameSchema,
 }
 const legacyAdminStudentSchema = z.strictObject({
   ...studentFields,
@@ -280,6 +283,7 @@ export const neonAdminBoardSchema = z.object({
       name: z.string(),
       firstName: z.string(),
       lastName: z.string(),
+      fatherName: z.string().nullable().optional(),
       group: z.string(),
       active: z.boolean(),
       teacherId: z.uuid().nullable(),
