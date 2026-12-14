@@ -48,7 +48,10 @@ pub(crate) async fn save(
     edit: Option<(&str, &str)>,
 ) -> Result<Value, Error> {
     let receipt = if let Some((time, request)) = edit {
-        let input = json!(["catalog-edit-v1", subject, path, time, body]).to_string();
+        // Existing v1 receipts use sorted object keys regardless of client field order.
+        let mut receipt_input = json!(["catalog-edit-v1", subject, path, time, body]);
+        receipt_input.sort_all_objects();
+        let input = receipt_input.to_string();
         let fingerprint = hex_bytes(digest(&SHA256, input.as_bytes()).as_ref().iter().copied());
         if let Some(saved) = operation_receipts::lock_and_find(tx, request).await? {
             return if saved == fingerprint {

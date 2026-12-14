@@ -199,13 +199,16 @@ fn canonical_event(
     raw: &Value,
 ) -> Result<Value, InvalidData> {
     let actor = canonical_actor(event_id, actor, client_time)?;
-    Ok(json!({
+    let mut event = json!({
         "id": event_id,
         "actor": actor,
         "clientTime": client_time,
         "receivedAt": received_at,
         "payload": payload(raw)?,
-    }))
+    });
+    // Match PackedAttendanceEvent bytes even with serde_json's preserve_order feature.
+    event.sort_all_objects();
+    Ok(event)
 }
 
 fn canonical_actor<'a>(

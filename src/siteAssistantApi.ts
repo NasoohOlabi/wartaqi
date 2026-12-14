@@ -11,6 +11,7 @@ const answerFeedback = {
   feedbackId: z.uuid().optional(),
   rating: assistantRatingSchema.optional(),
 }
+const assistantAnswerHtml = z.string().catch('').optional()
 
 const assistantChatSchema = z.object({
   id: z.uuid(),
@@ -21,12 +22,18 @@ const assistantChatSchema = z.object({
   archived: z.boolean(),
   revision: z.number().int().positive(),
 })
-const assistantChatMessageSchema = z.object({
-  kind: z.enum(['question', 'answer', 'proposal', 'report']),
+const assistantChatMessageBody = z.object({
   text: z.string(),
   at: assistantTimestamp,
   ...answerFeedback,
 })
+const assistantChatMessageSchema = z.discriminatedUnion('kind', [
+  assistantChatMessageBody.extend({
+    kind: z.literal('answer'),
+    html: assistantAnswerHtml,
+  }),
+  assistantChatMessageBody.extend({ kind: z.enum(['question', 'proposal', 'report']) }),
+])
 const assistantChatListSchema = z.object({ chats: z.array(assistantChatSchema) })
 const assistantChatChangeSchema = z.object({ chat: assistantChatSchema })
 const assistantChatOpenSchema = assistantChatChangeSchema.extend({
@@ -46,6 +53,7 @@ const assistantSavedTurnSchema = z.object({ chat: assistantChatSchema.optional()
 const assistantAnswerSchema = assistantSavedTurnSchema.extend({
   kind: z.literal('answer'),
   text: z.string().min(1),
+  html: assistantAnswerHtml,
   ...answerFeedback,
 })
 const assistantApprovalSchema = assistantSavedTurnSchema.extend({
@@ -147,6 +155,7 @@ export async function requestAssistant(
       userId,
       { ...action, language, conversationId, revision },
       signal,
+      action.action === 'ask' ? 115_000 : undefined,
     ),
   )
 }
@@ -232,6 +241,7 @@ async function postAssistant(
   userId: string,
   body: object,
   signal: AbortSignal,
+  timeoutMs = 55_000,
 ): Promise<unknown> {
   const response = await fetch(path, {
     method: 'POST',
@@ -243,7 +253,7 @@ async function postAssistant(
     credentials: 'same-origin',
     cache: 'no-store',
     redirect: 'error',
-    signal: AbortSignal.any([signal, AbortSignal.timeout(55_000)]),
+    signal: AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]),
   })
   signal.throwIfAborted()
   if (response.status === 401) window.dispatchEvent(new AccessDeniedEvent(userId, 401))

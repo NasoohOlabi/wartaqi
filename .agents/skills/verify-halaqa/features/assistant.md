@@ -2,6 +2,9 @@
 
 Use synthetic accounts and records. Keep traces off for real authentication. The model tests use fixture responses. Leave provider credentials out of the test environment.
 
+- Apply migration 039 twice on disposable PostgreSQL. Check both versions of quality metadata. Exercise the SDK loop on simulated Responses and Chat Completions, including a failed call, a corrected read, multiple scoped reads and a report. Verify revocation stops the next provider call, and a report cannot run from course discovery alone.
+- In English and Arabic, check a fresh and reopened inline report, percentages, mobile tables, feedback and plain text fallback. Reject unsafe fragments and verify no external request is made. On Telegram, confirm HTML functions stay unavailable and a follow-up retrieves fresh data.
+
 - In both administrator entry points, check that the model picker is a single English, left-to-right control even on the Arabic site. Exercise model search, no matches, reasoning choices and mode compatibility. Enter in search must not save. Escape should close the picker and return focus while leaving the surrounding dashboard open. Verify the localized usage chart and check that only explicit save and reset send changes.
 
 - Apply migration 037 twice after 036. Check both administrator entry points to Assistant settings in English and Arabic on desktop and a 320 px viewport. Select GPT-6.2 Sol with Low reasoning, save and reload. Check model-specific effort and mode options, stale-save handling, reset, invalid combinations, role denials and a Telegram worker read. Verify a seven-day chart with empty days, both channels and an unmetered request. Count reasoning tokens only once. Use a disposable database for changes and avoid sending actual conversations to a provider.

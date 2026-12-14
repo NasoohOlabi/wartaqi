@@ -3532,3 +3532,29 @@ The 14 desktop and emulated mobile identity and invitation cases passed. The cro
 The owner requested Ashbal?s date check, enrollment from roll call, adaptive search, teacher actions and attendance analytics. The main shortcut uses today in Damascus. Other dates require confirmation. Search learns locally from choices by account and course. A teacher can open a student or add a note on the dashboard. Administrators can enroll from search. Summary shows trends, exact-day filters, recent absences of regular attendees, observed weekday averages and three PNG exports. Keep teacher groups and existing sorting. No weekdays are hardcoded.
 
 All 47 selected offline browser cases passed with the Rust server available, including two-browser sync. One project duplicate skipped. Ten date checks and 26 combined enrollment, identity and analytics cases passed. The first release run found a test expecting the old number input, which rejects Arabic-Indic digits. Stopped the stale run and verified the numeric keyboard hint, localized digits and invalid-year rejection. Eight focused desktop and phone cases passed. Fixed clearing a private phone lookup and deferred search learning until the attendance date is confirmed. Migration 038 applied twice on disposable PostgreSQL 18. Eight database integration tests passed there. The PR records release verification and rollout. No physical devices or real student records used.
+
+## 2026-12-14 05:45 Asia/Damascus - Keep existing JSON identities across the assistant SDK update
+
+The requested agent SDK enables insertion-ordered JSON across the Rust server. The packed attendance equivalence test caught a byte-order change. Sort the canonical event and version-one catalog edit receipt input explicitly so older clients and retries keep their original identities. No stored events or receipts changed.
+
+All 81 locked web tests passed against disposable PostgreSQL with the SDK installed, including packed attendance and an enrollment retry with reordered fields. The signed-in teacher and student browser journey passed against the Rust server. No production records were used.
+
+## 2026-12-14 05:51 Asia/Damascus - Run the shared assistant through the Agents SDK and render inline reports
+
+The owner reported that multi-step questions stopped at a course list and asked for an established OpenAI-compatible harness with reports in chat. Integrated the community Rust port of the OpenAI Agents SDK for site and Telegram. It can select among the signed-in account's Wartaq tools, combine current reads, recover from invalid calls and use recent context. Added bounded projections, full-session attendance counts and a regression for stopping after course discovery. Private account operations stay outside the assistant. Writes still need separate confirmation.
+
+The site validates generated HTML in Rust, renders an allowlisted set of React elements, and restores reports with copy and feedback in saved chats. Telegram keeps plain text. Migration 039 extends the metadata tool list for both versions during rollout.
+
+The release gate passed with 233 unit tests, 11 quality tests and 454 browser cases. It skipped 25 optional unit tests and 10 browser cases. The locked GNU suites passed with 67 agent, 81 web, 28 Telegram and one common test. Replayed migration 039 on disposable PostgreSQL. Verified the Rust browser sync journey separately. A signed-in synthetic teacher requested an Arabic comparison through the real Rust server and a loopback model. The assistant read both dates, rendered a table and percentage meter, and reopened the report from history. No paid provider requests, real chat content or physical devices were used for testing. Production checks follow the merge.
+
+## 2026-12-14 08:37 Asia/Damascus - Reconcile assistant rollout with the student registration release
+
+The new main branch had already assigned 038 to student identity. Renumbered the assistant constraint to 039, kept the SQL byte-identical to the migration already applied on Railway and preserved both sets of setup instructions. Checked the merged documentation and migration ordering. No repeat production write is needed.
+
+## 2026-12-14 08:59 Asia/Damascus - Simplify agent instructions and measure feedback scenarios
+
+The owner asked how closely the runner follows upstream and whether it understands natural follow-ups. Verified the pinned opai-agents-core 0.3.0 sources against the published crate. Removed required reply tags, cut the combined instructions from 619 to 118 words including the date and language header, and kept authorization and confirmation in Rust. Reuse course and date context for short corrections, accept independently authorized LM Studio read batches and build a supported session report from verified attendance if generation fails.
+
+Added an opt-in seven-case evaluation using synthetic records. All 14 downvoted turns in the reviewed seven-day metadata sample had only called list_courses. The same test file with local Bonsai 27B scored 3/7 twice on a41b2ac and 7/7 twice here. Four cases now use direct reads and three exercise inference. Scores check tool reads, names, report dates and format, with no writes. They cannot establish cell-by-cell accuracy, teacher satisfaction or Sol behavior. No OpenAI credit or private chat text was used.
+
+The release gate passed with 243 unit, 11 quality and 500 browser tests, with 27 unit and 10 browser skips. Locked GNU runs passed 69 agent, 82 web and 28 Telegram tests, including a final 10-test web assistant rerun and Telegram rerun after the report fallback. Verified browser sync and a signed-in Arabic two-date report through Rust with synthetic data and a loopback provider. Removed the disposable PostgreSQL fixture and evaluation copy. Production verification follows merge.

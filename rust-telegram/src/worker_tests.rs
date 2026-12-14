@@ -1061,7 +1061,9 @@ async fn assistant_denies_unlinked_expired_and_revoked_chats_before_any_reply_or
                     .unwrap()
                     .contains("Wartaq")
             );
-            assert_eq!(mock.count("assistant-access"), 5);
+            // The shared harness rechecks the grant before returning even a local greeting.
+            assert_eq!(mock.count("assistant-access"), 6);
+            assert_eq!(mock.count("model"), 0);
             let before = mock.calls.lock().unwrap().len();
             mock.update(message(14, 2, "Show my attendance"));
             poll(&worker, &mut poller).await?;

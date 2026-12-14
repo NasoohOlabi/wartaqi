@@ -2,7 +2,7 @@
 
 Sign in to an active Wartaq account to use the assistant. Open **Messages → Site assistant** on the website or sign in separately in a private Telegram chat. Use English or Arabic. The assistant requires a connection. Keep passwords, sign-in links, phone numbers and private codes out of questions.
 
-Try a question using an exact course or student name. With the synthetic course **Sync Course**, try **Attendance for Sync Course on 2026-11-18**. Students can ask **Show my attendance** or **أرني سجل حضوري**.
+Ask in your own words. For example, try **Who missed yesterday’s session?** or **مين غاب مبارح؟** Students can ask **Show my attendance** or **أرني سجل حضوري**.
 
 On the site, select a suggested question to edit it before sending. Press Enter to send on desktop or Shift+Enter to start a new line. On a phone, use the arrow to send. **Jump to latest** returns to the end of a long reply. **Copy answer** copies the original text, including collapsed rows.
 
@@ -30,9 +30,17 @@ Ask **Who attended yesterday?** or **مين غاب مبارح؟**. Relative date
 
 You can correct a date conversationally, for example **Sorry, I meant Friday** or **عفواً، قصدي الجمعة**. A weekday alone means its most recent occurrence including today. **قبل مبارح** means two days ago. You can mix languages, for example **ورجيني حضور يوم Nov 18**. Month and day without a year use the current Damascus year. Conflicting dates need clarification. These shortcuts apply to lookups. Changes still need an unambiguous date and your separate confirmation.
 
-Ask for a small inline HTML attendance report to see a formatted session on the site. Wartaq builds the table from attendance records. The assistant cannot run scripts or execute arbitrary HTML.
+## Inline reports
 
-Single-session attendance and simple requests like **List courses** use live Wartaq reads without an external model. If the provider reaches a usage limit, the assistant can still answer these requests. A service-limit notice means the provider declined the request. Rephrasing it will not restore capacity.
+On the website, try **Compare course 6 attendance on December 11 and 12 in a small report** or **قارنلي حضور الدورة ٦ يوم ١١ و١٢ كانون الأول بتقرير صغير**. You can also follow up with **Turn that into an HTML report**. The assistant can read several records, compare them and place a report in the chat. The model chooses the layout using headings, lists, tables and percentage meters. If the result is partial, check the stated scope before using the figures.
+
+Reopen a saved chat to see the report as it was generated. Ask for a refresh to get current records. Copying an answer includes the report as readable text. Ratings apply to the whole answer. Telegram uses plain text. Administrators can still request an Excel workbook explicitly.
+
+Reports are limited to 24,000 UTF-8 bytes of markup. The server validates the fragment and the website constructs only the supported elements. Scripts, links, images, forms, styles, remote resources and arbitrary attributes are excluded. Plain answers and user messages always remain text. A report can contain model errors even when the underlying data came from Wartaq.
+
+## Direct lookups and changes
+
+Simple requests like **List courses** and a specific course and session date can use live Wartaq reads directly. When inference is unavailable or the model fails to produce a valid report, the site can still build a supported single-session report from current attendance records. More complex comparisons require the configured model.
 
 Session attendance replies show up to eight rows at first. A full table counts the records returned in the reply. Asking for a specific status such as **Who was present?** counts every matching student in the session, even when the list is shortened. Expand the list to see the rest of the returned rows. If the reply says more records are available, open **Attendance** for the full session. An unmarked student has no recorded status.
 
@@ -40,7 +48,11 @@ To propose a change, try **Mark Sync Student excused in Sync Course on 2026-11-1
 
 ## What the model can do
 
-Both Rust services use the same `wartaq-agent` library. The library handles language selection, tool selection and validation, bounded follow-ups, attendance planning, proposal review and outcome checks. Each service supplies a trusted Wartaq dispatcher and stores its own approval records.
+Both Rust services use the same `wartaq-agent` library. Its model loop uses the [community Rust port of the OpenAI Agents SDK](https://github.com/charleslyh/openai-agents-rs) with tracing disabled. Wartaq supplies the provider, authenticated tools and approval records. The runner can make up to eight model requests and six reads in 90 seconds. It accepts ordinary replies and returns validation errors for correction. LM Studio may request several reads together. Each read is authorized separately. A draft, workbook or valid inline report ends the run.
+
+The model sees the complete set of permitted record reads for the current account. The assistant can use 27 Wartaq operations across roles, including `get_attendance_summary`, `get_notebook` and the administrator-only `get_admin_board`. On an explicit change request, eligible writes are exposed as draft tools. Setup, credentials, phone verification, invitations and access administration stay in the private account screens. The website adds a local `render_html_report` function which requires a successful record read in the current turn. It has no network or data access of its own.
+
+The website can pass the last four questions and short, filtered answers back to the model to resolve references. The report HTML stays outside model history. Telegram retains questions and session hints separately. The services recheck access on follow-ups and before delivery. Large result sets include coverage information, and calculations such as effective attendance counts use the full session before trimming the row list.
 
 - The assistant can request named Wartaq functions only. The server intersects an explicit list with the current account's MCP catalog and validates the arguments. There is no shell, code interpreter, command runner, file browser, URL fetcher, general SQL interface or model-selected MCP server. The model cannot add tools, delegate or supply credentials. Server-side HTTP clients communicate with configured services. Each service enforces this capability boundary inside its own process.
 - On the website, `POST /api/assistant` accepts a question or a decision. The separate `POST /api/assistant/chats` endpoint manages saved chats. A signed HttpOnly session identifies the caller. The origin and expected account must match. The adapter dispatches through the same Rust operations as [Wartaq MCP](mcp.md). Browser cookies do not authorize the public MCP endpoint. A chat ID grants no access by itself.

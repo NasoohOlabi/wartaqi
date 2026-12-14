@@ -39,6 +39,31 @@ pub(super) fn uuid(value: &str) -> bool {
         })
 }
 
+pub(super) fn remove_property(schema: &mut Value, property: &str) {
+    let Some(fields) = schema.as_object_mut() else {
+        return;
+    };
+    if let Some(properties) = fields.get_mut("properties").and_then(Value::as_object_mut) {
+        properties.remove(property);
+        for field in properties.values_mut() {
+            remove_property(field, property);
+        }
+    }
+    if let Some(required) = fields.get_mut("required").and_then(Value::as_array_mut) {
+        required.retain(|name| name.as_str() != Some(property));
+    }
+    for key in ["oneOf", "anyOf"] {
+        if let Some(branches) = fields.get_mut(key).and_then(Value::as_array_mut) {
+            for branch in branches {
+                remove_property(branch, property);
+            }
+        }
+    }
+    if let Some(items) = fields.get_mut("items") {
+        remove_property(items, property);
+    }
+}
+
 const KEYWORDS: &[&str] = &[
     "$schema",
     "additionalProperties",

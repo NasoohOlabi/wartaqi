@@ -30,8 +30,8 @@ pub struct Observation {
     pub reasoning_tokens: u64,
 }
 
-// Keep this version in sync with changes to the agent's prompt.
-const VERSION: &str = "wartaq_agent_v1";
+// The quality collector uses this version to identify the SDK harness.
+const VERSION: &str = "wartaq_agent_v2";
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Signal {
@@ -256,7 +256,9 @@ impl Recorder {
     }
 
     pub(super) fn help(&mut self) {
-        self.route = "help";
+        if self.provider == "none" {
+            self.route = "help";
+        }
         if self.intent == "unknown" {
             self.intent = "help";
         }
@@ -332,14 +334,10 @@ impl Recorder {
         self.intent
     }
 
-    pub(super) fn is_followup(&self) -> bool {
-        self.features.contains(&"followup")
-    }
-
     pub(super) fn finish(mut self, reply: &Reply) -> Observation {
         match reply {
             Reply::Approval { .. } => self.features.push("approval"),
-            Reply::Report(_) => self.features.push("report"),
+            Reply::InlineReport { .. } | Reply::Report(_) => self.features.push("report"),
             Reply::Answer(_) => {}
         }
         Observation {
@@ -726,7 +724,13 @@ mod tests {
 
     #[tokio::test]
     async fn clarifications_are_localized_scoped_and_exclude_untrusted_prose() -> Result<()> {
-        let (agent, calls, server) = model(vec![answer("ASK_COURSE", 9)]).await?;
+        let valid = answer("أي دورة بدك شيّك عليها؟", 9);
+        let (agent, calls, server) = model(vec![
+            valid.clone(),
+            valid,
+            answer("حسابك يعرض حضورك الشخصي.", 9),
+        ])
+        .await?;
         let mut context = Context::default();
         let question = "اعرض أعلى درجات الطلاب";
         let authorized = Fixture {
@@ -753,18 +757,16 @@ mod tests {
                 &Fixture {
                     names: &["get_my_attendance"],
                 },
-                question,
+                "شو يعني حضور شخصي؟",
                 Language::Ar,
                 &mut Context::default(),
             )
             .await?;
-        assert!(
-            matches!(reply, Reply::Answer(text) if text != "أي دورة بدك شيّك عليها؟" && !text.contains("ASK_COURSE"))
-        );
-        assert_eq!(calls.load(Ordering::Relaxed), 4);
+        assert!(matches!(reply, Reply::Answer(text) if text == "حسابك يعرض حضورك الشخصي."));
+        assert_eq!(calls.load(Ordering::Relaxed), 3);
         server.abort();
 
-        let (agent, calls, server) = model(vec![answer("ASK_COURSE Private Prose", 12)]).await?;
+        let (agent, calls, server) = model(vec![answer("Private Prose", 12)]).await?;
         let (reply, _) = agent
             .respond_observed(&authorized, question, Language::Ar, &mut Context::default())
             .await?;

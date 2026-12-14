@@ -193,6 +193,7 @@ pub(super) async fn plan(
     lang: Language,
     catalog: &[Allowed],
     turn: &mut Turn<'_, impl Backend>,
+    precise_only: bool,
 ) -> Option<Reply> {
     let en = schema::regex(
         r"(?i)^(?:please\s+)?mark\s+(.+?)\s+(?:as\s+)?(present|absent|excused)\s+in\s+(.+?)(?:\s+on\s+([0-9]{4}-[0-9]{2}-[0-9]{2}))?[.!]?$",
@@ -213,6 +214,9 @@ pub(super) async fn plan(
         .map(|date| date.as_str())
         .filter(|date| schema::date(date))
     else {
+        if precise_only {
+            return None;
+        }
         turn.observation.mark(Signal::Clarification);
         return Some(reply(
             lang,
@@ -226,6 +230,9 @@ pub(super) async fn plan(
         tool(catalog, Name::SyncAttendance),
         tool(catalog, Name::ListCourses),
     ) else {
+        if precise_only {
+            return None;
+        }
         turn.observation.mark(Signal::Denied);
         return Some(reply(
             lang,
@@ -236,21 +243,27 @@ pub(super) async fn plan(
     let result = async {
         let courses = courses(catalog, turn).await?;
         let Some(index) = one_course(&courses, course_name) else {
+            if precise_only {
+                return Ok(None);
+            }
             turn.observation.mark(Signal::Clarification);
-            return Ok(reply(lang, "No change saved. The course is missing or ambiguous; provide its exact name.", "لم يُحفظ أي تغيير. الدورة غير موجودة أو اسمها غير محدد؛ أدخل اسمها الكامل."));
+            return Ok(Some(reply(lang, "No change saved. The course is missing or ambiguous; provide its exact name.", "لم يُحفظ أي تغيير. الدورة غير موجودة أو اسمها غير محدد؛ أدخل اسمها الكامل.")));
         };
         let course = &courses[index];
         if !course.open {
             turn.observation.mark(Signal::Denied);
-            return Ok(reply(lang, "No change saved. This course is closed.", "لم يُحفظ أي تغيير. هذه الدورة مغلقة."));
+            return Ok(Some(reply(lang, "No change saved. This course is closed.", "لم يُحفظ أي تغيير. هذه الدورة مغلقة.")));
         }
         let raw = turn.read(view, args(course, date, lang)).await?;
         let session = Session::parse(&raw)?;
         check_session(&session, course, date)?;
         let mut hits = session.session.iter().filter(|row| normalized(&row.name) == student);
         let Some(row) = hits.next().filter(|_| hits.next().is_none()) else {
+            if precise_only {
+                return Ok(None);
+            }
             turn.observation.mark(Signal::Clarification);
-            return Ok(reply(lang, "No change saved. The student is missing or ambiguous in this course; provide the exact name.", "لم يُحفظ أي تغيير. الطالب غير موجود أو اسمه غير محدد في الدورة؛ أدخل الاسم الكامل."));
+            return Ok(Some(reply(lang, "No change saved. The student is missing or ambiguous in this course; provide the exact name.", "لم يُحفظ أي تغيير. الطالب غير موجود أو اسمه غير محدد في الدورة؛ أدخل الاسم الكامل.")));
         };
         let draft = tools::prepare(Name::SyncAttendance, json!({"records":[{
             "event":{"payload":{"kind":"attendance","studentId":row.student_id,"enrollmentId":row.enrollment_id,"date":date,"status":status}},
@@ -270,16 +283,16 @@ pub(super) async fn plan(
             labels.insert(enrollment.clone(), bounded(&format!("{} · {}", row.name, course.name), 200));
         }
         let text = tools::preview(Name::SyncAttendance, &draft, lang, &labels)?;
-        Result::Ok(Reply::Approval { text, draft: Draft { name: Name::SyncAttendance, args: draft } })
+        Result::Ok(Some(Reply::Approval { text, draft: Draft { name: Name::SyncAttendance, args: draft } }))
     }.await;
-    Some(result.unwrap_or_else(|_| {
+    result.unwrap_or_else(|_| {
         turn.observation.mark(Signal::Unavailable);
-        reply(
+        Some(reply(
             lang,
             "No change saved. Could not verify the current attendance. Try again or check Attendance.",
             "لم يُحفظ أي تغيير. تعذر التحقق من الحضور. حاول مجدداً أو افتح الحضور.",
-        )
-    }))
+        ))
+    })
 }
 
 const MAX_COURSE_CHOICES: usize = 6;
@@ -340,12 +353,19 @@ pub(super) async fn lookup(
     catalog: &[Allowed],
     turn: &mut Turn<'_, impl Backend>,
     focus: &mut Option<Attendance>,
+    exact: bool,
 ) -> Option<Reply> {
+    if exact && !intent::plain_session(question, today, focus.is_some()) {
+        return None;
+    }
     let mut lookup = intent::lookup(question, focus.as_ref(), today)?;
     let result = if lookup.intent.own {
+        if exact && tool(catalog, Name::GetMyAttendance).is_none() {
+            return None;
+        }
         lookup_own(&lookup, lang, catalog, turn).await
     } else {
-        lookup_session(&mut lookup, lang, catalog, turn).await
+        lookup_session(&mut lookup, lang, catalog, turn, exact).await
     };
     let reply = result.unwrap_or_else(|_| {
         turn.observation.mark(Signal::Unavailable);
@@ -372,9 +392,10 @@ async fn lookup_session(
     lang: Language,
     catalog: &[Allowed],
     turn: &mut Turn<'_, impl Backend>,
+    exact: bool,
 ) -> Result<Option<Reply>> {
     let Some(view) = tool(catalog, Name::GetCourseAttendanceView) else {
-        if lookup.bare_course {
+        if lookup.bare_course || exact {
             return Ok(None);
         }
         turn.observation.mark(Signal::Denied);
@@ -405,7 +426,7 @@ async fn lookup_session(
             None => true,
         })
         .collect();
-    if lookup.bare_course && candidates.is_empty() {
+    if (lookup.bare_course && candidates.is_empty()) || (exact && candidates.len() != 1) {
         return Ok(None);
     }
     if available.is_empty() {
@@ -571,6 +592,7 @@ pub(super) fn verify_read(args: &Value, raw: &Value) -> Result<()> {
     Ok(())
 }
 
+#[cfg(test)]
 pub(super) fn render(raw: &Value, lang: Language) -> Option<String> {
     let data = Session::parse(raw).ok()?;
     Some(render_session(&data, lang))
@@ -791,14 +813,6 @@ pub(super) async fn fallback(
     }
     let result = async {
         let course_detail = matches(r"\b(?:grade|grades|enrollment|report|export|members|results)\b|علامات|تقرير|انتساب", &clean);
-        if provider_issue.is_none()
-            && tool(catalog, Name::ListCourses).is_some()
-            && !course_detail
-            && matches(r"(?i)\b(courses?|classes?)\b|دور[ةات]|صفوف", question)
-            && matches(r"(?i)\b(list|show|my|what|which)\b|اعرض|قائمة|دوراتي|ما هي", question)
-        {
-            return Ok(list_courses(lang, catalog, turn).await);
-        }
         if let Some(find) = tool(catalog, Name::FindStudents)
             && !intent::is_attendance(&clean)
             && let Some(regex) = schema::regex(r"(?i)^(?:find|search for|look up)\s+(?:(student)\s+)?(.+?)[?.!]*$")

@@ -11,6 +11,7 @@ mod intent;
 mod model;
 mod observation;
 mod openai;
+mod report;
 mod schema;
 mod tools;
 
@@ -20,25 +21,18 @@ mod tests;
 pub use observation::Observation;
 pub use openai::{OpenAiSelection, openai_options};
 
+use intent::requests_write;
 use observation::{Recorder, Signal};
 use tools::{Allowed, Labels, Name};
 
 const TURN_LIMIT: Duration = Duration::from_secs(30);
+const MODEL_TURN_LIMIT: Duration = Duration::from_secs(90);
+const AUTH_RESERVE: Duration = Duration::from_secs(2);
+const FALLBACK_RESERVE: Duration = Duration::from_secs(4);
 const MAX_TURNS: usize = 4;
 const MAX_LABELS: usize = 100;
 const MAX_QUESTION: usize = 1000;
-const WRITE_INTENT: &str = r"(?i)\b(mark|record|add|create|save|change|edit|update|remove|delete|enroll|correct|set)\b|سجّل|سجل|حط|أضف|اضف|أنشئ|انشئ|عدل|عدّل|صحح|غيّر|غير|احذف";
-
-fn requests_write(question: &str) -> bool {
-    // “Record” and “سجل” also occur as nouns in attendance lookups.
-    let Some(nouns) = schema::regex(
-        r"(?i)\battendance\s+(?:records?|marks?)\b|\b(?:create|prepare|build) (?:a |an |the )?(?:(?:small|short|html|attendance|session) )*report\b|(?:أرني|ارني|اعرض|عرض|شوف)\s+سجل\b|غير\s+(?:ال)?مسجّ?ل|لم\s+يُ?سجّ?ل",
-    ) else {
-        return false;
-    };
-    matches(WRITE_INTENT, &nouns.replace_all(question, " "))
-}
-
+const MAX_PRIOR_ANSWER: usize = 1200;
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -92,6 +86,27 @@ pub struct Context {
     attendance: Option<intent::Attendance>,
     #[serde(default, skip_serializing_if = "observation::false_value")]
     clarifying: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    prior_answers: Vec<PriorAnswer>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    catalog_names: Vec<Name>,
+    #[serde(default, skip_serializing_if = "observation::false_value")]
+    session_report_pending: bool,
+}
+
+#[derive(Clone, PartialEq, Eq, Deserialize, Serialize)]
+struct PriorAnswer {
+    question: String,
+    answer: String,
+}
+
+fn safe_history_text(text: &str) -> bool {
+    !text.trim().is_empty()
+        && !has_private_input(text)
+        && !matches(
+            r"(?i)[<>{}\[\]]|&(?:lt|gt|#0*60|#x0*3c);|\b[0-9a-f]{8}[-‐‑–—]?[0-9a-f]{4}[-‐‑–—]?[0-9a-f]{4}[-‐‑–—]?[0-9a-f]{4}[-‐‑–—]?[0-9a-f]{12}\b|\b(?:[a-z][a-z0-9_]*id|identifier|uuid|id|password|passcode|token|secret|credential|credentials|api[ _-]?key)(?:\s*[:=]\s*|\s+is\s+)\S+|\b(?:id|identifier|uuid)\s+[0-9#]|\b[a-z0-9_-]{28,}\b|\b(?:postgres(?:ql)?|mysql|redis|file)://|\b(?:sk|pk|rk|whsec|xox[baprs])[-_][a-z0-9_-]+\b",
+            text,
+        )
 }
 
 fn deserialize_turns<'de, D: serde::Deserializer<'de>>(
@@ -131,10 +146,18 @@ impl Context {
 
     fn sanitize(&mut self) {
         self.turns.retain(|question| {
-            question.encode_utf16().count() <= MAX_QUESTION && !has_private_input(question)
+            question.encode_utf16().count() <= MAX_QUESTION && safe_history_text(question)
         });
         self.turns
             .drain(..self.turns.len().saturating_sub(MAX_TURNS));
+        self.prior_answers.retain(|turn| {
+            self.turns.contains(&turn.question)
+                && turn.answer.encode_utf16().count() <= MAX_PRIOR_ANSWER
+                && safe_history_text(&turn.answer)
+                && bounded(&turn.answer, MAX_PRIOR_ANSWER) == turn.answer
+        });
+        self.prior_answers
+            .drain(..self.prior_answers.len().saturating_sub(MAX_TURNS));
         let mut count = 0;
         self.labels.retain(|id, label| {
             let valid = count < MAX_LABELS && schema::uuid(id) && tools::safe_label(label);
@@ -143,6 +166,15 @@ impl Context {
         });
         if let Some(attendance) = &mut self.attendance {
             attendance.sanitize();
+        }
+    }
+
+    fn remember_answer(&mut self, question: &str, answer: &str) {
+        if safe_history_text(question) && safe_history_text(answer) {
+            self.prior_answers.push(PriorAnswer {
+                question: question.into(),
+                answer: bounded(answer, MAX_PRIOR_ANSWER),
+            });
         }
     }
 }
@@ -158,6 +190,7 @@ pub struct Draft {
 pub enum Reply {
     Answer(String),
     Approval { text: String, draft: Draft },
+    InlineReport { text: String, html: String },
     Report(Vec<u8>),
 }
 
@@ -169,6 +202,7 @@ pub struct Agent {
 struct Turn<'a, B> {
     backend: &'a B,
     required_tools: HashSet<Name>,
+    catalog_names: Vec<Name>,
     deadline: Instant,
     observation: Recorder,
 }
@@ -178,6 +212,7 @@ impl<'a, B: Backend> Turn<'a, B> {
         Self {
             backend,
             required_tools: HashSet::new(),
+            catalog_names: Vec::new(),
             deadline: Instant::now() + TURN_LIMIT,
             observation: Recorder::new(),
         }
@@ -201,6 +236,9 @@ impl<'a, B: Backend> Turn<'a, B> {
                 return Err("duplicate agent tool definition".into());
             }
             allowed.push(tool);
+        }
+        if !self.catalog_names.is_empty() && catalog_names(&allowed) != self.catalog_names {
+            return Err("agent role changed".into());
         }
         Ok(allowed)
     }
@@ -246,6 +284,12 @@ impl<'a, B: Backend> Turn<'a, B> {
         }
         self.current()
     }
+}
+
+fn catalog_names(catalog: &[Allowed]) -> Vec<Name> {
+    let mut names: Vec<_> = catalog.iter().map(|tool| tool.name).collect();
+    names.sort_unstable_by_key(|name| name.wire());
+    names
 }
 
 impl Draft {
@@ -362,9 +406,10 @@ impl Agent {
         context: &mut Context,
     ) -> Result<(Reply, Observation)> {
         let question = question.trim();
-        let lang = context.response_language(question, lang);
         let mut turn = Turn::new(backend);
-        turn.observation.language(lang);
+        if self.model.is_some() {
+            turn.deadline = Instant::now() + MODEL_TURN_LIMIT;
+        }
         let reply = self
             .respond_turn(question, lang, context, &mut turn)
             .await?;
@@ -381,107 +426,154 @@ impl Agent {
     ) -> Result<Reply> {
         // Even a greeting or built-in help must come from a current sign-in.
         // Only the backend can validate a cached grant against Wartaq.
+        let question_lang = lang.for_question(question);
         if turn.current().is_err() {
+            *context = Context::default();
+            turn.observation.language(question_lang);
             turn.observation.mark(Signal::Denied);
-            return Ok(Reply::Answer(denied(lang).into()));
+            return Ok(Reply::Answer(denied(question_lang).into()));
         }
         let catalog = match turn.catalog().await {
             Ok(catalog) if catalog.is_empty() => {
+                *context = Context::default();
+                turn.observation.language(question_lang);
                 turn.observation.mark(Signal::Denied);
-                return Ok(Reply::Answer(denied(lang).into()));
+                return Ok(Reply::Answer(denied(question_lang).into()));
             }
             Ok(catalog) => catalog,
             Err(_) => {
+                turn.observation.language(question_lang);
                 turn.observation.mark(Signal::Unavailable);
-                return Ok(Reply::Answer(unavailable(lang).into()));
+                return Ok(Reply::Answer(unavailable(question_lang).into()));
             }
         };
+        turn.catalog_names = catalog_names(&catalog);
+        if !context.catalog_names.is_empty() && context.catalog_names != turn.catalog_names {
+            *context = Context::default();
+        }
         if question.is_empty()
             || question.encode_utf16().count() > MAX_QUESTION
             || has_private_input(question)
         {
+            turn.observation.language(question_lang);
             turn.observation.mark(Signal::Invalid);
-            return Ok(Reply::Answer(invalid(lang).into()));
+            return Ok(Reply::Answer(invalid(question_lang).into()));
         }
         let today = intent::damascus_date(chrono::Utc::now());
         let mut next = context.clone();
         next.sanitize();
+        let lang = next.response_language(question, lang);
+        turn.observation.language(lang);
+        // Legacy context has no scope binding. Keep its explicit language
+        // and session follow-ups while excluding paired answers with no binding.
+        if self.telegram_help || next.catalog_names.is_empty() {
+            next.prior_answers.clear();
+        }
+        if self.telegram_help {
+            next.labels.clear();
+        }
+        next.catalog_names = turn.catalog_names.clone();
         turn.observation.request(question, today, &next);
         let subject = intent::words(question);
-        if intent::asks_about_html(&subject) && !requests_write(question) {
-            turn.observation.help();
-            let Ok(catalog) = turn.catalog().await else {
-                turn.observation.mark(Signal::Denied);
-                return Ok(Reply::Answer(denied(lang).into()));
-            };
-            if catalog.is_empty() {
-                turn.observation.mark(Signal::Denied);
-                return Ok(Reply::Answer(denied(lang).into()));
-            }
-            let text = if [Name::GetCourseAttendanceView, Name::ListCourses]
-                .iter()
-                .all(|name| catalog.iter().any(|tool| tool.name == *name))
-            {
-                copy::inline_report(lang, self.telegram_help)
-            } else {
-                turn.observation.mark(Signal::Unsupported);
-                copy::no_html(lang)
-            };
-            return Ok(Reply::Answer(text.into()));
-        }
-        if (!intent::is_attendance(&subject) || intent::guidance(&subject))
-            && !matches(
-                r"(?i)\bhow (?:many|much|often)\b|\bcan (?:i|you) see\b|قديش|كم (?:مرة|عدد)",
-                question,
-            )
-            && (!requests_write(question)
-                || matches(r"(?i)\b(how|steps|guide)\b|كيف|شلون", question))
-            && let Some(text) = copy::canned(question, lang, self.telegram_help)
-        {
-            context.attendance = None;
-            context.clarifying = false;
-            turn.observation.help();
-            return Ok(Reply::Answer(text.into()));
-        }
-        if matches(
-            r"(?i)\b(password|passcode|sign.in phone|verification code)\b|كلمة (?:السر|المرور)|رقم الدخول|رمز التحقق",
-            question,
-        ) {
-            context.attendance = None;
-            context.clarifying = false;
-            turn.observation.help();
-            return Ok(Reply::Answer(
-                copy::account(lang, self.telegram_help).into(),
-            ));
-        }
-        // Reserve time to recheck the current tool scope after inference.
+        let configured = self.model.is_some();
+        let inline_reports = !self.telegram_help;
+        let report_requested = intent::inline_report(&subject);
+        let continuation = next.session_report_pending;
+        next.session_report_pending = false;
+        let mut remember = true;
         let deadline = turn.deadline;
-        turn.deadline = deadline - Duration::from_secs(2);
-        let reply = if let Some(reply) = attendance::plan(question, lang, &catalog, turn).await {
-            next.attendance = None;
-            reply
-        } else if attendance::course_listing(&subject)
+        turn.deadline = deadline
+            - AUTH_RESERVE
+            - if configured {
+                FALLBACK_RESERVE
+            } else {
+                Duration::ZERO
+            };
+        let reply = if attendance::course_listing(&subject)
             && catalog.iter().any(|tool| tool.name == Name::ListCourses)
         {
             next.attendance = None;
             attendance::list_courses(lang, &catalog, turn).await
-        } else if let Some(reply) =
-            attendance::lookup(question, today, lang, &catalog, turn, &mut next.attendance).await
+        } else if !report_requested
+            && let Some(reply) = attendance::plan(question, lang, &catalog, turn, configured).await
+        {
+            next.attendance = None;
+            reply
+        } else if configured
+            && !continuation
+            && !next.clarifying
+            && let Some(reply) = attendance::lookup(
+                question,
+                today,
+                lang,
+                &catalog,
+                turn,
+                &mut next.attendance,
+                true,
+            )
+            .await
         {
             reply
         } else {
-            let available = shortlist(question, &next, &catalog);
-            let reply = if let Some(model) = &self.model
-                && let Some(reply) = model
-                    .answer(question, today, lang, &mut next, &available, turn)
-                    .await
+            let available = catalog.iter().collect::<Vec<_>>();
+            let from_model = if let Some(model) = &self.model
+                && !copy::greeting(&subject)
             {
-                reply
+                model
+                    .answer(
+                        question,
+                        today,
+                        lang,
+                        &mut next,
+                        &available,
+                        turn,
+                        inline_reports,
+                    )
+                    .await
             } else {
-                attendance::fallback(question, lang, &catalog, turn).await
+                None
             };
-            next.attendance = None;
-            reply
+            turn.deadline = deadline - AUTH_RESERVE;
+            if let Some(reply) = from_model {
+                next.attendance = None;
+                reply
+            } else if let Some(text) =
+                copy::fallback_help(question, lang, self.telegram_help, &catalog)
+            {
+                turn.observation.help();
+                remember = false;
+                if !intent::asks_about_html(&subject) {
+                    next.attendance = None;
+                    next.clarifying = false;
+                } else {
+                    next.session_report_pending = continuation;
+                }
+                Reply::Answer(text)
+            } else if (!configured
+                || turn.observation.provider_issue().is_some()
+                || (inline_reports && report_requested))
+                && let Some(reply) = attendance::lookup(
+                    question,
+                    today,
+                    lang,
+                    &catalog,
+                    turn,
+                    &mut next.attendance,
+                    false,
+                )
+                .await
+            {
+                let report = inline_reports && (report_requested || continuation);
+                if report && let Reply::Answer(text) = &reply {
+                    next.session_report_pending = turn.observation.clarifying();
+                    report::from_answer(text, lang).unwrap_or(reply)
+                } else {
+                    reply
+                }
+            } else {
+                next.attendance = None;
+                attendance::fallback(question, lang, &catalog, turn).await
+            }
         };
         turn.deadline = deadline;
         let draft = match &reply {
@@ -489,15 +581,34 @@ impl Agent {
             _ => None,
         };
         if turn.recheck(draft).await.is_err() {
+            *context = Context::default();
             turn.observation.mark(Signal::Denied);
             return Ok(Reply::Answer(denied(lang).into()));
         }
-        next.clarifying = turn.observation.clarifying();
-        next.turns.push(question.into());
+        if remember {
+            next.clarifying = turn.observation.clarifying();
+            next.turns.push(question.into());
+            next.prior_answers
+                .retain(|prior| prior.question != question);
+            if !self.telegram_help && !requests_write(question) {
+                match &reply {
+                    Reply::Answer(text) | Reply::InlineReport { text, .. } => {
+                        next.remember_answer(question, text);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        if self.telegram_help {
+            next.labels.clear();
+        }
         next.sanitize();
         *context = next;
         Ok(match reply {
             Reply::Answer(text) => Reply::Answer(bounded(&text, 3500)),
+            Reply::InlineReport { text, .. } if !inline_reports => {
+                Reply::Answer(bounded(&text, 3500))
+            }
             reply => reply,
         })
     }
@@ -664,69 +775,6 @@ fn outcome(name: Name, args: &Value, result: &Value) -> Option<bool> {
         | Name::SetHandbookReceived => result["saved"].as_bool(),
         _ => None,
     }
-}
-
-fn shortlist<'a>(question: &str, context: &Context, tools: &'a [Allowed]) -> Vec<&'a Allowed> {
-    use Name::*;
-    let subject = if requests_write(question) || intent::is_attendance(&intent::words(question)) {
-        question.to_owned()
-    } else {
-        format!("{} {question}", context.turns.join(" "))
-    };
-    let mut names = HashSet::from([
-        ListCourses,
-        FindStudents,
-        GetStudentDetails,
-        GetMyAttendance,
-    ]);
-    let mut matched = false;
-    let mut include = |pattern, tools: &[Name]| {
-        if matches(pattern, &subject) {
-            matched = true;
-            names.extend(tools);
-        }
-    };
-    include(
-        r"(?i)attend|atend|absen|present|excused|unmarked|mark|حضور|حضر|غياب|غاب|غايب|غائب|حاضر|معذور",
-        &[GetCourseAttendanceView, SyncAttendance],
-    );
-    include(
-        r"(?i)note|history|correct|ملاحظ|تصحيح",
-        &[GetNotebookHistory, AppendEvents, SyncStudent],
-    );
-    include(
-        r"(?i)course|class|enroll|member|grade|result|handbook|report|export|xlsx|دور|تسجيل|علام|درج|تقرير",
-        &[
-            GetCourseWorkflow,
-            GetCourseAttendanceView,
-            ExportCourseReport,
-            SaveCourse,
-            SetCourseStatus,
-            SetCourseThresholds,
-            SaveEnrollment,
-            SaveGrades,
-            SaveGradeDecision,
-            SetHandbookReceived,
-            CreateStudentInCourse,
-        ],
-    );
-    include(
-        r"(?i)student|roster|contact|phone|whatsapp|طالب|طلاب|رقم|هاتف",
-        &[
-            UpdateStudent,
-            SyncStudent,
-            SaveStudent,
-            CreateStudentInCourse,
-        ],
-    );
-    include(
-        r"(?i)profile|account|ملف|حساب",
-        &[GetAccount, GetProfile, UpdateProfile],
-    );
-    tools
-        .iter()
-        .filter(|tool| !matched || names.contains(&tool.name))
-        .collect()
 }
 
 /// Detects private input that must be excluded from assistant processing and chat storage.

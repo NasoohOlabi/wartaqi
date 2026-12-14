@@ -58,6 +58,18 @@ test('accepts each supported assistant model on both channels', () => {
   }
 })
 
+test('accepts both agent versions during rollout and the additional scoped reads', () => {
+  const updated = {
+    version: 'wartaq_agent_v2',
+    tools: ['get_notebook', 'get_attendance_summary', 'get_admin_board'],
+  }
+  const rows = parseWebsite(webOutput(website, { ...website, role: 'administrator', ...updated }))
+  assert.equal(rows[0].version, 'wartaq_agent_v1')
+  assert.deepEqual(rows[1].tools, updated.tools)
+  assert.deepEqual(parseTelegram(wrapped({ ...telegram, ...updated })).tools, updated.tools)
+  assert.throws(() => parseWebsite(webOutput({ ...website, version: 'unknown' })))
+})
+
 test('distinguishes upstream rate limits from failures to understand the request', () => {
   const rows = parseWebsite(webOutput({ ...website, signal: 'rate_limited', flagged: true }))
   const log = parseTelegram(wrapped({ ...telegram, signal: 'rate_limited' }))

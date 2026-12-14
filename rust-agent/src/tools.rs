@@ -9,6 +9,12 @@ use crate::{Result, Tool};
 
 use super::{Language, MAX_LABELS, bounded, has_private_input, matches, schema};
 
+mod projection;
+pub(super) use projection::safe_result;
+
+#[cfg(test)]
+mod tests;
+
 pub(super) type Labels = BTreeMap<String, String>;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Deserialize, Serialize)]
@@ -22,6 +28,9 @@ pub(super) enum Name {
     GetStudentDetails,
     GetCourseAttendanceView,
     GetCourseWorkflow,
+    GetNotebook,
+    GetAttendanceSummary,
+    GetAdminBoard,
     GetNotebookHistory,
     ExportCourseReport,
     UpdateProfile,
@@ -51,6 +60,9 @@ impl Name {
             Self::GetStudentDetails => "get_student_details",
             Self::GetCourseAttendanceView => "get_course_attendance_view",
             Self::GetCourseWorkflow => "get_course_workflow",
+            Self::GetNotebook => "get_notebook",
+            Self::GetAttendanceSummary => "get_attendance_summary",
+            Self::GetAdminBoard => "get_admin_board",
             Self::GetNotebookHistory => "get_notebook_history",
             Self::ExportCourseReport => "export_course_report",
             Self::UpdateProfile => "update_profile",
@@ -80,6 +92,9 @@ impl Name {
             | Self::GetStudentDetails
             | Self::GetCourseAttendanceView
             | Self::GetCourseWorkflow
+            | Self::GetNotebook
+            | Self::GetAttendanceSummary
+            | Self::GetAdminBoard
             | Self::GetNotebookHistory
             | Self::ExportCourseReport => false,
             Self::UpdateProfile
@@ -172,84 +187,6 @@ fn field(key: &str, lang: Language) -> &str {
     }
 }
 
-const MODEL_FIELDS: &[&str] = &[
-    "id",
-    "studentId",
-    "courseId",
-    "enrollmentId",
-    "eventId",
-    "targetId",
-    "teacherId",
-    "name",
-    "studentName",
-    "courseName",
-    "teacherName",
-    "firstName",
-    "lastName",
-    "level",
-    "active",
-    "open",
-    "status",
-    "savedStatus",
-    "date",
-    "kind",
-    "role",
-    "canRead",
-    "canWrite",
-    "view",
-    "total",
-    "offset",
-    "limit",
-    "present",
-    "absent",
-    "excused",
-    "unmarked",
-    "marked",
-    "rate",
-    "result",
-    "calculatedResult",
-    "effectiveResult",
-    "theory",
-    "practical",
-    "handbookReceived",
-    "missingTheory",
-    "missingPractical",
-    "missingAttendance",
-    "lowTheory",
-    "lowPractical",
-    "course",
-    "account",
-    "profile",
-    "student",
-    "students",
-    "courses",
-    "teachers",
-    "enrollment",
-    "notes",
-    "session",
-    "sessionCounts",
-    "attendance",
-    "rows",
-    "records",
-    "event",
-    "payload",
-    "target",
-    "undone",
-    "readiness",
-    "gradesClose",
-    "missingScores",
-    "followUp",
-    "totals",
-    "breakdown",
-    "recentDates",
-    "marks",
-    "absences",
-    "chart",
-    "label",
-    "evidence",
-    "columns",
-];
-
 pub(super) struct Allowed {
     pub(super) name: Name,
     pub(super) description: String,
@@ -257,10 +194,28 @@ pub(super) struct Allowed {
 }
 
 impl Allowed {
-    pub(super) fn from_tool(tool: Tool) -> Option<Self> {
-        let name = serde_json::from_value(Value::String(tool.name)).ok()?;
+    pub(super) fn from_tool(mut tool: Tool) -> Option<Self> {
+        let name: Name = serde_json::from_value(Value::String(tool.name)).ok()?;
         if tool.input_schema["type"] != "object" || !schema::supported(&tool.input_schema, 0) {
             return None;
+        }
+        if name.write() {
+            schema::remove_property(&mut tool.input_schema, "whatsapp");
+        }
+        if name == Name::UpdateProfile
+            && let Some(image) = tool
+                .input_schema
+                .pointer_mut("/properties/input/properties/image")
+        {
+            *image = json!({"type":"null", "description":"Pass null only to remove your profile image. Omit to keep the current image."});
+        }
+        if name == Name::ExportCourseReport
+            && let Some(columns) = tool
+                .input_schema
+                .pointer_mut("/properties/columns/items/enum")
+                .and_then(Value::as_array_mut)
+        {
+            columns.retain(|column| column.as_str().is_some_and(projection::report_column));
         }
         Some(Self {
             name,
@@ -313,6 +268,9 @@ impl Allowed {
 
     pub(super) fn model_definition(&self) -> Value {
         let mut parameters = self.schema.clone();
+        if self.name.write() {
+            schema::remove_property(&mut parameters, "edit");
+        }
         match self.name {
             Name::AppendEvents => {
                 if let Some(kinds) = parameters
@@ -358,29 +316,117 @@ impl Allowed {
                     }
                 }
             }
-            _ if self.name.write() => {
-                if let Some(properties) = parameters
-                    .get_mut("properties")
-                    .and_then(Value::as_object_mut)
+            Name::SaveEnrollment => schema::remove_property(&mut parameters, "level"),
+            Name::CreateStudentInCourse => {
+                if let Some(enrollment) =
+                    parameters.pointer_mut("/properties/input/properties/enrollment")
                 {
-                    properties.remove("edit");
+                    schema::remove_property(enrollment, "level");
                 }
             }
             _ => {}
         }
+        for (key, description) in enum_descriptions(self.name) {
+            if let Some(property) = parameters
+                .get_mut("properties")
+                .and_then(|properties| properties.get_mut(*key))
+            {
+                property["description"] = json!(description);
+            }
+        }
         let description = match self.name {
             Name::ListCourses => {
-                "List the courses currently available to this account. Resolve course names or a unique course number here before reading a session or exporting a course report. Ask for clarification when choices are ambiguous."
+                "Look up course IDs by name or number before reading attendance. Includes closed courses."
             }
             Name::GetCourseAttendanceView => {
-                "Read projected session attendance for an authorized course and date. Use status for attendance and savedStatus for explicitly saved or unmarked rows. Use session for dated attendance, overview for recent sessions and overall counts, and chart for anonymous chart rows."
+                "Use the course ID from list_courses. Filter attendance by status (attended = present). savedStatus shows explicit marks. effectiveCounts covers the full session."
             }
             Name::GetMyAttendance => {
-                "Read the signed-in student's own projected marks, including course names and dates. Use no arguments. Never use these records to answer for another student or an entire course."
+                "Read the signed-in student’s own attendance by course and date."
+            }
+            Name::GetNotebook => {
+                "Read roster, courses, enrollments and chronological events, including reversals. For effective counts use get_attendance_summary."
+            }
+            Name::GetAttendanceSummary => {
+                "Read effective notebook attendance and notes. attendanceTotals excludes reversals and counts legacy early and late as present."
+            }
+            Name::GetAdminBoard => {
+                "Read the account directory, teachers and active and inactive students. accountCounts groups accounts by role and status."
+            }
+            Name::FindStudents => {
+                "Search accessible students by name. Use an empty query to enumerate, status to select active or inactive students, and offset/limit for additional pages. A course filter includes active memberships only and returns the enrollment level."
+            }
+            Name::GetStudentDetails => {
+                "Read an accessible student profile with name, general location, birth year, level, enrollments, effective attendance and tagged notes. With a course ID, attendance and selected level are scoped to that course. Notes are student-wide. Empty enrollment levels are intentional."
+            }
+            Name::GetCourseWorkflow => {
+                "Read course membership, grades or readiness. Grades include saved scores, calculated and effective results, and thresholds. Readiness counts cover the full active roster."
+            }
+            Name::GetNotebookHistory => {
+                "Read administrator history newest first, including correction targets and whether entries were undone. Filter by course, student, entry kind or date range. Use offset/limit for further pages. Use courseId 'none' for unscoped attendance."
+            }
+            Name::ExportCourseReport => {
+                "Read saved report rows for analysis or export an Excel workbook when the user explicitly requests a file. Interpret row values in column order. rowCount and numericColumns cover all matching rows. Check coverage before claiming row completeness. Use report filters for focused results."
+            }
+            Name::UpdateStudent => {
+                "Draft a change to an active accessible student's name, general location or birth year. Read the student without a course filter, use the returned level as group and copy the current fields into expected. Keep group unchanged. The server preserves the saved phone."
+            }
+            Name::SyncStudent => {
+                "Draft a tagged student note or change selected profile fields using their current expected values. For profile-v1, supply matching keys in expected and changes. Contact settings are private."
             }
             _ => &self.description,
         };
         json!({"type":"function", "function":{"name":self.name, "description":description, "parameters":parameters}})
+    }
+}
+
+fn enum_descriptions(name: Name) -> &'static [(&'static str, &'static str)] {
+    match name {
+        Name::FindStudents => &[(
+            "status",
+            "all: full accessible register; active or inactive: exact roster status.",
+        )],
+        Name::GetCourseAttendanceView => &[
+            (
+                "view",
+                "session: dated roster and saved event IDs; overview: recent follow-up and all-date totals; chart: anonymous rates and evidence.",
+            ),
+            (
+                "courseId",
+                "Course UUID from list_courses, or 'none' for historical unscoped attendance.",
+            ),
+        ],
+        Name::GetCourseWorkflow => &[(
+            "view",
+            "membership: student enrollment and teacher assignment; grades: scores, attendance ratio and result; readiness: missing or failing requirements.",
+        )],
+        Name::GetNotebookHistory => &[(
+            "kind",
+            "student: roster entries; attendance: marks or clears; note: tagged notebook entries; reversal: corrections with targets.",
+        )],
+        Name::ExportCourseReport => &[
+            (
+                "report",
+                "full: roster and course result; grades: scores and results; students: roster; attendance: one row per effective mark; participants: participant attendance and scores.",
+            ),
+            (
+                "format",
+                "rows: structured data for analysis; xlsx: workbook for a requested download.",
+            ),
+            (
+                "coverage",
+                "Grade coverage: all disables this filter; any means at least one score; both means two; theory or practical requires that score; none means neither score.",
+            ),
+            (
+                "result",
+                "Filter by effective course result: all, pass, fail or pending.",
+            ),
+            (
+                "mark",
+                "Attendance reports only. all, present, absent or excused.",
+            ),
+        ],
+        _ => &[],
     }
 }
 
@@ -407,7 +453,13 @@ fn safe_write(value: &Value, depth: usize) -> bool {
                     key,
                 ) && safe_write(item, depth + 1)
             }),
-            Value::String(value) => value.chars().count() <= 2000 && single_line(value),
+            Value::String(value) => {
+                value.chars().count() <= 2000
+                    && single_line(value)
+                    && (schema::uuid(value)
+                        || chrono::DateTime::parse_from_rfc3339(value).is_ok()
+                        || !has_private_input(value))
+            }
             _ => true,
         }
 }
@@ -589,11 +641,15 @@ pub(super) fn prepare_proposal(
 
 // A model-supplied value must not be able to insert or reorder review fields.
 fn single_line(value: &str) -> bool {
-    !value.chars().any(|ch| {
-        ch.is_control()
-            || matches!(ch,
-        '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
-    })
+    !value.chars().any(hidden_control)
+}
+
+fn hidden_control(ch: char) -> bool {
+    ch.is_control()
+        || matches!(
+            ch,
+            '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
+        )
 }
 
 pub(super) fn safe_label(value: &str) -> bool {
@@ -605,54 +661,6 @@ pub(super) fn safe_label(value: &str) -> bool {
             r"(?i)/(?:menu|cancel|linkaccount|sharephone|unlink|language)\b",
             value,
         )
-}
-
-pub(super) fn safe_result(raw: &Value) -> Option<Value> {
-    fn visit(value: &Value, depth: usize, key: &str) -> Value {
-        if depth > 8 {
-            return Value::Null;
-        }
-        match value {
-            Value::Array(items) => Value::Array(
-                items
-                    .iter()
-                    .take(30)
-                    .map(|item| {
-                        if item.is_object()
-                            || item.is_array()
-                            || matches!(key, "marks" | "recentDates" | "columns")
-                        {
-                            visit(item, depth + 1, key)
-                        } else {
-                            Value::Null
-                        }
-                    })
-                    .collect(),
-            ),
-            Value::Object(items) => Value::Object(
-                items
-                    .iter()
-                    .filter(|(key, _)| MODEL_FIELDS.contains(&key.as_str()))
-                    .map(|(key, item)| (key.clone(), visit(item, depth + 1, key)))
-                    .collect(),
-            ),
-            Value::String(value) => {
-                if schema::uuid(value) {
-                    return if key == "id" || key.ends_with("Id") {
-                        json!(value)
-                    } else {
-                        Value::Null
-                    };
-                }
-                if safe_label(value) {
-                    return json!(bounded(value, 200));
-                }
-                Value::Null
-            }
-            _ => value.clone(),
-        }
-    }
-    (raw.is_object() || raw.is_array()).then(|| visit(raw, 0, ""))
 }
 
 pub(super) fn collect_labels(
@@ -670,40 +678,60 @@ pub(super) fn collect_labels(
         }
     }
     if let Some(items) = value.as_object() {
+        let named_course = if value["courseId"].is_string()
+            && value["enrollmentId"].is_string()
+            && !value["studentId"].is_string()
+        {
+            value["name"].as_str()
+        } else {
+            None
+        };
+        let linked_course = value["courseId"]
+            .as_str()
+            .and_then(|id| labels.get(id))
+            .cloned();
         let course = value["courseName"]
             .as_str()
             .or_else(|| value["course"]["name"].as_str())
+            .or(named_course)
+            .or(linked_course.as_deref())
             .unwrap_or(parent_course);
         let full_name = [value["firstName"].as_str(), value["lastName"].as_str()]
             .into_iter()
             .flatten()
             .collect::<Vec<_>>()
             .join(" ");
+        let linked_student = value["studentId"]
+            .as_str()
+            .and_then(|id| labels.get(id))
+            .cloned();
         let name = [
             value["name"].as_str(),
             value["studentName"].as_str(),
             value["student"]["name"].as_str(),
-            value["courseName"].as_str(),
             Some(&full_name),
+            linked_student.as_deref(),
+            value["courseName"].as_str(),
         ]
         .into_iter()
         .flatten()
-        .find(|name| !name.trim().is_empty() && !name.contains(char::is_control));
+        .find(|name| *name != "[redacted]" && safe_label(name));
         if let Some(name) = name {
-            for key in ["id", "studentId", "enrollmentId", "courseId", "eventId"] {
+            for key in ["id", "studentId", "enrollmentId", "courseId"] {
                 if labels.len() >= MAX_LABELS {
                     break;
                 }
-                if key == "courseId" && course.is_empty()
-                    || key == "eventId" && !value["kind"].is_string()
-                    || matches!(key, "studentId" | "enrollmentId") && name == course
-                {
+                if key == "courseId" && course.is_empty() || key == "studentId" && name == course {
                     continue;
                 }
                 if let Some(id) = value[key].as_str().filter(|id| schema::uuid(id)) {
                     labels.entry(id.into()).or_insert_with(|| match key {
                         "courseId" => bounded(course, 200),
-                        "enrollmentId" if !course.is_empty() => {
+                        "enrollmentId" | "id"
+                            if !course.is_empty()
+                                && name != course
+                                && value["studentId"].is_string() =>
+                        {
                             bounded(&format!("{name} · {course}"), 200)
                         }
                         _ => bounded(name, 200),
@@ -728,8 +756,8 @@ pub(super) fn collect_labels(
             && let (Some(id), Some(name)) =
                 (value["teacherId"].as_str(), value["teacherName"].as_str())
             && schema::uuid(id)
-            && !name.is_empty()
-            && !name.contains(char::is_control)
+            && name != "[redacted]"
+            && safe_label(name)
         {
             labels
                 .entry(id.into())
@@ -758,8 +786,15 @@ pub(super) fn collect_labels(
             );
             labels.entry(id.into()).or_insert(label);
         }
+        for key in ["courses", "students", "teachers"] {
+            if let Some(item) = items.get(key) {
+                collect_labels(item, labels, depth + 1, course);
+            }
+        }
         for (key, item) in items {
-            if key != "target" && (key != "event" || value["undone"] != true) {
+            if !matches!(key.as_str(), "courses" | "students" | "teachers" | "target")
+                && (key != "event" || value["undone"] != true)
+            {
                 collect_labels(item, labels, depth + 1, course);
             }
         }

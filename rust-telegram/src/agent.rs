@@ -371,7 +371,8 @@ impl Agent {
         let context_key = key("context", chat);
         let expiry = now()?;
         match reply {
-            Reply::Answer(text) => {
+            // Only the website requests inline reports. Never forward markup to Telegram.
+            Reply::Answer(text) | Reply::InlineReport { text, .. } => {
                 auth.store
                     .set(&context_key, &context, expiry + CONTEXT_TTL)?;
                 Ok(screen(text))

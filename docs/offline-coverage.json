@@ -142,6 +142,8 @@
       "tests": [
         "assistant.spec.ts :: saved chats can be found, resumed, organized and deleted in en",
         "assistant.spec.ts :: saved chats can be found, resumed, organized and deleted in ar",
+        "assistant.spec.ts :: inline reports render safely and reopen in en",
+        "assistant.spec.ts :: inline reports render safely and reopen in ar",
         "assistant.spec.ts :: teacher previews, cancels and confirms once each",
         "assistant.spec.ts :: composer handles multiline questions, long answers, copying and a fresh chat",
         "assistant.spec.ts :: session replies keep names, marks and date readable in both directions",

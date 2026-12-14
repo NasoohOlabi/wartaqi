@@ -16,6 +16,12 @@ import {
 } from 'lucide-react'
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { AssistantAnswer } from './AssistantAnswer'
+import { AssistantInlineReport } from './AssistantInlineReport'
+import {
+  inlineReportText,
+  parseAssistantInlineReport,
+  type InlineReport,
+} from './assistantInlineReportParser'
 import { SiteAssistantHistory } from './SiteAssistantHistory'
 import { SiteAssistantQuality } from './SiteAssistantQuality'
 import {
@@ -131,10 +137,16 @@ const copy = {
   },
 }
 
-type AnswerMessage = { kind: 'answer'; text: string; receivedAt: Date } & Pick<
-  AssistantChatMessage,
-  'feedbackId' | 'rating'
+type AnswerContent = Pick<
+  Extract<AssistantChatMessage, { kind: 'answer' }>,
+  'text' | 'html' | 'feedbackId' | 'rating'
 >
+
+type AnswerMessage = Omit<AnswerContent, 'html'> & {
+  kind: 'answer'
+  receivedAt: Date
+  inlineReport?: InlineReport | null
+}
 
 type Message =
   | { kind: 'question' | 'approval' | 'proposal' | 'past-report'; text: string }
@@ -144,9 +156,23 @@ type Message =
 export type AssistantRole = 'administrator' | 'teacher' | 'student'
 export type AssistantLaunchMode = 'resume' | 'new' | 'history'
 
+function answerMessage(
+  { text, html, feedbackId, rating }: AnswerContent,
+  receivedAt: Date,
+): AnswerMessage {
+  return {
+    kind: 'answer',
+    text,
+    receivedAt,
+    inlineReport: html === undefined ? undefined : parseAssistantInlineReport(html),
+    feedbackId,
+    rating,
+  }
+}
+
 function fromHistory(message: AssistantChatMessage): Message {
-  const { kind, text, at, feedbackId, rating } = message
-  if (kind === 'answer') return { kind, text, receivedAt: new Date(at), feedbackId, rating }
+  const { kind, text, at } = message
+  if (kind === 'answer') return answerMessage(message, new Date(at))
   if (kind === 'report') return { kind: 'past-report', text }
   return { kind, text }
 }
@@ -527,13 +553,7 @@ export function AssistantDialog({
         result.kind === 'report'
           ? { kind: 'report', workbook: assistantWorkbook(result.base64) }
           : result.kind === 'answer'
-            ? {
-                kind: 'answer',
-                text: result.text,
-                receivedAt: new Date(),
-                feedbackId: result.feedbackId,
-                rating: result.rating,
-              }
+            ? answerMessage(result, new Date())
             : { kind: 'approval', text: result.text }
       if (result.chat) {
         setChat(result.chat)
@@ -872,7 +892,19 @@ export function AssistantDialog({
                     {message.kind === 'answer' && (
                       <>
                         <span className="sr-only">{labels.shortTitle}</span>
-                        <AssistantAnswer text={message.text} />
+                        {message.inlineReport === undefined ? (
+                          <AssistantAnswer text={message.text} />
+                        ) : (
+                          <p className="site-assistant-plain" dir="auto">
+                            {message.text}
+                          </p>
+                        )}
+                        {message.inlineReport && (
+                          <AssistantInlineReport
+                            report={message.inlineReport}
+                            language={language}
+                          />
+                        )}
                         <AnswerMeta language={language} message={message} userId={userId} />
                       </>
                     )}
@@ -1083,7 +1115,7 @@ function AnswerMeta({
   userId: string
 }) {
   const labels = copy[language]
-  const { text, receivedAt: at, feedbackId, rating } = message
+  const { text, inlineReport, receivedAt: at, feedbackId, rating } = message
   const [feedback, setFeedback] = useState<'copied' | 'copyError' | null>(null)
 
   useEffect(() => {
@@ -1094,7 +1126,8 @@ function AnswerMeta({
 
   async function copyAnswer() {
     try {
-      await navigator.clipboard.writeText(text)
+      const report = inlineReport && inlineReportText(inlineReport, language)
+      await navigator.clipboard.writeText(report ? `${text}\n\n${report}` : text)
       setFeedback('copied')
     } catch {
       setFeedback('copyError')

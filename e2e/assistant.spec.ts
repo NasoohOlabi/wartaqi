@@ -179,6 +179,77 @@ for (const language of ['en', 'ar'] as const) {
   const helpful = ar ? 'إجابة مفيدة' : 'Helpful answer'
   const unhelpful = ar ? 'إجابة غير مفيدة' : 'Unhelpful answer'
 
+  test(`inline reports render safely and reopen in ${language}`, async ({ page }, testInfo) => {
+    const fixture = chatFixture(ar)
+    const question = ar
+      ? 'قارن حضور الدورتين بتقرير صغير'
+      : 'Compare both courses in a short HTML report'
+    const heading = ar ? 'الحضور في آخر جلستين' : 'Attendance over two sessions'
+    const summary = ar ? 'ارتفع الحضور في الدورة السادسة.' : 'Attendance rose in course six.'
+    const table = ar ? 'مقارنة الدورتين' : 'Course comparison'
+    const caption = ar ? 'نسبة الحضور' : 'Attendance rate'
+    const label = ar ? 'الدورة' : 'Course'
+    const html = `<article><h2>${heading}</h2><p>${caption} <strong>75%</strong> <meter value="75">75%</meter></p>
+      <table><caption>${table}</caption><thead><tr><th>${label}</th><th>${caption}</th></tr></thead>
+      <tbody><tr><td>وارتق 5</td><td>70%</td></tr><tr><td>وارتق 6</td><td>80%</td></tr></tbody></table></article>`
+    const blocked = ar ? 'التقرير غير متاح.' : 'Report unavailable.'
+    const outbound: string[] = []
+    await page.route('https://example.invalid/**', (route) => {
+      outbound.push(route.request().url())
+      return route.abort()
+    })
+    const calls = await mockSite(
+      page,
+      'teacher',
+      (call, route) => {
+        const record = fixture.records.get(call.conversationId)!
+        const at = new Date().toISOString()
+        const first = call.question === question
+        const answer = {
+          kind: 'answer' as const,
+          text: first ? summary : blocked,
+          html: first
+            ? html
+            : '<article><img src="https://example.invalid/pixel"><script>document.title="unsafe"</script></article>',
+        }
+        record.messages.push({ kind: 'question', text: call.question!, at }, { ...answer, at })
+        record.chat.revision += 1
+        record.chat.preview = answer.text
+        return route.fulfill({ json: { ...answer, chat: record.chat } })
+      },
+      {},
+      fixture.history,
+    )
+    const phone = testInfo.project.name === 'mobile'
+    if (phone) await page.setViewportSize({ width: 320, height: 680 })
+    await page.goto('/?page=app')
+    await signIn(page)
+    if (ar) await clickAccountAction(page, 'العربية')
+    const dialog = await openAssistant(page, ar)
+    const report = dialog.getByRole('region', { name: ar ? 'تقرير مضمن' : 'Inline report' })
+    await ask(page, question, ar)
+    await expect(report.getByRole('heading', { name: heading })).toBeVisible()
+    await expect(report.getByRole('meter')).toHaveAttribute('value', '75')
+    await expect(report.getByRole('table')).toContainText('وارتق 6')
+    await expectNoOverflow(page)
+    await report.scrollIntoViewIfNeeded()
+    await page.screenshot({
+      path: testInfo.outputPath(`inline-report-${language}.png`),
+      scale: 'css',
+    })
+    await ask(page, ar ? 'أعد المحاولة' : 'Try again', ar)
+    await expect(dialog.getByRole('log')).toContainText(blocked)
+    await page.reload()
+    await openAssistant(page, ar)
+    await expect(report).toHaveCount(1)
+    await expect(report.getByRole('table')).toContainText('80%')
+    await expect(dialog.getByRole('log')).toContainText(blocked)
+    await expect(dialog.getByRole('log').locator('img,script,iframe,object')).toHaveCount(0)
+    expect(outbound).toEqual([])
+    expect(calls).toHaveLength(2)
+    await expectNoOverflow(page)
+  })
+
   test(`assistant quality ratings toggle, roll back and reload in ${language}`, async ({
     page,
   }, testInfo) => {

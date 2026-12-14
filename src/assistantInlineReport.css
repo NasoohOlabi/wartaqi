@@ -1,0 +1,210 @@
+.assistant-inline-report {
+  --inline-report-accent: var(--assistant-accent);
+  --inline-report-border: var(--assistant-border);
+  --inline-report-tint: color-mix(in srgb, var(--inline-report-accent) 7%, var(--assistant-raised));
+  container-type: inline-size;
+  min-inline-size: 0;
+  margin-block: 0.6rem 0.35rem;
+  padding: clamp(0.7rem, 3vw, 1.15rem);
+  border: 1px solid var(--inline-report-border);
+  border-block-start: 2px solid var(--inline-report-accent);
+  border-radius: 0.8rem;
+  background: var(--assistant-raised);
+  color: var(--assistant-text);
+  text-align: start;
+  overflow-wrap: anywhere;
+  font-size: 0.9rem;
+  line-height: 1.55;
+}
+
+.assistant-inline-report :is(h2, h3, h4) {
+  color: var(--assistant-text);
+  font-weight: 680;
+  line-height: 1.28;
+}
+
+.assistant-inline-report h2 {
+  font-size: clamp(1.12rem, 1rem + 0.6vw, 1.45rem);
+}
+
+.assistant-inline-report h3 {
+  font-size: 1.04rem;
+}
+
+.assistant-inline-report h4 {
+  font-size: 0.95rem;
+}
+
+.assistant-inline-report :is(h2, h3, h4):not(:first-child) {
+  margin-block-start: 0.95rem;
+}
+
+.assistant-inline-report
+  :is(p, ul, ol, blockquote, section, article, header, footer):not(:first-child) {
+  margin-block-start: 0.4rem;
+}
+
+.assistant-inline-report :is(small, footer) {
+  color: var(--assistant-muted);
+  font-size: 0.8rem;
+}
+
+.assistant-inline-report :is(ul, ol) {
+  padding-inline-start: 1.4em;
+}
+
+.assistant-inline-report ul {
+  list-style: disc outside;
+}
+
+.assistant-inline-report ol {
+  list-style: decimal outside;
+}
+
+.assistant-inline-report li + li {
+  margin-block-start: 0.2rem;
+}
+
+.assistant-inline-report blockquote {
+  padding: 0.55rem 0.7rem;
+  border-inline-start: 2px solid var(--inline-report-accent);
+  border-radius: 0.35rem;
+  background: var(--inline-report-tint);
+}
+
+.assistant-inline-report hr {
+  margin-block: 0.65rem;
+  border: 0;
+  border-block-start: 1px solid var(--inline-report-border);
+}
+
+.assistant-inline-report-metric {
+  display: inline-flex;
+  inline-size: min(100%, 12rem);
+  align-items: center;
+  gap: 0.5rem;
+  vertical-align: middle;
+  color: var(--assistant-muted);
+  font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.assistant-inline-report-metric meter {
+  flex: 1;
+  inline-size: 100%;
+  min-inline-size: 0;
+  block-size: 0.55rem;
+  appearance: none;
+  border: 0;
+  border-radius: 999px;
+  background: var(--assistant-question);
+}
+
+.assistant-inline-report-metric meter::-webkit-meter-bar {
+  border: 0;
+  border-radius: 999px;
+  background: var(--assistant-question);
+}
+
+.assistant-inline-report-metric meter::-webkit-meter-optimum-value {
+  border-radius: 999px;
+  background: var(--inline-report-accent);
+}
+
+.assistant-inline-report-metric meter::-moz-meter-bar {
+  border-radius: 999px;
+  background: var(--inline-report-accent);
+}
+
+.assistant-inline-report-table-frame {
+  max-inline-size: 100%;
+  margin-block-start: 0.65rem;
+  overflow-x: auto;
+  border: 1px solid var(--inline-report-border);
+  border-radius: 0.55rem;
+}
+
+.assistant-inline-report-table {
+  inline-size: 100%;
+  border-collapse: collapse;
+  font-size: 0.85rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.assistant-inline-report-table[data-stacked='true'] {
+  table-layout: fixed;
+}
+
+.assistant-inline-report-table :is(caption, th, td) {
+  padding: 0.45rem 0.65rem;
+  text-align: start;
+  vertical-align: top;
+}
+
+.assistant-inline-report-table caption {
+  border-block-end: 1px solid var(--inline-report-border);
+  color: var(--assistant-text);
+  font-weight: 650;
+}
+
+.assistant-inline-report-table :is(thead, tfoot) {
+  background: var(--inline-report-tint);
+  color: var(--assistant-text);
+}
+
+.assistant-inline-report-table tr + tr > *,
+.assistant-inline-report-table :is(tbody, tfoot) > tr:first-child > * {
+  border-block-start: 1px solid var(--inline-report-border);
+}
+
+.assistant-inline-report-table tbody > tr:nth-child(even) {
+  background: var(--assistant-surface);
+}
+
+.assistant-inline-report-cell-label {
+  display: none;
+}
+
+@container (max-width: 29rem) {
+  .assistant-inline-report-table[data-stacked='true'],
+  .assistant-inline-report-table[data-stacked='true'] > :is(caption, tbody, tfoot),
+  .assistant-inline-report-table[data-stacked='true'] > :is(tbody, tfoot) > tr {
+    display: block;
+  }
+
+  .assistant-inline-report-table[data-stacked='true'] > thead {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .assistant-inline-report-table[data-stacked='true'] > :is(tbody, tfoot) > tr {
+    padding-block: 0.35rem;
+    border-block-start: 1px solid var(--inline-report-border);
+  }
+
+  .assistant-inline-report-table[data-stacked='true'] > :is(tbody, tfoot) > tr > :is(th, td) {
+    display: grid;
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+    gap: 0.5rem;
+    padding-block: 0.15rem;
+    border: 0;
+  }
+
+  .assistant-inline-report-table[data-stacked='true']
+    > :is(tbody, tfoot)
+    > tr
+    > :is(th, td)
+    > .assistant-inline-report-cell-label {
+    display: block;
+    color: var(--assistant-muted);
+    font-weight: 500;
+    font-size: 0.8rem;
+  }
+
+  .assistant-inline-report-cell-value {
+    min-inline-size: 0;
+  }
+}
