@@ -2,6 +2,10 @@
 
 Open your one-time sign-in link on the device you want to use. It opens your workspace immediately. To sign in on another device or after signing out, create a password in **Profile settings**, then use your phone number and password. Syrian mobile numbers can start with `09` or `+9639`. Better Auth establishes identity, and `app_accounts` grants a server-owned role. Each request checks the account's active state and expiry.
 
+### Profile photos
+
+In **Profile settings**, choose a photo, take one with the camera or edit the current picture. Move the frame with a pointer, touch or the arrow keys and adjust the zoom. **Cancel** discards the crop. **Apply** previews it on the profile. **Save changes** publishes the new photo.
+
 ### Roster accounts
 
 Saving an active Student or Teacher with a usable, unshared phone number provisions an account linked to that roster record. A missing, unusable or shared number leaves the record in the roster without a working sign-in. Existing eligible students are provisioned during migration. The existing sign-in number stays in place if it differs from the roster contact until an administrator edits the phone.
@@ -9,6 +13,8 @@ Saving an active Student or Teacher with a usable, unshared phone number provisi
 Start under **Settings → Create accounts** or use the standard student registration and edit pages. A teacher without a usable number appears under **Teachers without accounts** so an administrator can save the number later.
 
 Under **Accounts → Manage**, choose **Create sign-in link** and copy it to send privately. It signs in once and expires after seven days if unused. Generating a new link replaces the previous link. A password is optional on the signed-in device.
+
+For a teacher, you can [choose a default course](teacher-course-invitations.md) before copying the link. It opens an available course in the recipient's browser without changing their permissions or assignments.
 
 Only administrators can change a roster phone. The new eligible number takes effect immediately on the same account. Changing or withdrawing the sign-in number ends existing sessions and invalidates outstanding links. Attendance and assignments keep the same roster record.
 

@@ -11,6 +11,7 @@ import {
 import type { LedgerEvent } from '../shared/ledger'
 import { notebookSummarySchema } from './notebookSummary'
 import { sessionChangeEvent } from './sessionChange'
+import { studentNameErrorSchema, type StudentNameError } from '../shared/studentIdentity'
 
 export { sessionChangeEvent } from './sessionChange'
 
@@ -40,7 +41,10 @@ export function resetWorkspace() {
 }
 
 export class NeonRequestError extends Error {
-  constructor(public status: number) {
+  constructor(
+    public status: number,
+    public readonly studentNameError?: StudentNameError,
+  ) {
     super(
       status === 403
         ? 'Your account is awaiting approval or no longer has access. Contact your manager.'
@@ -196,6 +200,17 @@ async function requestJson<T>(
   }
   if (!response.ok) {
     if (response.status === 401 || response.status === 403) deny(response.status)
+    if (
+      response.status === 409 &&
+      (endpoint === '/api/admin/students' ||
+        endpoint === '/api/admin/students/enroll' ||
+        endpoint === '/api/admin/accounts/invite')
+    ) {
+      const result = z
+        .object({ error: studentNameErrorSchema })
+        .safeParse(await response.json().catch(() => undefined))
+      if (result.success) throw new NeonRequestError(response.status, result.data.error)
+    }
     throw new NeonRequestError(response.status)
   }
   const stillLatest = () =>

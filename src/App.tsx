@@ -18,7 +18,7 @@ const InvitationSignIn = lazy(() =>
 )
 const homepageSessionSchema = z.object({ user: z.object({ id: z.string().min(1) }) })
 
-export function App({ invitation }: { invitation?: { code: string | null } }) {
+export function App({ invitation }: { invitation?: { code: string | null; courseId?: string } }) {
   const [pendingInvitation, setPendingInvitation] = useState(invitation)
   return (
     <LanguageProvider>
@@ -33,6 +33,7 @@ export function App({ invitation }: { invitation?: { code: string | null } }) {
             <Suspense fallback={<InvitationLoading />}>
               <InvitationSignIn
                 code={pendingInvitation.code}
+                courseId={pendingInvitation.courseId}
                 dismiss={() => {
                   navigatePage('app')
                   setPendingInvitation(undefined)

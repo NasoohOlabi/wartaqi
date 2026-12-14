@@ -1,7 +1,9 @@
 import { Copy } from 'lucide-react'
 import { useRef, useState, type ReactNode } from 'react'
 import type { z } from 'zod'
-import { request } from './neon'
+import { NeonRequestError, request } from './neon'
+import { StudentIdentityFields } from './StudentIdentityFields'
+import { useStudentIdentity } from './useStudentIdentity'
 import {
   invitationMessage,
   invitationRequestSchema,
@@ -48,6 +50,7 @@ export function InviteAccounts({
   const [confirmed, setConfirmed] = useState(false)
   const [phoneError, setPhoneError] = useState(false)
   const [role, setRole] = useState<Person['role']>('teacher')
+  const identity = useStudentIdentity()
   const optionalPhone = role !== 'administrator'
   const [state, setState] = useState<InviteState>({ kind: 'editing' })
   const sending = useRef(false)
@@ -82,8 +85,13 @@ export function InviteAccounts({
       const [invitation] = result.invitations
       if (!invitation || result.invitations.length !== 1) throw new Error('Unexpected response')
       setState({ kind: 'done', invitation })
-    } catch {
-      setState({ kind: 'uncertain', input })
+    } catch (cause) {
+      if (role === 'student' && cause instanceof NeonRequestError && cause.studentNameError) {
+        identity.require(cause.studentNameError)
+        setState({ kind: 'editing' })
+      } else {
+        setState({ kind: 'uncertain', input })
+      }
     } finally {
       sending.current = false
       onSendingChange(false)
@@ -150,7 +158,10 @@ export function InviteAccounts({
               dir="auto"
               maxLength={49}
               value={firstName}
-              onChange={(e) => setFirstName(e.target.value)}
+              onChange={(e) => {
+                setFirstName(e.target.value)
+                identity.changeName()
+              }}
             />
           </label>
           <label>
@@ -159,14 +170,21 @@ export function InviteAccounts({
               dir="auto"
               maxLength={49}
               value={lastName}
-              onChange={(e) => setLastName(e.target.value)}
+              onChange={(e) => {
+                setLastName(e.target.value)
+                identity.changeName()
+              }}
             />
           </label>
+          {role === 'student' && <StudentIdentityFields identity={identity} ar={ar} />}
           <label>
             {ar ? 'الدور' : 'Role'}
             <select
               value={role}
-              onChange={(e) => setRole(personSchema.shape.role.parse(e.target.value))}
+              onChange={(e) => {
+                setRole(personSchema.shape.role.parse(e.target.value))
+                identity.changeName()
+              }}
             >
               <option value="teacher">{ar ? 'معلم' : 'Teacher'}</option>
               <option value="student">{ar ? 'طالب' : 'Student'}</option>
@@ -227,6 +245,8 @@ export function InviteAccounts({
                 return
               }
               if (role === 'student') {
+                const identityFields = identity.read()
+                if (!identityFields) return
                 const normalized = phoneSchema.nullable().safeParse(phone.trim() || null)
                 if (!normalized.success) {
                   setPhoneError(true)
@@ -236,6 +256,7 @@ export function InviteAccounts({
                   studentId: requestId.current,
                   firstName,
                   lastName,
+                  ...identityFields,
                   whatsapp: normalized.data,
                   group: '',
                   active: true,

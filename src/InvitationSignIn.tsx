@@ -1,12 +1,17 @@
 import { useEffect, useRef, useState } from 'react'
+import { z } from 'zod'
 import { LanguageSwitch } from './i18n'
 import { useLanguage } from './useLanguage'
 import { WorkspaceLoading } from './WorkspaceLoading'
 import './auth.css'
 
 type SignInFailure = 'invalid' | 'device-limit' | 'unavailable'
+const signedInSchema = z.object({ user: z.object({ id: z.string().min(1) }) })
 
-async function redeemInvitation(code: string): Promise<SignInFailure | 'signed-in'> {
+async function redeemInvitation(
+  code: string,
+  courseId?: string,
+): Promise<SignInFailure | { userId?: string }> {
   try {
     const response = await fetch('/api/auth/sign-in/invitation', {
       method: 'POST',
@@ -15,7 +20,11 @@ async function redeemInvitation(code: string): Promise<SignInFailure | 'signed-i
       cache: 'no-store',
       signal: AbortSignal.timeout(15000),
     })
-    if (response.ok) return 'signed-in'
+    if (response.ok) {
+      if (!courseId) return {}
+      const body: unknown = await response.json().catch(() => undefined)
+      return { userId: signedInSchema.safeParse(body).data?.user.id }
+    }
     if (response.status === 409) return 'device-limit'
     if (response.status === 400 || response.status === 401) return 'invalid'
     return 'unavailable'
@@ -24,7 +33,15 @@ async function redeemInvitation(code: string): Promise<SignInFailure | 'signed-i
   }
 }
 
-export function InvitationSignIn({ code, dismiss }: { code: string | null; dismiss: () => void }) {
+export function InvitationSignIn({
+  code,
+  courseId,
+  dismiss,
+}: {
+  code: string | null
+  courseId?: string
+  dismiss: () => void
+}) {
   const { language, t } = useLanguage()
   const ar = language === 'ar'
   const [failure, setFailure] = useState<SignInFailure | null>(code ? null : 'invalid')
@@ -35,20 +52,33 @@ export function InvitationSignIn({ code, dismiss }: { code: string | null; dismi
     const redeem = async () => {
       if (document.visibilityState !== 'visible') return
       document.removeEventListener('visibilitychange', redeem)
-      redemption.current ??= redeemInvitation(code)
+      redemption.current ??= redeemInvitation(code, courseId)
       const outcome = await redemption.current
       if (!active) return
-      if (outcome !== 'signed-in') {
+      if (typeof outcome === 'string') {
         setFailure(outcome)
         return
       }
       try {
-        const [{ clearOfflineAccess }, { resetWorkspace }] = await Promise.all([
-          import('./offlineAccess'),
-          import('./neon'),
-        ])
+        const [
+          { clearOfflineAccess },
+          { getNotebookView, resetWorkspace },
+          { saveCoursePreference },
+        ] = await Promise.all([import('./offlineAccess'), import('./neon'), import('./queryState')])
         if (!active) return
         clearOfflineAccess()
+        const { userId } = outcome
+        if (courseId && userId) {
+          // The live catalog request binds the redeemed user to the current session.
+          const catalog = await getNotebookView(userId, { kind: 'catalog' }).catch(() => undefined)
+          if (!active) return
+          if (
+            catalog?.teacher.role === 'teacher' &&
+            catalog.courses.some((course) => course.id === courseId && course.open)
+          ) {
+            saveCoursePreference(userId, courseId)
+          }
+        }
         resetWorkspace()
       } catch {
         if (active) window.location.replace('/?page=app')
@@ -60,7 +90,7 @@ export function InvitationSignIn({ code, dismiss }: { code: string | null; dismi
       active = false
       document.removeEventListener('visibilitychange', redeem)
     }
-  }, [code])
+  }, [code, courseId])
   if (!failure) return <WorkspaceLoading message={ar ? 'جارٍ تسجيل الدخول…' : 'Signing you in…'} />
   return (
     <main id="main-content" tabIndex={-1} className="workspace-auth panel space-y-3">

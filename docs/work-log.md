@@ -3520,3 +3520,9 @@ Five focused crop tests and all 12 desktop and mobile profile cases passed, incl
 The owner requested duplicate detection and fast enrollment during roll call. Check new students against active and historical records, request the father?s name and then birth year on matching names, and reject matching identities. Migration 038 adds a nullable field and lookup functions. Selective backup 18 preserves the field. Connected administrators can activate a course membership and save Present in a single transaction with retry protection.
 
 A disposable PostgreSQL 17 run passed the student name and backup transfer tests. The initial enrollment test missed a required access mode in its fixture. After correcting that fixture, all three enrollment and identity cases passed with the Node and Rust services available. All 79 Rust web tests passed against the migrated database. No live student records used. Migration 038 must precede rollout.
+
+## 2026-12-14 05:42 Asia/Damascus - Resolve matching names and offer a course on teacher invitations
+
+The owner requested duplicate detection and an optional course for teacher links. Keep registration drafts and phone confirmation through name checks, add father and year fields for conflicts, distinguish matching records and allow administrators to correct a father?s name. Offer an open course on new and reissued links. Verify the signed-in teacher and live catalog before saving the personal browser preference. No permission or teacher assignment changes.
+
+The 14 desktop and emulated mobile identity and invitation cases passed. The cross-runtime fixture used the same synthetic identity twice for unrelated registrations. Gave the fixtures distinct names and added explicit duplicate rejection on both servers. Seven PostgreSQL cross-runtime cases passed. CI now runs the enrollment test against the shipping Rust executable. No live links sent.

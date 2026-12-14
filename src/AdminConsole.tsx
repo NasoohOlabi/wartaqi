@@ -33,12 +33,15 @@ import type { CachedAccess } from './offlineAccess'
 import { useAdminBoardReplica } from './useRoleReplica'
 import { openStaffChanges, useStaffReplica } from './staffReplicaContext'
 import { backToSettings, returnToParent, setQuery, useQueryState } from './queryState'
+import { StudentIdentityFields } from './StudentIdentityFields'
+import { useStudentIdentity } from './useStudentIdentity'
+import type { StudentNameError } from '../shared/studentIdentity'
+import { InvitationCoursePicker } from './InvitationCoursePicker'
 
 type Board = z.infer<typeof neonAdminBoardSchema>
 type Account = Board['accounts'][number]
 type Student = Board['students'][number]
 type NewEnrollments = z.infer<typeof neonAdminStudentEnrollmentsSchema>['enrollments']
-const maximumBirthYear = new Date().getFullYear()
 const studentConflict =
   'This student changed while you were editing. Reopen this form and try again.'
 export function AdminConsole({
@@ -184,6 +187,7 @@ export function AdminConsole({
       <RefreshCw size={20} strokeWidth={1.6} aria-hidden="true" focusable="false" />
     </button>
   )
+  const showFatherColumn = board?.students.some((student) => !!student.fatherName)
   const studentTable = useDataTable('admin-students', board?.students ?? [], [
     { id: 'first', label: ar ? 'الاسم الأول' : 'First name', value: (s) => s.firstName },
     { id: 'last', label: ar ? 'اسم العائلة' : 'Last name', value: (s) => s.lastName },
@@ -214,8 +218,22 @@ export function AdminConsole({
       label: ar ? 'الحالة' : 'Active',
       value: (s) => (s.active ? (ar ? 'نشط' : 'Active') : ar ? 'غير نشط' : 'Inactive'),
     },
+    ...(showFatherColumn
+      ? [
+          {
+            id: 'father',
+            label: ar ? 'اسم الأب' : 'Father’s name',
+            value: (s: Student) => s.fatherName,
+          },
+        ]
+      : []),
   ])
-  async function save(path: string, body: unknown, editingLevel = false) {
+  async function save(
+    path: string,
+    body: unknown,
+    editingLevel = false,
+    onIdentityConflict?: (error: StudentNameError) => void,
+  ) {
     if (offline) return false
     setBusy(true)
     setError('')
@@ -226,7 +244,9 @@ export function AdminConsole({
       setMessage(ar ? 'تم الحفظ.' : 'Saved.')
       return true
     } catch (cause) {
-      if (editingLevel && cause instanceof NeonRequestError && cause.status === 409) {
+      if (cause instanceof NeonRequestError && cause.studentNameError && onIdentityConflict) {
+        onIdentityConflict(cause.studentNameError)
+      } else if (editingLevel && cause instanceof NeonRequestError && cause.status === 409) {
         await refresh()
         setError(studentConflict)
       } else {
@@ -464,7 +484,7 @@ export function AdminConsole({
                     ar={ar}
                     courseId={courseId}
                     courses={ledger.courses}
-                    save={async (value, enrollments) => {
+                    save={async (value, enrollments, onIdentityConflict) => {
                       const source = window.location.search
                       const path = enrollments.length
                         ? '/api/admin/students/enroll'
@@ -473,7 +493,7 @@ export function AdminConsole({
                       const editingLevel = expectedGroup !== undefined
                       const body = enrollments.length ? { student, enrollments } : value
                       if (
-                        (await save(path, body, editingLevel)) &&
+                        (await save(path, body, editingLevel, onIdentityConflict)) &&
                         window.location.search === source
                       ) {
                         if (initialCreateStudent) {
@@ -602,6 +622,21 @@ export function AdminConsole({
                                     ? 'غير نشط'
                                     : 'Inactive'}
                               </td>
+                              {showFatherColumn && (
+                                <td
+                                  className={
+                                    student.fatherName
+                                      ? 'role-student-meta order-10'
+                                      : 'role-student-empty'
+                                  }
+                                  data-label={ar ? 'اسم الأب' : 'Father’s name'}
+                                >
+                                  <span className="md:hidden">
+                                    {ar ? 'اسم الأب' : 'Father’s name'}{' '}
+                                  </span>
+                                  <bdi>{student.fatherName || '—'}</bdi>
+                                </td>
+                              )}
                               <td
                                 className="role-student-edit"
                                 data-label={ar ? 'الإجراءات' : 'Actions'}
@@ -954,7 +989,10 @@ function AccountForm({
           ar={ar}
           title={ar ? 'رابط تسجيل الدخول' : 'Sign-in link'}
           label={ar ? 'رسالة تسجيل الدخول' : 'Sign-in message'}
-          text={signInLinkMessage(account.name, signInLink.code, ar, window.location.origin)}
+          text={(courseId) =>
+            signInLinkMessage(account.name, signInLink.code, ar, window.location.origin, courseId)
+          }
+          coursePickerUserId={account.role === 'teacher' ? userId : undefined}
           dismiss={() => {
             setSignInLink({ kind: 'idle' })
             signInLinkButton.current?.focus()
@@ -1013,18 +1051,22 @@ function AccountMessage({
   title,
   label,
   text,
+  coursePickerUserId,
   dismiss,
 }: {
   ar: boolean
   title: string
   label: string
-  text: string
+  text: string | ((courseId: string) => string)
+  coursePickerUserId?: string
   dismiss: () => void
 }) {
   const titleId = useId()
   const dialog = useRef<HTMLDialogElement>(null)
   const message = useRef<HTMLTextAreaElement>(null)
+  const [courseId, setCourseId] = useState('')
   const [copyStatus, setCopyStatus] = useState<'idle' | 'copied' | 'manual'>('idle')
+  const value = typeof text === 'string' ? text : text(courseId)
   useEffect(() => {
     const element = dialog.current
     element?.showModal()
@@ -1034,11 +1076,13 @@ function AccountMessage({
   }, [])
   async function copy() {
     try {
-      await navigator.clipboard.writeText(text)
-      setCopyStatus('copied')
+      await navigator.clipboard.writeText(value)
+      if (message.current?.value === value) setCopyStatus('copied')
     } catch {
-      message.current?.focus({ preventScroll: true })
-      message.current?.select()
+      const field = message.current
+      if (!field || field.value !== value) return
+      field.focus({ preventScroll: true })
+      field.select()
       setCopyStatus('manual')
     }
   }
@@ -1053,6 +1097,17 @@ function AccountMessage({
             ? 'أرسل هذه الرسالة إلى صاحب الحساب بشكل خاص.'
             : 'Send this message privately to the account holder.'}
         </p>
+        {coursePickerUserId && (
+          <InvitationCoursePicker
+            userId={coursePickerUserId}
+            ar={ar}
+            courseId={courseId}
+            chooseCourse={(course) => {
+              setCourseId(course)
+              setCopyStatus('idle')
+            }}
+          />
+        )}
         <label>
           {label}
           <textarea
@@ -1061,7 +1116,7 @@ function AccountMessage({
             readOnly
             rows={7}
             dir={ar ? 'rtl' : 'ltr'}
-            value={text}
+            value={value}
           />
         </label>
         <p role="status" className="muted">
@@ -1097,7 +1152,11 @@ function StudentForm({
   teachers: Board['teachers']
   busy: boolean
   ar: boolean
-  save: (value: z.infer<typeof neonAdminStudentWriteSchema>, enrollments: NewEnrollments) => void
+  save: (
+    value: z.infer<typeof neonAdminStudentWriteSchema>,
+    enrollments: NewEnrollments,
+    onIdentityConflict: (error: StudentNameError) => void,
+  ) => Promise<void>
   cancel: () => void
   courseId: string
   courses: ReturnType<typeof useStaffReplica>['courses']
@@ -1110,7 +1169,7 @@ function StudentForm({
   const [group, setGroup] = useState(initialGroup ?? '')
   const [whatsapp, setWhatsapp] = useState(student?.whatsapp ?? '')
   const [location, setLocation] = useState(student?.location ?? '')
-  const [birthYear, setBirthYear] = useState(student?.birthYear?.toString() ?? '')
+  const identity = useStudentIdentity(student)
   const [teacherId, setTeacherId] = useState(student?.teacherId ?? '')
   const [active, setActive] = useState(student?.active ?? true)
   const [selectedCourses, setSelectedCourses] = useState<
@@ -1141,10 +1200,13 @@ function StudentForm({
           return
         }
         setNameError('')
+        const identityFields = identity.read({ showYear: true })
+        if (!identityFields) return
         const value = neonAdminStudentWriteSchema.safeParse({
           studentId,
           firstName,
           lastName,
+          ...identityFields,
           group,
           expectedGroup:
             initialGroup !== undefined && group.trim() !== initialGroup.trim()
@@ -1152,12 +1214,11 @@ function StudentForm({
               : undefined,
           whatsapp: whatsapp || null,
           location: location || null,
-          birthYear: birthYear ? Number(birthYear) : null,
           teacherId: student ? teacherId || null : null,
           active,
         })
         if (value.success)
-          save(
+          void save(
             value.data,
             Object.entries(selectedCourses)
               .filter(([, entry]) => entry.selected)
@@ -1166,6 +1227,7 @@ function StudentForm({
                 courseId,
                 teacherId: entry.teacherId || null,
               })),
+            identity.require,
           )
       }}
     >
@@ -1177,7 +1239,11 @@ function StudentForm({
             maxLength={200}
             dir="auto"
             value={firstName}
-            onChange={(e) => setFirstName(e.target.value)}
+            readOnly={busy}
+            onChange={(e) => {
+              setFirstName(e.target.value)
+              identity.changeName()
+            }}
           />
         </label>
         <label>
@@ -1186,9 +1252,20 @@ function StudentForm({
             maxLength={200}
             dir="auto"
             value={lastName}
-            onChange={(e) => setLastName(e.target.value)}
+            readOnly={busy}
+            onChange={(e) => {
+              setLastName(e.target.value)
+              identity.changeName()
+            }}
           />
         </label>
+        <StudentIdentityFields
+          identity={identity}
+          ar={ar}
+          busy={busy}
+          showFather={!!student}
+          showYear
+        />
         <label>
           {ar ? 'المستوى' : 'Level'}
           <LevelInput
@@ -1215,17 +1292,6 @@ function StudentForm({
             dir="auto"
             value={location}
             onChange={(e) => setLocation(e.target.value)}
-          />
-        </label>
-        <label>
-          {ar ? 'سنة الميلاد' : 'Birth year'}
-          <input
-            type="number"
-            min={1900}
-            max={maximumBirthYear}
-            step={1}
-            value={birthYear}
-            onChange={(e) => setBirthYear(e.target.value)}
           />
         </label>
         {student && (
