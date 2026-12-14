@@ -390,10 +390,13 @@ for (const ar of [false, true]) {
         .click()
     } else {
       await expect(table).toHaveCount(0)
-      const sortName = ar ? 'خيارات الفرز' : 'Sort options'
-      await page.getByRole('button', { name: sortName }).click()
+      const sort = page.getByRole('button', {
+        name: ar ? 'خيارات الفرز' : 'Sort options',
+        exact: true,
+      })
+      await sort.click()
       await page.getByLabel(ar ? 'إضافة عمود' : 'Add column', { exact: true }).selectOption('name')
-      await page.getByRole('button', { name: sortName }).click()
+      await sort.click()
     }
     const rowPosition = (value: string) =>
       name(value).evaluate((element) => element.getBoundingClientRect().top)

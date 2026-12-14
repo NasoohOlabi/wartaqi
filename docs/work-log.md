@@ -3538,3 +3538,7 @@ All 47 selected offline browser cases passed with the Rust server available, inc
 The owner selected the ordered list to make sorting easier on phones. Show one row per column with its priority, grip, direction and remove action. Keep Add column and Reset in the footer. Move help, the combined reset and attendance defaults into More sort options. Return focus to the list after saving and dismiss the confirmation after three seconds. Sorting, filters, saved orders and links use the existing behavior.
 
 The new checks caught the old always-visible Clear default action. Adjusted the narrow layout after English names wrapped at 320px. Nine focused Chromium cases passed in English and Arabic across desktop and emulated phones, with one mobile-only case skipped on desktop. They cover ordering, mouse, touch and keyboard movement, dismissal, saved defaults and filter behavior. Synthetic data only. No physical device or live account checks.
+
+## 2026-12-14 09:18 Asia/Damascus - Distinguish the two Sort buttons in Accounts
+
+The release run found that the mobile Accounts test matched both Sort options and More sort options when closing the popup. Use the exact localized trigger name for both clicks. All four English and Arabic desktop and emulated mobile account sorting scenarios passed on rerun. Additional 320px synthetic checks passed with unequal row heights in English light mode and Arabic dark mode. No account data or application behavior changed in this follow-up.
