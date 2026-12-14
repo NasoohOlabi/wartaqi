@@ -3514,3 +3514,9 @@ The original case passed five local repetitions, so the exact CI timing was not 
 The owner asked for the Ashbal photo editor. Staff and students can adjust a new, captured or existing image by zooming and dragging or using the keyboard. Apply stages a bounded JPEG. Save changes updates the profile. Cancel returns to the previous picture.
 
 Five focused crop tests and all 12 desktop and mobile profile cases passed, including Arabic controls and all three roles. Camera capture used synthetic image input on emulated devices. Live photos were not used.
+
+## 2026-12-14 05:37 Asia/Damascus - Protect student registration and combine enrollment with attendance
+
+The owner requested duplicate detection and fast enrollment during roll call. Check new students against active and historical records, request the father?s name and then birth year on matching names, and reject matching identities. Migration 038 adds a nullable field and lookup functions. Selective backup 18 preserves the field. Connected administrators can activate a course membership and save Present in a single transaction with retry protection.
+
+A disposable PostgreSQL 17 run passed the student name and backup transfer tests. The initial enrollment test missed a required access mode in its fixture. After correcting that fixture, all three enrollment and identity cases passed with the Node and Rust services available. All 79 Rust web tests passed against the migrated database. No live student records used. Migration 038 must precede rollout.

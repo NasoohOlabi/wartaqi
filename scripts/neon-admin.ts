@@ -4,6 +4,7 @@ import { Pool, type PoolClient } from 'pg'
 import { z } from 'zod'
 import { phoneSchema } from '../shared/invitations'
 import { neonAdminGrantSchema } from '../shared/neon'
+import { studentBirthYearSchema, studentFatherNameSchema } from '../shared/studentIdentity'
 import { revokeTelegramGrants } from '../shared/telegram-grants'
 import { revokeInvitationLinks } from '../server/invitation-links'
 
@@ -62,7 +63,8 @@ const studentInput = z
       active: z.boolean(),
       whatsapp: z.string().trim().max(40).nullable().optional(),
       location: z.string().trim().max(200).nullable().optional(),
-      birthYear: z.number().int().min(1900).max(new Date().getFullYear()).nullable().optional(),
+      birthYear: studentBirthYearSchema,
+      fatherName: studentFatherNameSchema,
     }),
   )
   .max(10000)
@@ -319,13 +321,14 @@ async function main() {
           .map(({ id }) => id)
         for (const student of students)
           await client.query(
-            `INSERT INTO students (id, teacher_id, name, group_name, active, whatsapp, location, birth_year) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+            `INSERT INTO students (id, teacher_id, name, group_name, active, whatsapp, location, birth_year, father_name) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $12)
             ON CONFLICT (id) DO UPDATE SET teacher_id = EXCLUDED.teacher_id, name = EXCLUDED.name, group_name = EXCLUDED.group_name, active = EXCLUDED.active,
               first_name = CASE WHEN students.name = EXCLUDED.name THEN students.first_name ELSE NULL END,
               last_name = CASE WHEN students.name = EXCLUDED.name THEN students.last_name ELSE NULL END,
               whatsapp = CASE WHEN $9 THEN EXCLUDED.whatsapp ELSE students.whatsapp END,
               location = CASE WHEN $10 THEN EXCLUDED.location ELSE students.location END,
-              birth_year = CASE WHEN $11 THEN EXCLUDED.birth_year ELSE students.birth_year END`,
+              birth_year = CASE WHEN $11 THEN EXCLUDED.birth_year ELSE students.birth_year END,
+              father_name = CASE WHEN $13 THEN EXCLUDED.father_name ELSE students.father_name END`,
             [
               student.id,
               student.teacherId,
@@ -338,6 +341,8 @@ async function main() {
               student.whatsapp !== undefined,
               student.location !== undefined,
               student.birthYear !== undefined,
+              student.fatherName || null,
+              student.fatherName !== undefined,
             ],
           )
         await client.query(

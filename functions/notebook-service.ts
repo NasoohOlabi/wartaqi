@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto'
 import { profileUpdateSchema, validProfileUpdate } from '../server/profile'
 import { saveGradeEdit } from '../server/gradeSync'
+import { saveAttendanceEnrollment } from '../server/attendanceEnrollment'
+import { attendanceEnrollmentPath } from '../shared/attendanceEnrollment'
 import { issueInvitationLink, revokeInvitationLinks } from '../server/invitation-links'
 import {
   revokeTelegramGrants,
@@ -62,6 +64,7 @@ import { validateAssignedPayloads } from '../shared/roster'
 import { courseAttendance, effectiveGradeResult } from '../shared/courseGrading'
 import { effectiveAttendance } from '../shared/effectiveAttendance'
 import { gradeOperationSchema, gradePath, gradeRecoverySchema } from '../shared/gradeSync'
+import { studentNameErrorSchema } from '../shared/studentIdentity'
 
 const teacherRow = z.object({
   id: z.uuid(),
@@ -100,9 +103,30 @@ function numericLevel(value: string) {
 }
 
 class HttpError extends Error {
-  constructor(public status: number) {
+  constructor(
+    public status: number,
+    public errorCode?: string,
+  ) {
     super()
   }
+}
+
+// Every creation route holds auth-mutations in a READ COMMITTED transaction.
+async function validateStudentCreation(
+  db: PoolClient,
+  name: string,
+  firstName: string | null,
+  lastName: string | null,
+  fatherName: string | null,
+  birthYear: number | null,
+) {
+  const { rows } = await db.query(
+    'SELECT public.wartaq_student_identity_conflict($1, $2, $3, $4, $5) AS conflict',
+    [name, firstName, lastName, fatherName, birthYear],
+  )
+  const result = z.object({ conflict: studentNameErrorSchema.nullable() }).safeParse(rows[0])
+  if (!result.success) throw new Error('Invalid student identity result')
+  if (result.data.conflict) throw new HttpError(409, result.data.conflict)
 }
 
 async function courseBoard(
@@ -214,12 +238,13 @@ async function snapshot(
         whatsapp: z.string().nullable().optional(),
         location: z.string().nullable().optional(),
         birth_year: z.number().int().nullable().optional(),
+        father_name: z.string().nullable().optional(),
       }),
     )
     .parse(
       (
         await db.query(
-          `SELECT s.id, s.name, s.group_name, s.active, s.first_name, s.last_name, s.whatsapp, s.location, s.birth_year FROM students s WHERE ${scope} ORDER BY s.name, s.id FOR SHARE`,
+          `SELECT s.id, s.name, s.group_name, s.active, s.first_name, s.last_name, s.whatsapp, s.location, s.birth_year, s.father_name FROM students s WHERE ${scope} ORDER BY s.name, s.id FOR SHARE`,
           values,
         )
       ).rows,
@@ -235,6 +260,7 @@ async function snapshot(
       whatsapp: s.whatsapp ?? null,
       location: s.location ?? null,
       birthYear: s.birth_year ?? null,
+      fatherName: s.father_name ?? null,
     }))
   const events = z
     .array(eventRow)
@@ -326,7 +352,7 @@ async function adminBoard(db: PoolClient) {
   ).rows
   const students = (
     await db.query(
-      'SELECT id AS "studentId", name, COALESCE(first_name, name) AS "firstName", COALESCE(last_name, \'\') AS "lastName", group_name AS "group", active, teacher_id AS "teacherId", whatsapp, location, birth_year AS "birthYear" FROM students ORDER BY name, id',
+      'SELECT id AS "studentId", name, COALESCE(first_name, name) AS "firstName", COALESCE(last_name, \'\') AS "lastName", group_name AS "group", active, teacher_id AS "teacherId", whatsapp, location, birth_year AS "birthYear", father_name AS "fatherName" FROM students ORDER BY name, id',
     )
   ).rows
   const pendingTeachers = (
@@ -430,10 +456,14 @@ async function manage(db: PoolClient, path: string, body: unknown, subject: stri
       throw new HttpError(409)
     const invitations = []
     for (const person of people) {
+      const name = `${person.firstName} ${person.lastName}`
+      const father = person.fatherName || null
+      const year = person.birthYear ?? null
+      if (person.role === 'student')
+        await validateStudentCreation(db, name, person.firstName, person.lastName, father, year)
       const userId = crypto.randomUUID()
       const temporaryPassword = generateTemporaryPassword()
       const hash = await hashPassword(temporaryPassword)
-      const name = `${person.firstName} ${person.lastName}`
       await db.query(
         'INSERT INTO neon_auth."user" (id, name, email, "emailVerified") VALUES ($1, $2, $3, true)',
         [userId, name, `${userId}@invitation.invalid`],
@@ -445,8 +475,8 @@ async function manage(db: PoolClient, path: string, body: unknown, subject: stri
       const recordId = crypto.randomUUID()
       if (person.role === 'student') {
         await db.query(
-          'INSERT INTO students (id, name, first_name, last_name, teacher_id) VALUES ($1, $2, $3, $4, NULL)',
-          [recordId, name, person.firstName, person.lastName],
+          'INSERT INTO students (id, name, first_name, last_name, teacher_id, father_name, birth_year) VALUES ($1, $2, $3, $4, NULL, $5, $6)',
+          [recordId, name, person.firstName, person.lastName, father, year],
         )
         await db.query(
           'INSERT INTO app_accounts (auth_user_id, role, student_id, invitation_request_id, verified_phone, invitation_requires_setup) VALUES ($1, $2, $3, $4, $5, true)',
@@ -912,15 +942,19 @@ async function manage(db: PoolClient, path: string, body: unknown, subject: stri
       )
       if (!teacher.rows.length) throw new HttpError(400)
     }
+    const father = student.fatherName || null
+    const year = student.birthYear ?? null
+    if (!stored) await validateStudentCreation(db, name, firstName, lastName, father, year)
     await db.query(
-      `INSERT INTO students (id, teacher_id, name, group_name, active, first_name, last_name, whatsapp, location, birth_year) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+      `INSERT INTO students (id, teacher_id, name, group_name, active, first_name, last_name, whatsapp, location, birth_year, father_name) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $15)
       ON CONFLICT (id) DO UPDATE SET teacher_id = EXCLUDED.teacher_id, name = EXCLUDED.name,
         group_name = CASE WHEN $14 THEN EXCLUDED.group_name ELSE students.group_name END, active = EXCLUDED.active,
         first_name = CASE WHEN EXCLUDED.first_name IS NULL AND students.name = EXCLUDED.name THEN students.first_name ELSE EXCLUDED.first_name END,
         last_name = CASE WHEN EXCLUDED.first_name IS NULL AND students.name = EXCLUDED.name THEN students.last_name ELSE EXCLUDED.last_name END,
         whatsapp = CASE WHEN $11 THEN EXCLUDED.whatsapp ELSE students.whatsapp END,
         location = CASE WHEN $12 THEN EXCLUDED.location ELSE students.location END,
-        birth_year = CASE WHEN $13 THEN EXCLUDED.birth_year ELSE students.birth_year END`,
+        birth_year = CASE WHEN $13 THEN EXCLUDED.birth_year ELSE students.birth_year END,
+        father_name = CASE WHEN $16 THEN EXCLUDED.father_name ELSE students.father_name END`,
       [
         student.studentId,
         student.teacherId,
@@ -931,11 +965,13 @@ async function manage(db: PoolClient, path: string, body: unknown, subject: stri
         lastName,
         student.whatsapp || null,
         student.location || null,
-        student.birthYear ?? null,
+        year,
         student.whatsapp !== undefined,
         student.location !== undefined,
         student.birthYear !== undefined,
         expectedGroup !== undefined,
+        father,
+        student.fatherName !== undefined,
       ],
     )
     await reconcileRosterAccount(
@@ -1072,6 +1108,7 @@ export function createHandler(
         '/api/notebook',
         '/api/events',
         '/api/attendance/sync',
+        attendanceEnrollmentPath,
         '/api/student/sync',
         '/api/student/update',
         '/api/student/attendance',
@@ -1103,6 +1140,7 @@ export function createHandler(
       ([
         '/api/events',
         '/api/attendance/sync',
+        attendanceEnrollmentPath,
         '/api/student/sync',
         '/api/student/update',
         '/api/me/invitation-profile',
@@ -1132,6 +1170,7 @@ export function createHandler(
         '/api/mcp/profile',
         '/api/events',
         '/api/attendance/sync',
+        attendanceEnrollmentPath,
         '/api/student/sync',
         '/api/student/update',
         '/api/me/invitation-profile',
@@ -1469,6 +1508,10 @@ export function createHandler(
               .parse(await readBody(request))
             response = await invitationReceipt.reveal(db, subject, requestId)
             if (!response) throw new HttpError(404)
+          } else if (path === attendanceEnrollmentPath) {
+            if (!(await saveAttendanceEnrollment(db, teacher, await readBody(request))))
+              throw new HttpError(409)
+            response = { saved: true }
           } else if (path === '/api/admin') response = await adminBoard(db)
           else {
             const body = await readBody(request)
@@ -1885,6 +1928,7 @@ export function createHandler(
       return reply(
         {
           error:
+            (error instanceof HttpError ? error.errorCode : undefined) ??
             (
               {
                 400: 'Invalid request',
@@ -1892,7 +1936,8 @@ export function createHandler(
                 409: 'Conflict',
                 413: 'Request too large',
               } as Record<number, string>
-            )[status] ?? 'Server error',
+            )[status] ??
+            'Server error',
         },
         status,
       )

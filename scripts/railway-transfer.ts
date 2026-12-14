@@ -85,6 +85,7 @@ function columnsFor(
       'first_name',
       'last_name',
       ...(version >= 6 ? ['whatsapp', 'location', 'birth_year'] : []),
+      ...(version >= 18 ? ['father_name'] : []),
       ...editColumns,
     ]
   if (table.name === 'public.courses' && version >= 5)
@@ -128,6 +129,7 @@ const backupSchema = z.strictObject({
     z.literal(15),
     z.literal(16),
     z.literal(17),
+    z.literal(18),
   ]),
   createdAt: z.iso.datetime(),
   tables: z.array(z.strictObject({ name: z.string(), rows: z.array(rowSchema) })),
@@ -278,6 +280,8 @@ async function schemaVersion(db: PoolClient): Promise<Version> {
     (SELECT count(*)::int FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'courses' AND column_name = 'open') AS course_open_column,
     (SELECT count(*)::int FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'students' AND ((column_name IN ('whatsapp', 'location') AND data_type = 'text' AND is_nullable = 'YES') OR (column_name = 'birth_year' AND data_type = 'integer' AND is_nullable = 'YES'))) AS profile,
     (SELECT count(*)::int FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'students' AND column_name IN ('whatsapp', 'location', 'birth_year')) AS profile_columns,
+    (SELECT count(*)::int FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'students' AND column_name = 'father_name') AS father_name_column,
+    (SELECT count(*)::int FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'students' AND column_name = 'father_name' AND data_type = 'text' AND is_nullable = 'YES') AS father_name_field,
     (SELECT count(*)::int FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'course_enrollments' AND column_name = 'handbook_received' AND data_type = 'boolean' AND is_nullable = 'NO' AND column_default = 'false') AS handbook,
     (SELECT count(*)::int FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'course_enrollments' AND column_name = 'handbook_received') AS handbook_column,
     (SELECT count(*)::int FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'courses' AND column_name IN ('attendance_minimum', 'practical_minimum', 'theory_minimum') AND data_type = 'double precision' AND is_nullable = 'NO') AS grading,
@@ -312,6 +316,8 @@ async function schemaVersion(db: PoolClient): Promise<Version> {
     course_open_column,
     profile,
     profile_columns,
+    father_name_column,
+    father_name_field,
     handbook,
     handbook_column,
     grading,
@@ -345,6 +351,8 @@ async function schemaVersion(db: PoolClient): Promise<Version> {
       course_open_column: z.number(),
       profile: z.number(),
       profile_columns: z.number(),
+      father_name_column: z.number(),
+      father_name_field: z.number(),
       handbook: z.number(),
       handbook_column: z.number(),
       grading: z.number(),
@@ -398,9 +406,12 @@ async function schemaVersion(db: PoolClient): Promise<Version> {
     (teacher_roster_fields !== 0 && (teacher_roster_fields !== 2 || !temporary_password))
   )
     throw new Error('Incomplete teacher roster migration')
+  if (father_name_column !== father_name_field || (father_name_field && !teacher_roster_fields))
+    throw new Error('Incomplete student father name migration')
   if (invitation_columns > 0) {
     if (!enrollment_teacher || invitation_fields !== invitationColumns.length)
       throw new Error('Incomplete account invitation migration')
+    if (father_name_field) return 18
     if (teacher_roster_fields) return 17
     if (temporary_password) return 16
     return grade_receipts ? (editColumnCount ? 15 : 14) : verified_phone ? 13 : 12
@@ -589,6 +600,10 @@ async function main() {
           'SELECT 1 FROM teachers WHERE roster_managed OR roster_phone IS NOT NULL LIMIT 1',
         )
         if (roster.rowCount) throw new Error('Legacy backup cannot represent teacher roster phones')
+      }
+      if (backup.version < 18 && targetVersion >= 18) {
+        const names = await db.query('SELECT 1 FROM students WHERE father_name IS NOT NULL LIMIT 1')
+        if (names.rowCount) throw new Error('Legacy backup cannot represent student father names')
       }
       const actual = await snapshot(db, backup.version)
       for (const [index, table] of backup.tables.entries()) {

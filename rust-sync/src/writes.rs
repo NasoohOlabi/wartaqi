@@ -5,6 +5,7 @@ pub(crate) enum Error {
     Conflict,
     NotFound,
     TooLarge,
+    StudentIdentity(crate::student_identity::Conflict),
     Other(Box<dyn std::error::Error + Send + Sync>),
 }
 

@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { studentBirthYearSchema, studentFatherNameSchema } from './studentIdentity'
 
 export const phoneSchema = z
   .string()
@@ -46,13 +47,20 @@ export const invitationRequestSchema = z.strictObject({
   requestId: z.uuid(),
   people: z
     .array(
-      z.strictObject({
-        firstName: name,
-        lastName: name,
-        role,
-        phone: phoneSchema,
-        phoneConfirmed: z.literal(true),
-      }),
+      z
+        .strictObject({
+          firstName: name,
+          lastName: name,
+          fatherName: studentFatherNameSchema,
+          birthYear: studentBirthYearSchema,
+          role,
+          phone: phoneSchema,
+          phoneConfirmed: z.literal(true),
+        })
+        .refine(
+          ({ role, fatherName, birthYear }) =>
+            role === 'student' || (!fatherName && birthYear == null),
+        ),
     )
     .min(1)
     .max(50),
@@ -93,8 +101,15 @@ export const phoneSignInPath = '/?page=app&login=phone'
 export const invitationCodeSchema = z.string().regex(/^[A-Za-z0-9_-]{43}$/)
 export const signInLinkResponseSchema = z.object({ code: invitationCodeSchema })
 
-export function signInLinkMessage(name: string, code: string, ar: boolean, origin: string) {
-  const url = `${origin}/?page=app#invite=${code}`
+export function signInLinkMessage(
+  name: string,
+  code: string,
+  ar: boolean,
+  origin: string,
+  courseId?: string,
+) {
+  const course = courseId ? `&course=${encodeURIComponent(courseId)}` : ''
+  const url = `${origin}/?page=app#invite=${code}${course}`
   return ar
     ? `مرحباً ${name}،\nافتح هذا الرابط لتسجيل الدخول إلى وارتق على جهازك. يعمل الرابط مرة واحدة وتنتهي صلاحيته بعد سبعة أيام.\n${url}`
     : `Hello ${name},\nOpen this link to sign in to Wartaq on your device. It works once and expires in seven days.\n${url}`
