@@ -3543,6 +3543,12 @@ The new checks caught the old always-visible Clear default action. Adjusted the 
 
 The release run found that the mobile Accounts test matched both Sort options and More sort options when closing the popup. Use the exact localized trigger name for both clicks. All four English and Arabic desktop and emulated mobile account sorting scenarios passed on rerun. Additional 320px synthetic checks passed with unequal row heights in English light mode and Arabic dark mode. No account data or application behavior changed in this follow-up.
 
+## 2026-12-14 12:33 Asia/Damascus - Remove the Neon MCP entry from Codex
+
+The owner asked to remove Neon from Codex. Delete the project Codex config, which contained only the Neon MCP registration. This developer setting has no application runtime effect.
+
+Before the change, `codex mcp get Neon --json` found the registration. After removal it reported no matching server, and `codex mcp list --json` still listed the other servers. `npm run verify` passed. The first release check stopped on a concurrent edit to `docs/mcp.md`, so release validation runs from a clean clone. No live Neon check was needed for the Codex setting.
+
 ## 2026-12-14 12:52 Asia/Damascus - Resolve attendance questions by recorded date
 
 The assistant asked which course to check even when only one had attendance that day. Use an optional date on the authorized course list to check surviving marks and permitted peer dates in one read. For several accessible courses, show the unique session directly, offer only actual matches or report no records. Keep historical closed sessions eligible and preserve named courses, unmarked roster queries and writes.
