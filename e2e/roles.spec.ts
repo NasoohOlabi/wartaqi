@@ -1115,11 +1115,12 @@ test('administrator assigns roles and creates an assigned student', async ({ pag
     path: `.artifacts/verification/student-profile-${testInfo.project.name}-en.png`,
   })
   await clickAccountAction(page, 'العربية')
-  await expect(page.locator('form.role-editor').getByLabel('سنة الميلاد')).toHaveValue('2000')
-  await expect(page.locator('form.role-editor').getByLabel('سنة الميلاد')).toHaveAttribute(
-    'type',
-    'number',
-  )
+  const birthYear = page.locator('form.role-editor').getByLabel('سنة الميلاد')
+  await expect(birthYear).toHaveValue('2000')
+  // Keep the numeric keypad and allow Arabic-Indic digits in the same field.
+  await expect(birthYear).toHaveAttribute('inputmode', 'numeric')
+  await birthYear.fill('٢٠٠٠')
+  await expect(birthYear).toHaveValue('٢٠٠٠')
   await page.locator('form.role-editor').screenshot({
     path: `.artifacts/verification/student-profile-${testInfo.project.name}-ar.png`,
   })

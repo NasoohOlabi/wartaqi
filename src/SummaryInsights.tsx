@@ -1,11 +1,132 @@
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import { rankAbsenceSessions } from '../shared/attendanceInsights'
 import type { AttendanceRecord } from '../shared/effectiveAttendance'
 import type { Student } from '../shared/ledger'
+import { recentlyMissingRegulars, type summarizeAttendance } from '../shared/summaryAnalytics'
+import { SummaryDistribution, SummaryTrend } from './SummaryCharts'
+import { chartColors } from './summaryChartCanvas'
 import { useLanguage } from './useLanguage'
 import './SummaryInsights.css'
 
 export function SummaryInsights({
+  analytics,
+  students,
+  currentStudentIds,
+  scope,
+  selectedDays,
+  onSelectDays,
+  onOpenStudent,
+}: {
+  analytics: ReturnType<typeof summarizeAttendance>
+  students: Student[]
+  currentStudentIds: ReadonlySet<string>
+  scope: string
+  selectedDays: number | null
+  onSelectDays: (days: number | null) => void
+  onOpenStudent: (studentId: string, trigger: HTMLElement) => void
+}) {
+  const { language } = useLanguage()
+  const ar = language === 'ar'
+  const weekdayTitle = useId()
+  const followUpTitle = useId()
+  const regulars = recentlyMissingRegulars(analytics.recentSessions, currentStudentIds)
+  const names = new Map(students.map(({ studentId, name }) => [studentId, name]))
+  const weekdays = new Intl.DateTimeFormat(ar ? 'ar-SY' : 'en', {
+    weekday: 'long',
+    timeZone: 'UTC',
+  })
+  const dates = new Intl.DateTimeFormat(ar ? 'ar-SY-u-nu-arab' : 'en', {
+    dateStyle: 'medium',
+    timeZone: 'UTC',
+  })
+  const numbers = new Intl.NumberFormat(ar ? 'ar-SY-u-nu-arab' : 'en', { maximumFractionDigits: 1 })
+  const weekdayMax = analytics.weekdays.reduce((max, day) => Math.max(max, day.averagePresent), 1)
+
+  if (!students.length) return null
+  return (
+    <div className="summary-analysis">
+      {analytics.trend.length > 0 && (
+        <SummaryTrend points={analytics.trend} ar={ar} scope={scope} />
+      )}
+      <div className="summary-analysis-pair">
+        <SummaryDistribution
+          buckets={analytics.buckets}
+          ar={ar}
+          scope={scope}
+          selection={selectedDays}
+          onSelect={onSelectDays}
+        />
+        {analytics.weekdays.length > 0 && (
+          <section className="summary-analysis-card" aria-labelledby={weekdayTitle}>
+            <h2 id={weekdayTitle}>{ar ? 'الحضور حسب أيام الأسبوع' : 'Attendance by weekday'}</h2>
+            <ul className="summary-weekdays" role="list">
+              {analytics.weekdays.map(({ date, averagePresent, sessions }) => (
+                <li key={date}>
+                  <h3>{weekdays.format(new Date(`${date}T00:00:00Z`))}</h3>
+                  <dl>
+                    <div>
+                      <dt>{ar ? 'متوسط الحضور' : 'Average present'}</dt>
+                      <dd>{numbers.format(averagePresent)}</dd>
+                    </div>
+                    <div>
+                      <dt>{ar ? 'الجلسات' : 'Sessions'}</dt>
+                      <dd>{numbers.format(sessions)}</dd>
+                    </div>
+                  </dl>
+                  <div className="summary-weekday-track" aria-hidden="true">
+                    <span
+                      style={{
+                        inlineSize: `${(averagePresent / weekdayMax) * 100}%`,
+                        backgroundColor: chartColors.total,
+                      }}
+                    />
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+      </div>
+      {regulars.length > 0 && (
+        <section className="summary-analysis-card" aria-labelledby={followUpTitle}>
+          <h2 id={followUpTitle}>{ar ? 'منتظمون غابوا مؤخرًا' : 'Regulars to follow up'}</h2>
+          <ul className="summary-regulars" role="list">
+            {regulars.map(({ studentId, priorPresent, missedDates }) => (
+              <li key={studentId}>
+                <button
+                  type="button"
+                  className="summary-regular-name"
+                  dir="auto"
+                  onClick={(event) => onOpenStudent(studentId, event.currentTarget)}
+                >
+                  {names.get(studentId)}
+                </button>
+                <dl>
+                  <div>
+                    <dt>{ar ? 'جلسات حضرها مؤخرًا' : 'Recent sessions attended'}</dt>
+                    <dd>{numbers.format(priorPresent)}</dd>
+                  </div>
+                  <div>
+                    <dt>{ar ? 'الجلسات التي غاب عنها' : 'Missed sessions'}</dt>
+                    <dd>
+                      {missedDates.map((date) => (
+                        <time key={date} dateTime={date}>
+                          {dates.format(new Date(`${date}T00:00:00Z`))}
+                        </time>
+                      ))}
+                    </dd>
+                  </div>
+                </dl>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+    </div>
+  )
+}
+
+export function SummaryAbsences({
   students,
   records,
 }: {

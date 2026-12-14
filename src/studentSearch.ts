@@ -5,7 +5,12 @@ export {
   rankStudents,
 } from '../shared/studentSearch'
 
-import { createTextFilter, matchesText } from '../shared/studentSearch'
+import {
+  createTextFilter,
+  createTextRanker,
+  matchesText,
+  normalizeSearchText,
+} from '../shared/studentSearch'
 
 // Arabic (101) letters at the corresponding US QWERTY key positions.
 const arabicKeys: Partial<Record<string, string>> = {
@@ -50,9 +55,12 @@ export function createStudentNameFilter<T extends { name: string }>(students: T[
   return (query: string, rows: readonly T[] = students) => {
     const matches = matchNames(query, rows)
     if (matches.length || !/[a-z]/i.test(query)) return matches
-    const arabicQuery = query.toLowerCase().replace(/./gu, (key) => arabicKeys[key] ?? key)
-    return matchNames(arabicQuery, rows)
+    return matchNames(arabicKeyboardQuery(query), rows)
   }
+}
+
+function arabicKeyboardQuery(query: string) {
+  return query.toLowerCase().replace(/./gu, (key) => arabicKeys[key] ?? key)
 }
 
 const phones = new Map<string, string>()
@@ -107,6 +115,56 @@ function rosterQuery(query: string): RosterQuery {
 
 function phoneIncludes(whatsapp: string | null | undefined, term: string) {
   return !!term && studentPhone(whatsapp).includes(term)
+}
+
+export function isStudentNameSearch(query: string) {
+  return rosterQuery(query).kind === 'text' && !!normalizeSearchText(query)
+}
+
+function nameMatchCost(name: string, term: string, score: number) {
+  if (name.startsWith(term)) return 0
+  if (name.includes(' ' + term)) return 0.04
+  if (name.includes(term)) return 0.08
+  return 0.2 + score * 0.4
+}
+
+export function createStaffStudentSearch<T extends RosterStudent & { studentId: string }>(
+  students: T[],
+  { locations = false }: { locations?: boolean } = {},
+) {
+  const nameScores = createTextRanker(students, (student) => student.name)
+  const matchLocations = createTextFilter(students, (student) => student.location ?? '')
+  return (
+    query: string,
+    choices: ReadonlyMap<string, number>,
+    rows: readonly T[] = students,
+  ): readonly T[] => {
+    const parsed = rosterQuery(query)
+    if (parsed.kind === 'all') return rows
+    if (parsed.kind === 'phone')
+      return rows.filter((student) => phoneIncludes(student.whatsapp, parsed.term))
+
+    let term = normalizeSearchText(parsed.query)
+    if (!term) return rows
+    let scores = nameScores(term)
+    if (/[a-z]/i.test(query) && !rows.some((student) => scores.has(student))) {
+      term = normalizeSearchText(arabicKeyboardQuery(term))
+      scores = nameScores(term)
+    }
+    const names = rows.flatMap((student) => {
+      const score = scores.get(student)
+      if (score === undefined) return []
+      const name = normalizeSearchText(student.name)
+      const exact = name === term
+      const boost = (choices.get(student.studentId) ?? 0) * 0.025
+      return [{ student, exact, cost: exact ? 0 : nameMatchCost(name, term, score) - boost }]
+    })
+    names.sort((a, b) => Number(b.exact) - Number(a.exact) || a.cost - b.cost)
+    const ranked = names.map(({ student }) => student)
+    if (locations)
+      ranked.push(...matchLocations(query, rows).filter((student) => !scores.has(student)))
+    return ranked
+  }
 }
 
 export function matchesRosterStudent(student: RosterStudent, query: string) {

@@ -351,6 +351,8 @@ test('follow-up uses recorded absences through the selected date', async ({ page
 
   if (testInfo.project.name === 'mobile') await omar.tap()
   else await omar.press('Enter')
+  const actions = page.getByRole('dialog', { name: 'Omar' })
+  await actions.getByRole('button', { name: 'View full profile' }).click()
   await expect(page.getByRole('heading', { name: 'Student information' })).toBeVisible()
   await expect(page).toHaveURL(
     (url) =>

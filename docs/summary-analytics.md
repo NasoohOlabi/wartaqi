@@ -1,0 +1,13 @@
+# Course summary analytics
+
+Open **Attendance → Course summary** and select a course. The charts use all recorded dates available to the signed-in staff account. **Previous / no course** uses the unscoped attendance history. The existing **Charts** tab still shows individual students’ attendance rates.
+
+- **Attendance by date** counts students marked Present on each recorded date. Dates with only Absent or Excused marks count as sessions with zero students present. Dates known through inferred absences also count. Switch to **Breakdown** for first-time attendees, students attending their second consecutive session, returning attendees following a gap, and streaks of three or more consecutive sessions. A streak follows recorded sessions, regardless of the number of calendar days between them.
+- **Attendance by days present** counts authorized students by the exact number of distinct dates they were present. The zero bucket includes students who have never been marked Present. Select a bucket to narrow the student table alongside its column filters. Click the selected bucket again or use **Clear days present filter** to remove the selection. The chart and other analytics continue to use the whole authorized roster.
+- **Attendance by weekday** shows the average number present and the number of recorded sessions for each weekday that has at least one session. Full weekday names are displayed in English and Arabic.
+- **Regulars to follow up** looks at the six latest recorded sessions. A current student qualifies after attending at least two of those sessions and having a saved or inferred absence after their latest Present mark. The list shows actual absence dates and links to the student’s profile. Excused and unknown dates do not contribute to the absence count.
+- **Absences by session** still ranks dates by number of absences. Open a date to review the individual statuses. Historical student records remain in the distribution and totals.
+
+Download the totals, breakdown, or exact-day distribution with the PNG icon on the chart. Each file includes the selected course and all of the chart’s dates or buckets on a single axis. PNGs contain aggregate counts and are generated in the browser from the same authorized attendance data. The charts and image downloads use locally available records when the notebook is open offline.
+
+`tests/summary-analytics.test.ts` checks retention categories, zero-attendance sessions, weekday discovery, exact buckets, and absence follow-up. `e2e/summary-analytics.spec.ts` uses a synthetic read-only teacher to exercise the chart controls and downloads on desktop and a phone, including full weekday names in English and Arabic.

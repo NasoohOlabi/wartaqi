@@ -343,6 +343,7 @@ export function WorkspaceNavigation({
                         student: '',
                         account: '',
                         courseView: '',
+                        ...(tab.id === 'attendance' ? { date: '' } : {}),
                       },
                     )
                   }

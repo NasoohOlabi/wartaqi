@@ -20,7 +20,7 @@ function remember<K, V>(cache: Map<K, V>, key: K, value: V, limit: number) {
   cache.set(key, value)
 }
 
-function normalize(value: string) {
+export function normalizeSearchText(value: string) {
   const found = normalizedText.get(value)
   if (found !== undefined) return found
   const next = value
@@ -43,9 +43,9 @@ function searchOptions(term: string) {
 }
 
 export function matchesText(value: string, query: string): boolean {
-  const term = normalize(query)
+  const term = normalizeSearchText(query)
   if (!term) return true
-  const text = normalize(value)
+  const text = normalizeSearchText(value)
   const byText = matchedText.get(term) ?? new Map<string, boolean>()
   const hit = byText.get(text)
   if (hit !== undefined) return hit
@@ -58,12 +58,12 @@ export function matchesText(value: string, query: string): boolean {
 function indexList<T>(items: readonly T[], field: (item: T) => string): IndexedList<T> {
   const rows = items.map((item) => {
     const source = field(item)
-    return { item, source, text: normalize(source) }
+    return { item, source, text: normalizeSearchText(source) }
   })
   const entries = rows.map((row) => ({ item: row.item, text: row.text }))
   const keys = ['text']
   const index = Fuse.createIndex<IndexedEntry<T>>(keys, entries)
-  const shared = { ignoreLocation: true, keys }
+  const shared = { ignoreLocation: true, includeScore: true, keys }
   return {
     rows,
     known: new Set(items),
@@ -96,7 +96,7 @@ export function createStudentSearch<T extends { name: string }>(students: T[]) {
   let term = ''
   let ranked: T[] | undefined
   return (query: string) => {
-    const next = normalize(query)
+    const next = normalizeSearchText(query)
     if (!next) return students
     if (!indexed || !sameSources(students, indexed.rows, (student) => student.name)) {
       indexed = indexList(students, (student) => student.name)
@@ -113,12 +113,31 @@ export function createStudentSearch<T extends { name: string }>(students: T[]) {
 }
 
 export function rankStudents<T extends { name: string }>(students: T[], query: string): T[] {
-  const term = normalize(query)
+  const term = normalizeSearchText(query)
   if (!term) return students
-  const entries = students.map((student) => ({ student, name: normalize(student.name) }))
+  const entries = students.map((student) => ({ student, name: normalizeSearchText(student.name) }))
   return new Fuse(entries, { ...searchOptions(term), keys: ['name'] })
     .search(term)
     .map(({ item }) => item.student)
+}
+
+export function createTextRanker<T>(items: readonly T[], field: (item: T) => string) {
+  let indexed: IndexedList<T> | undefined
+  let last: { term: string; scores: ReadonlyMap<T, number> } | undefined
+  return (term: string): ReadonlyMap<T, number> => {
+    indexed ??= indexList(items, field)
+    if (last?.term !== term) {
+      last = {
+        term,
+        scores: new Map(
+          fuseFor(indexed, term)
+            .search(term)
+            .map(({ item, score }) => [item.item, score ?? 1]),
+        ),
+      }
+    }
+    return last.scores
+  }
 }
 
 export function createTextFilter<T>(items: T[], field: (item: T) => string) {
@@ -126,7 +145,7 @@ export function createTextFilter<T>(items: T[], field: (item: T) => string) {
   let term = ''
   let matched: Set<T> | undefined
   return (query: string, rows: readonly T[] = items) => {
-    const next = normalize(query)
+    const next = normalizeSearchText(query)
     if (!next) return [...rows]
     if (!indexed || !sameSources(items, indexed.rows, field)) {
       indexed = indexList(items, field)
