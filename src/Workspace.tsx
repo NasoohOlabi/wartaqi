@@ -8,7 +8,8 @@ import { courseContacts, downloadContacts } from './courseContacts'
 import { downloadRosterCsv, downloadRosterExcel, rosterRows } from './rosterExport'
 import { TableHeader, TableToolbar } from './DataTable'
 import { useDataTable, type TableColumn } from './useDataTable'
-import { createRosterFilter, createStudentNameFilter, createTextFilter } from './studentSearch'
+import { createStaffStudentSearch, createTextFilter } from './studentSearch'
+import { useStudentSearchChoices } from './useStudentSearchChoices'
 import {
   ArrowLeft,
   BookOpen,
@@ -27,6 +28,11 @@ import {
 import { useLanguage, type TranslationKey } from './useLanguage'
 import { lazy, Suspense, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { attendanceExitDuration, AttendanceRows } from './AttendanceRows'
+import {
+  AttendanceEnrollmentSearch,
+  type AttendanceEnrollmentSearchState,
+} from './AttendanceEnrollmentSearch'
+import { useAttendanceEnrollment } from './useAttendanceEnrollment'
 import { effectiveAttendance, type AttendanceRecord } from '../shared/effectiveAttendance'
 import {
   attendanceScopeKey,
@@ -50,13 +56,16 @@ import {
   openChildView,
   returnToParent,
   setQuery,
+  setTableQuery,
   useAttendanceSortPreference,
   useRosterSearch,
   useCoursePreference,
   useQueryState,
+  useTableQuery,
 } from './queryState'
 import { AttendanceCharts } from './AttendanceCharts'
-import { SummaryInsights } from './SummaryInsights'
+import { SummaryAbsences, SummaryInsights } from './SummaryInsights'
+import { summarizeAttendance } from '../shared/summaryAnalytics'
 import type { NotebookSummary } from './notebookSummary'
 import { CourseReadiness } from './CourseReadiness'
 import { courseAttendance, effectiveGradeResult } from '../shared/courseGrading'
@@ -86,6 +95,8 @@ import { teacherStudentUpdateSchema, type NeonTeacher } from '../shared/neon'
 import { OfflineAttendance } from './OfflineAttendance'
 import { TelegramConversationsPage } from './TelegramConversationsPage'
 import { StudentMessageButton } from './messaging/StudentMessageButton'
+import { studentDisplayNames } from './studentDisplayName'
+import { useAttendanceDateConfirmation } from './useAttendanceDateConfirmation'
 
 const MessagesPage = lazy(() => import('./messaging/MessagesPage'))
 
@@ -357,6 +368,9 @@ function Notebook({
   const tab = history ? 'history' : query.tab
   const attendancePage = !history && isAttendanceTab(query.tab)
   const rosterPage = query.view === 'notebook' && tab === 'roster'
+  const dashboardPage =
+    tab === 'dashboard' &&
+    (query.view === 'notebook' || (!administrator && query.view === 'student'))
   useEffect(() => {
     if (query.view === 'history') {
       if (!administrator) setQuery({ view: 'notebook', tab: '' })
@@ -366,6 +380,10 @@ function Notebook({
   }, [administrator, query.view])
   const [sessionMarks, setSessionMarks] = useState<Record<string, AttendanceMarks>>({})
   const sessionKey = `${query.courseScope}:${query.date}`
+  const { confirmAttendanceDate, attendanceDateDialog } = useAttendanceDateConfirmation(
+    `${neon.userId}:${query.view}:${tab}:${query.courseScope}:${query.courseView}:${query.student}:${query.before}`,
+    query.date,
+  )
   const attendanceSaves = useRef<Promise<void>>(Promise.resolve())
   const listOrigin = useRef<{ trigger: HTMLElement; top: number; search: string } | null>(null)
   const previousView = useRef(query.view)
@@ -425,6 +443,7 @@ function Notebook({
   const ledger = useStaffReplica()
   const userId = neon.userId
   const access = ledger.snapshotTeacher ?? neon.teacher
+  const studentSearchScope = JSON.stringify([userId, access.id, query.course])
   const canCacheOffline = Boolean(access?.canRead && access.canWrite)
   const reviewChanges = query.view === 'changes' && canCacheOffline
   const { refresh } = ledger
@@ -532,7 +551,7 @@ function Notebook({
     tab,
   ])
   const sessionAttendance = useMemo(() => {
-    if (query.view !== 'notebook' || (tab !== 'dashboard' && tab !== 'attendance')) return []
+    if (!dashboardPage && (query.view !== 'notebook' || tab !== 'attendance')) return []
     const dashboard = tab === 'dashboard'
     const explicit = dashboard
       ? scopedProjection.attendance
@@ -570,6 +589,7 @@ function Notebook({
     )
   }, [
     courseStudents,
+    dashboardPage,
     ledger.peerSessionDates,
     pendingMarks,
     query.date,
@@ -582,27 +602,23 @@ function Notebook({
     ...new Set(projected.students.map((student) => student.group).filter(Boolean)),
   ].sort()
   // Search stays outside this list so the Fuse index is not rebuilt on each query.
+  const listedStudentId = query.view === 'student' && tab === 'roster' ? '' : query.student
   const listedStudents = useMemo(
     () =>
       courseStudents.filter(
         (student) =>
           (includeInactive || query.all || student.active) &&
-          (tab === 'attendance' || !query.student || student.studentId === query.student) &&
+          (tab === 'attendance' || !listedStudentId || student.studentId === listedStudentId) &&
           (tab === 'attendance' || !query.group || student.group === query.group),
       ),
-    [courseStudents, includeInactive, query.all, query.group, query.student, tab],
+    [courseStudents, includeInactive, listedStudentId, query.all, query.group, tab],
   )
   const matchListedName = useMemo(
     () => createTextFilter(listedStudents, (student) => student.name),
     [listedStudents],
   )
-  const matchRoster = useMemo(() => createRosterFilter(listedStudents), [listedStudents])
   const students =
-    tab === 'attendance'
-      ? listedStudents
-      : rosterPage
-        ? matchRoster(rosterQ)
-        : matchListedName(query.q)
+    tab === 'attendance' || tab === 'roster' ? listedStudents : matchListedName(query.q)
   const attendanceStudents = useMemo(
     () =>
       listedStudents.filter(
@@ -633,6 +649,29 @@ function Notebook({
     ledger.invalidSnapshot ||
     ledger.offlineExpired ||
     (ledger.offline && !ledger.offlinePrepared)
+  const attendanceEnrollment = useAttendanceEnrollment({
+    userId,
+    courseId: query.course,
+    date: query.date,
+    roster: ledger.roster,
+    memberships: selectedEnrollments,
+    enabled:
+      administrator &&
+      access.role === 'administrator' &&
+      access.canRead &&
+      access.canWrite &&
+      query.view === 'notebook' &&
+      tab === 'attendance' &&
+      selectedCourse?.open === true &&
+      !cached &&
+      !ledger.offline &&
+      ledger.loaded &&
+      !ledger.invalidSnapshot &&
+      !ledger.offlineExpired,
+    disabled,
+    confirmAttendanceDate,
+    refreshAfterWrite: ledger.refreshAfterWrite,
+  })
   async function markAttendance(studentId: string, status: Status | null) {
     const enrollment = activeEnrollments.find((entry) => entry.studentId === studentId)
     if (
@@ -814,6 +853,7 @@ function Notebook({
   return (
     <div className={`workspace${rosterPage && rosterQ.trim() ? ' roster-search-active' : ''}`}>
       {navigation}
+      {attendanceDateDialog}
       <main id="main-content" tabIndex={-1} className="workspace-main">
         {offlineNotice}
         {settingsHistory && (
@@ -986,7 +1026,12 @@ function Notebook({
             save={ledger.save}
             saveStudentProfile={ledger.saveStudentProfile}
             date={query.date}
-            onMarkAttendance={access.canWrite ? markAttendance : undefined}
+            onMarkAttendance={
+              access.canWrite
+                ? async (studentId, status) =>
+                    (await confirmAttendanceDate()) && markAttendance(studentId, status)
+                : undefined
+            }
             administrator={administrator}
             userId={userId}
             onBack={returnToList}
@@ -1005,16 +1050,32 @@ function Notebook({
             disabled={disabled && (tab === 'roster' || tab === 'history')}
             className="min-w-0"
           >
-            {tab === 'dashboard' && query.view === 'notebook' && (
+            {dashboardPage && (
               <NotebookDashboard
+                key={studentSearchScope}
                 projected={{ students: courseStudents, attendance: sessionAttendance }}
                 marked={markedToday}
                 date={query.date}
                 canAdd={administrator && !ledger.offline}
                 canRecord={!disabled && selectedCourse?.open === true}
                 onStudent={openStudent}
+                active={query.view === 'notebook'}
+                teacher={
+                  !administrator && access.canRead
+                    ? {
+                        searchScope: studentSearchScope,
+                        canWrite: !disabled,
+                        saveError:
+                          ledger.error || ledger.storageBlocked
+                            ? errorMessage(ledger.error || ledger.storageBlocked)
+                            : '',
+                        save: ledger.save,
+                      }
+                    : undefined
+                }
                 onAttendance={(unmarked = false) =>
                   navigateNotebook('attendance', query.courseScope || '', {
+                    date: query.date,
                     student: '',
                     q: '',
                     group: '',
@@ -1105,8 +1166,11 @@ function Notebook({
               <AttendanceView
                 key={query.course}
                 userId={userId}
+                searchScope={studentSearchScope}
                 pendingMarks={pendingMarks ?? {}}
                 onMark={markAttendance}
+                enrollmentSearch={attendanceEnrollment}
+                confirmAttendanceDate={confirmAttendanceDate}
                 enrollments={activeEnrollments}
                 courseSelected={!!query.course}
                 courseName={selectedCourse?.name}
@@ -1128,6 +1192,8 @@ function Notebook({
             {tab === 'roster' && (
               <RosterView
                 students={students}
+                searchScope={studentSearchScope}
+                searchQuery={rosterQ}
                 exportStudents={courseStudents}
                 selectedCourse={selectedCourse}
                 courseSelected={!!query.course}
@@ -1141,10 +1207,17 @@ function Notebook({
             {tab === 'summary' && (
               <Summary
                 key={query.course}
+                courseId={query.course}
+                scope={
+                  selectedCourse?.name ||
+                  (language === 'ar' ? 'السجل السابق / بلا دورة' : 'Previous / no course')
+                }
                 students={projected.students}
                 notes={projected.notes}
                 noteCounts={summary?.noteCounts}
                 records={overviewAttendance}
+                activeEnrollments={activeEnrollments}
+                onOpenStudent={openStudent}
               />
             )}
             {tab === 'charts' && query.view === 'notebook' && (
@@ -1164,6 +1237,7 @@ function Notebook({
                 projected={projected}
                 students={students}
                 save={ledger.save}
+                confirmAttendanceDate={confirmAttendanceDate}
                 showHeading={!settingsHistory}
                 page={historyPage}
               />
@@ -1426,6 +1500,11 @@ function StudentDetails({
               </span>
               <bdi>{student.location || '\u2014'}</bdi>
             </span>
+            {student.fatherName && (
+              <span className="student-detail-meta-item">
+                {ar ? 'اسم الأب' : 'Father’s name'} <bdi>{student.fatherName}</bdi>
+              </span>
+            )}
             <span className="student-detail-meta-item">
               <Cake size={14} aria-hidden="true" />
               <span className="sr-only">
@@ -1809,8 +1888,11 @@ function enteredNoteTags(value: string) {
 
 function AttendanceView({
   userId,
+  searchScope,
   pendingMarks,
   onMark,
+  enrollmentSearch,
+  confirmAttendanceDate,
   students,
   projected,
   effectiveMarks,
@@ -1825,8 +1907,11 @@ function AttendanceView({
   onOpenStudent,
 }: {
   userId: string
+  searchScope: string
   pendingMarks: AttendanceMarks
   onMark: (studentId: string, status: Status | null) => Promise<boolean>
+  enrollmentSearch: AttendanceEnrollmentSearchState
+  confirmAttendanceDate: () => Promise<boolean>
   canCorrect: boolean
   onOpenStudent: (studentId: string, element: HTMLElement) => void
   disabled: boolean
@@ -1843,6 +1928,9 @@ function AttendanceView({
   const { t, language } = useLanguage()
   const ar = language === 'ar'
   const query = useQueryState()
+  const [privateSearch, setPrivateSearch] = useState<string | null>(null)
+  const searchQuery = privateSearch ?? query.q
+  const { choices, recordChoice } = useStudentSearchChoices(searchScope, searchQuery)
   const sortPreference = useAttendanceSortPreference(userId)
   const [rowScope, setRowScope] = useState({ date, unmarked: query.unmarked })
   const [retainedRows, setRetainedRows] = useState<
@@ -1853,13 +1941,13 @@ function AttendanceView({
   const [reason, setReason] = useState('')
   const correctionDialog = useRef<HTMLDialogElement>(null)
   const searchInput = useRef<HTMLInputElement>(null)
-  const previousSearch = useRef(query.q)
+  const previousSearch = useRef(searchQuery)
   useLayoutEffect(() => {
-    if (previousSearch.current === query.q) return
-    previousSearch.current = query.q
+    if (previousSearch.current === searchQuery) return
+    previousSearch.current = searchQuery
     if (query.view === 'notebook')
       searchInput.current?.scrollIntoView({ block: 'start', behavior: 'instant' })
-  }, [query.q, query.view])
+  }, [searchQuery, query.view])
   if (rowScope.date !== date || rowScope.unmarked !== query.unmarked) {
     setRowScope({ date, unmarked: query.unmarked })
     setRetainedRows({})
@@ -1878,10 +1966,11 @@ function AttendanceView({
     () => [...students].sort((a, b) => a.name.localeCompare(b.name, language)),
     [language, students],
   )
-  const matchAttendanceName = useMemo(() => createStudentNameFilter(candidates), [candidates])
+  const searchAttendance = useMemo(() => createStaffStudentSearch(candidates), [candidates])
   const level = (student: Student) => studentLevel(student, courseSelected, enrollments)
+  const studentLabel = useMemo(() => studentDisplayNames(candidates), [candidates])
   const attendanceColumns: TableColumn<Student>[] = [
-    { id: attendanceColumn.student, label: t('Student'), value: (student) => student.name },
+    { id: attendanceColumn.student, label: t('Student'), value: studentLabel },
     { id: attendanceColumn.level, label: language === 'ar' ? 'المستوى' : 'Level', value: level },
     {
       id: attendanceColumn.teacher,
@@ -1915,6 +2004,8 @@ function AttendanceView({
     })
   }
   async function markRow(id: string, status: 'present' | null) {
+    if (!(await confirmAttendanceDate())) return
+    if (status) recordChoice(id)
     if (!query.unmarked) {
       await onMark(id, status)
       return
@@ -1955,8 +2046,16 @@ function AttendanceView({
       (query.unmarked ? !recorded || !!retainedRows[student.studentId] : recorded)
     )
   })
-  const visible = matchAttendanceName(query.q, eligibleRows)
-  const searching = !!query.q.trim()
+  const searching = !!searchQuery.trim()
+  const eligible = new Set(eligibleRows)
+  const visible = searching
+    ? searchAttendance(
+        searchQuery,
+        choices,
+        candidates.filter((student) => eligible.has(student)),
+      )
+    : eligibleRows
+  const unenrolledMatches = enrollmentSearch.find(searchQuery, choices)
   const completed =
     !searching && query.unmarked && attendanceTable.table.getState().columnFilters.length === 0
   const teacherIds = [
@@ -1964,7 +2063,7 @@ function AttendanceView({
   ].sort((a, b) => a.localeCompare(b))
   const attendanceRows = visible.map((student) => ({
     id: student.studentId,
-    name: student.name,
+    name: studentLabel(student),
     level: level(student),
     teacherName:
       enrollments.find((entry) => entry.studentId === student.studentId)?.teacherName ?? '',
@@ -1997,6 +2096,7 @@ function AttendanceView({
               if (
                 canCorrect &&
                 !disabled &&
+                (await confirmAttendanceDate()) &&
                 (await save([{ kind: 'reversal', targetId: correction.id, reason: reason.trim() }]))
               )
                 correctionDialog.current?.close()
@@ -2058,9 +2158,14 @@ function AttendanceView({
           className="w-full scroll-mt-2"
           aria-label={t('Find a student')}
           type="search"
-          value={query.q}
+          value={searchQuery}
           onFocus={(event) => event.currentTarget.scrollIntoView({ block: 'start' })}
-          onChange={(event) => setQuery({ q: event.target.value })}
+          onChange={(event) => {
+            const value = event.target.value
+            const privateTerm = /\p{Nd}/u.test(value) || /^[\s+().-]+$/.test(value)
+            setPrivateSearch(privateTerm ? value : null)
+            setQuery({ q: privateTerm ? '' : value })
+          }}
           dir="auto"
           enterKeyHint="search"
           placeholder={t('Find a student')}
@@ -2078,13 +2183,15 @@ function AttendanceView({
       </div>
       <SessionDateStepper date={date} className="attendance-date-stepper" />
       {!candidates.length ? (
-        <Empty
-          text={
-            language === 'ar'
-              ? '\u0644\u0627 \u064a\u0648\u062c\u062f \u0637\u0644\u0627\u0628 \u0645\u0633\u062c\u0644\u0648\u0646.'
-              : 'No enrolled students.'
-          }
-        />
+        unenrolledMatches.length === 0 && (
+          <Empty
+            text={
+              language === 'ar'
+                ? '\u0644\u0627 \u064a\u0648\u062c\u062f \u0637\u0644\u0627\u0628 \u0645\u0633\u062c\u0644\u0648\u0646.'
+                : 'No enrolled students.'
+            }
+          />
+        )
       ) : (
         <>
           <DirectionProvider direction={language === 'ar' ? 'rtl' : 'ltr'}>
@@ -2096,7 +2203,10 @@ function AttendanceView({
               header={<TableHeader model={attendanceTable} />}
               canCorrect={canCorrect}
               disabled={disabled}
-              onOpenStudent={onOpenStudent}
+              onOpenStudent={(studentId, trigger) => {
+                recordChoice(studentId)
+                onOpenStudent(studentId, trigger)
+              }}
               onMark={(id, status) => void markRow(id, status)}
               onCorrect={(id) => {
                 const record = projected.attendance.find(
@@ -2104,13 +2214,14 @@ function AttendanceView({
                 )
                 const student = visible.find((item) => item.studentId === id)
                 if (record && student) {
-                  setCorrection({ id: record.event.id, name: student.name })
+                  setCorrection({ id: record.event.id, name: studentLabel(student) })
                   correctionDialog.current?.showModal()
                 }
               }}
             />
           </DirectionProvider>
           {!visible.length &&
+            unenrolledMatches.length === 0 &&
             (completed ? (
               <Empty
                 text={
@@ -2128,6 +2239,7 @@ function AttendanceView({
                 ar={ar}
                 searching={searching}
                 onClear={() => {
+                  setPrivateSearch(null)
                   attendanceTable.table.resetColumnFilters()
                   setQuery({ q: '', registration: '', unmarked: '' }, true)
                 }}
@@ -2135,6 +2247,11 @@ function AttendanceView({
             ))}
         </>
       )}
+      <AttendanceEnrollmentSearch
+        state={enrollmentSearch}
+        matches={unenrolledMatches}
+        recordChoice={recordChoice}
+      />
     </section>
   )
 }
@@ -2164,6 +2281,8 @@ function RosterStudentStatus({
 
 function RosterView({
   students,
+  searchScope,
+  searchQuery,
   exportStudents,
   selectedCourse,
   courseSelected,
@@ -2174,6 +2293,8 @@ function RosterView({
   onOpenStudent,
 }: {
   onOpenStudent: (studentId: string, element: HTMLElement) => void
+  searchScope: string
+  searchQuery: string
   students: import('../shared/neon').NeonRosterStudent[]
   exportStudents: import('../shared/neon').NeonRosterStudent[]
   selectedCourse: import('../shared/neon').Course | undefined
@@ -2185,6 +2306,11 @@ function RosterView({
 }) {
   const { t, language } = useLanguage()
   const ar = language === 'ar'
+  const { choices, recordChoice } = useStudentSearchChoices(searchScope, searchQuery)
+  const searchRoster = useMemo(
+    () => createStaffStudentSearch(students, { locations: true }),
+    [students],
+  )
   const contacts = selectedCourse ? courseContacts(exportStudents) : []
   const omitted = exportStudents.length - contacts.length
   const exportLabel = ar ? 'تصدير الطلاب' : 'Export students'
@@ -2213,6 +2339,8 @@ function RosterView({
       setExportErrorCourse(selectedCourse.id)
     }
   }
+  const studentLabel = useMemo(() => studentDisplayNames(students), [students])
+  const showFatherColumn = students.some((student) => !!student.fatherName)
   const rosterTable = useDataTable('roster', students, [
     {
       id: 'first',
@@ -2220,6 +2348,15 @@ function RosterView({
       value: (s) => s.firstName ?? s.name,
     },
     { id: 'last', label: ar ? 'اسم العائلة' : 'Last name', value: (s) => s.lastName },
+    ...(showFatherColumn
+      ? [
+          {
+            id: 'father',
+            label: ar ? 'اسم الأب' : 'Father’s name',
+            value: (student: import('../shared/neon').NeonRosterStudent) => student.fatherName,
+          },
+        ]
+      : []),
     {
       id: 'phone',
       filterMode: 'literal',
@@ -2274,6 +2411,15 @@ function RosterView({
       value: (s) => (s.active ? (ar ? 'نشط' : 'Active') : ar ? 'غير نشط' : 'Inactive'),
     },
   ])
+  const matches = searchRoster(searchQuery, choices)
+  const eligible = new Set(rosterTable.rows)
+  const visible = searchQuery.trim()
+    ? matches.filter((student) => eligible.has(student))
+    : rosterTable.rows
+  function openResult(studentId: string, trigger: HTMLElement) {
+    recordChoice(studentId)
+    onOpenStudent(studentId, trigger)
+  }
   return (
     <section className="panel">
       <TableToolbar
@@ -2362,6 +2508,7 @@ function RosterView({
           <colgroup>
             <col className="roster-name-column" />
             <col className="roster-name-column" />
+            {showFatherColumn && <col className="roster-name-column" />}
             <col className="roster-phone-column" />
             <col className="roster-summary-column" />
             <col className="roster-level-column" />
@@ -2372,7 +2519,7 @@ function RosterView({
           </colgroup>
           <TableHeader model={rosterTable} actions />
           <tbody>
-            {rosterTable.rows.map((student) => {
+            {visible.map((student) => {
               const count = attendanceCounts.get(student.studentId)
               const level = studentLevel(student, courseSelected, enrollments)
               const names = courses.filter((course) =>
@@ -2392,7 +2539,7 @@ function RosterView({
                     <button
                       type="button"
                       className="roster-first-name student-name-link"
-                      onClick={(event) => onOpenStudent(student.studentId, event.currentTarget)}
+                      onClick={(event) => openResult(student.studentId, event.currentTarget)}
                     >
                       <bdi>{student.firstName ?? student.name}</bdi>
                     </button>
@@ -2400,11 +2547,11 @@ function RosterView({
                     <button
                       type="button"
                       className="icon-button roster-mobile-open"
-                      aria-label={`${t('Open student')}: ${student.name}`}
+                      aria-label={`${t('Open student')}: ${studentLabel(student)}`}
                       title={t('Open student')}
-                      onClick={(event) => onOpenStudent(student.studentId, event.currentTarget)}
+                      onClick={(event) => openResult(student.studentId, event.currentTarget)}
                     >
-                      <bdi>{student.name}</bdi>
+                      <bdi>{studentLabel(student)}</bdi>
                       <ChevronRight
                         className="icon-directional shrink-0"
                         size={20}
@@ -2415,6 +2562,11 @@ function RosterView({
                   <td className="roster-last-name" data-label={ar ? 'اسم العائلة' : 'Last name'}>
                     <bdi>{student.lastName || '—'}</bdi>
                   </td>
+                  {showFatherColumn && (
+                    <td className="roster-last-name" data-label={ar ? 'اسم الأب' : 'Father’s name'}>
+                      <bdi>{student.fatherName || '—'}</bdi>
+                    </td>
+                  )}
                   <td
                     className="roster-student-phone"
                     data-label={ar ? 'رقم الهاتف' : 'Phone'}
@@ -2511,7 +2663,7 @@ function RosterView({
                       className="icon-button"
                       aria-label={t('Open student')}
                       title={t('Open student')}
-                      onClick={(event) => onOpenStudent(student.studentId, event.currentTarget)}
+                      onClick={(event) => openResult(student.studentId, event.currentTarget)}
                     >
                       <UserRound size={20} strokeWidth={1.6} aria-hidden="true" focusable="false" />
                     </button>
@@ -2522,9 +2674,9 @@ function RosterView({
           </tbody>
         </table>
       </div>
-      {!students.length ? (
+      {!matches.length ? (
         <Empty text={t('No assigned students match this view.')} />
-      ) : !rosterTable.rows.length ? (
+      ) : !visible.length ? (
         <FilteredStudentsEmpty ar={ar} onClear={() => rosterTable.table.resetColumnFilters()} />
       ) : null}
     </section>
@@ -2675,17 +2827,52 @@ function attendanceOverviewRecords(projected: Projection, summary?: NotebookSumm
 }
 
 function Summary({
+  courseId,
+  scope,
   students,
   records,
   notes,
   noteCounts,
+  activeEnrollments,
+  onOpenStudent,
 }: {
+  courseId: string
+  scope: string
   students: Student[]
   records: AttendanceRecord[]
   notes: Projection['notes']
   noteCounts?: NotebookSummary['noteCounts']
+  activeEnrollments: { studentId: string }[]
+  onOpenStudent: (studentId: string, trigger: HTMLElement) => void
 }) {
   const { t, language } = useLanguage()
+  const ar = language === 'ar'
+  const analytics = useMemo(() => summarizeAttendance(students, records), [students, records])
+  const rosterIds = new Set(activeEnrollments.map(({ studentId }) => studentId))
+  const currentStudentIds = new Set(
+    students
+      .filter(({ active, studentId }) => active && (!courseId || rosterIds.has(studentId)))
+      .map(({ studentId }) => studentId),
+  )
+  const distributionTable = 'summary-distribution'
+  const distributionScope = courseId || 'previous'
+  const { filters } = useTableQuery(distributionTable)
+  const selection = filters.find(({ id }) => id === distributionScope)?.value
+  const selectedDays =
+    analytics.buckets.find(({ days }) => String(days) === selection)?.days ?? null
+  const filteredStudents =
+    selectedDays === null
+      ? students
+      : students.filter(({ studentId }) => analytics.daysPresent.get(studentId) === selectedDays)
+  const numbers = new Intl.NumberFormat(ar ? 'ar-SY-u-nu-arab' : 'en')
+
+  function selectDays(days: number | null) {
+    setTableQuery(distributionTable, {
+      sorting: [],
+      filters: days === null ? [] : [{ id: distributionScope, value: String(days) }],
+    })
+  }
+
   const totals = new Map(
     students.map((student) => [student.studentId, { present: 0, absent: 0, excused: 0, notes: 0 }]),
   )
@@ -2701,7 +2888,7 @@ function Summary({
     const counts = totals.get(value.studentId)
     if (counts) counts.notes++
   }
-  const summaryTable = useDataTable('summary', students, [
+  const summaryTable = useDataTable('summary', filteredStudents, [
     { id: 'student', label: t('Student'), value: (student) => student.name },
     ...statuses.map((status) => ({
       id: status,
@@ -2720,14 +2907,36 @@ function Summary({
         <h1 className="title">{t('Attendance overview')}</h1>
       </TableToolbar>
 
+      <SummaryInsights
+        analytics={analytics}
+        students={students}
+        currentStudentIds={currentStudentIds}
+        scope={scope}
+        selectedDays={selectedDays}
+        onSelectDays={selectDays}
+        onOpenStudent={onOpenStudent}
+      />
       <div className="@min-[72rem]/overview:grid @min-[72rem]/overview:grid-cols-[28rem_minmax(0,1fr)] @min-[72rem]/overview:items-start @min-[72rem]/overview:gap-6">
-        <SummaryInsights students={students} records={records} />
+        <SummaryAbsences students={students} records={records} />
         <div
+          id="summary-students"
           className="overflow-x-auto"
           role="region"
           aria-label={t('Attendance overview')}
           tabIndex={0}
         >
+          {selectedDays !== null && (
+            <div className="summary-bucket-filter">
+              <span role="status">
+                {ar
+                  ? `أيام الحضور: ${numbers.format(selectedDays)} · الطلاب المطابقون: ${numbers.format(summaryTable.rows.length)}`
+                  : `Days present: ${numbers.format(selectedDays)} · Matching students: ${numbers.format(summaryTable.rows.length)}`}
+              </span>
+              <button type="button" className="secondary min-h-11" onClick={() => selectDays(null)}>
+                {ar ? 'عرض كل أيام الحضور' : 'Clear days present filter'}
+              </button>
+            </div>
+          )}
           <table className="mobile-record-table role-table summary-table min-w-[42rem] table-fixed text-start text-sm">
             <TableHeader model={summaryTable} />
             <tbody>
@@ -2750,8 +2959,11 @@ function Summary({
           </table>
           {!!students.length && !summaryTable.rows.length && (
             <FilteredStudentsEmpty
-              ar={language === 'ar'}
-              onClear={() => summaryTable.table.resetColumnFilters()}
+              ar={ar}
+              onClear={() => {
+                summaryTable.table.resetColumnFilters()
+                if (selectedDays !== null) selectDays(null)
+              }}
             />
           )}
         </div>
@@ -2764,12 +2976,14 @@ function History({
   projected,
   students,
   save,
+  confirmAttendanceDate,
   showHeading,
   page,
 }: {
   projected: Projection
   students: Student[]
   save: Save
+  confirmAttendanceDate: (date: string) => Promise<boolean>
   showHeading: boolean
   page?: { nextBefore: string | null }
 }) {
@@ -2838,6 +3052,9 @@ function History({
           aria-label={t('Undo record')}
           onSubmit={async (event) => {
             event.preventDefault()
+            const payload = targetEvent?.payload
+            if (payload?.kind === 'attendance' && !(await confirmAttendanceDate(payload.date)))
+              return
             if (await save([{ kind: 'reversal', targetId: target, reason }])) {
               setTarget('')
               setReason('')

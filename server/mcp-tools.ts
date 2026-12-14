@@ -29,6 +29,7 @@ import {
 } from '../shared/neon'
 import { offlineAttendanceRecordSchema } from '../shared/offlineAttendance'
 import { offlineStudentOperationSchema } from '../shared/offlineStudent'
+import { studentNameErrorSchema } from '../shared/studentIdentity'
 import { profileUpdateSchema } from './profile'
 import { registerAccountHandoffs } from './mcp-account'
 import { registerCourseWorkflows } from './mcp-courses'
@@ -398,11 +399,18 @@ export function registerMcpTools(
         method: 'POST',
         body: input,
       })
-      if (!response.ok)
+      if (!response.ok) {
+        if (response.status === 409) {
+          const conflict = z
+            .object({ error: studentNameErrorSchema })
+            .safeParse(await response.json())
+          if (conflict.success) return text(JSON.stringify(conflict.data), true)
+        }
         return text(
           'Invitation could not be confirmed. Check accounts before retrying; reset a password if necessary.',
           true,
         )
+      }
       const { requestId } = z.object({ requestId: z.uuid() }).parse(await response.json())
       const url = new URL('/', origin)
       url.search = new URLSearchParams({

@@ -689,7 +689,7 @@ parity(
           student: {
             studentId: createdStudentIds[index],
             firstName: 'Synthetic',
-            lastName: 'Multi-course enrollment',
+            lastName: `Multi-course enrollment ${index}`,
             group: '2',
             active: true,
             teacherId: null,
@@ -728,6 +728,12 @@ parity(
         expect((await pool.query('SELECT id FROM students WHERE id = $1', [id])).rows).toEqual([])
         expect((await enroll(admin, combined)).status).toBe(200)
         expect((await enroll(admin, combined)).status).toBe(200)
+        const duplicate = await enroll(admin, {
+          student: { ...combined.student, studentId: uuid() },
+          enrollments: combined.enrollments.map((entry) => ({ ...entry, id: uuid() })),
+        })
+        expect(duplicate.status).toBe(409)
+        expect(await duplicate.json()).toEqual({ error: 'student_father_name_required' })
         expect(
           (
             await pool.query(

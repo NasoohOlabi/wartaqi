@@ -841,6 +841,15 @@
                 "properties": {
                   "firstName": { "type": "string", "minLength": 1, "maxLength": 49 },
                   "lastName": { "type": "string", "minLength": 1, "maxLength": 49 },
+                  "fatherName": {
+                    "anyOf": [{ "type": "string", "maxLength": 200 }, { "type": "null" }]
+                  },
+                  "birthYear": {
+                    "anyOf": [
+                      { "type": "integer", "minimum": 1900, "maximum": 2026 },
+                      { "type": "null" }
+                    ]
+                  },
                   "role": { "type": "string", "enum": ["administrator", "teacher", "student"] },
                   "phone": { "type": "string", "maxLength": 40 },
                   "phoneConfirmed": { "type": "boolean", "const": true }
@@ -1081,6 +1090,9 @@
                     { "type": "null" }
                   ]
                 },
+                "fatherName": {
+                  "anyOf": [{ "type": "string", "maxLength": 200 }, { "type": "null" }]
+                },
                 "name": { "type": "string", "minLength": 1, "maxLength": 200 }
               },
               "required": ["studentId", "teacherId", "group", "active", "name"],
@@ -1117,6 +1129,9 @@
                     { "type": "integer", "minimum": 1900, "maximum": 2026 },
                     { "type": "null" }
                   ]
+                },
+                "fatherName": {
+                  "anyOf": [{ "type": "string", "maxLength": 200 }, { "type": "null" }]
                 },
                 "firstName": { "type": "string", "minLength": 1, "maxLength": 200 },
                 "lastName": { "type": "string", "maxLength": 200 }
@@ -1194,6 +1209,9 @@
                         { "type": "null" }
                       ]
                     },
+                    "fatherName": {
+                      "anyOf": [{ "type": "string", "maxLength": 200 }, { "type": "null" }]
+                    },
                     "name": { "type": "string", "minLength": 1, "maxLength": 200 }
                   },
                   "required": ["studentId", "teacherId", "group", "active", "name"],
@@ -1230,6 +1248,9 @@
                         { "type": "integer", "minimum": 1900, "maximum": 2026 },
                         { "type": "null" }
                       ]
+                    },
+                    "fatherName": {
+                      "anyOf": [{ "type": "string", "maxLength": 200 }, { "type": "null" }]
                     },
                     "firstName": { "type": "string", "minLength": 1, "maxLength": 200 },
                     "lastName": { "type": "string", "maxLength": 200 }

@@ -27,9 +27,16 @@ export type Tab = z.infer<typeof tabSchema>
 export function isAttendanceTab(tab: Tab) {
   return tab === 'attendance' || tab === 'summary' || tab === 'charts'
 }
+
+const damascusDate = new Intl.DateTimeFormat('sv-SE', {
+  timeZone: 'Asia/Damascus',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+})
+
 export function today() {
-  const date = new Date()
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
+  return damascusDate.format(new Date())
 }
 function subscribe(callback: () => void) {
   window.addEventListener('popstate', callback)
@@ -368,7 +375,7 @@ export function navigatePage(page: 'home' | 'app') {
 const coursePreferenceSchema = z.union([z.literal(''), z.uuid()])
 const coursePreferenceKey = (accountId: string) => `halaqa-course:${accountId}`
 
-function saveCoursePreference(accountId: string, course: string) {
+export function saveCoursePreference(accountId: string, course: string) {
   try {
     localStorage.setItem(coursePreferenceKey(accountId), JSON.stringify(course))
   } catch {

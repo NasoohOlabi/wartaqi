@@ -1,4 +1,5 @@
 import { courseId, mockSyntheticNotebook } from './syntheticNotebook'
+import { confirmAttendanceDate } from './confirmAttendanceDate'
 import { clickAccountAction } from './profileActions'
 import { expect, test } from '@playwright/test'
 import { mkdir } from 'node:fs/promises'
@@ -285,6 +286,7 @@ test('table filtering preserves marks on hidden students', async ({ page }, test
     .getByRole('region', { name: 'Attendance', exact: true })
     .getByRole('button', { name: 'excused', exact: true })
     .click()
+  await confirmAttendanceDate(page, '2026-02-18')
   await page.goBack()
   const omarMarks = page.getByLabel('Attendance for Omar')
   const omarRow = page.getByRole('row').filter({ has: omarMarks })
@@ -301,6 +303,7 @@ test('table filtering preserves marks on hidden students', async ({ page }, test
     .getByLabel('Attendance for أحمد')
     .getByRole('button', { name: 'present', exact: true })
     .click()
+  await confirmAttendanceDate(page, '2026-02-18')
   await page.getByRole('button', { name: 'Filter options' }).first().click()
   await page.getByRole('button', { name: 'Clear filters' }).click()
   await page.getByRole('button', { name: 'Close' }).click()

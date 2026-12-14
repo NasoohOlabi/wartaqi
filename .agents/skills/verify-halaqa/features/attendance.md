@@ -2,6 +2,14 @@
 
 ## Sub-features
 
+Run `e2e/summary-analytics.spec.ts` with `tests/summary-analytics.test.ts`. Check first, returning, repeat and streak counts, current regulars with recent absences, weekdays from the recorded dates and exact-day table filters including zero. Download totals, breakdown and distribution PNGs, compare the image contents and check that filtering leaves the full distribution intact.
+
+Run `e2e/teacher-quick-search.spec.ts` to check exact matches, promotion of close matches and clearing back to the saved order. From a teacher dashboard open a follow-up name, choose View full profile, and return to the same date and focus. Disconnect and save a quick note from search. Confirm that the profile includes it.
+
+Run `e2e/wrong-date.spec.ts` with a browser outside Syria. Main Attendance uses today's Damascus date. Dashboard actions, bookmarks and Back retain the requested day. Confirm the full date before changing another day's marks, clearing, excusing or undoing. Check that Cancel leaves both the display and the offline queue unchanged after reload. Repeat after navigation, a course switch, midnight and backgrounding.
+
+Use `e2e/enroll-from-attendance.spec.ts` to check the administrator's Not enrolled results, confirmation, uncertain delivery and retry identity. Check that a teacher cannot enroll this way, closed courses do not offer the action and a returning member retains grades and assignments.
+
 Session offers one Present toggle. Open Student information to mark Excused in the same course and session date. Tap the selected status again to clear that student's mark. Attendance includes a session date, a registration status filter and course-wide summary across all dates. Historical early/late marks display and count as Present while their raw events remain unchanged.
 
 On a date with a saved mark, unchecked active members count as Absent even for past sessions. Verify that clearing the last mark removes the session. The Summary card on Session shows the active student total, the total marked on the selected date, and counts for Present, Absent and Excused. These counts cover the selected course and date even when search or table filters hide rows.

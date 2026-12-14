@@ -265,6 +265,9 @@ pub(crate) async fn call(
                 Error::Invalid => "Invalid request",
                 Error::Forbidden => "Forbidden",
                 Error::Conflict => "Conflict",
+                Error::StudentIdentity(conflict) => {
+                    return text(&json!({"error": conflict.code()}).to_string(), true);
+                }
                 Error::TooLarge => "Request too large",
                 Error::Other(problem) if problem.is::<ledger::InvalidData>() => "Invalid request",
                 Error::NotFound | Error::Other(_) => "Server error",
@@ -317,14 +320,25 @@ async fn execute(
         .get()
         .await
         .map_err(|error| Error::Other(error.into()))?;
-    let tx = if matches!(identity, Identity::Browser(_))
+    let creates_students = matches!(
+        operation.path,
+        "/api/admin/students" | "/api/admin/students/enroll" | "/api/admin/accounts/invite"
+    );
+    // The creation check must see writes committed while it waited for auth-mutations.
+    let tx = if creates_students {
+        db.build_transaction()
+            .isolation_level(tokio_postgres::IsolationLevel::ReadCommitted)
+            .start()
+            .await?
+    } else if matches!(identity, Identity::Browser(_))
         || matches!(
             operation.path,
             "/api/notebook"
                 | "/api/student/attendance"
                 | "/mcp/course-workflow"
                 | "/mcp/course-report"
-        ) {
+        )
+    {
         db.build_transaction()
             .isolation_level(tokio_postgres::IsolationLevel::RepeatableRead)
             .start()

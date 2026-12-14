@@ -10,12 +10,12 @@ const url = process.env.TEST_STUDENT_TRANSFER_DATABASE_URL
 const integration = url ? test : test.skip
 
 integration(
-  'versioned backups round-trip domain records, edit versions, credentials and teacher roster phones',
+  'versioned backups round-trip domain records, edit versions, credentials and roster details',
   async () => {
     if (!url) throw new Error('Disposable database required')
     const admin = new Pool({ connectionString: url })
     const names = Array.from(
-      { length: 18 },
+      { length: 19 },
       () => `transfer_${crypto.randomUUID().replaceAll('-', '')}`,
     )
     const pools: Pool[] = []
@@ -257,6 +257,14 @@ integration(
       )
       run('compare', files[15], urls[0], false)
       run('export', files[16], urls[0])
+      await migrate(source, 'neon/038-student-father-name.sql')
+      await migrate(source, 'neon/038-student-father-name.sql')
+      run('compare', files[16], urls[0])
+      await source.query("UPDATE students SET father_name = 'Synthetic father' WHERE id = $1", [
+        student,
+      ])
+      run('compare', files[16], urls[0], false)
+      run('export', files[17], urls[0])
       for (let index = 0; index < targets.length; index++) {
         await migrate(targets[index], 'neon/003-courses.sql')
         await migrate(targets[index], 'neon/004-student-names.sql')
@@ -306,6 +314,10 @@ integration(
           run('import', files[index], urls[index + 1], false)
           await migrate(targets[index], 'neon/029-roster-accounts.sql')
         }
+        if (index >= 17) {
+          run('import', files[index], urls[index + 1], false)
+          await migrate(targets[index], 'neon/038-student-father-name.sql')
+        }
         run('import', files[index], urls[index + 1])
         run('compare', files[index], urls[index + 1])
       }
@@ -317,7 +329,10 @@ integration(
                 .version,
           ),
         ),
-      ).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17])
+      ).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18])
+      expect(
+        (await targets[17].query('SELECT father_name FROM students WHERE id = $1', [student])).rows,
+      ).toEqual([{ father_name: 'Synthetic father' }])
       expect(
         (await targets[16].query('SELECT roster_phone, roster_managed FROM teachers')).rows,
       ).toEqual([{ roster_phone: '+12025550144', roster_managed: true }])

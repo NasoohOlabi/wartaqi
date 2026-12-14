@@ -59,6 +59,7 @@ import {
   useQueryState,
 } from './queryState'
 import { createStudentSearch } from './studentSearch'
+import { studentDisplayNames } from './studentDisplayName'
 
 type Board = ReturnType<typeof neonAdminBoardSchema.parse>
 
@@ -219,6 +220,7 @@ function CourseGroups({
   const activeByStudent = new Map(
     enrollments.filter((entry) => entry.active).map((entry) => [entry.studentId, entry]),
   )
+  const studentLabel = studentDisplayNames(board.students)
   for (const student of board.students) {
     const entry = activeByStudent.get(student.studentId)
     if (!entry) continue
@@ -226,7 +228,7 @@ function CourseGroups({
       name: entry.teacherName ?? (ar ? 'معلم غير متاح' : 'Unavailable teacher'),
       members: [],
     }
-    group.members.push({ name: student.name, enrollmentId: entry.id, level: entry.level })
+    group.members.push({ name: studentLabel(student), enrollmentId: entry.id, level: entry.level })
     groups.set(entry.teacherId, group)
   }
   const destinations = [
@@ -688,6 +690,8 @@ export function Courses({
   const back = courseListBack(ar, { clearStudentFilters: true })
   const courseEntries = enrollments.filter((item) => item.courseId === query.course)
   const boardStudents = board?.students
+  const studentLabel = useMemo(() => studentDisplayNames(boardStudents ?? []), [boardStudents])
+  const showIdentityColumns = boardStudents?.some((student) => !!student.fatherName)
   const courseStudentSearch = useMemo(
     () => (boardStudents ? createStudentSearch(boardStudents) : undefined),
     [boardStudents],
@@ -708,6 +712,21 @@ export function Courses({
   const membershipColumns: Parameters<typeof useDataTable<(typeof matching)[number]>>[2] = [
     { id: 'first', label: ar ? 'الاسم الأول' : 'First name', value: (s) => s.firstName },
     { id: 'last', label: ar ? 'اسم العائلة' : 'Last name', value: (s) => s.lastName },
+    ...(showIdentityColumns
+      ? [
+          {
+            id: 'father',
+            label: ar ? 'اسم الأب' : 'Father’s name',
+            value: (student: Board['students'][number]) => student.fatherName,
+          },
+          {
+            id: 'year',
+            label: ar ? 'سنة الميلاد' : 'Birth year',
+            filterMode: 'literal' as const,
+            value: (student: Board['students'][number]) => student.birthYear,
+          },
+        ]
+      : []),
     {
       id: 'course-level',
       label: ar ? 'مستوى الدورة' : 'Course level',
@@ -761,7 +780,7 @@ export function Courses({
         query.studentMode === 'all' ||
         (query.studentMode === 'groups'
           ? column.id !== 'handbook'
-          : ['first', 'last', 'enrolled', 'handbook'].includes(column.id)),
+          : ['first', 'last', 'father', 'year', 'enrolled', 'handbook'].includes(column.id)),
     ),
   )
   const selectedIds = selected[course?.id ?? ''] ?? []
@@ -1200,7 +1219,7 @@ export function Courses({
                               <div className="course-student-check course-student-name">
                                 <input
                                   type="checkbox"
-                                  aria-label={`${ar ? 'تحديد' : 'Select'}: ${student.firstName} ${student.lastName}`}
+                                  aria-label={`${ar ? 'تحديد' : 'Select'}: ${studentLabel(student)}`}
                                   checked={selectedIds.includes(entry.id)}
                                   onChange={(event) => {
                                     const checked = event.target.checked
@@ -1242,13 +1261,23 @@ export function Courses({
                           <td dir="auto" data-label={ar ? 'اسم العائلة' : 'Last name'}>
                             {student.lastName || '—'}
                           </td>
+                          {showIdentityColumns && (
+                            <>
+                              <td data-label={ar ? 'اسم الأب' : 'Father’s name'}>
+                                <bdi>{student.fatherName || '—'}</bdi>
+                              </td>
+                              <td data-label={ar ? 'سنة الميلاد' : 'Birth year'}>
+                                <bdi>{student.birthYear ?? '—'}</bdi>
+                              </td>
+                            </>
+                          )}
                           {query.studentMode !== 'books' && (
                             <td data-label={ar ? 'مستوى الدورة' : 'Course level'}>
                               {entry ? (
                                 <CourseLevelEditor
                                   key={entry.id}
                                   entry={entry}
-                                  name={student.name}
+                                  name={studentLabel(student)}
                                   ar={ar}
                                   disabled={offline || busy}
                                   save={(value) =>
@@ -1271,7 +1300,7 @@ export function Courses({
                               data-label={ar ? 'المعلم' : 'Teacher'}
                             >
                               <select
-                                aria-label={`${ar ? 'المعلم' : 'Teacher'}: ${student.firstName} ${student.lastName}`}
+                                aria-label={`${ar ? 'المعلم' : 'Teacher'}: ${studentLabel(student)}`}
                                 value={draft.teacherId}
                                 disabled={offline || (busy && !entry)}
                                 onChange={(event) => {
@@ -1307,7 +1336,7 @@ export function Courses({
                             <input
                               type="checkbox"
                               role="switch"
-                              aria-label={`${ar ? 'مسجل' : 'Enrolled'}: ${student.firstName} ${student.lastName}`}
+                              aria-label={`${ar ? 'مسجل' : 'Enrolled'}: ${studentLabel(student)}`}
                               checked={pendingMembership[draftKey] ?? entry?.active ?? false}
                               disabled={busy || offline}
                               onChange={(event) => saveMembership(event.target.checked)}
@@ -1318,7 +1347,7 @@ export function Courses({
                               <label className="inline-flex size-11 items-center justify-center align-middle">
                                 <input
                                   type="checkbox"
-                                  aria-label={`${ar ? 'استلم الكتاب' : 'Handbook received'}: ${student.firstName} ${student.lastName}`}
+                                  aria-label={`${ar ? 'استلم الكتاب' : 'Handbook received'}: ${studentLabel(student)}`}
                                   checked={entry?.handbookReceived ?? false}
                                   disabled={busy || offline || !entry}
                                   onChange={(event) =>
@@ -1405,6 +1434,8 @@ function GradePage({
   const [savingAll, setSavingAll] = useState(false)
   const [saveError, setSaveError] = useState<'score' | 'storage' | null>(null)
   const pendingGrades = useGradeQueue(userId)
+  const studentLabel = useMemo(() => studentDisplayNames(students), [students])
+  const showIdentityColumns = students.some((student) => !!student.fatherName)
   useEffect(() => {
     function accepted(event: Event) {
       if (event instanceof CustomEvent && event.detail === gradeScope(userId)?.generation)
@@ -1447,9 +1478,7 @@ function GradePage({
       return false
     }
     const student = students.find((item) => item.studentId === entry.studentId)
-    const label = student
-      ? `${course.name} · ${student.firstName} ${student.lastName}`
-      : course.name
+    const label = student ? `${course.name} · ${studentLabel(student)}` : course.name
     setPersisting((current) => ({ ...current, [entry.id]: true }))
     setSaveError(null)
     try {
@@ -1557,6 +1586,23 @@ function GradePage({
         label: ar ? 'اسم العائلة' : 'Last name',
         value: (entry) => students.find((s) => s.studentId === entry.studentId)?.lastName,
       },
+      ...(showIdentityColumns
+        ? [
+            {
+              id: 'father',
+              label: ar ? 'اسم الأب' : 'Father’s name',
+              value: (entry: Enrollment) =>
+                students.find((s) => s.studentId === entry.studentId)?.fatherName,
+            },
+            {
+              id: 'year',
+              label: ar ? 'سنة الميلاد' : 'Birth year',
+              filterMode: 'literal' as const,
+              value: (entry: Enrollment) =>
+                students.find((s) => s.studentId === entry.studentId)?.birthYear,
+            },
+          ]
+        : []),
       {
         id: 'level',
         label: ar ? 'مستوى الدورة' : 'Course level',
@@ -1797,6 +1843,16 @@ function GradePage({
                   <td dir="auto" data-label={ar ? 'اسم العائلة' : 'Last name'}>
                     {student.lastName || '—'}
                   </td>
+                  {showIdentityColumns && (
+                    <>
+                      <td data-label={ar ? 'اسم الأب' : 'Father’s name'}>
+                        <bdi>{student.fatherName || '—'}</bdi>
+                      </td>
+                      <td data-label={ar ? 'سنة الميلاد' : 'Birth year'}>
+                        <bdi>{student.birthYear ?? '—'}</bdi>
+                      </td>
+                    </>
+                  )}
                   <td data-label={ar ? 'مستوى الدورة' : 'Course level'}>
                     <bdi>{formatLevel(entry.level) || '—'}</bdi>
                   </td>
@@ -1832,7 +1888,7 @@ function GradePage({
                               : 'grade-fail'
                             : undefined
                         }
-                        aria-label={`${key === 'practical' ? (ar ? 'عملي' : 'Practical') : ar ? 'نظري' : 'Theory'}: ${student.firstName} ${student.lastName}`}
+                        aria-label={`${key === 'practical' ? (ar ? 'عملي' : 'Practical') : ar ? 'نظري' : 'Theory'}: ${studentLabel(student)}`}
                         type="number"
                         disabled={gradeLocked}
                         min="0"
@@ -1867,7 +1923,7 @@ function GradePage({
                     <textarea
                       form={formId}
                       className="resize-y min-[1025px]:min-w-48"
-                      aria-label={`${ar ? 'ملاحظة أداء الدورة' : 'Course performance note'}: ${student.firstName} ${student.lastName}`}
+                      aria-label={`${ar ? 'ملاحظة أداء الدورة' : 'Course performance note'}: ${studentLabel(student)}`}
                       disabled={gradeLocked}
                       value={draft.notes}
                       onChange={(event) => {
@@ -1920,7 +1976,7 @@ function GradePage({
                       </button>
                     </form>
                     <RowActions
-                      name={`${student.firstName} ${student.lastName}`}
+                      name={studentLabel(student)}
                       ar={ar}
                       actions={[
                         {
@@ -1944,8 +2000,7 @@ function GradePage({
                         }}
                       >
                         <h2 id={`decision-title-${entry.id}`}>
-                          {ar ? 'تعديل النتيجة' : 'Override result'}: {student.firstName}{' '}
-                          {student.lastName}
+                          {ar ? 'تعديل النتيجة' : 'Override result'}: {studentLabel(student)}
                         </h2>
                         <form
                           onSubmit={(event) => {

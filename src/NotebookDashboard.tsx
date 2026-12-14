@@ -1,10 +1,17 @@
 import { CalendarDays, ChevronLeft, ChevronRight, UserRoundPlus } from 'lucide-react'
 import type { ReactNode } from 'react'
-import { useState } from 'react'
-import type { Attendance, Student } from '../shared/ledger'
+import { useMemo, useState } from 'react'
+import type { Attendance } from '../shared/ledger'
+import type { NeonRosterStudent } from '../shared/neon'
 import { useLanguage } from './useLanguage'
 import { setQuery, today } from './queryState'
 import { shiftIsoDate } from './dateStep'
+import { studentDisplayNames } from './studentDisplayName'
+import {
+  TeacherDashboardSearch,
+  TeacherStudentActions,
+  type TeacherDashboardContext,
+} from './TeacherDashboardActions'
 import './dashboard.css'
 
 const followupGroupLimit = 5
@@ -109,9 +116,11 @@ export function NotebookDashboard({
   onAttendance,
   onAdd,
   onStudent,
+  teacher,
+  active = true,
   children,
 }: {
-  projected: { students: Student[]; attendance: { value: Attendance }[] }
+  projected: { students: NeonRosterStudent[]; attendance: { value: Attendance }[] }
   marked: number
   date: string
   canAdd: boolean
@@ -119,13 +128,31 @@ export function NotebookDashboard({
   onAttendance: (unmarked?: boolean) => void
   onAdd: () => void
   onStudent: (studentId: string, trigger: HTMLElement) => void
+  teacher?: TeacherDashboardContext
+  active?: boolean
   children?: ReactNode
 }) {
   const { language, t } = useLanguage()
   const ar = language === 'ar'
   const addStudentLabel = t('Add student')
+  const studentLabel = studentDisplayNames(projected.students)
   const [showAll, setShowAll] = useState(false)
-  const students = projected.students.filter((student) => student.active)
+  const [selected, setSelected] = useState<{
+    studentId: string
+    trigger: HTMLElement
+    date: string
+  } | null>(null)
+  const students = useMemo(
+    () => projected.students.filter((student) => student.active),
+    [projected.students],
+  )
+  const selection = active && selected?.date === date ? selected : null
+  const selectedStudent = students.find((student) => student.studentId === selection?.studentId)
+  if (selected && (!teacher || !selectedStudent)) setSelected(null)
+  function chooseStudent(studentId: string, trigger: HTMLElement) {
+    if (teacher) setSelected({ studentId, trigger, date })
+    else onStudent(studentId, trigger)
+  }
   const ids = new Set(students.map((student) => student.studentId))
   const records = projected.attendance.filter(
     ({ value }) => ids.has(value.studentId) && value.date <= date,
@@ -154,7 +181,7 @@ export function NotebookDashboard({
         b.missedDates.length - a.missedDates.length ||
         a.student.name.localeCompare(b.student.name, language),
     )
-  const groupsByDates = new Map<string, { missedDates: string[]; students: Student[] }>()
+  const groupsByDates = new Map<string, { missedDates: string[]; students: NeonRosterStudent[] }>()
   for (const { student, missedDates } of rows) {
     const key = missedDates.join(',')
     const group = groupsByDates.get(key)
@@ -244,12 +271,20 @@ export function NotebookDashboard({
           )}
         </div>
       </section>
+      {teacher && (
+        <TeacherDashboardSearch
+          students={students}
+          scope={teacher.searchScope}
+          studentLabel={studentLabel}
+          onStudent={chooseStudent}
+        />
+      )}
       <section className="panel dashboard-insight">
         <h2>{ar ? 'طلاب للمتابعة' : 'Students to follow up'}</h2>
         <p className="muted">
           {ar
-            ? 'تواريخ الغياب المشتركة في آخر ست جلسات مسجلة حتى التاريخ المحدد. افتح اسم الطالب للاطلاع على بيانات التواصل وسجل الحضور.'
-            : 'Shared missed dates across the last six recorded sessions through the selected date. Open a name for contact details and attendance history.'}
+            ? 'تواريخ الغياب المشتركة في آخر ست جلسات مسجلة حتى التاريخ المحدد.'
+            : 'Shared missed dates across the last six recorded sessions through the selected date.'}
         </p>
         {!dates.length ? (
           <p className="muted">{ar ? 'لا توجد بيانات حضور بعد.' : 'No attendance data yet.'}</p>
@@ -288,10 +323,13 @@ export function NotebookDashboard({
                         <li key={student.studentId}>
                           <button
                             className="dashboard-student"
-                            onClick={(event) => onStudent(student.studentId, event.currentTarget)}
+                            aria-haspopup={teacher ? 'dialog' : undefined}
+                            onClick={(event) =>
+                              chooseStudent(student.studentId, event.currentTarget)
+                            }
                             dir="auto"
                           >
-                            {student.name}
+                            {studentLabel(student)}
                           </button>
                         </li>
                       ))}
@@ -318,6 +356,19 @@ export function NotebookDashboard({
           </>
         )}
       </section>
+      {teacher && selectedStudent && selection && (
+        <TeacherStudentActions
+          studentId={selectedStudent.studentId}
+          studentName={studentLabel(selectedStudent)}
+          date={date}
+          context={teacher}
+          onClose={() => {
+            setSelected(null)
+            selection.trigger.focus({ preventScroll: true })
+          }}
+          onProfile={() => onStudent(selectedStudent.studentId, selection.trigger)}
+        />
+      )}
       {children}
     </section>
   )

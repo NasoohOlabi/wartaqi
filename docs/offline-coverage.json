@@ -1,6 +1,10 @@
 {
   "selected": [
     {
+      "id": "enroll-from-attendance.spec.ts :: losing the connection hides the enrollment action",
+      "evidence": "Searches for an eligible roster student as an administrator, disconnects and checks that enrollment is unavailable."
+    },
+    {
       "id": "assistant-model.spec.ts :: settings handle offline, rejected reads, failed saves, stale revisions and empty usage",
       "evidence": "Disconnects before the administrator opens model settings. The panel requires a connection and makes no request. After reconnect, verifies manual recovery from failed reads, saves and revision conflicts."
     },
@@ -83,6 +87,14 @@
     {
       "id": "deployment-sync.spec.ts :: a notebook keeps its URL and saved state when the first precache fails",
       "evidence": "After an HTTP error rejects the first precache, the old shell still opens offline. Reconnection activates a distinct repaired version with the same URL and saved state. An offline reload keeps the repaired shell, preserves the last complete cache and its assets, and does not repeat the Arabic update toast."
+    },
+    {
+      "id": "wrong-date.spec.ts :: cancelled historical attendance stays out of the offline queue",
+      "evidence": "Disconnects a prepared teacher, cancels a past-date mark, reloads to verify the queue stayed empty, then confirms and verifies one pending mark after another reload."
+    },
+    {
+      "id": "teacher-quick-search.spec.ts :: a quick note is queued offline and shown in the student profile",
+      "evidence": "Disconnects a prepared teacher notebook, queues a note from a dashboard action and checks that the student profile shows it."
     }
   ],
   "mapped": [
@@ -427,6 +439,68 @@
         "wartaq.spec.ts :: Wartaq a draft supports local bilingual attendance and notes",
         "wartaq.spec.ts :: Wartaq b draft supports local bilingual attendance and notes",
         "wartaq.spec.ts :: Wartaq review switch keeps language and isolates the real notebook"
+      ]
+    },
+    {
+      "kind": "online-fault",
+      "reason": "Enrollment and reactivation require an online administrator. The retry case drops an acknowledgement without disconnecting the browser.",
+      "tests": [
+        "enroll-from-attendance.spec.ts :: an administrator can reactivate an existing student and mark the reviewed date once"
+      ]
+    },
+    {
+      "kind": "unasserted",
+      "reason": "These connected cases verify role and course restrictions. The disconnect test checks offline eligibility separately.",
+      "tests": [
+        "enroll-from-attendance.spec.ts :: teachers cannot enroll from attendance search",
+        "enroll-from-attendance.spec.ts :: a closed course offers no enrollment action"
+      ]
+    },
+    {
+      "kind": "unasserted",
+      "reason": "These navigation, correction and confirmation cases use a connected notebook. Offline cancellation and persistence are covered separately.",
+      "tests": [
+        "wrong-date.spec.ts :: main Attendance opens on the Damascus day while dated routes keep their dates",
+        "wrong-date.spec.ts :: a different date is announced in full and cancellation leaves marks untouched",
+        "wrong-date.spec.ts :: profile Excused and the correction form confirm the inherited session date",
+        "wrong-date.spec.ts :: date approval expires after switching course or day and after backgrounding"
+      ]
+    },
+    {
+      "kind": "unasserted",
+      "reason": "Administrator registration, profile edits, link creation and link redemption require the server.",
+      "tests": [
+        "identity-invitations.spec.ts :: course registration handles hidden identity conflicts and preserves the enrollment draft",
+        "identity-invitations.spec.ts :: quick student registration keeps the confirmed phone through the identity retry",
+        "identity-invitations.spec.ts :: administrator edits the father’s name on the correct student record",
+        "identity-invitations.spec.ts :: new and replacement teacher links can choose an open course",
+        "identity-invitations.spec.ts :: an invitation with a closed course hint preserves the teacher’s default",
+        "identity-invitations.spec.ts :: an invitation with a missing course hint preserves the teacher’s default",
+        "identity-invitations.spec.ts :: an invitation with a mismatched session course hint preserves the teacher’s default"
+      ]
+    },
+    {
+      "kind": "unasserted",
+      "reason": "These tests verify authorized course totals, weekday detection, filtering and PNG downloads with connected fixtures. They do not disconnect the browser.",
+      "tests": [
+        "summary-analytics.spec.ts :: recorded dates and exact-day buckets stay independent of the student filters",
+        "summary-analytics.spec.ts :: exports totals, breakdown, and the complete distribution as PNGs"
+      ]
+    },
+    {
+      "kind": "unasserted",
+      "reason": "Ranking, keyboard focus and profile navigation are exercised while connected. The quick-note queue has its own offline case.",
+      "tests": [
+        "teacher-quick-search.spec.ts :: staff selections rank close searches across Attendance, Students and Dashboard",
+        "teacher-quick-search.spec.ts :: teacher search and follow-up actions keep course, date and keyboard focus"
+      ]
+    },
+    {
+      "kind": "unasserted",
+      "reason": "The photo controls stage and submit crops on an online profile. No offline save is asserted.",
+      "tests": [
+        "profile-photo-editor.spec.ts :: stages an uploaded or captured crop and persists it only on profile save",
+        "profile-photo-editor.spec.ts :: reframes the current photo with physical movement in Arabic"
       ]
     }
   ]

@@ -102,7 +102,7 @@ async fn sync_version(tx: &Transaction<'_>, p: &Value) -> Result<Value, Error> {
         .map_err(|e| Error::Other(e.into()))?;
     Ok(version(&events, p))
 }
-async fn insert(
+pub(crate) async fn insert(
     tx: &Transaction<'_>,
     grant: &Grant,
     event: &Value,
@@ -146,7 +146,7 @@ async fn insert(
         .await?)
 }
 
-async fn same_event(
+pub(crate) async fn same_event(
     tx: &Transaction<'_>,
     grant: &Grant,
     event: &Value,
@@ -163,7 +163,7 @@ async fn same_event(
     let same = tx.query_opt("SELECT 1 FROM events WHERE id=$1::text::uuid AND teacher_id=$2::text::uuid AND student_id=$3::text::uuid AND client_time=$4::text::timestamptz AND wartaq_event_payload(payload, payload_packed, student_id, enrollment_id)=$5 AND (NOT $6::boolean OR actor=$7) AND (($6::boolean AND edit_time IS NULL) OR edit_time IS NOT DISTINCT FROM $8::text::timestamptz)", &[&id,&teacher,&student_id,&time,&payload,&actor_check,&name,&edit_time]).await?;
     Ok(same.is_some())
 }
-async fn stale_edit(
+pub(crate) async fn stale_edit(
     tx: &Transaction<'_>,
     event: &Value,
     student: &Value,

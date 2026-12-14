@@ -1,5 +1,7 @@
 # Access and delivery
 
+Run `e2e/profile-photo-editor.spec.ts` with `e2e/profile.spec.ts`. Check uploading, camera input, editing an existing picture, keyboard and touch movement, zoom and cancellation. The preview changes on Apply. Only Save changes submits the new photo. Check the focus return, Arabic movement and the profile after reload.
+
 Run `e2e/deployment-sync.spec.ts` on desktop and phone. Keep a signed-in homepage open through a synthetic deployment. Confirm reconnect installs the new worker, refreshes the same URL once and shows the localized update toast. Verify malformed and unchanged build hints, a failed precache and successful retry, retained saved state and a signed-out homepage with no socket. `e2e/workspace-sync.spec.ts` verifies the build ID sent by the Rust executable with a disposable database.
 
 Open **Settings** from the main navigation and profile menu. Check the course picker, Quick access and the grouped directory in English and Arabic, both themes, and 320px, landscape and desktop layouts. Verify 44px targets, keyboard activation, tap, no horizontal overflow and one localized Back control. Open **Accounts**, **Students**, **History & corrections** and **Telegram** and check that Settings stays active. Reload Students and History and check browser Back. As a student, switch between **My attendance** and **Profile settings** using the main navigation.

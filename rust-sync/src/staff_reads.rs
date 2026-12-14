@@ -171,7 +171,7 @@ fn snapshot_queries(
         "s.teacher_id = $1::text::uuid AND s.active"
     };
     let students = format!(
-        "SELECT jsonb_build_object('kind','student','studentId',s.id::text,'name',s.name,'group',s.group_name,'active',s.active,'firstName',COALESCE(s.first_name,s.name),'lastName',COALESCE(s.last_name,''),'whatsapp',s.whatsapp,'location',s.location,'birthYear',s.birth_year) FROM students s WHERE {scope} ORDER BY s.name,s.id{}",
+        "SELECT jsonb_build_object('kind','student','studentId',s.id::text,'name',s.name,'group',s.group_name,'active',s.active,'firstName',COALESCE(s.first_name,s.name),'lastName',COALESCE(s.last_name,''),'whatsapp',s.whatsapp,'location',s.location,'birthYear',s.birth_year,'fatherName',s.father_name) FROM students s WHERE {scope} ORDER BY s.name,s.id{}",
         if lock { " FOR SHARE" } else { "" }
     );
     let canonical_payload =
@@ -233,7 +233,7 @@ fn snapshot_queries(
 pub(crate) async fn admin_board(tx: &Transaction<'_>) -> Result<Value, Error> {
     let mut accounts = tx.query("SELECT jsonb_build_object('authUserId',u.id::text,'profileName',u.name,'name',COALESCE(t.name,s.name,u.name,''),'verifiedPhone',a.verified_phone,'role',a.role,'active',COALESCE(a.active,false),'expiresAt',CASE WHEN a.expires_at IS NULL THEN NULL ELSE to_char(a.expires_at AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') END,'teacherId',a.teacher_id::text,'studentId',a.student_id::text) FROM neon_auth.\"user\" u LEFT JOIN app_accounts a ON a.auth_user_id=u.id::text LEFT JOIN teachers t ON t.id=a.teacher_id LEFT JOIN students s ON s.id=a.student_id ORDER BY u.id", &[]).await?.iter().map(object).collect::<Vec<_>>();
     let mut teachers = tx.query("SELECT jsonb_build_object('teacherId',t.id::text,'name',t.name,'active',COALESCE((t.active AND a.role='teacher' AND a.active AND (t.expires_at IS NULL OR t.expires_at>now()) AND (a.expires_at IS NULL OR a.expires_at>now())),false)) FROM teachers t LEFT JOIN app_accounts a ON a.teacher_id=t.id WHERE a.role='teacher' OR EXISTS (SELECT 1 FROM students s WHERE s.teacher_id=t.id) ORDER BY t.name,t.id", &[]).await?.iter().map(object).collect::<Vec<_>>();
-    let mut students = tx.query("SELECT jsonb_build_object('studentId',id::text,'name',name,'firstName',COALESCE(first_name,name),'lastName',COALESCE(last_name,''),'group',group_name,'active',active,'teacherId',teacher_id::text,'whatsapp',whatsapp,'location',location,'birthYear',birth_year) FROM students ORDER BY name,id", &[]).await?.iter().map(object).collect::<Vec<_>>();
+    let mut students = tx.query("SELECT jsonb_build_object('studentId',id::text,'name',name,'firstName',COALESCE(first_name,name),'lastName',COALESCE(last_name,''),'group',group_name,'active',active,'teacherId',teacher_id::text,'whatsapp',whatsapp,'location',location,'birthYear',birth_year,'fatherName',father_name) FROM students ORDER BY name,id", &[]).await?.iter().map(object).collect::<Vec<_>>();
     let pending_teachers = tx
         .query(
             "SELECT jsonb_build_object('id',t.id::text,'name',t.name,'phone',t.roster_phone)
@@ -323,6 +323,7 @@ fn snapshot_shapes(
         nullable_string(s, "whatsapp", 40, true)?;
         nullable_string(s, "location", usize::MAX, false)?;
         nullable_int(s, "birthYear")?;
+        nullable_string(s, "fatherName", usize::MAX, false)?;
     }
     for c in courses {
         uuid(c, "id", false)?;
@@ -413,6 +414,7 @@ fn admin_shapes(
         nullable_string(s, "whatsapp", usize::MAX, false)?;
         nullable_string(s, "location", usize::MAX, false)?;
         nullable_int(s, "birthYear")?;
+        nullable_string(s, "fatherName", usize::MAX, false)?;
     }
     Ok(())
 }

@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test'
+import { confirmAttendanceDate } from './confirmAttendanceDate'
 import {
   offlineAttendanceRecordSchema,
   offlineAttendanceSyncSchema,
@@ -306,6 +307,7 @@ test('the full roster, attendance, notes and profile edits survive a cold offlin
     .filter({ has: secondStudent })
     .getByText('excused', { exact: true })
   await firstRow.getByRole('button', { name: /present/i }).click()
+  await confirmAttendanceDate(offlinePage, date)
   await expect(offlinePage.getByText(/1 pending changes/)).toBeVisible()
   await secondStudent.click()
   const studentAttendance = offlinePage.getByRole('region', { name: 'Attendance', exact: true })
@@ -313,6 +315,7 @@ test('the full roster, attendance, notes and profile edits survive a cold offlin
   await expect(studentAttendance.getByText('Offline Test Course', { exact: true })).toBeVisible()
   await expect(studentAttendance.locator(`time[datetime="${date}"]`).first()).toBeVisible()
   await excused.click()
+  await confirmAttendanceDate(offlinePage, date)
   await expect(excused).toHaveAttribute('aria-pressed', 'true')
   await expect(offlinePage.getByText(/2 pending changes/)).toBeVisible()
   await offlinePage.reload()

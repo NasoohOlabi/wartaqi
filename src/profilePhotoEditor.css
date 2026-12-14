@@ -1,0 +1,83 @@
+.profile-photo-row .profile-upload,
+.profile-photo-row button,
+.profile-photo-editor-actions button {
+  min-width: 44px;
+  min-height: 44px;
+}
+
+.profile-photo-editor.panel {
+  width: min(calc(100% - 1.5rem), 26rem);
+  max-height: calc(100dvh - 1.5rem);
+  margin: auto;
+  padding: 1rem;
+  color: inherit;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.profile-photo-editor[open],
+.profile-photo-editor-body,
+.profile-photo-editor-controls {
+  display: grid;
+  gap: 0.75rem;
+  min-width: 0;
+}
+
+.profile-photo-editor::backdrop {
+  background: rgb(0 24 28 / 60%);
+}
+
+.profile-photo-preview {
+  display: block;
+  justify-self: center;
+  width: min(100%, 14rem);
+  height: auto;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: #d5eeee;
+  cursor: grab;
+  touch-action: none;
+}
+
+.profile-photo-preview:active {
+  cursor: grabbing;
+}
+
+.profile-photo-preview:focus-visible,
+.profile-photo-zoom input:focus-visible {
+  outline: 3px solid var(--dark-accent, #007d8d);
+  outline-offset: 3px;
+}
+
+.profile-photo-zoom {
+  display: grid;
+}
+
+.profile-photo-editor .profile-photo-zoom input {
+  width: 100%;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  accent-color: var(--dark-accent, #007d8d);
+  cursor: pointer;
+  touch-action: pan-y;
+}
+
+.profile-photo-editor-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.5rem;
+}
+
+@media (orientation: landscape) and (max-height: 30rem) and (min-width: 31rem) {
+  .profile-photo-editor.panel {
+    width: min(calc(100% - 1.5rem), 32rem);
+  }
+
+  .profile-photo-editor-body {
+    grid-template-columns: minmax(0, 12rem) minmax(0, 1fr);
+    align-items: center;
+  }
+}
