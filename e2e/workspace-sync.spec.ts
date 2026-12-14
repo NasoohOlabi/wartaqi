@@ -285,11 +285,9 @@ test('offline teacher edits reach a second signed-in student over live sync', as
       const chat = assistant.getByRole('log')
       await assistant.getByRole('button', { name: 'New chat' }).click()
       await ask('give me small html report of yesterday attendance')
-      await expect(session.getByRole('row', { name: /Sync Student/ })).toBeVisible()
-      const yesterday = await chat
-        .locator('time[datetime]')
-        .filter({ hasText: /^\d{4}-\d{2}-\d{2}$/ })
-        .innerText()
+      const report = chat.getByRole('region', { name: 'Inline report' })
+      await expect(report.getByRole('table')).toContainText('Sync Student')
+      const yesterday = (await report.innerText()).match(/\d{4}-\d{2}-\d{2}/)![0]
       await db.query('INSERT INTO courses (id, name) VALUES ($1,$2)', [secondCourseId, 'تجريبي 6'])
       await db.query(
         'INSERT INTO course_enrollments (id, student_id, course_id) VALUES ($1,$2,$3)',
@@ -297,7 +295,7 @@ test('offline teacher edits reach a second signed-in student over live sync', as
       )
       await assistant.getByRole('button', { name: 'New chat' }).click()
       await ask('do you have access to inline html tool?')
-      await expect(chat).toContainText('inline table')
+      await expect(chat).toContainText(/inline (HTML |table|report)/i)
       await ask('which students attended yesterda')
       await expect(chat).toContainText(`Which course should I check for ${yesterday}?`)
       await expect(chat).toContainText('تجريبي 6')
@@ -321,7 +319,8 @@ test('offline teacher edits reach a second signed-in student over live sync', as
       await expect(resume).toContainText('give me small html report of yesterday attendance')
       await teacher.reload()
       await resume.click()
-      await expect(session.getByRole('row', { name: /Sync Student/ })).toBeVisible()
+      await expect(report.getByRole('table')).toContainText('Sync Student')
+      await expect(report).toContainText(yesterday)
       await expect(actions).toHaveCount(0)
       // Check real feedback persistence across a login-bound page reload.
       const helpful = assistant.getByRole('button', { name: 'Helpful answer', exact: true })

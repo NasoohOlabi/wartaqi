@@ -41,7 +41,7 @@ const MAX_ACTIVE_MANAGEMENT: usize = 8;
 // Confirmations reserve one connection to serialize chat mutations. They may
 // also need a second connection for normal Wartaq operations (pool size five).
 const MAX_ACTIVE_DECISIONS: usize = 2;
-const REQUEST_TIME: Duration = Duration::from_secs(50);
+const REQUEST_TIME: Duration = Duration::from_secs(105);
 const RATE_WINDOW: Duration = Duration::from_secs(60);
 const MAX_REQUESTS_PER_ACCOUNT: usize = 16;
 const MAX_MANAGEMENT_PER_ACCOUNT: usize = 60;
@@ -50,6 +50,8 @@ const MAX_APPROVALS: usize = 256;
 const APPROVAL_LIFETIME: Duration = Duration::from_secs(120);
 const STATE_LIMIT: usize = 48 * 1024;
 const TEXT_LIMIT: usize = 16 * 1024;
+const REPORT_HTML_LIMIT: usize = 24_000;
+const REPORT_SUMMARY_LIMIT: usize = 1_000;
 const REPORT_LIMIT: usize = 4 * 1024 * 1024;
 const SETTINGS_PATH: &str = "/api/assistant/settings";
 
@@ -185,9 +187,18 @@ impl Input {
     rename_all_fields = "camelCase"
 )]
 enum Output {
-    Answer { text: String },
-    Approval { text: String, approval_id: String },
-    Report { base64: String },
+    Answer {
+        text: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        html: Option<String>,
+    },
+    Approval {
+        text: String,
+        approval_id: String,
+    },
+    Report {
+        base64: String,
+    },
 }
 
 #[derive(Serialize)]
@@ -616,7 +627,7 @@ async fn handle_turn(app: &App, identity: &BrowserSession, input: Input) -> Http
             let summary = chat.finish_decision(&tx, position, message).await?;
             tx.commit().await.map_err(unavailable)?;
             Ok(TurnOutput {
-                output: Output::Answer { text },
+                output: Output::Answer { text, html: None },
                 chat: Some(summary),
                 feedback_id: None,
             })
@@ -648,7 +659,27 @@ fn prepare_reply(
     match reply {
         Reply::Answer(text) if text.len() <= TEXT_LIMIT => {
             let message = Message::display(Kind::Answer, &text, language);
-            Ok((Output::Answer { text }, message, None))
+            Ok((Output::Answer { text, html: None }, message, None))
+        }
+        Reply::InlineReport { text, html }
+            if text.len() <= REPORT_SUMMARY_LIMIT
+                && html.len() <= REPORT_HTML_LIMIT
+                && !text.trim().is_empty()
+                && !html.trim().is_empty()
+                && !text
+                    .chars()
+                    .chain(html.chars())
+                    .any(|ch| ch.is_control() && !matches!(ch, '\n' | '\t' | '\r')) =>
+        {
+            let message = Message::inline_report(text.clone(), html.clone());
+            Ok((
+                Output::Answer {
+                    text,
+                    html: Some(html),
+                },
+                message,
+                None,
+            ))
         }
         Reply::Approval { text, draft }
             if text.len() <= TEXT_LIMIT

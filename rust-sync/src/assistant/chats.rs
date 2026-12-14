@@ -9,8 +9,10 @@ use crate::{ledger, mcp_operations::BrowserSession};
 
 const SAVED_CHATS_LIMIT: i64 = 128;
 const TRANSCRIPT_LIMIT: i32 = 1024 * 1024;
-// Includes JSON escaping, one maximum-sized reply, and its possible decision.
-const TURN_STORAGE_RESERVE: i32 = 40 * 1024;
+// A 1,000 UTF-16 unit question takes at most 3,000 JSON bytes. A report's
+// 25,000 bytes can double under JSONB escaping. Leave room for record metadata
+// and for the alternative of a 16 KiB proposal plus its fixed decision receipt.
+pub(super) const TURN_STORAGE_RESERVE: i32 = 56 * 1024;
 const TITLE_LIMIT: usize = 80;
 const PREVIEW_LIMIT: usize = 160;
 const SUMMARY: &str = r#"id::text, title, preview, pinned, archived, revision,
@@ -154,6 +156,7 @@ pub(super) enum Kind {
 pub(super) struct Message {
     kind: Kind,
     text: String,
+    html: Option<String>,
 }
 
 impl Message {
@@ -167,11 +170,27 @@ impl Message {
                 .filter(|ch| !ch.is_control() || matches!(ch, '\n' | '\t'))
                 .collect()
         };
-        Self { kind, text }
+        Self {
+            kind,
+            text,
+            html: None,
+        }
+    }
+
+    pub(super) fn inline_report(text: String, html: String) -> Self {
+        Self {
+            kind: Kind::Answer,
+            text,
+            html: Some(html),
+        }
     }
 
     fn json(&self, at: &str) -> Value {
-        json!({"kind": self.kind, "text": self.text, "at": at})
+        let mut message = json!({"kind": self.kind, "text": self.text, "at": at});
+        if let Some(html) = &self.html {
+            message["html"] = json!(html);
+        }
+        message
     }
 }
 

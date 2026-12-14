@@ -101,28 +101,17 @@ async fn fake_model(State(fake): State<Arc<Mutex<Fake>>>, Json(request): Json<Va
     let last = messages.last().unwrap();
     fake.requests.push(("model".into(), request.clone()));
     let tools = request["tools"].as_array().unwrap();
-    assert!(
-        !tools
-            .iter()
-            .any(|tool| tool["function"]["name"] == "reset_account_password")
-    );
+    assert!(!tools.iter().any(|tool| matches!(
+        tool["function"]["name"].as_str(),
+        Some("reset_account_password" | "render_html_report")
+    )));
     assert!(!request.to_string().contains("private@example.invalid"));
     assert!(!request.to_string().contains("PRIVATE_NOTE"));
     if last["role"] == "user" {
-        if last["content"]
-            .as_str()
-            .is_some_and(|text| text.starts_with("طيب"))
-        {
-            return selected(
-                "get_course_attendance_view",
-                json!({"courseId": COURSE, "date": "2026-11-20", "view":"session"}),
-            )
-            .into_response();
-        }
         return selected("list_courses", json!({})).into_response();
     }
     let data: Value = serde_json::from_str(last["content"].as_str().unwrap()).unwrap();
-    if data.is_array() {
+    if data.is_array() || data["courses"].is_array() {
         if messages.iter().any(|message| {
             message["content"] == "Download the Demo Recitation course report as XLSX"
         }) {
@@ -132,13 +121,20 @@ async fn fake_model(State(fake): State<Arc<Mutex<Fake>>>, Json(request): Json<Va
             )
             .into_response();
         }
+        assert!(
+            messages
+                .iter()
+                .any(|message| message["content"] == "طيب ويوم ٢٠٢٦-١١-٢٤؟")
+        );
         return selected(
             "get_course_attendance_view",
-            json!({"courseId": COURSE, "date": "2026-11-20", "view":"session"}),
+            json!({"courseId": COURSE, "date": "2026-11-24", "view":"session"}),
         )
         .into_response();
     }
-    Json(json!({"choices":[{"message":{"role":"assistant","content":"Incorrect model prose. Demo Lina was present."}}]})).into_response()
+    assert_eq!(data["date"], "2026-11-24");
+    assert_eq!(data["session"][0]["status"], "absent");
+    Json(json!({"choices":[{"message":{"role":"assistant","content":"2026-11-24\nDemo Lina: غائب"}}]})).into_response()
 }
 
 async fn fake_mcp(State(fake): State<Arc<Mutex<Fake>>>, Json(request): Json<Value>) -> Response {
@@ -278,13 +274,16 @@ async fn dated_followups_reread_current_scope_and_preserve_context_for_the_model
             [
                 "list_courses",
                 "get_course_attendance_view",
+                "model",
                 "list_courses",
-                "get_course_attendance_view"
+                "model",
+                "get_course_attendance_view",
+                "model"
             ]
         );
     }
-    // The scoped attendance reads need no model. A subsequent model-assisted
-    // request still receives the earlier questions and no raw session data.
+    // The specific date was read directly, and the conversational follow-up
+    // used the runner. A later turn gets the questions without prior records.
     turn(
         &agent,
         &auth,
@@ -297,11 +296,19 @@ async fn dated_followups_reread_current_scope_and_preserve_context_for_the_model
             .iter()
             .filter(|(name, _)| name == "model")
             .any(|(_, body)| {
-                body["messages"].as_array().unwrap().iter().any(|message| {
-                    message["content"].as_str().is_some_and(|text| {
-                        text.contains("Who was absent") && text.contains("طيب ويوم")
-                    })
-                })
+                let questions = body["messages"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter(|message| message["role"] == "user")
+                    .filter_map(|message| message["content"].as_str())
+                    .collect::<Vec<_>>();
+                !body["messages"].to_string().contains("Demo Lina")
+                    && questions.ends_with(&[
+                        "Who was absent from Demo Recitation on 2026-11-23?",
+                        "طيب ويوم ٢٠٢٦-١١-٢٤؟",
+                        "Download the Demo Recitation course report as XLSX",
+                    ])
             })
     );
     server.abort();

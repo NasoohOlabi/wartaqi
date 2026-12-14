@@ -35,6 +35,9 @@ const tools = z.enum([
   'get_student_details',
   'get_course_attendance_view',
   'get_course_workflow',
+  'get_notebook',
+  'get_attendance_summary',
+  'get_admin_board',
   'get_notebook_history',
   'export_course_report',
   'update_profile',
@@ -97,7 +100,7 @@ const observation = z.object({
     'gpt-5-nano',
     'prism-ml/bonsai-27b',
   ]),
-  version: z.literal('wartaq_agent_v1'),
+  version: z.enum(['wartaq_agent_v1', 'wartaq_agent_v2']),
   tools: z.array(tools).max(16),
   signal: z.enum([
     'ok',

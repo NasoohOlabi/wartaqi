@@ -44,6 +44,32 @@ pub(super) fn words(text: &str) -> String {
     clean_words(&normalize_digits(text))
 }
 
+pub(super) fn requests_write(question: &str) -> bool {
+    let subject = words(question);
+    if guidance(&subject) {
+        return false;
+    }
+    let clauses = schema::regex(r"\b(?:and then|then|and also|و بعدين|وبعدين|ثم)\b")
+        .expect("write instruction separator");
+    let lead_in = schema::regex(
+        r"^(?:(?:please|can you|could you|would you|will you|i want you to|i need you to|i d like you to|i want to|i need to|i d like to|لو سمحت|من فضلك|ممكن|فيني|بدي(?: منك)?|اريد(?: ان)?|رجاء) )*",
+    )
+    .expect("write instruction prefix");
+    clauses.split(&subject).any(|clause| {
+        let command = lead_in.replace(clause.trim(), "");
+        if matches(
+            r"^(?:make|write|create|build|prepare|generate|save|edit|update|add|give(?: me)?|put together|اعمل|سوي|انشئ|اكتب|جهز|حضر|اضف|اعطيني) (?:me )?(?:(?:a|an|the|this|my|new|small|short|brief|detailed|quick|weekly|monthly|formatted|visual|inline|html|attendance|session|course|student|grades?|summary) )*(?:reports?|summaries|summary|table|chart|workbook|spreadsheet|التقرير|تقرير|ملخص|جدول)\b",
+            &command,
+        ) {
+            return false;
+        }
+        matches(
+            r"^(?:mark|record|add|create|save|change|edit|update|remove|delete|enroll|enrol|unenroll|unenrol|correct|set|rename|reassign|deactivate|reactivate|archive|clear|log|ت?سجل|ت?حط|اضف|ت?ضيف|انشئ|تنشئ|ت?عدل|ت?صحح|ت?غير|احذف|تحذف|احفظ|تحفظ|ت?شيل|ت?ضم|انقل|تنقل|اعف|الغ) \S|^(?:make|put|count) .+ (?:as )?(?:present|absent|excused)\b|^i (?:want|need) .+ (?:marked|recorded|enrolled|excused)\b|^(?:اعتبر|خلي) .+ (?:حاضر|غائب|غايب|معذور)\b",
+            &command,
+        ) && !matches(r"^(?:record of|سجل حضوري|غير (?:ال)?مسجل)\b", &command)
+    })
+}
+
 pub(super) fn damascus_date(now: DateTime<Utc>) -> NaiveDate {
     now.with_timezone(&FixedOffset::east_opt(3 * 3_600).expect("Damascus offset"))
         .date_naive()
@@ -90,10 +116,17 @@ pub(super) fn file_requested(question: &str) -> bool {
 
 pub(super) fn asks_about_html(question: &str) -> bool {
     matches(r"\bhtml\b", question)
-        && (matches(
+        && matches(
             r"\b(?:access to|tool|capability|run|execute|script|render arbitrary)\b|اداة|اداه|وصول|تنفيذ|تشغيل",
             question,
-        ) || !is_attendance(question))
+        )
+}
+
+pub(super) fn inline_report(question: &str) -> bool {
+    !file_requested(question)
+        && !asks_about_html(question)
+        && !guidance(question)
+        && matches(r"\b(?:reports?|html)\b|تقرير|تقارير", question)
 }
 
 pub(super) fn guidance(question: &str) -> bool {
@@ -204,6 +237,16 @@ pub(super) fn lookup(
     }
     let filler = schema::regex(r" (?:please|لو سمحت|من فضلك)$").expect("date connector pattern");
     let without_dates = filler.replace(&remainder, "");
+    // The report's "of attendance" introduces the subject. Only the
+    // following "for <course>" can identify a course.
+    let without_dates = if inline_report(&clean) {
+        schema::regex(r"^.*?\breport (?:of|on|about) ((?:the )?attendance\b.*)$")
+            .and_then(|regex| regex.captures(&without_dates))
+            .and_then(|captures| captures.get(1))
+            .map_or(without_dates.as_ref(), |found| found.as_str())
+    } else {
+        without_dates.as_ref()
+    };
     let course = course_query(&without_dates);
     let partial_date = matches!(day, Day::None)
         && previous
@@ -287,4 +330,35 @@ pub(super) fn lookup(
         bare_course,
         needs_date,
     })
+}
+
+pub(super) fn plain_session(question: &str, today: NaiveDate) -> bool {
+    let clean = words(question);
+    if inline_report(&clean) || file_requested(&clean) {
+        return false;
+    }
+    let parsed = dates::parse(question, today);
+    let course = course_query(&parsed.remainder);
+    let core = if course.is_some() {
+        schema::regex(COURSE_SELECTOR)
+            .expect("course selector pattern")
+            .replace(&parsed.remainder, "")
+    } else {
+        parsed.remainder.into()
+    };
+    let core = core.trim();
+    if course.is_none()
+        && matches(
+            r"^(?:please )?(?:(?:show(?: me)?|check|list) )?my attendance(?: record)?$|^(?:(?:اعرض|ارني|ورجيني) )?(?:سجل )?حضوري$",
+            core,
+        )
+    {
+        return !matches!(parsed.day, Day::Unclear);
+    }
+    course.is_some()
+        && matches!(parsed.day, Day::Exact(_))
+        && matches(
+            r"^(?:please )?(?:(?:show(?: me)?|check|list) )?(?:the )?(?:session )?attendance$|^(?:who|which students) (?:attended|(?:was|were) (?:present|absent|excused|unmarked))$|^(?:(?:اعرض|ارني|ورجيني) )?(?:سجل )?(?:الحضور|حضور|الغياب|غياب)$|^مين (?:حضر|غاب|ما حضر)$",
+            core,
+        )
 }

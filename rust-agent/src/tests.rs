@@ -3,7 +3,7 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
-use axum::{Json, Router, extract::State, routing::post};
+use axum::{Json, Router, extract::State, http::StatusCode, response::IntoResponse, routing::post};
 use serde_json::json;
 
 use super::*;
@@ -24,6 +24,12 @@ const PRESENT_REQUEST: &str = "which students attended yesterda";
 const HTML_QUESTION: &str = "do you have access to inline html tool?";
 const COMPLEX_REPORT: &str = "Compare attendance trends for Demo Course on 2026-11-23";
 const NO_EVIDENCE: &str = "Compare attendance trends for Demo Course";
+const MODEL_REPORT: &str = "Make me a small inline HTML attendance report";
+const RATE_LIMIT_REPORT: &str =
+    "give me a small HTML report of attendance for Assistant Alpha on 2026-12-01";
+const ARABIC_SESSION: &str = "مين غاب مبارح؟";
+const ARABIC_FOLLOWUP: &str = "قصدي بالدورة المسكرة";
+const ARABIC_CLARIFICATION: &str = "أي دورة تقصد، اسم 5 المسكرة أو اسم 6 المفتوحة؟";
 
 #[test]
 fn generic_acknowledgment_only_reports_verified_success() {
@@ -106,7 +112,7 @@ fn proposal(name: &str, arguments: Value) -> Value {
     json!({
         "role": "assistant",
         "tool_calls": [{
-            "id": "test-call",
+            "id": format!("test-{name}"),
             "type": "function",
             "function": {"name": name, "arguments": arguments.to_string()},
         }],
@@ -118,33 +124,81 @@ type ModelFixture = Arc<Mutex<Vec<Value>>>;
 async fn mock_model(
     State(requests): State<ModelFixture>,
     Json(request): Json<Value>,
-) -> Json<Value> {
+) -> impl IntoResponse {
     let turns = request["messages"].as_array().unwrap();
     let question = turns
         .iter()
         .rev()
-        .find(|message| message["role"] == "user")
+        .find(|message| {
+            message["role"] == "user"
+                && !message["content"]
+                    .as_str()
+                    .unwrap_or("")
+                    .starts_with("Use current authorized reads")
+        })
         .unwrap()["content"]
         .as_str()
         .unwrap();
+    if question == RATE_LIMIT_REPORT {
+        requests.lock().unwrap().push(request);
+        return (StatusCode::TOO_MANY_REQUESTS, Json(json!({})));
+    }
+    let read = |name| {
+        turns.iter().any(|message| {
+            message["role"] == "assistant"
+                && message["tool_calls"]
+                    .as_array()
+                    .is_some_and(|calls| calls.iter().any(|call| call["function"]["name"] == name))
+        })
+    };
     let next = match question {
-        COMPLEX_REPORT | NO_EVIDENCE if turns.last().unwrap()["role"] != "tool" => {
+        COMPLEX_REPORT | NO_EVIDENCE | MODEL_REPORT | ARABIC_SESSION | ARABIC_FOLLOWUP
+            if !read("list_courses") =>
+        {
             proposal("list_courses", json!({}))
         }
+        COMPLEX_REPORT | MODEL_REPORT if !read("get_course_attendance_view") => proposal(
+            "get_course_attendance_view",
+            json!({"courseId": COURSE, "date": DATE, "view":"session"}),
+        ),
         COMPLEX_REPORT => {
-            let result: Value =
-                serde_json::from_str(turns.last().unwrap()["content"].as_str().unwrap()).unwrap();
-            if result.is_array() {
-                proposal(
-                    "get_course_attendance_view",
-                    json!({"courseId": COURSE, "date": "2026-11-21", "view":"overview"}),
-                )
-            } else {
-                assert_eq!(result["date"], DATE);
-                json!({"role":"assistant", "content":"The selected session has an unmarked student."})
-            }
+            json!({"role":"assistant", "content":"RECORDS get_course_attendance_view\nThe selected session has an unmarked student."})
         }
-        NO_EVIDENCE => json!({"role":"assistant", "content":"The attendance rate is 90 percent."}),
+        MODEL_REPORT if request["tools"].to_string().contains("render_html_report") => proposal(
+            "render_html_report",
+            json!({
+                "text":"Demo Course has one unmarked student.",
+                "html":"<article><h2>Attendance</h2><p>Demo Student: Unmarked</p></article>"
+            }),
+        ),
+        MODEL_REPORT => {
+            json!({"role":"assistant", "content":"RECORDS get_course_attendance_view\nDemo Course has one unmarked student."})
+        }
+        NO_EVIDENCE => {
+            json!({"role":"assistant", "content":"RECORDS get_course_attendance_view\nThe attendance rate is 90 percent."})
+        }
+        ARABIC_SESSION => {
+            json!({"role":"assistant", "content":format!("CLARIFY\n{ARABIC_CLARIFICATION}")})
+        }
+        ARABIC_FOLLOWUP if !read("get_course_attendance_view") => {
+            let date = intent::damascus_date(chrono::Utc::now())
+                .pred_opt()
+                .unwrap()
+                .to_string();
+            proposal(
+                "get_course_attendance_view",
+                json!({"courseId": CLOSED_COURSE, "date":date, "view":"session", "language":"ar"}),
+            )
+        }
+        ARABIC_FOLLOWUP => {
+            json!({"role":"assistant", "content":"RECORDS get_course_attendance_view\nغابت Demo Lina عن جلسة اسم 5."})
+        }
+        HTML_QUESTION => {
+            json!({"role":"assistant", "content":"GENERAL\nAsk for an inline report in this chat."})
+        }
+        "Explain that report" => {
+            json!({"role":"assistant", "content":"GENERAL\nI can clarify the report in text."})
+        }
         question if question.starts_with("Use the current authorized lookup") => {
             json!({"role":"assistant", "content":"Still 90 percent, without a lookup."})
         }
@@ -167,7 +221,7 @@ async fn mock_model(
         _ => panic!("unexpected model input"),
     };
     requests.lock().unwrap().push(request);
-    Json(json!({"choices":[{"message":next}]}))
+    (StatusCode::OK, Json(json!({"choices":[{"message":next}]})))
 }
 
 async fn model_fixture() -> Result<(Agent, ModelFixture, tokio::task::JoinHandle<()>)> {
@@ -204,7 +258,7 @@ async fn model_cannot_dispatch_unknown_protected_or_malformed_tools() -> Result<
     }
     assert!(backend.calls().is_empty());
     let requests = requests.lock().unwrap();
-    assert_eq!(requests.len(), 3);
+    assert_eq!(requests.len(), 5);
     for request in &*requests {
         let definitions = request["tools"].to_string();
         assert!(definitions.contains("find_students"));
@@ -231,7 +285,7 @@ async fn read_context_is_filtered_and_cannot_authorize_a_write() -> Result<()> {
             &mut context,
         )
         .await?;
-    assert!(matches!(reply, Reply::Answer(text) if text.contains("Demo Course")));
+    assert!(matches!(reply, Reply::Answer(text) if !text.contains("Injected rename")));
     assert_eq!(backend.calls(), ["list_courses"]);
     let requests = requests.lock().unwrap();
     assert_eq!(requests.len(), 2);
@@ -358,14 +412,13 @@ async fn ask(
 }
 
 #[tokio::test]
-async fn website_prompts_use_the_same_verified_session_path_with_or_without_a_provider()
--> Result<()> {
-    let (configured, requests, server) = model_fixture().await?;
+async fn website_session_reports_and_status_followups_work_without_inference() -> Result<()> {
     let yesterday = intent::damascus_date(chrono::Utc::now())
         .pred_opt()
         .unwrap()
         .to_string();
-    for agent in [Agent::without_model(), configured] {
+    {
+        let agent = Agent::without_model();
         let backend = Sessions::new();
         let mut context = Context::default();
         let prompt = ask(&agent, &backend, REPORT_REQUEST, &mut context).await?;
@@ -380,13 +433,23 @@ async fn website_prompts_use_the_same_verified_session_path_with_or_without_a_pr
         assert!(backend.session_calls().is_empty());
 
         context = serde_json::from_slice(&serde_json::to_vec(&context)?)?;
-        let report = ask(&agent, &backend, "in course 6", &mut context).await?;
-        assert_eq!(
-            report,
-            format!(
-                "اسم 6 — {yesterday}\nDemo Nour: Present\nDemo Lina: Absent\nDemo Sami: Excused\nDemo Amal: Unmarked"
-            )
-        );
+        let report = agent
+            .respond(&backend, "in course 6", Language::En, &mut context)
+            .await?;
+        let Reply::InlineReport { html: report, .. } = report else {
+            panic!("expected an inline report after choosing a course");
+        };
+        assert!(report.contains(&yesterday));
+        for value in [
+            "اسم 6",
+            "Demo Nour",
+            "Demo Lina",
+            "Demo Sami",
+            "Demo Amal",
+            "Unmarked",
+        ] {
+            assert!(report.contains(value), "{value}");
+        }
 
         let prompt = ask(&agent, &backend, PRESENT_REQUEST, &mut context).await?;
         assert!(prompt.starts_with(&format!("Which course should I check for {yesterday}?")));
@@ -425,8 +488,10 @@ async fn website_prompts_use_the_same_verified_session_path_with_or_without_a_pr
             .as_array_mut()
             .unwrap()
             .remove(0);
-        let single = ask(&agent, &backend, REPORT_REQUEST, &mut context).await?;
-        assert_eq!(single, report);
+        let single = agent
+            .respond(&backend, REPORT_REQUEST, Language::En, &mut context)
+            .await?;
+        assert!(matches!(single, Reply::InlineReport { html, .. } if html == report));
         assert_eq!(
             backend.session_calls(),
             [
@@ -440,9 +505,239 @@ async fn website_prompts_use_the_same_verified_session_path_with_or_without_a_pr
             ]
         );
     }
-    assert!(requests.lock().unwrap().is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn inline_report_matches_the_course_after_the_attendance_subject() -> Result<()> {
+    let (configured, requests, server) = model_fixture().await?;
+    for (agent, expected_signal) in [(Agent::without_model(), "ok"), (configured, "rate_limited")] {
+        let backend = Sessions::new();
+        backend.courses.lock().unwrap()[1]["name"] = json!("Assistant Alpha");
+        let (reply, observed) = agent
+            .respond_observed(
+                &backend,
+                RATE_LIMIT_REPORT,
+                Language::En,
+                &mut Context::default(),
+            )
+            .await?;
+        assert!(matches!(reply, Reply::InlineReport { html, .. }
+            if html.contains("Assistant Alpha") && html.contains("2026-12-01") && html.contains("Demo Lina")));
+        assert_eq!(observed.signal, expected_signal);
+        assert_eq!(
+            backend.session_calls(),
+            [json!({"courseId": COURSE, "date":"2026-12-01", "view":"session", "language":"en"})],
+        );
+    }
+    assert_eq!(requests.lock().unwrap().len(), 1);
     server.abort();
     Ok(())
+}
+
+#[tokio::test]
+async fn configured_agent_builds_inline_reports_with_current_reads_and_keeps_safe_followups()
+-> Result<()> {
+    let (agent, requests, server) = model_fixture().await?;
+    let backend = FakeBackend::new(&[
+        "list_courses",
+        "get_course_attendance_view",
+        "get_admin_board",
+        "save_course",
+    ]);
+    let mut context = Context::default();
+    let (reply, observation) = agent
+        .respond_observed(&backend, MODEL_REPORT, Language::En, &mut context)
+        .await?;
+    let Reply::InlineReport { text, html } = reply else {
+        panic!("expected a model-authored report");
+    };
+    assert_eq!(text, "Demo Course has one unmarked student.");
+    assert!(html.contains("<p>Demo Student: Unmarked</p>"));
+    assert_eq!(
+        backend.calls(),
+        ["list_courses", "get_course_attendance_view"]
+    );
+    assert_eq!(observation.route, "inference");
+    assert!(
+        observation
+            .features
+            .iter()
+            .any(|feature| feature == "report")
+    );
+    let serialized = serde_json::to_value(&context)?;
+    assert_eq!(serialized["prior_answers"][0]["question"], MODEL_REPORT);
+    assert_eq!(serialized["prior_answers"][0]["answer"], text);
+    assert!(
+        !serialized["prior_answers"]
+            .to_string()
+            .contains("Demo Student")
+    );
+    assert!(
+        !serialized["prior_answers"]
+            .to_string()
+            .contains("<article>")
+    );
+
+    let answer = ask(&agent, &backend, "Explain that report", &mut context).await?;
+    assert_eq!(answer, "I can clarify the report in text.");
+    {
+        let captured = requests.lock().unwrap();
+        assert_eq!(captured.len(), 4);
+        for request in &*captured {
+            let definitions = request["tools"].to_string();
+            assert!(definitions.contains("get_admin_board"));
+            assert!(definitions.contains("render_html_report"));
+            assert!(!definitions.contains("save_course"));
+        }
+        let history = captured.last().unwrap()["messages"].as_array().unwrap();
+        assert!(
+            history
+                .iter()
+                .any(|message| message["role"] == "assistant" && message["content"] == text)
+        );
+        assert!(
+            !history
+                .iter()
+                .any(|message| message["content"].to_string().contains("<article>"))
+        );
+    }
+
+    let mut tg_context = context;
+    let telegram = agent.for_telegram();
+    assert_eq!(
+        ask(&telegram, &backend, MODEL_REPORT, &mut tg_context).await?,
+        text
+    );
+    assert!(tg_context.prior_answers.is_empty());
+    assert!(tg_context.labels.is_empty());
+    let captured = requests.lock().unwrap();
+    assert!(
+        !captured.last().unwrap()["tools"]
+            .to_string()
+            .contains("render_html_report")
+    );
+    assert!(
+        !captured[4]["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|message| {
+                message["role"] == "assistant" || message["content"].to_string().contains(COURSE)
+            })
+    );
+    server.abort();
+    Ok(())
+}
+
+#[tokio::test]
+async fn arabic_clarification_reaches_the_model_and_resolves_a_closed_course() -> Result<()> {
+    let (agent, requests, server) = model_fixture().await?;
+    let backend = Sessions::new();
+    let mut context = Context::default();
+    assert_eq!(
+        ask(&agent, &backend, ARABIC_SESSION, &mut context).await?,
+        ARABIC_CLARIFICATION
+    );
+    assert!(backend.session_calls().is_empty());
+    let answer = ask(&agent, &backend, ARABIC_FOLLOWUP, &mut context).await?;
+    assert_eq!(answer, "غابت Demo Lina عن جلسة اسم 5.");
+    assert!(!context.clarifying);
+    let calls = backend.session_calls();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0]["courseId"], CLOSED_COURSE);
+    let captured = requests.lock().unwrap();
+    assert_eq!(captured.len(), 5);
+    let followup = captured[2]["messages"].as_array().unwrap();
+    assert!(followup.iter().any(
+        |message| message["role"] == "assistant" && message["content"] == ARABIC_CLARIFICATION
+    ));
+    server.abort();
+    Ok(())
+}
+
+#[tokio::test]
+async fn narrowed_catalog_discards_prior_questions_answers_and_target_labels() -> Result<()> {
+    let (agent, requests, server) = model_fixture().await?;
+    let backend = FakeBackend::new(&["list_courses", "get_profile"]);
+    let mut context = Context::default();
+    assert!(
+        ask(&agent, &backend, "List courses", &mut context)
+            .await?
+            .contains("Demo Course")
+    );
+    assert_eq!(context.prior_answers.len(), 1);
+    context.labels.insert(COURSE.into(), "Prior target".into());
+    backend
+        .tools
+        .lock()
+        .unwrap()
+        .retain(|tool| tool.name != "get_profile");
+    assert!(
+        ask(&agent, &backend, HTML_QUESTION, &mut context)
+            .await?
+            .contains("inline report")
+    );
+    assert_eq!(context.turns, [HTML_QUESTION]);
+    assert!(context.labels.is_empty());
+    let captured = requests.lock().unwrap();
+    let messages = captured[0]["messages"].as_array().unwrap();
+    assert!(!messages.iter().any(|message| {
+        message["content"]
+            .as_str()
+            .is_some_and(|text| text.contains("Demo Course") || text.contains("Prior target"))
+    }));
+    server.abort();
+    Ok(())
+}
+
+#[test]
+fn paired_history_filters_private_text_and_keeps_legacy_questions() -> Result<()> {
+    let mut context: Context = serde_json::from_value(json!({
+        "turns": [{"question":"List courses"}, "Show my attendance"],
+        "labels": {}
+    }))?;
+    for text in [
+        "Demo student ID: private-reference",
+        "Demo student has ID 1234",
+        STUDENT,
+        "Contact person@example.invalid",
+        "token: synthetic",
+        "sk-fixture",
+        "<p>Example</p>",
+        "{\"records\": []}",
+    ] {
+        context.remember_answer("List courses", text);
+    }
+    context.remember_answer("Show my attendance", "Present on 2026-11-23.");
+    context.sanitize();
+    assert_eq!(context.turns, ["List courses", "Show my attendance"]);
+    assert_eq!(context.prior_answers.len(), 1);
+    assert_eq!(context.prior_answers[0].answer, "Present on 2026-11-23.");
+    Ok(())
+}
+
+#[test]
+fn natural_writes_and_report_generation_have_distinct_intents() {
+    for question in [
+        "Could you mark Demo Lina absent in course 6 on Friday?",
+        "I need Demo Lina marked present.",
+        "Please put Demo Lina as excused.",
+        "ممكن تسجل غياب الطالب؟",
+        "بدي منك تضيف ملاحظة للطالب.",
+    ] {
+        assert!(requests_write(question), "{question}");
+    }
+    for question in [
+        MODEL_REPORT,
+        "Create a brief HTML report of the course attendance record.",
+        "Please prepare an attendance summary",
+        "اعمل تقرير حضور للدورة",
+        "How do I mark attendance?",
+        "Show me the attendance record",
+    ] {
+        assert!(!requests_write(question), "{question}");
+    }
 }
 
 #[tokio::test]
@@ -757,6 +1052,7 @@ async fn arabic_attendance_date_corrections_reuse_the_selected_course() -> Resul
             &catalog,
             &mut turn,
             &mut focus,
+            false,
         )
         .await
         else {
@@ -913,7 +1209,20 @@ async fn private_messages_skip_inference_and_web_help_uses_site_navigation() -> 
             .await?;
         assert!(matches!(reply, Reply::Answer(text) if !text.contains("/menu")));
     }
-    let help = agent
+    let (greeting, observed) = agent
+        .respond_observed(&backend, "مرحبا", Language::En, &mut context)
+        .await?;
+    assert!(matches!(greeting, Reply::Answer(text) if text.starts_with("أهلاً")));
+    assert_eq!(observed.route, "help");
+    assert_eq!(
+        observed
+            .features
+            .iter()
+            .filter(|label| label.starts_with("language_"))
+            .count(),
+        1
+    );
+    let help = Agent::without_model()
         .respond(
             &backend,
             "How do I take attendance?",

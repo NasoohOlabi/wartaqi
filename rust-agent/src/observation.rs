@@ -31,7 +31,7 @@ pub struct Observation {
 }
 
 // Keep this version in sync with changes to the agent's prompt.
-const VERSION: &str = "wartaq_agent_v1";
+const VERSION: &str = "wartaq_agent_v2";
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Signal {
@@ -256,7 +256,9 @@ impl Recorder {
     }
 
     pub(super) fn help(&mut self) {
-        self.route = "help";
+        if self.provider == "none" {
+            self.route = "help";
+        }
         if self.intent == "unknown" {
             self.intent = "help";
         }
@@ -339,7 +341,7 @@ impl Recorder {
     pub(super) fn finish(mut self, reply: &Reply) -> Observation {
         match reply {
             Reply::Approval { .. } => self.features.push("approval"),
-            Reply::Report(_) => self.features.push("report"),
+            Reply::InlineReport { .. } | Reply::Report(_) => self.features.push("report"),
             Reply::Answer(_) => {}
         }
         Observation {
@@ -492,7 +494,7 @@ mod tests {
     async fn observes_executed_tools_and_usage_without_private_content() -> Result<()> {
         let (agent, calls, server) = model(vec![
             call("list_courses", json!({}), 17),
-            answer("Private Answer Marker", 31),
+            answer("RECORDS list_courses\nPrivate Answer Marker", 31),
         ])
         .await?;
         let question = "List my courses, Private Question Marker";
@@ -726,7 +728,13 @@ mod tests {
 
     #[tokio::test]
     async fn clarifications_are_localized_scoped_and_exclude_untrusted_prose() -> Result<()> {
-        let (agent, calls, server) = model(vec![answer("ASK_COURSE", 9)]).await?;
+        let valid = answer("CLARIFY\nأي دورة بدك شيّك عليها؟", 9);
+        let (agent, calls, server) = model(vec![
+            valid.clone(),
+            valid,
+            answer("GENERAL\nحسابك يعرض حضورك الشخصي.", 9),
+        ])
+        .await?;
         let mut context = Context::default();
         let question = "اعرض أعلى درجات الطلاب";
         let authorized = Fixture {
@@ -758,13 +766,11 @@ mod tests {
                 &mut Context::default(),
             )
             .await?;
-        assert!(
-            matches!(reply, Reply::Answer(text) if text != "أي دورة بدك شيّك عليها؟" && !text.contains("ASK_COURSE"))
-        );
-        assert_eq!(calls.load(Ordering::Relaxed), 4);
+        assert!(matches!(reply, Reply::Answer(text) if text == "حسابك يعرض حضورك الشخصي."));
+        assert_eq!(calls.load(Ordering::Relaxed), 3);
         server.abort();
 
-        let (agent, calls, server) = model(vec![answer("ASK_COURSE Private Prose", 12)]).await?;
+        let (agent, calls, server) = model(vec![answer("CLARIFY\nPrivate Prose", 12)]).await?;
         let (reply, _) = agent
             .respond_observed(&authorized, question, Language::Ar, &mut Context::default())
             .await?;

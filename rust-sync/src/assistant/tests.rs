@@ -1,7 +1,7 @@
 use axum::{body::Body, http};
 use serde_json::{Value, json};
 use tower::ServiceExt;
-use wartaq_agent::{Backend, Context};
+use wartaq_agent::{Backend, Context, Tool};
 
 use super::*;
 use crate::{api, auth_get_session};
@@ -88,6 +88,45 @@ async fn history(
         status,
     )
     .await
+}
+
+fn read_names(tools: &[Tool]) -> Vec<&str> {
+    let mut names: Vec<_> = tools
+        .iter()
+        .filter(|tool| super::backend::method(&tool.name) == Some("GET"))
+        .map(|tool| tool.name.as_str())
+        .collect();
+    names.sort_unstable();
+    names
+}
+
+#[test]
+fn inline_report_sizes_are_checked_in_utf8_bytes() {
+    let slots = Arc::new(Semaphore::new(1));
+    let prepare =
+        |text, html| prepare_reply(&slots, Language::En, Reply::InlineReport { text, html });
+    let text = "é".repeat(REPORT_SUMMARY_LIMIT / 2);
+    let html = format!("<p>{}a</p>", "é".repeat((REPORT_HTML_LIMIT - 7) / 2));
+    assert_eq!(text.len(), REPORT_SUMMARY_LIMIT);
+    assert_eq!(html.len(), REPORT_HTML_LIMIT);
+    let (output, _, pending) = prepare(text.clone(), html.clone()).unwrap();
+    assert!(pending.is_none());
+    assert_eq!(
+        serde_json::to_value(output).unwrap(),
+        json!({
+            "kind": "answer", "text": text, "html": html
+        })
+    );
+    for (summary, fragment) in [
+        (format!("{text}a"), html.clone()),
+        (text.clone(), format!("{html}a")),
+        (text, "<p>\0</p>".into()),
+    ] {
+        assert!(matches!(
+            prepare(summary, fragment),
+            Err(StatusCode::SERVICE_UNAVAILABLE)
+        ));
+    }
 }
 
 #[tokio::test]
@@ -181,7 +220,7 @@ async fn migrated_database_scopes_approvals_to_the_session_and_dispatches_once()
     let db = pool.get().await.unwrap();
     let ids: Vec<String> = db
         .query(
-            "SELECT gen_random_uuid()::text FROM generate_series(1, 9)",
+            "SELECT gen_random_uuid()::text FROM generate_series(1, 10)",
             &[],
         )
         .await
@@ -199,6 +238,7 @@ async fn migrated_database_scopes_approvals_to_the_session_and_dispatches_once()
         conversation,
         secondary_chat,
         second_student,
+        inline_chat,
     ] = ids.as_slice()
     else {
         panic!("missing fixture identifiers");
@@ -265,6 +305,26 @@ async fn migrated_database_scopes_approvals_to_the_session_and_dispatches_once()
     let backend = super::backend::Browser::new(&pool, ORIGIN, &session, false);
     let tools = backend.catalog().await.unwrap();
     assert!(tools.iter().any(|tool| tool.name == "sync_attendance"));
+    assert_eq!(
+        read_names(&tools),
+        [
+            "find_students",
+            "get_account",
+            "get_attendance_summary",
+            "get_course_attendance_view",
+            "get_notebook",
+            "get_profile",
+            "get_student_details",
+            "list_courses",
+        ]
+    );
+    for name in ["get_notebook", "get_attendance_summary"] {
+        let result = backend.call(name, json!({})).await.unwrap();
+        let students = result["students"].as_array().unwrap();
+        assert_eq!(students.len(), 1, "{name}");
+        assert_eq!(students[0]["studentId"], **student);
+    }
+    assert!(backend.call("get_admin_board", json!({})).await.is_err());
     assert!(
         !tools
             .iter()
@@ -290,18 +350,24 @@ async fn migrated_database_scopes_approvals_to_the_session_and_dispatches_once()
         .unwrap()
         .unwrap();
     let student_backend = super::backend::Browser::new(&pool, ORIGIN, &student_session, false);
+    assert_eq!(
+        read_names(&student_backend.catalog().await.unwrap()),
+        ["get_account", "get_my_attendance", "get_profile"],
+    );
     assert!(
         student_backend
             .call("get_my_attendance", json!({}))
             .await
             .is_ok()
     );
-    assert!(
-        student_backend
-            .call("find_students", json!({}))
-            .await
-            .is_err()
-    );
+    for name in [
+        "find_students",
+        "get_notebook",
+        "get_attendance_summary",
+        "get_admin_board",
+    ] {
+        assert!(student_backend.call(name, json!({})).await.is_err());
+    }
 
     let mut public = request(&proposal, teacher, teacher);
     *public.uri_mut() = "/mcp".parse().unwrap();
@@ -559,6 +625,124 @@ async fn migrated_database_scopes_approvals_to_the_session_and_dispatches_once()
     .await;
     assert_eq!(event_count().await, 1);
 
+    let mut report_question = ask_for(
+        inline_chat,
+        "give me a small HTML report of attendance for Assistant Alpha on 2026-12-01",
+    );
+    report_question["revision"] = json!(0);
+    let inline = send(
+        &route,
+        request(&report_question, teacher, teacher),
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(inline["kind"], "answer");
+    let html = inline["html"]
+        .as_str()
+        .unwrap_or_else(|| panic!("missing fallback report: {inline}"));
+    assert!(
+        html.contains("<table>") && html.contains("Assistant Learner"),
+        "{html}"
+    );
+    assert!(
+        html.contains("2026-12-01") && html.contains("Present"),
+        "{html}"
+    );
+    let summary = inline["text"].as_str().unwrap();
+    assert!(!summary.contains('<'));
+    assert!(summary.len() <= REPORT_SUMMARY_LIMIT && html.len() <= REPORT_HTML_LIMIT);
+    assert!(inline.get("approvalId").is_none());
+    assert_eq!(event_count().await, 1);
+    let feedback_id = inline["feedbackId"].as_str().expect("report feedback ID");
+    assert!(ledger::valid_uuid(feedback_id));
+    let open_inline = || json!({"action":"open","conversationId":inline_chat});
+    let reopened = history(
+        &restarted,
+        open_inline(),
+        second_token,
+        teacher,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(reopened["chat"], inline["chat"]);
+    assert_eq!(reopened["messages"][1]["kind"], "answer");
+    assert_eq!(reopened["messages"][1]["text"], inline["text"]);
+    assert_eq!(reopened["messages"][1]["html"], inline["html"]);
+    assert_eq!(reopened["messages"][1]["feedbackId"], feedback_id);
+    assert!(reopened["messages"][1].get("approvalId").is_none());
+    let preview = summary.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert_eq!(
+        reopened["chat"]["preview"],
+        preview.chars().take(160).collect::<String>()
+    );
+    let listed = history(&restarted, list(), second_token, teacher, StatusCode::OK).await;
+    assert_eq!(listed["chats"][0], reopened["chat"]);
+    let (context, diagnostics): (Value, Value) = {
+        let row = db
+            .query_one(
+                "SELECT c.context, to_jsonb(q) FROM assistant_chats c
+             JOIN assistant_quality_events q ON q.chat_id = c.id WHERE c.id = $1::text::uuid",
+                &[inline_chat],
+            )
+            .await
+            .unwrap();
+        (row.get(0), row.get(1))
+    };
+    assert!(!context.to_string().contains("<article>"));
+    assert_eq!(diagnostics["provider"], "none");
+    let diagnostics = diagnostics.to_string();
+    assert!(!diagnostics.contains("<article>") && !diagnostics.contains("Assistant Alpha"));
+    let rating = json!({"action":"rate","feedbackId":feedback_id,"rating":"up"});
+    send(
+        &restarted,
+        request_at("/api/assistant/quality", &rating, second_token, teacher),
+        StatusCode::OK,
+    )
+    .await;
+    let rated = history(
+        &restarted,
+        open_inline(),
+        second_token,
+        teacher,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(rated["messages"][1]["rating"], "up");
+    history(
+        &restarted,
+        open_inline(),
+        student_user,
+        student_user,
+        StatusCode::NOT_FOUND,
+    )
+    .await;
+    send(
+        &restarted,
+        request(&report_question, second_token, teacher),
+        StatusCode::CONFLICT,
+    )
+    .await;
+    db.execute(
+        "UPDATE app_accounts SET expires_at = now() - interval '1 minute' WHERE auth_user_id = $1",
+        &[teacher],
+    )
+    .await
+    .unwrap();
+    history(
+        &restarted,
+        open_inline(),
+        second_token,
+        teacher,
+        StatusCode::UNAUTHORIZED,
+    )
+    .await;
+    db.execute(
+        "UPDATE app_accounts SET expires_at = NULL WHERE auth_user_id = $1",
+        &[teacher],
+    )
+    .await
+    .unwrap();
+
     let question = "Mark Assistant Learner absent in Assistant Alpha on 2026-12-01";
     let Reply::Approval { draft, .. } = Agent::without_model()
         .respond(&backend, question, Language::En, &mut Context::default())
@@ -779,6 +963,14 @@ async fn migrated_database_scopes_approvals_to_the_session_and_dispatches_once()
     assert_eq!(backend.revalidate().await, Err(StatusCode::UNAUTHORIZED));
     history(
         &restarted,
+        open_inline(),
+        second_token,
+        teacher,
+        StatusCode::NOT_FOUND,
+    )
+    .await;
+    history(
+        &restarted,
         open(),
         second_token,
         teacher,
@@ -834,27 +1026,38 @@ async fn migrated_database_scopes_approvals_to_the_session_and_dispatches_once()
         .unwrap();
     let admin_backend = super::backend::Browser::new(&pool, ORIGIN, &admin, true);
     let admin_tools = admin_backend.catalog().await.unwrap();
-    assert!(
-        admin_tools
-            .iter()
-            .any(|tool| tool.name == "export_course_report")
+    assert_eq!(
+        read_names(&admin_tools),
+        [
+            "export_course_report",
+            "find_students",
+            "get_account",
+            "get_admin_board",
+            "get_attendance_summary",
+            "get_course_attendance_view",
+            "get_course_workflow",
+            "get_notebook",
+            "get_notebook_history",
+            "get_profile",
+            "get_student_details",
+            "list_courses",
+        ]
     );
-    assert!(
-        !admin_tools
-            .iter()
-            .any(|tool| tool.name == "reset_account_password")
-    );
-    assert!(
-        admin_backend
-            .call(
-                "reset_account_password",
-                json!({
-                    "input":{"authUserId":student_user}
-                })
-            )
-            .await
-            .is_err()
-    );
+    for name in ["get_notebook", "get_attendance_summary", "get_admin_board"] {
+        let result = admin_backend.call(name, json!({})).await.unwrap();
+        assert!(result["students"].is_array(), "{name}");
+    }
+    for name in [
+        "disable_account",
+        "grant_account",
+        "invite_accounts",
+        "open_password_reset",
+        "reset_account_password",
+        "verify_account_phone",
+    ] {
+        assert!(!admin_tools.iter().any(|tool| tool.name == name), "{name}");
+        assert!(admin_backend.call(name, json!({})).await.is_err(), "{name}");
+    }
     let report = admin_backend
         .call(
             "export_course_report",
@@ -1130,6 +1333,66 @@ async fn migrated_history_survives_switching_chats_and_rate_limits_without_evict
             .len(),
         128
     );
+
+    // Put the transcript exactly at its preflight limit, then persist an ask
+    // that maximizes both UTF-8 question bytes and report JSONB escaping.
+    db.execute(
+        "WITH message AS (SELECT jsonb_build_object(
+             'kind','answer','text','','at','2026-12-01T00:00:00.000Z'
+         ) AS empty)
+         UPDATE assistant_chats SET messages = jsonb_build_array(jsonb_set(
+             empty, '{text}', to_jsonb(repeat('x', 1048576 - $2 - octet_length(jsonb_build_array(empty)::text)))
+         )) FROM message WHERE id = $1::text::uuid",
+        &[first_chat, &chats::TURN_STORAGE_RESERVE],
+    ).await.unwrap();
+    let identity = BrowserSession::authenticate(&pool, user.clone(), user)
+        .await
+        .unwrap()
+        .unwrap();
+    let chat = chats::Chat::new(&identity, first_chat);
+    {
+        let mut writer = pool.get().await.unwrap();
+        let tx = writer.transaction().await.unwrap();
+        let (position, context) = chat.start(&tx, Some(revision), false).await.unwrap();
+        let (_, report, _) = prepare_reply(
+            &Arc::new(Semaphore::new(1)),
+            Language::En,
+            Reply::InlineReport {
+                text: "\"".repeat(REPORT_SUMMARY_LIMIT),
+                html: format!("<p>{}</p>", "\"".repeat(REPORT_HTML_LIMIT - 7)),
+            },
+        )
+        .unwrap();
+        let question =
+            chats::Message::display(chats::Kind::Question, &"界".repeat(1000), Language::En);
+        chat.finish_ask(&tx, position, Some(([question, report], &context)))
+            .await
+            .unwrap()
+            .unwrap();
+        tx.commit().await.unwrap();
+    }
+    revision += 1;
+    follow["revision"] = json!(revision);
+    send(
+        &resumed,
+        request(&follow, user, user),
+        StatusCode::TOO_MANY_REQUESTS,
+    )
+    .await;
+    let mut private = ask_for(first_chat, "My password is synthetic-fixture");
+    private["revision"] = json!(revision);
+    let private = send(&resumed, request(&private, user, user), StatusCode::OK).await;
+    assert!(private.get("html").is_none());
+    assert!(private.get("chat").is_none());
+    let transcript_revision: i32 = db
+        .query_one(
+            "SELECT revision FROM assistant_chats WHERE id = $1::text::uuid",
+            &[first_chat],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(transcript_revision, revision);
 
     db.execute(
         r#"DELETE FROM neon_auth."user" WHERE id = $1::text::uuid"#,

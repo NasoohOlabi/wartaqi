@@ -1,15 +1,15 @@
-use super::{Language, clean_words, matches};
+use super::{Allowed, Language, Name, clean_words, intent, matches, requests_write};
 
 pub(super) fn inline_report(lang: Language, telegram: bool) -> &'static str {
     if telegram {
         lang.text(
-            "The Wartaq site can show an inline table of recorded session attendance. Here I can share the report as text. I can’t run or render arbitrary HTML.",
-            "يعرض موقع وارتق جدولاً ضمن المحادثة للحضور المسجّل. هون فيني أعرض التقرير كنص. ما فيني شغّل أو أعرض HTML مخصّص.",
+            "The Wartaq site can show a formatted report in the chat. Here I can share reports as text, and eligible accounts can request a course workbook.",
+            "يعرض موقع وارتق التقرير منسّقاً ضمن المحادثة. هون فيني أعرضه كنص، والحسابات المخوّلة فيها تطلب ملف Excel للدورة.",
         )
     } else {
         lang.text(
-            "On the Wartaq site, I can show an inline table from recorded session attendance. I can’t run or render arbitrary HTML.",
-            "على موقع وارتق، فيني أعرض جدولاً ضمن المحادثة من سجل حضور الجلسة. ما فيني شغّل أو أعرض HTML مخصّص.",
+            "Yes. I can show an inline HTML report here using the attendance records you can access.",
+            "نعم، فيني أعرض تقرير HTML هون بالمحادثة من سجلات الحضور المتاحة إلك.",
         )
     }
 }
@@ -35,7 +35,93 @@ pub(super) fn account(lang: Language, telegram: bool) -> &'static str {
     }
 }
 
-pub(super) fn canned(question: &str, lang: Language, telegram: bool) -> Option<&'static str> {
+pub(super) fn greeting(subject: &str) -> bool {
+    matches(
+        r"^(?:hi|hello|hey|salam|مرحبا|اهلا|هلا|السلام عليكم|سلام|صباح الخير|مسا الخير)$",
+        subject,
+    )
+}
+
+pub(super) fn fallback_help(
+    question: &str,
+    lang: Language,
+    telegram: bool,
+    catalog: &[Allowed],
+) -> Option<String> {
+    let subject = intent::words(question);
+    let has = |name| catalog.iter().any(|tool| tool.name == name);
+    if requests_write(question) || intent::inline_report(&subject) {
+        return None;
+    }
+    if intent::asks_about_html(&subject) {
+        return Some(
+            if has(Name::GetCourseAttendanceView) && has(Name::ListCourses) {
+                inline_report(lang, telegram)
+            } else {
+                no_html(lang)
+            }
+            .into(),
+        );
+    }
+    if matches(
+        r"^(?:what can (?:you|this bot) do|help(?: me)?|شو بتقدر تعمل|شو فيني اعمل)$",
+        &subject,
+    ) {
+        let capabilities = [
+            (
+                Name::GetMyAttendance,
+                "Show your own attendance.",
+                "عرض سجل حضورك.",
+            ),
+            (Name::ListCourses, "List your courses.", "عرض دوراتك."),
+            (
+                Name::GetCourseAttendanceView,
+                "Check a course session.",
+                "مراجعة حضور جلسة.",
+            ),
+            (
+                Name::FindStudents,
+                "Find students in your roster.",
+                "البحث عن الطلاب ضمن سجلك.",
+            ),
+        ];
+        let mut lines: Vec<_> = capabilities
+            .into_iter()
+            .filter(|(name, _, _)| has(*name))
+            .map(|(_, en, ar)| lang.text(en, ar))
+            .collect();
+        if telegram {
+            lines.push(lang.text("Open /menu for more options.", "افتح /menu للمزيد."));
+        }
+        return Some(if lines.is_empty() {
+            lang.text("Ask for help using Wartaq.", "اسأل عن استخدام وارتق.")
+                .into()
+        } else {
+            lines.join(" ")
+        });
+    }
+    if matches(
+        r"\b(password|passcode|sign in phone|verification code)\b|كلم[ةه] (?:السر|المرور)|رقم الدخول|رمز التحقق",
+        &subject,
+    ) {
+        return Some(
+            canned(question, lang, telegram)
+                .unwrap_or_else(|| account(lang, telegram))
+                .into(),
+        );
+    }
+    if (intent::is_attendance(&subject) && !intent::guidance(&subject))
+        || matches(
+            r"\bhow (?:many|much|often)\b|\bcan (?:i|you) see\b|قديش|كم (?:مرة|عدد)",
+            &subject,
+        )
+    {
+        return None;
+    }
+    canned(question, lang, telegram).map(str::to_owned)
+}
+
+fn canned(question: &str, lang: Language, telegram: bool) -> Option<&'static str> {
     let question = clean_words(question);
     let guidance = |en, ar, web_en, web_ar| {
         if telegram {
@@ -44,10 +130,7 @@ pub(super) fn canned(question: &str, lang: Language, telegram: bool) -> Option<&
             lang.text(web_en, web_ar)
         }
     };
-    if matches(
-        r#"^(hi|hello|hey|salam|مرحبا|اهلا|هلا|السلام عليكم|سلام|صباح الخير|مسا الخير)$"#,
-        &question,
-    ) {
+    if greeting(&question) {
         return Some(guidance(
             r#"Hello! Ask me about using Wartaq, or open /menu to get started."#,
             r#"أهلاً! اسألني عن استخدام وارتق، أو افتح /menu لنبدأ."#,
@@ -62,17 +145,6 @@ pub(super) fn canned(question: &str, lang: Language, telegram: bool) -> Option<&
         return Some(lang.text(
             r#"The assistant uses the text of some questions to choose where to look. Leave out passwords, codes and phone numbers. Students can only see their own attendance."#,
             r#"يستخدم المساعد نص بعض الأسئلة ليحدد أين يبحث. لا ترسل كلمات المرور أو الرموز أو أرقام الهاتف. الطالب يشوف سجل حضوره فقط."#,
-        ));
-    }
-    if matches(
-        r#"^(what can (?:you|this bot) do|help(?: me)?|شو بتقدر تعمل|شو فيني اعمل)$"#,
-        &question,
-    ) {
-        return Some(guidance(
-            r#"Ask how to sign in or use Wartaq. If you’re a student, try “Show my attendance”. Staff can list courses or search for a student. Open /menu for more options."#,
-            r#"اسأل كيف تسجّل الدخول أو تستخدم وارتق. إذا كنت طالباً، جرّب «أرني سجل حضوري». يمكن للمعلمين والمسؤولين عرض الدورات أو البحث عن طالب. افتح /menu للمزيد."#,
-            "Ask how to use Wartaq. If you’re a student, try “Show my attendance”. Staff can list courses or search for a student.",
-            "اسأل كيف تستخدم وارتق. إذا كنت طالباً فجرّب «أرني سجل حضوري». يمكن للمعلمين والمسؤولين عرض الدورات أو البحث عن طالب.",
         ));
     }
     if matches(r#"\bcancel\b|الغي الخطوه|الغي العمليه|كيف بلغي"#, &question)

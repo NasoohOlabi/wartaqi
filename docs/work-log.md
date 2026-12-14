@@ -3514,3 +3514,11 @@ The original case passed five local repetitions, so the exact CI timing was not 
 The requested agent SDK enables insertion-ordered JSON across the Rust server. The packed attendance equivalence test caught a byte-order change. Sort the canonical event and version-one catalog edit receipt input explicitly so older clients and retries keep their original identities. No stored events or receipts changed.
 
 All 81 locked web tests passed against disposable PostgreSQL with the SDK installed, including packed attendance and an enrollment retry with reordered fields. The signed-in teacher and student browser journey passed against the Rust server. No production records were used.
+
+## 2026-12-14 05:51 Asia/Damascus - Run the shared assistant through the Agents SDK and render inline reports
+
+The owner reported that multi-step questions stopped at a course list and asked for an established OpenAI-compatible harness with reports in chat. Integrated the community Rust port of the OpenAI Agents SDK for site and Telegram. It can select among the signed-in account's Wartaq tools, combine current reads, recover from invalid calls and use recent context. Added bounded projections, full-session attendance counts and a regression for stopping after course discovery. Private account operations stay outside the assistant. Writes still need separate confirmation.
+
+The site validates generated HTML in Rust, renders an allowlisted set of React elements, and restores reports with copy and feedback in saved chats. Telegram keeps plain text. Migration 038 extends the metadata tool list for both versions during rollout.
+
+The release gate passed with 233 unit tests, 11 quality tests and 454 browser cases. It skipped 25 optional unit tests and 10 browser cases. The locked GNU suites passed with 67 agent, 81 web, 28 Telegram and one common test. Replayed migration 038 on disposable PostgreSQL. Verified the Rust browser sync journey separately. A signed-in synthetic teacher requested an Arabic comparison through the real Rust server and a loopback model. The assistant read both dates, rendered a table and percentage meter, and reopened the report from history. No paid provider requests, real chat content or physical devices were used for testing. Production checks follow the merge.

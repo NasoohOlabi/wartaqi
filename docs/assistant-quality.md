@@ -1,5 +1,7 @@
 # Assistant quality review
 
+The collector accepts both `wartaq_agent_v1` and `wartaq_agent_v2` during the seven-day retention window. Version 2 uses the SDK runner. A report is identified by the `report` feature. The tool list includes only dispatched Wartaq operations. Neither the HTML nor the summary is part of the quality event.
+
 Run the collector from the repository root with Node.js 24 and the installed dependencies. Use the same host and OS account for each scheduled T3 run. Live modes use that account’s existing AppSuite Railway CLI and SSH access.
 
 ```powershell

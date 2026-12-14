@@ -10,7 +10,11 @@ use serde_json::{Value, json};
 
 use crate::{
     Result,
-    model::{WrongTool, check_provider_status, usage_tokens},
+    model::{
+        MAX_ANSWER, MAX_ARGUMENT_BYTES, MAX_OUTPUT_TOKENS, MAX_REPORT_TOKENS,
+        MAX_TOOL_ARGUMENT_BYTES, REPORT_TOOL, REQUEST_TIMEOUT, WrongTool, check_provider_status,
+        usage_tokens,
+    },
     observation::Recorder,
     tools::Name,
 };
@@ -47,7 +51,6 @@ const SELECTABLE_MODELS: &[ModelOptions] = &[
     },
 ];
 const MAX_RESPONSE_BYTES: usize = 256 * 1024;
-const MAX_ARGUMENT_BYTES: usize = 16_000;
 
 /// OpenAI settings accepted for a single assistant turn.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -119,9 +122,21 @@ pub(crate) struct OpenAi {
     http: Client,
     configuration: Configuration,
     authorization: header::HeaderValue,
+    #[cfg(test)]
+    endpoint: Option<String>,
 }
 
 impl OpenAi {
+    #[cfg(test)]
+    pub(crate) fn for_test(endpoint: String) -> Self {
+        Self {
+            http: Client::builder().no_proxy().build().unwrap(),
+            configuration: Configuration::Environment(DEFAULT_MODEL.into()),
+            authorization: header::HeaderValue::from_static("Bearer fixture-key"),
+            endpoint: Some(endpoint),
+        }
+    }
+
     pub(crate) fn from_env() -> Result<Self> {
         let key = env::var("OPENAI_API_KEY").map_err(|_| "OpenAI API key unavailable")?;
         if key.is_empty() || !key.bytes().all(|byte| byte.is_ascii_graphic()) {
@@ -151,13 +166,15 @@ impl OpenAi {
             .redirect(reqwest::redirect::Policy::none())
             .retry(reqwest::retry::never())
             .connect_timeout(Duration::from_secs(4))
-            .timeout(Duration::from_secs(15))
+            .timeout(REQUEST_TIMEOUT)
             .build()
             .map_err(|_| "OpenAI HTTP client unavailable")?;
         Ok(Self {
             http,
             configuration: Configuration::Environment(model),
             authorization,
+            #[cfg(test)]
+            endpoint: None,
         })
     }
 
@@ -192,6 +209,8 @@ impl OpenAi {
             http: self.http.clone(),
             configuration: Configuration::Override(selection.clone()),
             authorization: self.authorization.clone(),
+            #[cfg(test)]
+            endpoint: self.endpoint.clone(),
         })
     }
 
@@ -202,7 +221,11 @@ impl OpenAi {
         replay: &mut Replay,
         observation: &mut Recorder,
     ) -> Result<Value> {
-        self.propose_at(ENDPOINT, messages, definitions, replay, observation)
+        #[cfg(not(test))]
+        let endpoint = ENDPOINT;
+        #[cfg(test)]
+        let endpoint = self.endpoint.as_deref().unwrap_or(ENDPOINT);
+        self.propose_at(endpoint, messages, definitions, replay, observation)
             .await
     }
 
@@ -301,7 +324,7 @@ fn response_request(
             .ok_or("invalid agent tool description")?;
         let parameters = &function["parameters"];
         if definition["type"] != "function"
-            || Name::deserialize(&function["name"]).is_err()
+            || (name != REPORT_TOOL && Name::deserialize(&function["name"]).is_err())
             || parameters["type"] != "object"
             || !names.insert(name)
         {
@@ -357,7 +380,7 @@ fn response_request(
                 let name = function["name"]
                     .as_str()
                     .ok_or("invalid agent function call")?;
-                let arguments = arguments(&function["arguments"])?;
+                let arguments = arguments(name, &function["arguments"])?;
                 if call["type"] != "function" || !names.contains(name) || !seen_calls.insert(id) {
                     return Err("invalid agent tool call history".into());
                 }
@@ -378,13 +401,18 @@ fn response_request(
         return Err("missing agent tool result".into());
     }
 
+    let output_tokens = if names.contains(REPORT_TOOL) {
+        MAX_REPORT_TOKENS
+    } else {
+        MAX_OUTPUT_TOKENS
+    };
     let mut request = json!({
         "model": configuration.name(),
         "input": input,
         "tools": tools,
         "tool_choice": "auto",
         "parallel_tool_calls": false,
-        "max_output_tokens": 700,
+        "max_output_tokens": output_tokens,
         "store": false,
         "background": false,
     });
@@ -398,7 +426,7 @@ fn response_request(
                 request["reasoning"]["mode"] = json!("pro");
             }
             if selection.effort != "none" {
-                request["max_output_tokens"] = json!(8192);
+                request["max_output_tokens"] = json!(MAX_REPORT_TOKENS);
             }
         }
         Configuration::Environment(_) => {}
@@ -416,13 +444,17 @@ fn call_id(value: &Value) -> Result<&str> {
         .ok_or_else(|| "invalid OpenAI tool call ID".into())
 }
 
-fn arguments(value: &Value) -> Result<&str> {
+fn arguments<'a>(name: &str, value: &'a Value) -> Result<&'a str> {
+    let limit = if name == REPORT_TOOL {
+        MAX_ARGUMENT_BYTES
+    } else {
+        MAX_TOOL_ARGUMENT_BYTES
+    };
+    // The local dispatcher validates JSON and may let the runner retry a
+    // malformed call. Preserve the provider's original arguments in replay.
     value
         .as_str()
-        .filter(|args| {
-            args.len() <= MAX_ARGUMENT_BYTES
-                && serde_json::from_str::<Value>(args).is_ok_and(|args| args.is_object())
-        })
+        .filter(|args| args.len() <= limit)
         .ok_or_else(|| "invalid OpenAI function arguments".into())
 }
 
@@ -475,7 +507,7 @@ fn assistant_message(response: &Value, tools: &[Value]) -> Result<(Value, Vec<Va
                 if !tools.iter().any(|tool| tool["name"] == name) {
                     return Err(WrongTool.into());
                 }
-                let arguments = arguments(&item["arguments"])?;
+                let arguments = arguments(name, &item["arguments"])?;
                 call = Some(json!({
                     "id": id, "type": "function",
                     "function": {"name": name, "arguments": arguments},
@@ -499,7 +531,7 @@ fn assistant_message(response: &Value, tools: &[Value]) -> Result<(Value, Vec<Va
             _ => return Err("unsupported OpenAI output item".into()),
         }
     }
-    if text.encode_utf16().count() > 4000 || (text.trim().is_empty() && call.is_none()) {
+    if text.encode_utf16().count() > MAX_ANSWER || (text.trim().is_empty() && call.is_none()) {
         return Err("invalid OpenAI assistant message".into());
     }
     if call.is_none() {
@@ -551,6 +583,7 @@ mod tests {
             http: Client::builder().no_proxy().build().unwrap(),
             configuration: Configuration::Environment(model.into()),
             authorization: header::HeaderValue::from_static("Bearer fixture-key"),
+            endpoint: None,
         }
     }
 
@@ -832,7 +865,7 @@ mod tests {
             assert!(request.get(field).is_none());
         }
         assert_eq!(request["reasoning"]["effort"], "none");
-        assert_eq!(request["max_output_tokens"], 700);
+        assert_eq!(request["max_output_tokens"], MAX_OUTPUT_TOKENS);
         assert_eq!(request["include"], json!(["reasoning.encrypted_content"]));
         let legacy = environment_request("gpt-4.1", &[], &[]).unwrap();
         assert!(legacy.get("reasoning").is_none());
@@ -958,7 +991,7 @@ mod tests {
         assert!(assistant_message(&incomplete, tools).is_err());
         for (field, invalid) in [
             ("name", json!("run_shell")),
-            ("arguments", json!("[]")),
+            ("arguments", json!([])),
             ("caller", json!({"type": "program"})),
             ("async", json!(true)),
         ] {
