@@ -52,6 +52,10 @@ for (const language of ['en', 'ar']) {
     const sort = page.getByRole('button', { name: sortLabel, exact: true })
     const copy = page.getByRole('button', { name: ar ? 'نسخ الرابط' : 'Copy link', exact: true })
     const menu = page.getByRole('dialog', { name: sortLabel })
+    const more = menu.getByRole('button', {
+      name: ar ? 'المزيد من خيارات الفرز' : 'More sort options',
+      exact: true,
+    })
     const close = menu.getByRole('button', { name: ar ? 'إغلاق' : 'Close', exact: true })
     const reset = menu.getByRole('button', {
       name: ar ? 'إعادة ضبط الفرز' : 'Reset sort',
@@ -87,7 +91,11 @@ for (const language of ['en', 'ar']) {
     const teacherLink = await page.evaluate(() => navigator.clipboard.readText())
 
     await sort.click()
+    await expect(clear).toBeHidden()
+    await more.click()
     await expect(clear).toBeDisabled()
+    await page.keyboard.press('Escape')
+    await expect(more).toBeFocused()
     await removeFirst.click()
     await expect(rows).toHaveText(nameOrder)
     await page.reload()
@@ -100,21 +108,35 @@ for (const language of ['en', 'ar']) {
     await add.selectOption('student')
     await direction.click()
     await expect(rows).toHaveText(savedOrder)
-    await save.click()
-    await expect(menu.getByText(ar ? 'تم حفظ الفرز الافتراضي' : 'Default sort saved')).toBeVisible()
-    for (const action of [save, clear]) {
-      const bounds = await action.boundingBox()
-      if (!bounds) throw new Error('Expected a visible default sort action')
-      expect(bounds.width).toBeGreaterThanOrEqual(44)
-      expect(bounds.height).toBeGreaterThanOrEqual(44)
+    await expect(direction).toHaveText(ar ? 'تنازلي' : 'Descending')
+    const checkLayout = async () => {
+      expect(await menu.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+      for (const action of await menu.getByRole('button').all()) {
+        const bounds = await action.boundingBox()
+        expect(bounds?.width).toBeGreaterThanOrEqual(44)
+        expect(bounds?.height).toBeGreaterThanOrEqual(44)
+      }
     }
-    expect(await menu.evaluate((element) => element.scrollWidth)).toBeLessThanOrEqual(
-      await menu.evaluate((element) => element.clientWidth),
-    )
+    await checkLayout()
+    const rules = menu.locator('.sort-pill')
+    const first = await rules.first().boundingBox()
+    const second = await rules.nth(1).boundingBox()
+    if (!first || !second) throw new Error('Expected two visible sort rows')
+    expect(second.y).toBeGreaterThanOrEqual(first.y + first.height)
+    expect(second.width).toEqual(first.width)
+    await expect(save).toBeHidden()
+    await page.screenshot({ path: testInfo.outputPath('ordered-sort.png') })
+    await more.click()
+    await checkLayout()
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
       width,
     )
     await page.screenshot({ path: testInfo.outputPath('attendance-default-sort.png') })
+    await save.click()
+    await expect(direction).toBeVisible()
+    const confirmation = menu.getByText(ar ? 'تم حفظ الفرز الافتراضي' : 'Default sort saved')
+    await expect(confirmation).toBeVisible()
+    await expect(confirmation).toBeHidden()
 
     await page.goto(teacherLink)
     await expect(rows).toHaveText(teacherOrder)
@@ -170,6 +192,7 @@ for (const language of ['en', 'ar']) {
     await sort.click()
     await reset.click()
     await expect(rows).toHaveText(savedOrder)
+    await more.click()
     await clear.click()
     await expect(
       menu.getByText(ar ? 'تم مسح الفرز الافتراضي' : 'Default sort cleared'),

@@ -1059,30 +1059,62 @@
   outline: 2px solid #007d8d;
   outline-offset: 2px;
 }
-.sort-popup-content {
+.sort-popup {
+  width: min(26rem, calc(100vw - 1rem));
+  padding: 0.5rem;
+  border-radius: 0.875rem;
+}
+.sort-popup-header {
+  margin-bottom: 0;
+}
+.sort-popup-header strong {
+  margin-inline-end: auto;
+  padding-inline-start: 0.5rem;
+}
+.sort-footer {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 0.3rem;
-}
-.sort-default-actions {
-  display: flex;
   flex-wrap: wrap;
-  gap: 0.3rem;
-  margin-block-start: 0.5rem;
-  border-block-start: 1px solid var(--dark-border, #cde1df);
+  justify-content: space-between;
+  gap: 0.25rem;
+  padding-block-start: 0.25rem;
 }
-.sort-default-actions button {
+.sort-reset {
+  gap: 0.35rem;
+  margin-inline-start: auto;
   padding-inline: 0.5rem;
   font-weight: 600;
 }
-.sort-default-actions button:disabled {
+.sort-secondary-actions {
+  display: grid;
+}
+.sort-popup .sort-secondary-actions button {
+  justify-content: flex-start;
+  gap: 0.5rem;
+  padding-inline: 0.5rem;
+  text-align: start;
+  font-weight: 600;
+}
+.sort-popup .sort-secondary-actions button:disabled {
   background: transparent;
   cursor: default;
   opacity: 0.55;
 }
-.sort-default-status:empty {
+.sort-help-text,
+.sort-status {
   margin: 0;
+  font-size: 0.875rem;
+}
+.sort-help-text,
+.sort-status:not(:empty) {
+  padding: 0.5rem;
+}
+.sort-status:not(:empty) {
+  color: var(--dark-muted, #536d71);
+}
+.sort-popup button svg,
+.sort-popup .sort-add svg {
+  flex: none;
 }
 .filter-popup-content {
   display: flex;
@@ -1108,47 +1140,52 @@
 .filter-reset {
   gap: 0.35rem;
 }
-.sort-toolbar-label,
-.sort-pill,
-.sort-add {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.35rem;
-}
-.sort-toolbar-label {
-  color: #004d57;
-  font-weight: 600;
-  margin-inline-end: 0.3rem;
-}
 .sort-pill {
-  background: #eef8f7;
-  border: 1px solid #cde1df;
-  border-radius: 0.65rem;
-  gap: 0;
-  color: #004d57;
-  max-width: 100%;
+  display: grid;
+  grid-template-columns: 44px auto minmax(0, 1fr) fit-content(45%) 44px;
+  align-items: center;
+  gap: 0.25rem;
+  padding-block: 0.125rem;
+  border-block-end: 1px solid var(--dark-border, #e1ecec);
+  font-size: 0.875rem;
 }
 .sort-pill.is-dragging {
+  background: var(--dark-raised, white);
   opacity: 0.7;
   box-shadow: 0 4px 12px #004d5733;
 }
 .sort-pill-label {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.35rem;
+  overflow-wrap: anywhere;
   font-weight: 600;
+}
+.sort-direction {
+  gap: 0.25rem;
+  padding-inline: 0.25rem;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+.sort-direction span {
+  min-width: 0;
+}
+@media (max-width: 360px) {
+  .sort-pill {
+    gap: 0.125rem;
+  }
+  .sort-popup .sort-direction {
+    font-size: 0.8125rem;
+    padding-inline: 0;
+  }
 }
 .sort-toolbar .sort-add {
   flex-direction: row;
 }
 .sort-pill-number {
-  color: #007d8d;
-  font-size: 0.8em;
+  color: var(--dark-muted, #536d71);
+  font-size: 0.8125rem;
+  margin-inline-end: 0.25rem;
 }
 .sort-toolbar button,
-.sort-pill button,
-.sort-add,
-.sort-help {
+.sort-add {
   min-width: 44px;
   min-height: 44px;
   display: inline-flex;
@@ -1165,10 +1202,14 @@
   border-radius: 0.5rem;
 }
 .sort-toolbar button:focus-visible,
-.sort-add:focus-within,
-.sort-help:focus-visible {
+.sort-add:focus-within {
   outline: 2px solid #007d8d;
   outline-offset: 2px;
+}
+.sort-popup button:focus-visible,
+.sort-popup .sort-add:focus-within {
+  outline: 2px solid var(--dark-accent, #007d8d);
+  outline-offset: -2px;
 }
 .sort-grip {
   cursor: grab !important;
@@ -1181,7 +1222,6 @@
   position: relative;
   gap: 0.25rem;
   padding: 0 0.5rem;
-  border: 1px dashed #a5c8ca;
   border-radius: 0.5rem;
   font-weight: 600;
 }
@@ -1189,21 +1229,9 @@
   position: absolute;
   inset: 0;
   width: 100%;
+  height: 100%;
   opacity: 0;
   cursor: pointer;
-}
-.sort-help {
-  cursor: help;
-}
-
-.sort-help-popover {
-  max-width: min(22rem, calc(100vw - 2rem));
-  padding: 1rem;
-  border: 1px solid #cde1df;
-  border-radius: 0.65rem;
-  color: #004d57;
-  background: white;
-  box-shadow: 0 6px 24px #004d5726;
 }
 
 /* Saved grade outcomes retain contrast on both desktop rows and mobile cards. */

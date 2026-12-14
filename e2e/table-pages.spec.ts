@@ -848,6 +848,9 @@ test('compact roster opens by student name and sorts from its toolbar', async ({
     }
     await sort.click()
     await page
+      .getByRole('button', { name: ar ? 'المزيد من خيارات الفرز' : 'More sort options' })
+      .click()
+    await page
       .getByRole('button', { name: ar ? 'مسح الفرز والتصفية' : 'Clear sort and filters' })
       .click()
     await page.keyboard.press('Escape')
@@ -1137,7 +1140,7 @@ test('grade sorting is numeric, keeps drafts, and ignores stale filters', async 
   await expect(sortTrigger).toBeFocused()
   await sortTrigger.click()
   await page.mouse.click(2, 2)
-  await expect(page.getByRole('button', { name: 'Sort help' })).toBeHidden()
+  await expect(page.getByRole('dialog', { name: 'Sort options' })).toBeHidden()
   await sortFromToolbar(page, { column: 'practical' })
   await expect(names).toHaveText(['Delta', 'Zulu', 'Alpha', 'Charlie', 'Echo'])
   await expect(page.locator('.sort-pill').first()).toBeHidden()
@@ -1404,6 +1407,7 @@ test('multi-sort priority, URL state, and reset', async ({ page }, testInfo) => 
   await expect(
     page.getByRole('button', { name: 'Reorder First name' }),
   ).toHaveAccessibleDescription(/Press Space/)
+  await page.getByRole('button', { name: 'More sort options' }).click()
   await page.getByRole('button', { name: 'Sort help' }).click()
   await expect(page.getByText('Keyboard: Space to grab and drop', { exact: false })).toBeVisible()
   await page.keyboard.press('Escape')
@@ -1453,18 +1457,9 @@ test('multi-sort priority, URL state, and reset', async ({ page }, testInfo) => 
   await expect(names).toHaveText(['Echo', 'Zulu', 'Delta', 'Charlie', 'Alpha'])
   const grip = page.getByRole('button', { name: 'Reorder First name' })
   await grip.focus()
-  const currentPill = await grip.locator('..').boundingBox()
-  const precedingPill = await page.locator('.sort-pill').first().boundingBox()
-  if (!currentPill || !precedingPill) throw new Error('Missing keyboard sort targets')
   await page.keyboard.press('Space')
   await expect(grip.locator('..')).toHaveClass(/is-dragging/)
-  await page.keyboard.press(
-    Math.abs(currentPill.y - precedingPill.y) > currentPill.height / 2
-      ? 'ArrowUp'
-      : currentPill.x > precedingPill.x
-        ? 'ArrowLeft'
-        : 'ArrowRight',
-  )
+  await page.keyboard.press('ArrowUp')
   await expect(page.locator('.sort-pill').first()).toContainText('First name')
   await page.keyboard.press('Space')
   await expect(page.locator('.sort-pill').first()).toContainText('First name')
