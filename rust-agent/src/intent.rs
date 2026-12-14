@@ -332,7 +332,7 @@ pub(super) fn lookup(
     })
 }
 
-pub(super) fn plain_session(question: &str, today: NaiveDate) -> bool {
+pub(super) fn plain_session(question: &str, today: NaiveDate, continuing: bool) -> bool {
     let clean = words(question);
     if inline_report(&clean) || file_requested(&clean) {
         return false;
@@ -347,6 +347,9 @@ pub(super) fn plain_session(question: &str, today: NaiveDate) -> bool {
         parsed.remainder.into()
     };
     let core = core.trim();
+    if continuing && (core.is_empty() || dates::date_remainder(core)) {
+        return course.is_some() || matches!(parsed.day, Day::Exact(_));
+    }
     if course.is_none()
         && matches(
             r"^(?:please )?(?:(?:show(?: me)?|check|list) )?my attendance(?: record)?$|^(?:(?:اعرض|ارني|ورجيني) )?(?:سجل )?حضوري$",
@@ -355,8 +358,7 @@ pub(super) fn plain_session(question: &str, today: NaiveDate) -> bool {
     {
         return !matches!(parsed.day, Day::Unclear);
     }
-    course.is_some()
-        && matches!(parsed.day, Day::Exact(_))
+    matches!(parsed.day, Day::Exact(_))
         && matches(
             r"^(?:please )?(?:(?:show(?: me)?|check|list) )?(?:the )?(?:session )?attendance$|^(?:who|which students) (?:attended|(?:was|were) (?:present|absent|excused|unmarked))$|^(?:(?:اعرض|ارني|ورجيني) )?(?:سجل )?(?:الحضور|حضور|الغياب|غياب)$|^مين (?:حضر|غاب|ما حضر)$",
             core,

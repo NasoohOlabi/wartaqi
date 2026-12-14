@@ -3550,3 +3550,11 @@ The release gate passed with 233 unit tests, 11 quality tests and 454 browser ca
 ## 2026-12-14 08:37 Asia/Damascus - Reconcile assistant rollout with the student registration release
 
 The new main branch had already assigned 038 to student identity. Renumbered the assistant constraint to 039, kept the SQL byte-identical to the migration already applied on Railway and preserved both sets of setup instructions. Checked the merged documentation and migration ordering. No repeat production write is needed.
+
+## 2026-12-14 08:59 Asia/Damascus - Simplify agent instructions and measure feedback scenarios
+
+The owner asked how closely the runner follows upstream and whether it understands natural follow-ups. Verified the pinned opai-agents-core 0.3.0 sources against the published crate. Removed required reply tags, cut the combined instructions from 619 to 118 words including the date and language header, and kept authorization and confirmation in Rust. Reuse course and date context for short corrections, accept independently authorized LM Studio read batches and build a supported session report from verified attendance if generation fails.
+
+Added an opt-in seven-case evaluation using synthetic records. All 14 downvoted turns in the reviewed seven-day metadata sample had only called list_courses. The same test file with local Bonsai 27B scored 3/7 twice on a41b2ac and 7/7 twice here. Four cases now use direct reads and three exercise inference. Scores check tool reads, names, report dates and format, with no writes. They cannot establish cell-by-cell accuracy, teacher satisfaction or Sol behavior. No OpenAI credit or private chat text was used.
+
+The release gate passed with 243 unit, 11 quality and 500 browser tests, with 27 unit and 10 browser skips. Locked GNU runs passed 69 agent, 82 web and 28 Telegram tests, including a final 10-test web assistant rerun and Telegram rerun after the report fallback. Verified browser sync and a signed-in Arabic two-date report through Rust with synthetic data and a loopback provider. Removed the disposable PostgreSQL fixture and evaluation copy. Production verification follows merge.

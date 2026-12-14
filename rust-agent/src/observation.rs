@@ -30,7 +30,7 @@ pub struct Observation {
     pub reasoning_tokens: u64,
 }
 
-// Keep this version in sync with changes to the agent's prompt.
+// The quality collector uses this version to identify the SDK harness.
 const VERSION: &str = "wartaq_agent_v2";
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -334,10 +334,6 @@ impl Recorder {
         self.intent
     }
 
-    pub(super) fn is_followup(&self) -> bool {
-        self.features.contains(&"followup")
-    }
-
     pub(super) fn finish(mut self, reply: &Reply) -> Observation {
         match reply {
             Reply::Approval { .. } => self.features.push("approval"),
@@ -494,7 +490,7 @@ mod tests {
     async fn observes_executed_tools_and_usage_without_private_content() -> Result<()> {
         let (agent, calls, server) = model(vec![
             call("list_courses", json!({}), 17),
-            answer("RECORDS list_courses\nPrivate Answer Marker", 31),
+            answer("Private Answer Marker", 31),
         ])
         .await?;
         let question = "List my courses, Private Question Marker";
@@ -728,11 +724,11 @@ mod tests {
 
     #[tokio::test]
     async fn clarifications_are_localized_scoped_and_exclude_untrusted_prose() -> Result<()> {
-        let valid = answer("CLARIFY\nأي دورة بدك شيّك عليها؟", 9);
+        let valid = answer("أي دورة بدك شيّك عليها؟", 9);
         let (agent, calls, server) = model(vec![
             valid.clone(),
             valid,
-            answer("GENERAL\nحسابك يعرض حضورك الشخصي.", 9),
+            answer("حسابك يعرض حضورك الشخصي.", 9),
         ])
         .await?;
         let mut context = Context::default();
@@ -761,7 +757,7 @@ mod tests {
                 &Fixture {
                     names: &["get_my_attendance"],
                 },
-                question,
+                "شو يعني حضور شخصي؟",
                 Language::Ar,
                 &mut Context::default(),
             )
@@ -770,7 +766,7 @@ mod tests {
         assert_eq!(calls.load(Ordering::Relaxed), 3);
         server.abort();
 
-        let (agent, calls, server) = model(vec![answer("CLARIFY\nPrivate Prose", 12)]).await?;
+        let (agent, calls, server) = model(vec![answer("Private Prose", 12)]).await?;
         let (reply, _) = agent
             .respond_observed(&authorized, question, Language::Ar, &mut Context::default())
             .await?;

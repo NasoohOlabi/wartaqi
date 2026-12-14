@@ -40,7 +40,7 @@ Reports are limited to 24,000 UTF-8 bytes of markup. The server validates the fr
 
 ## Direct lookups and changes
 
-Simple requests like **List courses** and a specific course and session date can use live Wartaq reads directly. When inference is disabled or rate limited, a supported single-session report can still be built from attendance records. More complex comparisons require the configured model.
+Simple requests like **List courses** and a specific course and session date can use live Wartaq reads directly. When inference is unavailable or the model fails to produce a valid report, the site can still build a supported single-session report from current attendance records. More complex comparisons require the configured model.
 
 Session attendance replies show up to eight rows at first. A full table counts the records returned in the reply. Asking for a specific status such as **Who was present?** counts every matching student in the session, even when the list is shortened. Expand the list to see the rest of the returned rows. If the reply says more records are available, open **Attendance** for the full session. An unmarked student has no recorded status.
 
@@ -48,7 +48,7 @@ To propose a change, try **Mark Sync Student excused in Sync Course on 2026-11-1
 
 ## What the model can do
 
-Both Rust services use the same `wartaq-agent` library. Its model loop uses the [community Rust port of the OpenAI Agents SDK](https://github.com/charleslyh/openai-agents-rs) with tracing disabled. Wartaq supplies the provider, authenticated tools and approval records. The runner can make up to eight model requests and six reads in 90 seconds. It gives the model validation errors so it can correct a call. A draft, workbook or valid inline report ends the run.
+Both Rust services use the same `wartaq-agent` library. Its model loop uses the [community Rust port of the OpenAI Agents SDK](https://github.com/charleslyh/openai-agents-rs) with tracing disabled. Wartaq supplies the provider, authenticated tools and approval records. The runner can make up to eight model requests and six reads in 90 seconds. It accepts ordinary replies and returns validation errors for correction. LM Studio may request several reads together. Each read is authorized separately. A draft, workbook or valid inline report ends the run.
 
 The model sees the complete set of permitted record reads for the current account. The assistant can use 27 Wartaq operations across roles, including `get_attendance_summary`, `get_notebook` and the administrator-only `get_admin_board`. On an explicit change request, eligible writes are exposed as draft tools. Setup, credentials, phone verification, invitations and access administration stay in the private account screens. The website adds a local `render_html_report` function which requires a successful record read in the current turn. It has no network or data access of its own.
 

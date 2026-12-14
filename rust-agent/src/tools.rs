@@ -336,22 +336,22 @@ impl Allowed {
         }
         let description = match self.name {
             Name::ListCourses => {
-                "List the courses currently available to this account. Resolve course names or a unique course number here before reading a session or exporting a course report. Ask for clarification when choices are ambiguous."
+                "Look up course IDs by name or number before reading attendance. Includes closed courses."
             }
             Name::GetCourseAttendanceView => {
-                "Read projected session attendance for an authorized course and date. Use status for attendance and savedStatus for explicitly saved or unmarked rows. Use session for dated attendance, overview for recent sessions and overall counts, and chart for anonymous chart rows."
+                "Use the course ID from list_courses. Filter attendance by status (attended = present). savedStatus shows explicit marks. effectiveCounts covers the full session."
             }
             Name::GetMyAttendance => {
-                "Read the signed-in student's own projected marks, including course names and dates. Use no arguments. Never use these records to answer for another student or an entire course."
+                "Read the signed-in student’s own attendance by course and date."
             }
             Name::GetNotebook => {
-                "Read the authorized notebook roster, courses, enrollments and sequence-ordered history. Use domain record IDs to link entries. Event history includes reversals and old marks; use get_attendance_summary for effective counts. Check coverage before claiming a complete listing."
+                "Read roster, courses, enrollments and chronological events, including reversals. For effective counts use get_attendance_summary."
             }
             Name::GetAttendanceSummary => {
-                "Read effective attendance and notes across the authorized notebook. Reversed rows are excluded and legacy early/late marks count as present. attendanceTotals counts all effective marks. Check coverage for row-level questions and use a focused student or course read when needed."
+                "Read effective notebook attendance and notes. attendanceTotals excludes reversals and counts legacy early and late as present."
             }
             Name::GetAdminBoard => {
-                "Read the administrator's account directory, teachers, and full active/inactive student register without contact details or authentication identifiers. Use accountCounts for role and status counts, and roster IDs for student and teacher lookups."
+                "Read the account directory, teachers and active and inactive students. accountCounts groups accounts by role and status."
             }
             Name::FindStudents => {
                 "Search accessible students by name. Use an empty query to enumerate, status to select active or inactive students, and offset/limit for additional pages. A course filter includes active memberships only and returns the enrollment level."
@@ -360,7 +360,7 @@ impl Allowed {
                 "Read an accessible student profile with name, general location, birth year, level, enrollments, effective attendance and tagged notes. With a course ID, attendance and selected level are scoped to that course. Notes are student-wide. Empty enrollment levels are intentional."
             }
             Name::GetCourseWorkflow => {
-                "Read administrator course membership, grades, or result readiness. Use the name search and offset/limit for further pages. Grades include saved scores, calculated and effective results, and course thresholds. Readiness counts cover the full active course roster."
+                "Read course membership, grades or readiness. Grades include saved scores, calculated and effective results, and thresholds. Readiness counts cover the full active roster."
             }
             Name::GetNotebookHistory => {
                 "Read administrator history newest first, including correction targets and whether entries were undone. Filter by course, student, entry kind or date range. Use offset/limit for further pages. Use courseId 'none' for unscoped attendance."

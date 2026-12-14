@@ -355,11 +355,10 @@ pub(super) async fn lookup(
     focus: &mut Option<Attendance>,
     exact: bool,
 ) -> Option<Reply> {
-    if exact && !intent::plain_session(question, today) {
+    if exact && !intent::plain_session(question, today, focus.is_some()) {
         return None;
     }
-    let previous = if exact { None } else { focus.as_ref() };
-    let mut lookup = intent::lookup(question, previous, today)?;
+    let mut lookup = intent::lookup(question, focus.as_ref(), today)?;
     let result = if lookup.intent.own {
         if exact && tool(catalog, Name::GetMyAttendance).is_none() {
             return None;

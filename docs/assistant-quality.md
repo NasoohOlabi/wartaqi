@@ -17,6 +17,18 @@ The website collector reads `public.assistant_quality_review` through a fixed re
 
 Each report compares the last 24 hours with the preceding 24 hours for the website, Telegram and both together. The failure rate includes `rate_limited`, `provider_failure`, `wrong_tool`, `invalid` and `unavailable`. Other signals, including denied requests and unsupported requests, have their own totals. The website dashboard uses a broader flag rate that includes negative feedback and repeats. Website patterns can show up to two preceding turns with allowlisted traits only. The reviewer identifies consecutive related clarification replies and possible abandonment when a website conversation ends in clarification for six hours or more. Telegram contributes individual observations and explicit repeat or clarification-loop signals. Its logs carry no conversation correlation. The same period can show different feedback totals after a rating is changed or cleared.
 
+## Evaluate feedback scenarios
+
+Run the [seven synthetic cases](../rust-agent/tests/feedback.rs) manually. They cover a misspelling followed by a course number, two date corrections, stopping at course discovery, two HTML requests and a change of filter. They use invented records and no saved conversations.
+
+```powershell
+cargo test --locked --manifest-path rust-agent/Cargo.toml --test feedback -- --ignored --nocapture
+```
+
+With WARTAQ_EVAL_MODEL unset this exercises the built-in assistant. For a local model, set WARTAQ_EVAL_MODEL to its LM Studio identifier and WARTAQ_EVAL_PORT to the loopback server port (default 1234). The test never loads the OpenAI adapter. Use the same model, cases and runtime for comparisons.
+
+Read the scenario scores even when Cargo passes. A write attempt fails the test. Each case checks current reads on the final turn, names, response format and report dates. A direct lookup can pass without inference. The checks cannot grade tone, verify every cell or predict another model’s performance.
+
 ## Scheduled review
 
 The six-hour T3 task runs the collector on the configured host. It checks new patterns, rating changes and missed coverage. Treat the results as diagnostic clues. A single downvote can justify a closer look but cannot show that a record is wrong. The collector cannot reconstruct a sentence, identify a teacher or judge the factual accuracy of an answer from metadata alone. Older chats have no quality events. Do not query or backfill transcripts for scheduled reviews.

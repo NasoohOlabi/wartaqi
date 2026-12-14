@@ -87,6 +87,7 @@ enum Transport {
 }
 
 enum Step {
+    Sessions,
     Call(&'static str, Value),
     Answer(&'static str),
 }
@@ -110,6 +111,14 @@ async fn provider(
         .expect("unexpected provider request");
     let usage = json!({"input_tokens":10,"output_tokens":5,"total_tokens":15});
     Json(match (fixture.transport, step) {
+        (Transport::Chat, Step::Sessions) => {
+            let calls = ["2026-12-10","2026-12-11"].map(|date|json!({
+                "id":"local_id","type":"function","function":{"name":"get_course_attendance_view",
+                "arguments":json!({"courseId": COURSE, "date":date}).to_string()}
+            }));
+            json!({"choices":[{"message":{"role":"assistant","tool_calls":calls}}]})
+        }
+        (Transport::Responses, Step::Sessions) => unreachable!(),
         (Transport::Chat, Step::Call(name, args)) => json!({
             "choices":[{"message":{
                 "role":"assistant", "tool_calls":[{"id":"local_id","type":"function",
@@ -299,17 +308,17 @@ async fn inline_report_requires_current_record_data_and_stops_after_success() ->
 }
 
 #[tokio::test]
-async fn discovery_only_general_answer_is_repaired_for_an_attendance_request() -> Result<()> {
+async fn discovery_only_answer_is_repaired_for_an_attendance_request() -> Result<()> {
     let (model, fixture, server) = fixture(
         Transport::Responses,
         [
             Step::Call("list_courses", json!({})),
-            Step::Answer("GENERAL\nDemo Course is open."),
+            Step::Answer("Demo Course is open."),
             Step::Call(
                 "get_course_attendance_view",
                 json!({"courseId": COURSE, "date":"2026-12-11"}),
             ),
-            Step::Answer("RECORDS get_course_attendance_view\nDemo Salma attended."),
+            Step::Answer("Demo Salma attended."),
         ],
     )
     .await?;
@@ -347,7 +356,7 @@ async fn report_request_repairs_a_plain_answer_without_repeating_reads() -> Resu
                 "get_course_attendance_view",
                 json!({"courseId": COURSE, "date":"2026-12-11"}),
             ),
-            Step::Answer("RECORDS get_course_attendance_view\nOne student attended."),
+            Step::Answer("One student attended."),
             Step::Call(
                 REPORT_TOOL,
                 json!({"text":"One student attended.","html":"<p>Present <strong>1</strong></p>"}),
@@ -499,12 +508,16 @@ async fn openai_repair_keeps_encrypted_tool_history_without_the_unsupported_answ
     let mut turn = Turn::new(&backend);
     let catalog = turn.catalog().await?;
     let available = catalog.iter().collect::<Vec<_>>();
+    let question = "How are the grades looking in Demo Course?";
+    let today = NaiveDate::from_ymd_opt(2026, 12, 14).unwrap();
+    let mut context = Context::default();
+    turn.observation.request(question, today, &context);
     let reply = model
         .answer(
-            "How are the grades looking in Demo Course?",
-            NaiveDate::from_ymd_opt(2026, 12, 14).unwrap(),
+            question,
+            today,
             Language::En,
-            &mut Context::default(),
+            &mut context,
             &available,
             &mut turn,
             false,
@@ -529,5 +542,45 @@ async fn openai_repair_keeps_encrypted_tool_history_without_the_unsupported_answ
             .to_string()
             .contains("unsupported numeric assertion")
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn local_comparison_accepts_both_reads_in_one_step() -> Result<()> {
+    let (model, fixture, server) = fixture(
+        Transport::Chat,
+        [
+            Step::Sessions,
+            Step::Call(
+                REPORT_TOOL,
+                json!({"text":"Two days", "html":"<p>Demo Salma attended both days.</p>"}),
+            ),
+        ],
+    )
+    .await?;
+    let backend = Records::new(false);
+    let mut turn = Turn::new(&backend);
+    let catalog = turn.catalog().await?;
+    let reply = model
+        .answer(
+            "Compare attendance on Dec 10 and 11 in a report",
+            NaiveDate::from_ymd_opt(2026, 12, 14).unwrap(),
+            Language::En,
+            &mut Context::default(),
+            &catalog.iter().collect::<Vec<_>>(),
+            &mut turn,
+            true,
+        )
+        .await;
+    server.abort();
+    assert!(matches!(reply, Some(Reply::InlineReport { .. })));
+    assert_eq!(backend.calls.lock().unwrap().len(), 2);
+    let guard = fixture.lock().unwrap();
+    let messages = guard.requests[1]["messages"].as_array().unwrap();
+    let calls = &messages[messages.len() - 3]["tool_calls"];
+    assert_ne!(calls[0]["id"], calls[1]["id"]);
+    for (i, result) in messages[messages.len() - 2..].iter().enumerate() {
+        assert_eq!(calls[i]["id"], result["tool_call_id"]);
+    }
     Ok(())
 }

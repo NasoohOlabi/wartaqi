@@ -263,6 +263,8 @@ async fn dated_followups_reread_current_scope_and_preserve_context_for_the_model
     let second = turn(&agent, &auth, "طيب ويوم ٢٠٢٦-١١-٢٤؟").await?;
     assert!(second.text.contains("2026-11-24"));
     assert!(second.text.contains("Demo Lina: غائب"));
+    let detail = turn(&agent, &auth, "طيب شو تفاصيل الغياب بهداك اليوم؟").await?;
+    assert!(detail.text.contains("Demo Lina: غائب"));
     {
         let calls = &fake.lock().unwrap().requests;
         assert_eq!(
@@ -274,6 +276,8 @@ async fn dated_followups_reread_current_scope_and_preserve_context_for_the_model
             [
                 "list_courses",
                 "get_course_attendance_view",
+                "list_courses",
+                "get_course_attendance_view",
                 "model",
                 "list_courses",
                 "model",
@@ -282,8 +286,7 @@ async fn dated_followups_reread_current_scope_and_preserve_context_for_the_model
             ]
         );
     }
-    // The specific date was read directly, and the conversational follow-up
-    // used the runner. A later turn gets the questions without prior records.
+    // The two dates were read directly. Only the open-ended question used the runner.
     turn(
         &agent,
         &auth,
@@ -307,6 +310,7 @@ async fn dated_followups_reread_current_scope_and_preserve_context_for_the_model
                     && questions.ends_with(&[
                         "Who was absent from Demo Recitation on 2026-11-23?",
                         "طيب ويوم ٢٠٢٦-١١-٢٤؟",
+                        "طيب شو تفاصيل الغياب بهداك اليوم؟",
                         "Download the Demo Recitation course report as XLSX",
                     ])
             })

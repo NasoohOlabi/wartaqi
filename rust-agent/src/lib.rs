@@ -502,7 +502,6 @@ impl Agent {
         } else if configured
             && !continuation
             && !next.clarifying
-            && !turn.observation.is_followup()
             && let Some(reply) = attendance::lookup(
                 question,
                 today,
@@ -550,7 +549,9 @@ impl Agent {
                     next.session_report_pending = continuation;
                 }
                 Reply::Answer(text)
-            } else if (!configured || turn.observation.provider_issue().is_some())
+            } else if (!configured
+                || turn.observation.provider_issue().is_some()
+                || (inline_reports && report_requested))
                 && let Some(reply) = attendance::lookup(
                     question,
                     today,

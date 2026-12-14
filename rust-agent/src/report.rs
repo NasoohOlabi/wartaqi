@@ -13,19 +13,11 @@ const MAX_ELEMENTS: usize = 1_200;
 
 pub(super) fn definition() -> Value {
     let description = format!(
-        r#"Render a small inline report from authorized Wartaq read results in the user's language.
-Use actual names, dates, counts and rows from the results. State the scope and keep any truncation
-notice. Distinguish effective attendance from saved marks. Omit internal IDs, contact details,
-credentials and URLs. Use a brief plain-text summary and write the HTML fragment directly.
-Limit HTML to {MAX_HTML} bytes, {MAX_ELEMENTS} elements and nesting depth {MAX_DEPTH}.
-Only these lowercase elements are allowed: {}. Close every element except hr and br.
-Use normal semantic nesting (li inside ul or ol, rows and cells inside tables, inline content inside
-p and headings). Put text inside elements. No attributes except the exact meter syntax
-<meter value="75">75%</meter>, with an integer from 0 to 100. Label each meter. The site displays
-its percentage automatically, for example <p>Present: <meter value="75">75%</meter></p>.
-Escape text using only &amp; &lt; &gt; &quot; &#39;. No comments, declarations, CSS, scripts, links or
-media. For a table, use a caption and header cells. Example structure:
-<article><h2>Session attendance</h2><p>2026-12-14</p><table><caption>Session records</caption><thead><tr><th>Student</th><th>Attendance status</th></tr></thead><tbody><tr><td>Demo Lina</td><td>Present</td></tr></tbody></table></article>."#,
+        r#"Render current authorized records as an inline report. Omit internal IDs and contact details.
+Use semantic nesting and only these lowercase tags: {}. Close all except hr and br.
+The only attribute is value on meter, as in <meter value="75">75%</meter> (integer 0–100).
+Escape text with &amp; &lt; &gt; &quot; &#39;.
+HTML limits: {MAX_HTML} UTF-8 bytes, {MAX_ELEMENTS} elements, depth {MAX_DEPTH}."#,
         html::TAGS
     );
     json!({
@@ -38,11 +30,10 @@ media. For a table, use a caption and header cells. Example structure:
                 "properties": {
                     "text": {
                         "type": "string", "maxLength": MAX_TEXT,
-                        "description": "Brief plain-text summary, up to 1000 UTF-8 bytes."
+                        "description": "Plain-text summary. Limit is 1000 UTF-8 bytes."
                     },
                     "html": {
-                        "type": "string", "maxLength": MAX_HTML,
-                        "description": "Semantic HTML fragment using the allowed report grammar."
+                        "type": "string", "maxLength": MAX_HTML
                     }
                 },
                 "required": ["text", "html"],
