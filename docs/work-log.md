@@ -3548,3 +3548,11 @@ The release run found that the mobile Accounts test matched both Sort options an
 The owner asked to remove Neon from Codex. Delete the project Codex config, which contained only the Neon MCP registration. This developer setting has no application runtime effect.
 
 Before the change, `codex mcp get Neon --json` found the registration. After removal it reported no matching server, and `codex mcp list --json` still listed the other servers. `npm run verify` passed. The first release check stopped on a concurrent edit to `docs/mcp.md`, so release validation runs from a clean clone. No live Neon check was needed for the Codex setting.
+
+## 2026-12-14 12:52 Asia/Damascus - Resolve attendance questions by recorded date
+
+The assistant asked which course to check even when only one had attendance that day. Use an optional date on the authorized course list to check surviving marks and permitted peer dates in one read. For several accessible courses, show the unique session directly, offer only actual matches or report no records. Keep historical closed sessions eligible and preserve named courses, unmarked roster queries and writes.
+
+Reproduced the Arabic clarification before the fix. Passed 39 agent tests, 28 Telegram tests, 81 Rust server tests with disposable PostgreSQL and a signed-in Chromium chat scenario with the Rust server. The first browser assertion expected a plain heading where the UI rendered a table. Checked the table and date instead. Removed the test database container.
+
+`npm run verify` passed. `npm run verify:release` reached 494 browser passes and 10 skips before reporting two mobile sync timeouts. The shared build had lost its verification hooks. Rebuilt in verification mode and passed all 13 mobile sync cases, then passed the history scan and dependency audit separately. No live inference, Telegram message or deployed account was tested.

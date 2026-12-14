@@ -92,6 +92,39 @@ pub(crate) fn string<'a>(value: &'a Value, key: &str) -> &'a str {
     value[key].as_str().unwrap_or_default()
 }
 
+pub(crate) fn list_courses(snapshot: &Value, date: Option<&str>) -> Result<Value, &'static str> {
+    let courses = array(snapshot, "courses")?;
+    let recorded = if let Some(date) = date {
+        let projection = Projection::new(snapshot)?;
+        let saved = projection
+            .course_dates
+            .into_iter()
+            .filter_map(|(course, dates)| dates.contains(date).then_some(course));
+        let peers = projection
+            .memberships
+            .into_values()
+            .filter_map(|membership| {
+                (membership.active && membership.peer_dates.contains(date))
+                    .then_some(membership.course)
+            });
+        Some(saved.chain(peers).collect::<HashSet<_>>())
+    } else {
+        None
+    };
+    let mut result = Vec::with_capacity(courses.len());
+    for course in courses {
+        let id = course.get("id").ok_or("Invalid response")?;
+        let name = course.get("name").ok_or("Invalid response")?;
+        let open = course.get("open").ok_or("Invalid response")?;
+        let mut item = json!({"id":id,"name":name,"open":open});
+        if let Some(recorded) = &recorded {
+            item["recordedOnDate"] = json!(id.as_str().is_some_and(|id| recorded.contains(id)));
+        }
+        result.push(item);
+    }
+    Ok(json!(result))
+}
+
 pub(crate) fn find_students(snapshot: &Value, filter: &Value) -> Result<Value, &'static str> {
     let course = filter["courseId"].as_str();
     if let Some(course) = course
@@ -800,6 +833,49 @@ mod tests {
                 .iter()
                 .all(|row| row["status"] == "absent" && row["eventId"].is_null())
         );
+    }
+
+    #[test]
+    fn course_list_uses_saved_marks_and_only_eligible_peer_dates() {
+        let date = "2026-02-27";
+        let inactive_peer_date = "2026-02-28";
+        let course = |id, open| json!({"id":id,"name":id,"open":open});
+        let mark = |id, student, enrollment, status: Option<&str>| json!({"id":id,"payload":{"kind":"attendance","studentId":student,"enrollmentId":enrollment,"date":date,"status":status}});
+        let courses = json!([
+            course("history", false),
+            course("peer", true),
+            course("clear", true),
+            course("reversed", true)
+        ]);
+        let snapshot = json!({
+            "courses":courses,
+            "students":[{"studentId":"active","active":true},{"studentId":"inactive","active":false}],
+            "enrollments":[
+                {"id":"a","studentId":"inactive","courseId":"history","active":false},
+                {"id":"b","studentId":"active","courseId":"peer","active":true},
+                {"id":"c","studentId":"active","courseId":"clear","active":false},
+                {"id":"d","studentId":"active","courseId":"reversed","active":true},
+                {"id":"e","studentId":"inactive","courseId":"reversed","active":true}
+            ],
+            "events":[
+                mark("saved","inactive",Some("a"),Some("late")),
+                mark("initial","active",Some("c"),Some("present")),
+                mark("cleared","active",Some("c"),None),
+                mark("original","active",Some("d"),Some("absent")),
+                json!({"id":"correction","payload":{"kind":"reversal","targetId":"original"}}),
+                mark("unscoped","active",None::<&str>,Some("present")),
+                mark("mismatch","inactive",Some("d"),Some("present"))
+            ],
+            "peerSessionDates":{"b":[date],"c":[date,inactive_peer_date],"e":[date,inactive_peer_date],"hidden":[date,inactive_peer_date]}
+        });
+        assert_eq!(list_courses(&snapshot, None).unwrap(), courses);
+        let mut expected = courses;
+        for day in [date, inactive_peer_date] {
+            for (index, course) in expected.as_array_mut().unwrap().iter_mut().enumerate() {
+                course["recordedOnDate"] = json!(day == date && index < 2);
+            }
+            assert_eq!(list_courses(&snapshot, Some(day)).unwrap(), expected);
+        }
     }
 
     #[test]

@@ -137,8 +137,18 @@
   },
   "list_courses": {
     "name": "list_courses",
-    "description": "List accessible courses and whether they are open.",
-    "inputSchema": { "type": "object", "properties": {} },
+    "description": "List accessible courses and whether they are open. Supply attendanceDate to include whether each course has recorded attendance on that date.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "attendanceDate": {
+          "type": "string",
+          "format": "date",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+        }
+      },
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
     "annotations": { "readOnlyHint": true },
     "execution": { "taskSupport": "forbidden" }
   },

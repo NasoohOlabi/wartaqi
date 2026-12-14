@@ -294,7 +294,10 @@ test('offline teacher edits reach a second signed-in student over live sync', as
         .locator('time[datetime]')
         .filter({ hasText: /^\d{4}-\d{2}-\d{2}$/ })
         .innerText()
-      await db.query('INSERT INTO courses (id, name) VALUES ($1,$2)', [secondCourseId, 'تجريبي 6'])
+      await db.query('INSERT INTO courses (id, name, open) VALUES ($1,$2,false)', [
+        secondCourseId,
+        'تجريبي 6',
+      ])
       await db.query(
         'INSERT INTO course_enrollments (id, student_id, course_id) VALUES ($1,$2,$3)',
         [secondEnrollmentId, studentId, secondCourseId],
@@ -302,18 +305,39 @@ test('offline teacher edits reach a second signed-in student over live sync', as
       await assistant.getByRole('button', { name: 'New chat' }).click()
       await ask('do you have access to inline html tool?')
       await expect(chat).toContainText('inline table')
-      await ask('which students attended yesterda')
-      await expect(chat).toContainText(`Which course should I check for ${yesterday}?`)
+      await ask('Who was excused on 2026-11-18?')
+      await expect(session.getByRole('row', { name: /Sync Student/ })).toContainText('Excused')
+      await expect(chat).toContainText('Sync Course')
+      await expect(chat.locator('time[datetime="2026-11-18"]')).toBeVisible()
+      await expect(chat).not.toContainText('Which course')
+      // Historical attendance in the closed course makes this date ambiguous.
+      await db.query(
+        `INSERT INTO events (id, teacher_id, student_id, enrollment_id, actor, client_time, payload)
+         VALUES (gen_random_uuid(), $1, $2, $3, 'Synthetic teacher', now(), $4)`,
+        [
+          teacherId,
+          studentId,
+          secondEnrollmentId,
+          {
+            kind: 'attendance',
+            studentId,
+            enrollmentId: secondEnrollmentId,
+            date: '2026-11-18',
+            status: 'absent',
+          },
+        ],
+      )
+      await ask('Which students attended on 2026-11-18?')
+      await expect(chat).toContainText('Which course should I check for 2026-11-18?')
       await expect(chat).toContainText('تجريبي 6')
       await teacher.goto('/?page=app&view=messages')
       await expect(resume).toContainText('do you have access to inline html tool?')
       await resume.click()
       await expect(chat).toContainText('Which course')
       await ask('in course 6')
-      await expect(chat).toContainText(`تجريبي 6 — ${yesterday}`)
+      await expect(chat).toContainText('تجريبي 6 — 2026-11-18')
       await expect(chat).toContainText('Present: 0')
-      await expect(chat).toContainText('Unmarked: 1')
-      await expect(chat).not.toContainText('Sync Student')
+      await expect(chat).not.toContainText('Sync Student: Present')
       const actions = assistant.getByRole('button', {
         name: 'Chat actions: do you have access to inline html tool?',
       })
@@ -341,7 +365,7 @@ test('offline teacher edits reach a second signed-in student over live sync', as
       // Natural corrections must survive a reload and preserve the course and mark.
       await assistant.getByRole('button', { name: 'New chat' }).click()
       await ask('مين غاب مبارح؟')
-      await expect(chat).toContainText(yesterday)
+      await expect(chat).toContainText(`ما تسجّل حضور بتاريخ ${yesterday}`)
       await ask('دورة ٦')
       await expect(chat).toContainText(`تجريبي 6 — ${yesterday}`)
       await teacher.reload()
@@ -361,7 +385,7 @@ test('offline teacher edits reach a second signed-in student over live sync', as
       await ask('Nov 19 2026')
       await expect(assistant.locator('time[datetime="2026-11-19"]')).toBeVisible()
       await expect(session.last()).toContainText('Sync Student')
-      expect(await eventCount()).toBe(4)
+      expect(await eventCount()).toBe(5)
     }
     expect(telemetryRequests).toEqual([])
     await Promise.all([staff.close(), learner.close()])

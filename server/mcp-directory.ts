@@ -1,7 +1,7 @@
 ﻿import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
 import { neonSnapshotSchema } from '../shared/neon'
-import { projectEvents } from '../shared/ledger'
+import { attendanceScopeKey, projectEvents } from '../shared/ledger'
 import { rankStudents } from '../shared/studentSearch'
 import type { McpOperation } from './mcp-tools'
 
@@ -23,13 +23,31 @@ export function registerDirectoryTools(
   server.registerTool(
     'list_courses',
     {
-      description: 'List accessible courses and whether they are open.',
+      description:
+        'List accessible courses and whether they are open. Supply attendanceDate to include whether each course has recorded attendance on that date.',
+      inputSchema: z.object({ attendanceDate: z.iso.date().optional() }),
       annotations: { readOnlyHint: true },
     },
-    async () => {
+    async ({ attendanceDate }) => {
       const data = await snapshot()
       if (!data) return text('Unable to load courses', true)
-      return text(data.courses.map(({ id, name, open }) => ({ id, name, open })))
+      const courses = data.courses.map(({ id, name, open }) => ({ id, name, open }))
+      if (!attendanceDate) return text(courses)
+
+      const { attendanceVersions } = projectEvents(data.events)
+      const activeStudents = new Set(
+        data.students.filter(({ active }) => active).map(({ studentId }) => studentId),
+      )
+      const recorded = new Set<string>()
+      for (const { id, courseId, studentId, active } of data.enrollments) {
+        const key = attendanceScopeKey({ studentId, enrollmentId: id, date: attendanceDate })
+        const peerDate =
+          active &&
+          activeStudents.has(studentId) &&
+          data.peerSessionDates?.[id]?.includes(attendanceDate)
+        if (attendanceVersions.get(key)?.value || peerDate) recorded.add(courseId)
+      }
+      return text(courses.map((course) => ({ ...course, recordedOnDate: recorded.has(course.id) })))
     },
   )
   server.registerTool(

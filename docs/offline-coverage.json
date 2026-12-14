@@ -22,7 +22,7 @@
     },
     {
       "id": "workspace-sync.spec.ts :: offline teacher edits reach a second signed-in student over live sync",
-      "evidence": "A classmate outside the teacher roster establishes a session. The cached absence count survives offline reload. Queuing Present creates one student event. The student cell paints while its read is held, then a clear restores the inferred absence before the next Present mark. With the Rust executable, the teacher confirms an online assistant proposal and verifies student delivery, replay rejection and the updated mark in a session reply. A reload restores the saved chat for the teacher, rejects a student read and answers a date follow-up. The test skips without TEST_RAILWAY_DATABASE_URL and on the mobile project."
+      "evidence": "A classmate outside the teacher roster establishes a session. The cached absence count survives offline reload. Queuing Present creates one student event. The student cell paints while its read is held, then a clear restores the inferred absence before the next Present mark. With the Rust executable, the teacher confirms an online assistant proposal and verifies student delivery, replay rejection and the updated mark in a session reply. A reload restores the saved chat for the teacher, rejects a student read and answers a date follow-up. The assistant selects the only recorded course, asks for clarification once a closed course also has attendance and reports a date without records. The test skips without TEST_RAILWAY_DATABASE_URL and on the mobile project."
     },
     {
       "id": "role-replica.spec.ts :: warm attendance is scoped to the last grant and disappears on confirmed withdrawal",

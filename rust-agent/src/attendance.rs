@@ -17,6 +17,8 @@ struct Course {
     id: String,
     name: String,
     open: bool,
+    #[serde(rename = "recordedOnDate")]
+    recorded_on_date: Option<bool>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -106,9 +108,19 @@ fn tool(tools: &[Allowed], name: Name) -> Option<&Allowed> {
     tools.iter().find(|tool| tool.name == name)
 }
 
-async fn courses(catalog: &[Allowed], turn: &mut Turn<'_, impl Backend>) -> Result<Vec<Course>> {
+async fn courses(
+    catalog: &[Allowed],
+    turn: &mut Turn<'_, impl Backend>,
+    date: Option<&str>,
+) -> Result<Vec<Course>> {
     let list = tool(catalog, Name::ListCourses).ok_or("list courses unavailable")?;
-    let courses: Vec<Course> = serde_json::from_value(turn.read(list, json!({})).await?)?;
+    let args = match date {
+        Some(date) if list.schema["properties"].get("attendanceDate").is_some() => {
+            json!({"attendanceDate": date})
+        }
+        _ => json!({}),
+    };
+    let courses: Vec<Course> = serde_json::from_value(turn.read(list, args).await?)?;
     if courses.len() > 10_000
         || courses
             .iter()
@@ -131,7 +143,7 @@ pub(super) async fn list_courses(
     catalog: &[Allowed],
     turn: &mut Turn<'_, impl Backend>,
 ) -> Reply {
-    let results = match courses(catalog, turn).await {
+    let results = match courses(catalog, turn, None).await {
         Ok(results) => results,
         Err(_) => {
             turn.observation.mark(Signal::Unavailable);
@@ -234,7 +246,7 @@ pub(super) async fn plan(
         ));
     };
     let result = async {
-        let courses = courses(catalog, turn).await?;
+        let courses = courses(catalog, turn, None).await?;
         let Some(index) = one_course(&courses, course_name) else {
             turn.observation.mark(Signal::Clarification);
             return Ok(reply(lang, "No change saved. The course is missing or ambiguous; provide its exact name.", "لم يُحفظ أي تغيير. الدورة غير موجودة أو اسمها غير محدد؛ أدخل اسمها الكامل."));
@@ -396,8 +408,12 @@ async fn lookup_session(
         turn.observation.mark(Signal::Clarification);
         return Ok(Some(clarify_date(lang)));
     }
-    let available = courses(catalog, turn).await?;
-    let candidates: Vec<_> = available
+    // Unmarked rosters are useful even on days when nobody took attendance.
+    let discovery_date = lookup.intent.date.as_deref().filter(|_| {
+        lookup.intent.course.is_none() && lookup.intent.status != Some(Status::Unmarked)
+    });
+    let available = courses(catalog, turn, discovery_date).await?;
+    let mut candidates: Vec<_> = available
         .iter()
         .filter(|course| match &lookup.intent.course {
             Some(CourseRef::Query(query)) => name_matches(&course.name, query),
@@ -415,6 +431,19 @@ async fn lookup_session(
             "No courses are available to check. Open Courses or ask an administrator for access.",
             "ما في دورات متاحة لهالحساب. افتح الدورات أو اطلب صلاحية من المسؤول.",
         )));
+    }
+    if let Some(date) = discovery_date
+        && candidates.len() > 1
+        && candidates
+            .iter()
+            .all(|course| course.recorded_on_date.is_some())
+    {
+        candidates.retain(|course| course.recorded_on_date == Some(true));
+        if candidates.is_empty() {
+            turn.observation.mark(Signal::NoEvidence);
+            let message = lang.text("No attendance was recorded for", "ما تسجّل حضور بتاريخ");
+            return Ok(Some(Reply::Answer(format!("{message} {date}."))));
+        }
     }
     let [course] = candidates.as_slice() else {
         turn.observation.mark(Signal::Clarification);
