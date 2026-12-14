@@ -92,7 +92,8 @@ for (const role of ['administrator', 'teacher', 'student']) {
     await expect(page.getByRole('heading', { name: 'Profile settings' })).toBeVisible()
     await expectMobileBack(page, role === 'student' ? 'Back to my attendance' : 'Back to workspace')
     await page.getByLabel('Name', { exact: true }).fill('Updated User')
-    await page.locator('input[type=file]').setInputFiles({
+    const choosePhoto = page.getByLabel('Choose photo')
+    await choosePhoto.setInputFiles({
       name: 'invalid.txt',
       mimeType: 'text/plain',
       buffer: Buffer.from('not an image'),
@@ -104,11 +105,15 @@ for (const role of ['administrator', 'teacher', 'student']) {
       canvas.height = 2
       return canvas.toDataURL('image/png').split(',')[1]
     })
-    await page.locator('input[type=file]').setInputFiles({
+    await choosePhoto.setInputFiles({
       name: 'portrait.png',
       mimeType: 'image/png',
       buffer: Buffer.from(png, 'base64'),
     })
+    await page
+      .getByRole('dialog', { name: 'Edit photo' })
+      .getByRole('button', { name: 'Apply' })
+      .click()
     await expect(page.locator('.profile-photo img')).toBeVisible()
     await page.getByRole('button', { name: 'Save changes' }).click()
     await expect(page.getByRole('status')).toContainText('Profile saved')

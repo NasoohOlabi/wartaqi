@@ -3508,3 +3508,9 @@ Verified English and Arabic desktop and phone layouts with synthetic Playwright 
 Browser tests (3) on PR #322 timed out waiting for another notebook response after opening a student link. The initial read and a rapid Refresh can share one request. Check Refresh from the already open profile in English and Arabic, change the synthetic location and assert the new value appears on the same student. The direct course link still checks the student, course, layout and Back navigation.
 
 The original case passed five local repetitions, so the exact CI timing was not reproduced. The updated case passed six mobile repetitions. The previous release run passed 450 browser cases and the PostgreSQL-backed offline suite passed 41. This follow-up changes test coverage only.
+
+## 2026-12-14 05:35 Asia/Damascus - Frame profile photos before saving
+
+The owner asked for the Ashbal photo editor. Staff and students can adjust a new, captured or existing image by zooming and dragging or using the keyboard. Apply stages a bounded JPEG. Save changes updates the profile. Cancel returns to the previous picture.
+
+Five focused crop tests and all 12 desktop and mobile profile cases passed, including Arabic controls and all three roles. Camera capture used synthetic image input on emulated devices. Live photos were not used.
