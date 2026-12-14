@@ -3542,3 +3542,11 @@ The new checks caught the old always-visible Clear default action. Adjusted the 
 ## 2026-12-14 09:18 Asia/Damascus - Distinguish the two Sort buttons in Accounts
 
 The release run found that the mobile Accounts test matched both Sort options and More sort options when closing the popup. Use the exact localized trigger name for both clicks. All four English and Arabic desktop and emulated mobile account sorting scenarios passed on rerun. Additional 320px synthetic checks passed with unequal row heights in English light mode and Arabic dark mode. No account data or application behavior changed in this follow-up.
+
+## 2026-12-14 12:52 Asia/Damascus - Resolve attendance questions by recorded date
+
+The assistant asked which course to check even when only one had attendance that day. Use an optional date on the authorized course list to check surviving marks and permitted peer dates in one read. For several accessible courses, show the unique session directly, offer only actual matches or report no records. Keep historical closed sessions eligible and preserve named courses, unmarked roster queries and writes.
+
+Reproduced the Arabic clarification before the fix. Passed 39 agent tests, 28 Telegram tests, 81 Rust server tests with disposable PostgreSQL and a signed-in Chromium chat scenario with the Rust server. The first browser assertion expected a plain heading where the UI rendered a table. Checked the table and date instead. Removed the test database container.
+
+`npm run verify` passed. `npm run verify:release` reached 494 browser passes and 10 skips before reporting two mobile sync timeouts. The shared build had lost its verification hooks. Rebuilt in verification mode and passed all 13 mobile sync cases, then passed the history scan and dependency audit separately. No live inference, Telegram message or deployed account was tested.

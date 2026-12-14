@@ -189,6 +189,7 @@ const MODEL_FIELDS: &[&str] = &[
     "level",
     "active",
     "open",
+    "recordedOnDate",
     "status",
     "savedStatus",
     "date",
@@ -370,7 +371,7 @@ impl Allowed {
         }
         let description = match self.name {
             Name::ListCourses => {
-                "List the courses currently available to this account. Resolve course names or a unique course number here before reading a session or exporting a course report. Ask for clarification when choices are ambiguous."
+                "List accessible courses. Resolve a named course or unique course number before reading a session or exporting a report. For attendance on a specific day with no course specified, supply attendanceDate. Use the course with recordedOnDate true, even if closed. Ask which course only if several match."
             }
             Name::GetCourseAttendanceView => {
                 "Read projected session attendance for an authorized course and date. Use status for attendance and savedStatus for explicitly saved or unmarked rows. Use session for dated attendance, overview for recent sessions and overall counts, and chart for anonymous chart rows."

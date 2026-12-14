@@ -275,6 +275,7 @@ async fn student_attendance_record_is_a_read_in_both_languages() -> Result<()> {
 }
 
 struct Sessions {
+    recorded: Vec<&'static str>,
     courses: Mutex<Value>,
     calls: Mutex<Vec<(String, Value)>>,
 }
@@ -282,6 +283,7 @@ struct Sessions {
 impl Sessions {
     fn new() -> Self {
         Self {
+            recorded: vec![CLOSED_COURSE, COURSE],
             courses: Mutex::new(json!([
                 {"id":CLOSED_COURSE,"name":"اسم 5","open":false},
                 {"id":COURSE,"name":"اسم 6","open":true},
@@ -322,7 +324,16 @@ impl Backend for Sessions {
         self.calls.lock().unwrap().push((name.into(), args.clone()));
         let courses = self.courses.lock().unwrap();
         Ok(match name {
-            "list_courses" => courses.clone(),
+            "list_courses" => {
+                let mut list = courses.clone();
+                if args.get("attendanceDate").is_some() {
+                    for course in list.as_array_mut().unwrap() {
+                        course["recordedOnDate"] =
+                            json!(self.recorded.contains(&course["id"].as_str().unwrap()));
+                    }
+                }
+                list
+            }
             "get_course_attendance_view" => {
                 let course = courses
                     .as_array()
@@ -330,6 +341,11 @@ impl Backend for Sessions {
                     .iter()
                     .find(|course| course["id"] == args["courseId"])
                     .unwrap();
+                if !self.recorded.contains(&course["id"].as_str().unwrap()) {
+                    return Ok(json!({"course":course,"date":args["date"],"session":[
+                        {"name":"Demo Amal","status":"unmarked","savedStatus":"unmarked"}
+                    ]}));
+                }
                 json!({"course":course,"date":args["date"],"session":[
                     {"name":"Demo Nour","status":"present"},
                     {"name":"Demo Lina","status":"absent","savedStatus":"unmarked"},
@@ -355,6 +371,85 @@ async fn ask(
         panic!("expected a read-only text reply for {question}");
     };
     Ok(text)
+}
+
+#[tokio::test]
+async fn only_recorded_course_answers_yesterday_without_clarification() -> Result<()> {
+    let backend = Sessions {
+        recorded: vec![COURSE],
+        ..Sessions::new()
+    };
+    let agent = Agent::without_model();
+    let mut context = Context::default();
+    let answer = ask(
+        &agent,
+        &backend,
+        "مين غاب مبارح ومين لازم تابع معه؟",
+        &mut context,
+    )
+    .await?;
+    assert!(answer.ends_with("غائب: 1\nDemo Lina: غائب"), "{answer}");
+    let calls = backend.session_calls();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0]["courseId"], COURSE);
+    assert_eq!(
+        backend.calls.lock().unwrap()[0].1,
+        json!({"attendanceDate":calls[0]["date"]})
+    );
+    let followup = ask(&agent, &backend, "what about present?", &mut context).await?;
+    assert!(followup.ends_with("Present: 1\nDemo Nour: Present"));
+
+    let backend = Sessions {
+        recorded: vec![CLOSED_COURSE],
+        ..Sessions::new()
+    };
+    let answer = ask(
+        &agent,
+        &backend,
+        "Who was absent yesterday?",
+        &mut Context::default(),
+    )
+    .await?;
+    assert!(answer.starts_with("اسم 5 — "), "{answer}");
+    assert_eq!(backend.session_calls()[0]["courseId"], CLOSED_COURSE);
+    Ok(())
+}
+
+#[tokio::test]
+async fn date_discovery_only_offers_recorded_courses_and_respects_explicit_lookups() -> Result<()> {
+    let agent = Agent::without_model();
+    let mut backend = Sessions::new();
+    backend
+        .courses
+        .lock()
+        .unwrap()
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"id": "10000000-0000-4000-8000-000000000005", "name":"Third", "open":true}));
+    let question = "Who was absent on 2026-11-23?";
+    let choices = ask(&agent, &backend, question, &mut Context::default()).await?;
+    assert!(choices.contains("اسم 5") && choices.contains("اسم 6") && !choices.contains("Third"));
+    backend.recorded.clear();
+    let none = ask(&agent, &backend, question, &mut Context::default()).await?;
+    assert_eq!(none, "No attendance was recorded for 2026-11-23.");
+    assert!(backend.session_calls().is_empty());
+    let explicit = ask(
+        &agent,
+        &backend,
+        "Attendance for course 5 on 2026-11-23",
+        &mut Context::default(),
+    )
+    .await?;
+    assert!(explicit.contains("Demo Amal: Unmarked"), "{explicit}");
+    let unmarked = ask(
+        &agent,
+        &backend,
+        "Who was unmarked yesterday?",
+        &mut Context::default(),
+    )
+    .await?;
+    assert!(unmarked.contains("Third"));
+    Ok(())
 }
 
 #[tokio::test]
@@ -580,12 +675,22 @@ async fn model_needs_relevant_evidence_for_complex_attendance_answers() -> Resul
         let definitions = request["tools"].to_string();
         let prompt = request["messages"][0]["content"].as_str().unwrap();
         assert!(definitions.contains("get_course_attendance_view"));
+        assert!(definitions.contains("attendanceDate"));
         assert!(!definitions.contains("sync_attendance"));
         assert!(prompt.contains("status absent and savedStatus unmarked"));
         assert!(prompt.contains("Asia/Damascus"));
     }
     server.abort();
     Ok(())
+}
+
+#[test]
+fn course_discovery_keeps_the_date_flag_without_exposing_other_fields() {
+    let raw = json!([{"id":COURSE,"recordedOnDate":false,"private":"hidden"}]);
+    assert_eq!(
+        tools::safe_result(&raw),
+        Some(json!([{"id":COURSE,"recordedOnDate":false}]))
+    );
 }
 
 #[test]

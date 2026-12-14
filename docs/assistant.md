@@ -26,7 +26,9 @@ The [quality review](assistant-quality.md) checks fixed diagnostic categories an
 
 ## Attendance questions
 
-Ask **Who attended yesterday?** or **مين غاب مبارح؟**. Relative dates use Damascus time. If the assistant asks which course, answer with the name or a unique course number, such as **in course 6**. The assistant uses the date and attendance filter from that conversation and reads the current records. Ask **What about 2026-11-19?** to change the date.
+Ask **Who attended yesterday?** or **مين غاب مبارح؟**. Relative dates use Damascus time. If you have several courses and don’t name one, the assistant checks which had attendance on that date. It answers directly for one match, lists the matches if several qualify, and tells you if none had attendance. Closed courses count on dates with attendance. You can still name any accessible course or ask about unmarked students on a day without records.
+
+If the assistant asks which course, answer with the name or a unique course number, such as **in course 6**. The assistant uses the date and attendance filter from that conversation and reads the current records. Ask **What about 2026-11-19?** to change the date for the selected course.
 
 You can correct a date conversationally, for example **Sorry, I meant Friday** or **عفواً، قصدي الجمعة**. A weekday alone means its most recent occurrence including today. **قبل مبارح** means two days ago. You can mix languages, for example **ورجيني حضور يوم Nov 18**. Month and day without a year use the current Damascus year. Conflicting dates need clarification. These shortcuts apply to lookups. Changes still need an unambiguous date and your separate confirmation.
 
