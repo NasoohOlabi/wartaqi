@@ -624,15 +624,21 @@ async fn handle_turn(app: &App, identity: &BrowserSession, input: Input) -> Http
     }
 }
 
+pub(crate) const CLEANUP_INTERVAL: Duration = Duration::from_secs(15 * 60);
+
+pub(crate) async fn cleanup(pool: &Pool) {
+    if let Ok(db) = pool.get().await {
+        let _ = db.execute(quality::EXPIRE_SQL, &[]).await;
+        let _ = settings::expire(&**db).await;
+    }
+}
+
 pub(crate) async fn expire(pool: Pool) {
-    let mut timer = tokio::time::interval(Duration::from_secs(15 * 60));
+    let mut timer = tokio::time::interval(CLEANUP_INTERVAL);
     timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
         timer.tick().await;
-        if let Ok(db) = pool.get().await {
-            let _ = db.execute(quality::EXPIRE_SQL, &[]).await;
-            let _ = settings::expire(&**db).await;
-        }
+        cleanup(&pool).await;
     }
 }
 

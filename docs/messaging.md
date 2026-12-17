@@ -30,6 +30,10 @@ The native web server stores room history in PostgreSQL. Writes to a room serial
 
 Web Push sends from a PostgreSQL queue. The worker checks the subscription's live session and room access before delivery. Provider retries are bounded, older alerts may coalesce into one room notification, and expired endpoints are removed. A push alert is a hint to open the server's saved history.
 
+With `WARTAQI_SERVERLESS=true`, requests resume due cleanup and check for unfinished push deliveries. A committed course send wakes the push worker immediately. The worker waits for the next eligible retry and stops querying when it runs out of work. Pending retries can keep the service awake until the attempt or expiry limit. After a process interruption, the next request resumes deliveries that are still eligible.
+
+The PostgreSQL listener opens on demand and disconnects after the request grace period when no authenticated workspace socket is connected. Reconnection sends a refresh hint so active views can catch up. Idle pooled connections also close. Open clients, scheduled requests and pending pushes can keep a Railway service awake. The application flag and Railway's Serverless setting are configured separately. [Railway Serverless documentation](https://docs.railway.com/deployments/serverless)
+
 Use the [Railway runbook](railway-setup.md) for migrations and provider configuration. Use private full PostgreSQL backups for message history. The selective notebook transfer covers notebook data and does not include message history, device subscriptions or pending push delivery.
 
 Polls, votes and attachment bytes are part of PostgreSQL message history. The server checks current room access for every attachment request, including video seeking. Plan backup storage for attachments as the room archive grows.

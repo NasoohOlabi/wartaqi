@@ -11,6 +11,7 @@ use futures_util::{StreamExt, stream};
 use ring::digest::{SHA256, digest};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use tokio::sync::Notify;
 use tokio_postgres::{GenericClient, Transaction};
 use url::Url;
 use web_push_native::{
@@ -27,6 +28,9 @@ const DELIVERY_CONCURRENCY: usize = 4;
 const POLL_DELAY: Duration = Duration::from_secs(2);
 const PROVIDER_TTL: Duration = Duration::from_secs(5 * 60);
 const CLEANUP_INTERVAL: Duration = Duration::from_secs(60);
+const MAX_ACTIVE_WAIT: Duration = Duration::from_secs(120);
+const DATABASE_RETRY: Duration = Duration::from_secs(10);
+const DATABASE_RETRY_WINDOW: Duration = Duration::from_secs(60);
 // Match the service worker's JavaScript string length limits.
 const MAX_TITLE_UNITS: usize = 80;
 const MAX_BODY_UNITS: usize = 160;
@@ -37,16 +41,21 @@ pub(crate) struct Push {
     key_pair: Arc<ES256KeyPair>,
     public_key: String,
     subject: String,
+    wake: Option<Arc<Notify>>,
 }
 
 impl Push {
-    pub(crate) fn from_env() -> Result<Option<Self>, &'static str> {
+    pub(crate) fn from_env(serverless: bool) -> Result<Option<Self>, &'static str> {
         match (
             env::var("WEB_PUSH_VAPID_PRIVATE_KEY"),
             env::var("WEB_PUSH_VAPID_SUBJECT"),
         ) {
             (Err(VarError::NotPresent), Err(VarError::NotPresent)) => Ok(None),
-            (Ok(key), Ok(subject)) => Self::new(&key, subject).map(Some),
+            (Ok(key), Ok(subject)) => {
+                let mut push = Self::new(&key, subject)?;
+                push.wake = serverless.then(Arc::default);
+                Ok(Some(push))
+            }
             _ => Err("Configure both WEB_PUSH_VAPID_PRIVATE_KEY and WEB_PUSH_VAPID_SUBJECT"),
         }
     }
@@ -76,7 +85,14 @@ impl Push {
             key_pair: Arc::new(key),
             public_key,
             subject,
+            wake: None,
         })
+    }
+
+    pub(crate) fn wake(&self) {
+        if let Some(wake) = &self.wake {
+            wake.notify_one();
+        }
     }
 
     pub(crate) fn public_key(&self) -> &str {
@@ -295,7 +311,7 @@ pub(crate) async fn update(
 pub(crate) async fn enqueue(
     tx: &Transaction<'_>,
     message_id: &str,
-) -> Result<(), tokio_postgres::Error> {
+) -> Result<u64, tokio_postgres::Error> {
     tx.execute(
         r#"INSERT INTO message_push_deliveries (subscription_id, course_id, group_id, message_id, session_id)
            SELECT d.id, m.course_id, m.group_id, m.id, s.id
@@ -311,8 +327,7 @@ pub(crate) async fn enqueue(
              available_at = EXCLUDED.available_at, expires_at = EXCLUDED.expires_at"#,
         &[&message_id],
     )
-    .await?;
-    Ok(())
+    .await
 }
 
 struct MessagePreview {
@@ -459,6 +474,23 @@ async fn claim(db: &impl GenericClient) -> Result<Vec<Job>, tokio_postgres::Erro
         .collect())
 }
 
+async fn next_delivery(db: &impl GenericClient) -> Result<Option<Duration>, tokio_postgres::Error> {
+    let seconds: Option<f64> = db
+        .query_one(
+            r#"SELECT extract(epoch FROM min(available_at) - statement_timestamp())::float8
+               FROM message_push_deliveries
+               WHERE expires_at > statement_timestamp() AND available_at < expires_at
+                 AND attempts < $1"#,
+            &[&MAX_ATTEMPTS],
+        )
+        .await?
+        .get(0);
+    // An already-due job may still be locked by another instance. A short wait
+    // avoids spinning. A longer retry keeps the service active only while work exists.
+    Ok(seconds
+        .map(|value| Duration::from_secs_f64(value.clamp(0.25, MAX_ACTIVE_WAIT.as_secs_f64()))))
+}
+
 async fn authorized_device(
     db: &impl GenericClient,
     job: &Job,
@@ -595,8 +627,43 @@ async fn cleanup(pool: &Pool) -> QueueResult<()> {
     Ok(())
 }
 
+async fn deliver_batch(pool: &Pool, push: &Push) -> QueueResult<Option<Duration>> {
+    let client = pool.get().await?;
+    let jobs = claim(&**client).await?;
+    if jobs.is_empty() {
+        return match push.wake {
+            Some(_) => Ok(next_delivery(&**client).await?),
+            None => Ok(Some(POLL_DELAY)),
+        };
+    }
+    drop(client);
+    stream::iter(jobs)
+        .for_each_concurrent(DELIVERY_CONCURRENCY, |job| async move {
+            if finish(pool, &job, push).await.is_err() {
+                eprintln!("Web Push delivery record could not be updated");
+            }
+        })
+        .await;
+    Ok(Some(Duration::ZERO))
+}
+
+async fn wait_for_work(wake: &Notify, delay: Option<Duration>) {
+    if let Some(delay) = delay {
+        tokio::select! {
+            _ = wake.notified() => {},
+            _ = tokio::time::sleep(delay) => {},
+        }
+    } else {
+        wake.notified().await;
+    }
+}
+
 pub(crate) async fn run(pool: Pool, push: Push) {
     let mut cleanup_at = Instant::now();
+    let mut error_since = None;
+    if let Some(wake) = &push.wake {
+        wait_for_work(wake, None).await;
+    }
     loop {
         if Instant::now() >= cleanup_at {
             if cleanup(&pool).await.is_err() {
@@ -604,23 +671,26 @@ pub(crate) async fn run(pool: Pool, push: Push) {
             }
             cleanup_at = Instant::now() + CLEANUP_INTERVAL;
         }
-        let jobs = match pool.get().await {
-            Ok(client) => claim(&**client).await.ok(),
-            Err(_) => None,
-        };
-        match jobs {
-            Some(jobs) if !jobs.is_empty() => {
-                let pool = &pool;
-                let push = &push;
-                stream::iter(jobs)
-                    .for_each_concurrent(DELIVERY_CONCURRENCY, |job| async move {
-                        if finish(pool, &job, push).await.is_err() {
-                            eprintln!("Web Push delivery record could not be updated");
-                        }
-                    })
-                    .await;
+        let delay = match deliver_batch(&pool, &push).await {
+            Ok(delay) => {
+                error_since = None;
+                delay
             }
-            _ => tokio::time::sleep(POLL_DELAY).await,
+            Err(_) if push.wake.is_some() => {
+                let failed = error_since.get_or_insert_with(Instant::now);
+                if failed.elapsed() < DATABASE_RETRY_WINDOW {
+                    Some(DATABASE_RETRY)
+                } else {
+                    error_since = None;
+                    None
+                }
+            }
+            Err(_) => Some(POLL_DELAY),
+        };
+        match (&push.wake, delay) {
+            (_, Some(delay)) if delay.is_zero() => {}
+            (Some(wake), delay) => wait_for_work(wake, delay).await,
+            (None, delay) => tokio::time::sleep(delay.unwrap_or(POLL_DELAY)).await,
         }
     }
 }

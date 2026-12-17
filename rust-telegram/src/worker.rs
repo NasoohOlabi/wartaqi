@@ -29,6 +29,8 @@ use url::Url;
 #[cfg(test)]
 #[path = "worker_tests.rs"]
 mod tests;
+#[path = "webhook.rs"]
+mod webhook;
 
 use crate::agent::{Agent, AssistantAccess, SignInRequired};
 use crate::assistant::{ActiveQuestions, HelpModel};
@@ -39,6 +41,7 @@ use crate::{
     polling::{ACTION_RECEIPT, LANGUAGE_RECEIPT, Poller, WRITE_RECEIPT},
     storage::{Storage, now},
 };
+use webhook::Webhook;
 
 const PHONE_TTL: i64 = 5 * 60 * 1000;
 const BUTTON_TTL: i64 = 15 * 60 * 1000;
@@ -53,6 +56,7 @@ pub struct Config {
     path: PathBuf,
     storage_key: String,
     worker_secret: Option<String>,
+    webhook: Option<Webhook>,
     agent_enabled: bool,
     pub port: u16,
 }
@@ -84,6 +88,11 @@ impl Config {
         {
             return Err("invalid TELEGRAM_WORKER_SECRET".into());
         }
+        let webhook = match std::env::var("TELEGRAM_WEBHOOK_SECRET") {
+            Ok(secret) => Some(Webhook::new(&secret)?),
+            Err(std::env::VarError::NotPresent) => None,
+            Err(_) => return Err("invalid TELEGRAM_WEBHOOK_SECRET".into()),
+        };
         let port = std::env::var("PORT")
             .unwrap_or_else(|_| "3000".into())
             .parse()
@@ -102,6 +111,7 @@ impl Config {
             path: required("TELEGRAM_DB_PATH")?.into(),
             storage_key: required("TELEGRAM_STORAGE_KEY")?,
             worker_secret,
+            webhook,
             agent_enabled,
             port,
         })
@@ -114,6 +124,7 @@ pub struct Worker {
     auth: Arc<Auth>,
     assistant: Arc<HelpModel>,
     agent: Option<Arc<Agent>>,
+    webhook: Option<Arc<Webhook>>,
     active_questions: Arc<ActiveQuestions>,
     busy_notices: Arc<ActiveQuestions>,
 }
@@ -209,6 +220,7 @@ impl Worker {
             telegram,
             auth: Arc::new(auth),
             assistant: Arc::new(HelpModel::from_env()?),
+            webhook: config.webhook.map(Arc::new),
             agent: config
                 .agent_enabled
                 .then(Agent::from_env)
@@ -220,7 +232,7 @@ impl Worker {
     }
 
     pub async fn run(self, listener: tokio::net::TcpListener) -> Result<()> {
-        if self.agent.is_none() && self.assistant.configured() {
+        if self.webhook.is_none() && self.agent.is_none() && self.assistant.configured() {
             let model = self.assistant.clone();
             tokio::spawn(async move {
                 let _ = model.smoke("startup").await;
@@ -228,6 +240,10 @@ impl Worker {
         }
         let mut poller = Poller::new(&self.telegram, &self.auth.store);
         let ready = poller.readiness();
+        if self.webhook.is_some() {
+            self.auth.store.prune()?;
+            ready.store(true, Ordering::Relaxed);
+        }
         let (stop, poll_shutdown) = watch::channel(false);
         let mut http_shutdown = poll_shutdown.clone();
         let http = axum::serve(listener, self.router(ready.clone()))
@@ -235,23 +251,33 @@ impl Worker {
                 let _ = http_shutdown.wait_for(|requested| *requested).await;
             })
             .into_future();
-        let poll = poller.run(
-            poll_shutdown,
-            |_| true,
-            |update| self.handle(update),
-            |update| self.notify_failure(update),
-        );
-        tokio::pin!(http, poll);
+        let updates = async {
+            if let Some(webhook) = &self.webhook {
+                webhook.drain_on_shutdown(poll_shutdown).await;
+            } else {
+                poller
+                    .run(
+                        poll_shutdown,
+                        |_| true,
+                        |update| self.handle(update),
+                        |update| self.notify_failure(update),
+                    )
+                    .await;
+            }
+        };
+        tokio::pin!(http, updates);
         tokio::select! {
             biased;
             result = shutdown() => result?,
             result = &mut http => return result.map_err(Into::into),
-            () = &mut poll => return Ok(()),
+            () = &mut updates => return Ok(()),
         }
         ready.store(false, Ordering::Relaxed);
         stop.send_replace(true);
-        if let Ok((result, ())) =
-            tokio::time::timeout(SHUTDOWN_GRACE, async { tokio::join!(&mut http, &mut poll) }).await
+        if let Ok((result, ())) = tokio::time::timeout(SHUTDOWN_GRACE, async {
+            tokio::join!(&mut http, &mut updates)
+        })
+        .await
         {
             result?;
         }
@@ -259,14 +285,19 @@ impl Worker {
     }
 
     fn router(&self, ready: Arc<AtomicBool>) -> Router {
-        Router::new()
+        let router = Router::new()
             .route("/health", any(health))
             .route("/callback", any(callback))
             .fallback(|| async { (StatusCode::NOT_FOUND, "Not found") })
             .with_state(HttpState {
                 auth: self.auth.clone(),
-                ready,
-            })
+                ready: ready.clone(),
+            });
+        if let Some(webhook) = &self.webhook {
+            router.merge(webhook.router(self.clone(), ready))
+        } else {
+            router
+        }
     }
 
     fn language(&self, chat: PrivateChat) -> Result<Language> {

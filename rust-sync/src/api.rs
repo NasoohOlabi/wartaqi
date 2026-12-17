@@ -86,6 +86,9 @@ pub(crate) fn create(
         return Err("BETTER_AUTH_SECRET must contain at least 32 characters".into());
     }
     let mut db: tokio_postgres::Config = database_url.parse()?;
+    if crate::serverless::enabled() {
+        db.keepalives(false);
+    }
     db.connect_timeout(Duration::from_secs(10))
         .application_name("wartaq-rust-api")
         .options("-c statement_timeout=15000");
