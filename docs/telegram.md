@@ -121,21 +121,22 @@ Register new destinations in the native screen dispatcher. Check the caller's av
 
 ## Railway worker
 
-`telegram/Dockerfile` builds the Rust worker, which opens the existing encrypted SQLite state. Use the repository root as the build context, `main` as the source branch, Wait for CI, one replica and an always-on service. Attach a writable volume at `/data`. The public domain accepts the OAuth redirect at `/callback`. The worker receives Telegram updates through long polling. `/health` returns 200 after successful polling and 503 after a provider or local polling-state failure or when shutdown starts. The worker waits for Telegram's `retry_after` when supplied and otherwise waits three seconds after a poll returns an error. It waits up to two seconds for a callback acknowledgement before continuing with the button action.
+`telegram/Dockerfile` builds the Rust worker, which opens the existing encrypted SQLite state. Use the repository root as the build context, `main` as the source branch, Wait for CI and one replica. Attach a writable volume at `/data`. The public domain accepts the OAuth redirect at `/callback`. With `TELEGRAM_WEBHOOK_SECRET` unset, keep the service always on for long polling. In that mode, `/health` returns 200 after successful polling and 503 after a provider or local polling-state failure or when shutdown starts. The worker waits for Telegram's `retry_after` when supplied and otherwise waits three seconds after a poll returns an error. Both modes wait up to two seconds for a Telegram callback acknowledgement before continuing with the button action.
 
-The worker saves the next offset before handling an update, including updates it can identify but cannot handle. If saving the offset fails, the worker stops that batch and retries from the durable offset. A crash after saving the offset can still interrupt the current action. Check the result before resubmitting an uncertain action.
+The worker journals the active update before handling it and records completion afterward. See [update recovery](telegram-polling.md) for retry behavior and uncertain actions.
 
 On SIGTERM or interrupt, the worker stops claiming updates and allows up to 20 seconds for the current dispatch and active OAuth requests to finish. Set `RAILWAY_DEPLOYMENT_DRAINING_SECONDS=25` on the Telegram service to give the worker that window before Railway forces it to stop. A hard kill or an expired window can still interrupt a claimed update. Detached assistant tasks can stop when the worker exits. [Railway deployment teardown](https://docs.railway.com/deployments/deployment-teardown)
 
-| Worker variable          | Value                                                  |
-| ------------------------ | ------------------------------------------------------ |
-| `TELEGRAM_BOT_TOKEN`     | BotFather token, supplied privately                    |
-| `TELEGRAM_STORAGE_KEY`   | Base64-encoded 32 random bytes, supplied privately     |
-| `TELEGRAM_WORKER_SECRET` | A separate random secret shared with the Wartaq server |
-| `TELEGRAM_DB_PATH`       | `/data/bot.sqlite`                                     |
-| `WARTAQI_ORIGIN`         | `https://wartaqi.masjid-albouti.net`                   |
-| `TELEGRAM_PUBLIC_ORIGIN` | `https://wartaq-telegram-production.up.railway.app`    |
-| `PORT`                   | `3000`                                                 |
+| Worker variable           | Value                                                  |
+| ------------------------- | ------------------------------------------------------ |
+| `TELEGRAM_BOT_TOKEN`      | BotFather token, supplied privately                    |
+| `TELEGRAM_STORAGE_KEY`    | Base64-encoded 32 random bytes, supplied privately     |
+| `TELEGRAM_WORKER_SECRET`  | A separate random secret shared with the Wartaq server |
+| `TELEGRAM_WEBHOOK_SECRET` | Optional, a separate base64url-encoded random secret   |
+| `TELEGRAM_DB_PATH`        | `/data/bot.sqlite`                                     |
+| `WARTAQI_ORIGIN`          | `https://wartaqi.masjid-albouti.net`                   |
+| `TELEGRAM_PUBLIC_ORIGIN`  | `https://wartaq-telegram-production.up.railway.app`    |
+| `PORT`                    | `3000`                                                 |
 
 Use canonical HTTPS origins without a trailing slash. The worker needs no application database URL or website signing secret. It registers an OAuth client, uses PKCE, and binds each login to the initiating chat and a browser-issued code. SQLite encrypts stored values with AES-256-GCM. Back up the volume and storage key privately as a pair. Losing either requires users to reconnect.
 
@@ -144,6 +145,14 @@ Set `TELEGRAM_WORKER_SECRET` on the `wartaqi` service and reference it from `war
 The worker claims each Telegram update before handling it. After an interruption or uncertain write, reopen the record to check its state. Buttons expire after fifteen minutes and are tied to their user, private chat and message. The bot edits the open message as you navigate. `/unlink` clears local access and requests provider revocation.
 
 To restore the Telegram command menu and both public descriptions, run `node --import tsx scripts/configure-telegram.ts` with the bot token in the private environment. Use a separate bot identity for local long polling. Run `npm run verify:release` and build the worker with `docker build -f telegram/Dockerfile .`. A migrated disposable `TEST_RAILWAY_DATABASE_URL` enables the actual OAuth, role-switching and roster-write test.
+
+### Enable webhook delivery and Railway Serverless
+
+1. Deploy a webhook-capable worker in polling mode first so it records completion receipts before the switch. Keep one replica, the existing volume and its storage key. Set `TELEGRAM_WEBHOOK_SECRET` on the worker to 32 random bytes encoded as unpadded base64url. Deploy and check `/health`. An empty or invalid secret fails startup. In webhook mode, readiness is local and does not depend on Telegram registration or polling.
+2. From a private operator environment, call Telegram's `setWebhook` using the bot token. Use the worker's public HTTPS origin plus `/telegram/webhook` as `url`, the same secret as `secret_token`, `max_connections: 1`, `allowed_updates: ["message", "callback_query"]` and `drop_pending_updates: false`. Use a private client that keeps the token and request fields out of shell history and request logs. Check `getWebhookInfo` for the expected URL and monitor pending updates and delivery errors. The worker only serves the endpoint. [Telegram Bot API](https://core.telegram.org/bots/api#setwebhook)
+3. Verify a private test bot message, button press and browser link. Enable Serverless on the Railway worker and redeploy to apply it. After an idle interval, send another test message and verify delivery after wakeup. A cold start can delay delivery or produce a 502, which Telegram can retry. Health requests can also wake the worker. [Railway Serverless](https://docs.railway.com/deployments/serverless)
+
+To return to polling, disable Serverless and call Telegram's `deleteWebhook` with `drop_pending_updates: false`. Remove `TELEGRAM_WEBHOOK_SECRET` and redeploy with the same volume and key. Confirm `getWebhookInfo` has an empty URL, then check `/health` and a private test message. Allow a brief delivery pause during either switch.
 
 ### Assistant setup and diagnostics
 
@@ -159,6 +168,6 @@ railway logs --service wartaq-telegram --environment production --since 24h --fi
 
 Read the inference outcome and delivery outcome together. The events record the prompt version, configured model, timing, provider status and token usage when available. A transcript write failure is logged under the same trace. Railway logs contain metadata only. To reproduce an issue, use a synthetic question that describes the same workflow.
 
-When inference is configured, the worker logs a synthetic probe at startup. Telegram polling health is available independently at `/health`. To run the same probe on a local candidate, start `wartaq-telegram --assistant-smoke` with the local inference configuration. The probe makes no Telegram calls and exits with a failure status if it cannot get a usable answer.
+In polling mode, the worker probes configured help inference at startup when the agent is disabled. Webhook mode skips this probe to avoid inference charges on cold starts. Worker health is available independently at `/health`. To run the same probe on a local candidate, start `wartaq-telegram --assistant-smoke` with the local inference configuration. The probe makes no Telegram calls and exits with a failure status if it cannot get a usable answer.
 
 To roll back a bot release, redeploy the previous successful worker image or take only the bot service offline. Keep its volume. Changes users already saved through Wartaq follow the website's normal correction and management workflows.

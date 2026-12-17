@@ -3556,3 +3556,10 @@ The assistant asked which course to check even when only one had attendance that
 Reproduced the Arabic clarification before the fix. Passed 39 agent tests, 28 Telegram tests, 81 Rust server tests with disposable PostgreSQL and a signed-in Chromium chat scenario with the Rust server. The first browser assertion expected a plain heading where the UI rendered a table. Checked the table and date instead. Removed the test database container.
 
 `npm run verify` passed. `npm run verify:release` reached 494 browser passes and 10 skips before reporting two mobile sync timeouts. The shared build had lost its verification hooks. Rebuilt in verification mode and passed all 13 mobile sync cases, then passed the history scan and dependency audit separately. No live inference, Telegram message or deployed account was tested.
+
+## 2026-12-17 03:54 Asia/Damascus - Prepare the web app and Telegram worker for Railway Serverless
+
+The owner requested idle savings for both applications. Keep Postgres running. Let the web server release idle connections, resume cleanup on requests and wake push delivery on committed messages and scheduled retries. Add authenticated Telegram webhooks with durable replay protection and keep polling as the default. Document the switch and rollback.
+
+Before rollout the production endpoint returned Railway's fallback 404 and the previous deployments had been removed. Restarted the configured PostgreSQL 18 image on the existing volume and restored both applications at verified main 90921d4. Both health endpoints returned 200. This recovery check predates the serverless change.
+`npm run verify` and 30 Telegram tests passed, including duplicate delivery and recovery after a committed attendance write. The default MSVC shell lacked link.exe. The GNU Rust rerun passed with the cold-start inference probe disabled in webhook mode. Live webhook delivery and idle savings remain unverified.

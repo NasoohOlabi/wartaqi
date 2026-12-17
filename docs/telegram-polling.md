@@ -1,4 +1,4 @@
-# Telegram polling recovery
+# Telegram update recovery
 
 The Rust worker processes updates in order with one replica per bot. It saves the active update in the encrypted SQLite volume before running its handler. On completion, it advances the offset and clears the active update and its local receipts in one transaction. A restart with the same volume resumes the active update before polling Telegram again. Later updates in the batch remain with Telegram until requested again.
 
@@ -7,3 +7,9 @@ A handler error leaves the offset in place. The worker retries after three secon
 Consumed buttons and text prompts retain their bound action until the offset advances. Attendance, notes and corrections keep their original ledger event IDs and payloads, and attendance recognizes a matching committed mark on readback. For other staff mutations the worker records dispatch before calling the application. Assistant confirmations use their existing approval receipts. A restart after a dispatch receipt can leave the outcome unknown, including a stop between writing the receipt and sending the request. When prompted to check the result, open the relevant record in Wartaq or reopen it through `/menu` before issuing a new action.
 
 Telegram replies, callback acknowledgements and file delivery can repeat if Telegram accepted the request before the worker recorded completion. Background assistant questions still run in memory and may need to be sent again after restart. OAuth and phone flows retain their own expiry and consumption rules. Only the active update lives on the SQLite volume, so later updates still depend on Telegram's retention. Recovery also depends on preserving the volume and encryption key and using a worker that understands the journal. An older image uses its own polling semantics and cannot resume journaled work. Updates already skipped by the previous offset-first worker cannot be recovered from the journal.
+
+## Webhook recovery
+
+Webhook mode uses the same encrypted journal and action receipts. It handles one update at a time and sends HTTP 200 after durable completion. A retry or a restart uses the journaled payload, and the next authenticated delivery resumes any earlier active update before claiming new work. While a dispatch is busy or a recoverable failure needs a retry, the webhook returns 503. Unsupported updates with a usable ID complete without a handler. After five returned handler failures, the worker attempts to notify the private chat and records completion as it does in polling mode.
+
+Both modes keep encrypted completion receipts by update ID for six days. A repeated ID during that period does not run the handler again, and an unseen lower ID can still be handled by the webhook. Webhook delivery does not advance the polling offset. Use one worker replica and register a single Telegram delivery connection as described in [Railway worker setup](telegram.md#enable-webhook-delivery-and-railway-serverless).

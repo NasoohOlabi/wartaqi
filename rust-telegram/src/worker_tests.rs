@@ -19,6 +19,8 @@ struct Fixtures {
     stall_callback_ack: AtomicBool,
     stall_notebook: AtomicBool,
     stall_edit: AtomicBool,
+    fail_edit: AtomicBool,
+    release_failed_edit: tokio::sync::Notify,
     stall_save_course: AtomicBool,
     agent_catalog: AtomicBool,
     student_roster_only: AtomicBool,
@@ -72,6 +74,14 @@ async fn telegram(
     mock.record(&method, body.clone());
     if method == "EditMessageText" && mock.stall_edit.swap(false, Ordering::Relaxed) {
         std::future::pending::<()>().await;
+    }
+    if method == "EditMessageText" && mock.fail_edit.swap(false, Ordering::Relaxed) {
+        mock.release_failed_edit.notified().await;
+        return (
+            StatusCode::BAD_GATEWAY,
+            Json(json!({"ok": false, "error_code": 502, "description": "synthetic edit failure"})),
+        )
+            .into_response();
     }
     let result = match method.as_str() {
         "GetUpdates" => {
@@ -303,6 +313,196 @@ async fn poll(worker: &Worker, poller: &mut Poller<'_>) -> Result<()> {
             &mut |update| worker.notify_failure(update),
         )
         .await
+}
+
+const WEBHOOK_SECRET: &str = "synthetic-webhook-secret_for-tests";
+const WEBHOOK_HEADER: &str = "X-Telegram-Bot-Api-Secret-Token";
+
+#[tokio::test]
+async fn webhook_authenticates_and_starts_without_polling() -> Result<()> {
+    let mock = Arc::new(Fixtures::default());
+    let api = Router::new()
+        .route("/bottest/{method}", post(telegram))
+        .with_state(mock.clone());
+    let (telegram, telegram_task) = spawn(api).await?;
+    let mut worker = test_worker(&telegram, &telegram)?;
+    let ready = Arc::new(AtomicBool::new(true));
+    let (disabled, disabled_task) = spawn(worker.router(ready)).await?;
+    let client = reqwest::Client::new();
+    assert_eq!(
+        client
+            .post(disabled.join("/telegram/webhook")?)
+            .header(WEBHOOK_HEADER, WEBHOOK_SECRET)
+            .send()
+            .await?
+            .status(),
+        404
+    );
+    disabled_task.abort();
+
+    for invalid in ["", "invalid value", "invalid!"] {
+        assert!(Webhook::new(invalid).is_err());
+    }
+    worker.webhook = Some(Arc::new(Webhook::new(WEBHOOK_SECRET)?));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let origin: Url = format!("http://{}", listener.local_addr()?).parse()?;
+    let worker_task = tokio::spawn(worker.run(listener));
+    assert_eq!(
+        client.get(origin.join("/health")?).send().await?.status(),
+        200
+    );
+    assert_eq!(
+        client.get(origin.join("/callback")?).send().await?.status(),
+        400
+    );
+    let endpoint = origin.join("/telegram/webhook")?;
+    assert_eq!(client.get(endpoint.clone()).send().await?.status(), 405);
+    for request in [
+        client.post(endpoint.clone()),
+        client
+            .post(endpoint.clone())
+            .header(WEBHOOK_HEADER, "wrong"),
+        client
+            .post(endpoint.clone())
+            .header(WEBHOOK_HEADER, WEBHOOK_SECRET)
+            .header(WEBHOOK_HEADER, WEBHOOK_SECRET),
+    ] {
+        assert_eq!(request.send().await?.status(), 401);
+    }
+    let post = || {
+        client
+            .post(endpoint.clone())
+            .header(WEBHOOK_HEADER, WEBHOOK_SECRET)
+    };
+    assert_eq!(
+        post()
+            .header(header::CONTENT_TYPE, "application/json")
+            .body("{")
+            .send()
+            .await?
+            .status(),
+        400
+    );
+    assert_eq!(post().json(&json!({})).send().await?.status(), 400);
+    for id in [42, 42, 41] {
+        assert_eq!(
+            post()
+                .json(&message(id, 9, "/sharephone"))
+                .send()
+                .await?
+                .status(),
+            200
+        );
+    }
+    assert_eq!(
+        post()
+            .json(&json!({"update_id": 43, "message": null}))
+            .send()
+            .await?
+            .status(),
+        200
+    );
+    assert_eq!(mock.count("SendMessage"), 2);
+    assert_eq!(mock.count("GetUpdates"), 0);
+    worker_task.abort();
+    telegram_task.abort();
+    Ok(())
+}
+
+#[tokio::test]
+async fn webhook_recovers_a_committed_attendance_callback_across_restart() -> Result<()> {
+    let mock = Arc::new(Fixtures::default());
+    let server = Router::new()
+        .route("/bottest/{method}", post(telegram))
+        .route("/api/telegram/teacher-mcp", post(mcp));
+    let (url, telegram_task) = spawn(server.with_state(mock.clone())).await?;
+    let dir = std::env::temp_dir().join(format!("wartaq-webhook-{}", nonce::<12>()?));
+    std::fs::create_dir(&dir)?;
+    let path = dir.join("bot.sqlite");
+    let start_worker = || {
+        let store = Storage::open(&path, &STANDARD.encode([71; 32]))?;
+        let mut worker = worker_with_storage(&url, &url, store)?;
+        worker.webhook = Some(Arc::new(Webhook::new(WEBHOOK_SECRET)?));
+        Ok::<_, Box<dyn std::error::Error + Send + Sync>>(worker)
+    };
+    let worker = start_worker()?;
+    worker
+        .auth
+        .store
+        .set("teacher:9", &json!("synthetic-teacher"), 0)?;
+    worker
+        .show(
+            PrivateChat {
+                id: ChatId(9),
+                user: 9,
+            },
+            Action::new("nb.roll")
+                .arg("courseId", COURSE)
+                .arg("date", "2026-11-23"),
+            Some("Synthetic Student"),
+            None,
+        )
+        .await?;
+    let choice = handle(
+        mock.last("SendMessage"),
+        "Synthetic Student \u{0645}\u{062d}\u{0645}\u{062f}",
+    );
+    let callback = press(42, 9, 1, &choice);
+    let ready = Arc::new(AtomicBool::new(true));
+    let (http, http_task) = spawn(worker.router(ready.clone())).await?;
+    let client = reqwest::Client::new();
+    let post = |http: &Url| {
+        client
+            .post(http.join("/telegram/webhook").unwrap())
+            .header(WEBHOOK_HEADER, WEBHOOK_SECRET)
+    };
+    mock.fail_edit.store(true, Ordering::Relaxed);
+    let delivery = post(&http).json(&callback).send();
+    tokio::pin!(delivery);
+    tokio::select! {
+        result = &mut delivery => panic!("delivery finished before the concurrent retry: {result:?}"),
+        result = wait_for_calls(&mock, "EditMessageText", 1) => result?,
+    }
+    assert_eq!(post(&http).json(&callback).send().await?.status(), 503);
+    mock.release_failed_edit.notify_one();
+    assert_eq!(delivery.await?.status(), 503);
+    assert_eq!(mock.count("sync_attendance"), 1);
+    assert!(worker.auth.store.get(ACTION_RECEIPT)?.is_some());
+    assert_eq!(worker.auth.store.get("offset")?, None);
+    http_task.abort();
+    let _ = http_task.await;
+    drop(worker);
+
+    let worker = start_worker()?;
+    let (http, http_task) = spawn(worker.router(ready)).await?;
+    // A different delivery resumes the stored callback before handling its own update.
+    let unsupported = json!({"update_id": 43, "message": null});
+    assert_eq!(post(&http).json(&unsupported).send().await?.status(), 200);
+    assert_eq!(post(&http).json(&callback).send().await?.status(), 200);
+    assert_eq!(mock.count("AnswerCallbackQuery"), 2);
+    assert_eq!(mock.count("sync_attendance"), 1);
+    assert_eq!(worker.auth.store.get("offset")?, None);
+    assert!(worker.auth.store.get(ACTION_RECEIPT)?.is_none());
+    assert!(
+        mock.last("EditMessageText")["text"]
+            .as_str()
+            .unwrap()
+            .contains("Attendance saved")
+    );
+
+    http_task.abort();
+    let _ = http_task.await;
+    mock.update(callback);
+    let mut poller = Poller::new(&worker.telegram, &worker.auth.store);
+    poll(&worker, &mut poller).await?;
+    assert_eq!(worker.auth.store.get("offset")?, Some(json!(43)));
+    assert_eq!(mock.count("AnswerCallbackQuery"), 2);
+    assert_eq!(mock.count("sync_attendance"), 1);
+    drop(worker);
+    std::fs::remove_file(path)?;
+    std::fs::remove_dir(dir)?;
+    telegram_task.abort();
+    Ok(())
 }
 
 #[tokio::test]
@@ -1297,8 +1497,13 @@ async fn assistant_worker(
 }
 
 fn test_worker(telegram: &Url, origin: &Url) -> Result<Worker> {
+    let store = Storage::open(":memory:", &STANDARD.encode([71; 32]))?;
+    worker_with_storage(telegram, origin, store)
+}
+
+fn worker_with_storage(telegram: &Url, origin: &Url, store: Storage) -> Result<Worker> {
     let auth = Auth::new(
-        Arc::new(Storage::open(":memory:", &STANDARD.encode([71; 32]))?),
+        Arc::new(store),
         origin.clone(),
         origin.clone(),
         Some(SECRET.into()),
@@ -1308,6 +1513,7 @@ fn test_worker(telegram: &Url, origin: &Url) -> Result<Worker> {
         auth: Arc::new(auth),
         assistant: Arc::new(HelpModel::unconfigured()?),
         agent: None,
+        webhook: None,
         active_questions: Arc::default(),
         busy_notices: Arc::default(),
     })

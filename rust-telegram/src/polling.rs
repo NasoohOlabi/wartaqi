@@ -31,10 +31,87 @@ pub(crate) const WRITE_RECEIPT: &str = "poll:write";
 pub(crate) const LANGUAGE_RECEIPT: &str = "poll:language";
 
 #[derive(Deserialize, Serialize)]
-struct Pending {
+pub(crate) struct Pending {
     update: Value,
     failures: u8,
     received_at: i64,
+    #[serde(default)]
+    webhook: bool,
+}
+
+pub(crate) struct Journal<'a>(pub(crate) &'a Storage);
+
+impl Journal<'_> {
+    pub(crate) fn pending(&self) -> Result<Option<(i32, Pending)>> {
+        let Some(value) = self.0.get(PENDING)? else {
+            return Ok(None);
+        };
+        let pending: Pending = serde_json::from_value(value)?;
+        let id = update_id(&pending.update).ok_or("invalid pending update ID")?;
+        Ok(Some((id, pending)))
+    }
+
+    pub(crate) fn claim(&self, update: Value, received_at: i64, webhook: bool) -> Result<Pending> {
+        let pending = Pending {
+            update,
+            failures: 0,
+            received_at,
+            webhook,
+        };
+        self.0.set(PENDING, &serde_json::to_value(&pending)?, 0)?;
+        Ok(pending)
+    }
+
+    pub(crate) fn completed(&self, id: i32) -> Result<bool> {
+        Ok(self.0.get(&completed_key(id))?.is_some())
+    }
+
+    pub(crate) async fn process<V, H, F, N, NF>(
+        &self,
+        id: i32,
+        mut pending: Pending,
+        validate: &mut V,
+        handle: &mut H,
+        notify_failure: &mut N,
+    ) -> Result<()>
+    where
+        V: FnMut(&Update) -> bool,
+        H: FnMut(Update) -> F,
+        F: Future<Output = Result<()>>,
+        N: FnMut(Update) -> NF,
+        NF: Future<Output = ()>,
+    {
+        let update = decode_update(id, &pending.update);
+        if matches!(update.kind, UpdateKind::Error(_))
+            || pending.failures >= MAX_HANDLER_FAILURES
+            || !validate(&update)
+        {
+            notify_failure(update).await;
+        } else if let Err(error) = handle(update.clone()).await {
+            pending.failures += 1;
+            self.0.set(PENDING, &serde_json::to_value(&pending)?, 0)?;
+            if pending.failures < MAX_HANDLER_FAILURES {
+                return Err(error);
+            }
+            notify_failure(update).await;
+        }
+        let expires = pending.received_at + OFFSET_TTL_MS;
+        let key = completed_key(id);
+        let completed = json!(true);
+        let offset = json!(id + 1);
+        let mut receipts = vec![(key.as_str(), &completed, expires)];
+        if !pending.webhook {
+            receipts.push(("offset", &offset, expires));
+        }
+        self.0.replace(
+            &[PENDING, ACTION_RECEIPT, WRITE_RECEIPT, LANGUAGE_RECEIPT],
+            &receipts,
+        )
+    }
+}
+
+fn completed_key(id: i32) -> String {
+    format!("update:done:{id}")
 }
 
 /// A poller journals one active update and commits its offset after handling.
@@ -131,10 +208,9 @@ impl<'a> Poller<'a> {
         if *shutdown.borrow() || shutdown.has_changed().is_err() {
             return Ok(());
         }
-        if let Some(value) = self.storage.get(PENDING)? {
-            let pending: Pending = serde_json::from_value(value)?;
-            let id = update_id(&pending.update).ok_or("invalid pending update ID")?;
-            return self
+        let journal = Journal(self.storage);
+        if let Some((id, pending)) = journal.pending()? {
+            return journal
                 .process(id, pending, validate, handle, notify_failure)
                 .await;
         }
@@ -160,58 +236,18 @@ impl<'a> Poller<'a> {
             if id < offset {
                 continue;
             }
-            let pending = Pending {
-                update: value,
-                failures: 0,
-                received_at,
-            };
-            self.storage
-                .set(PENDING, &serde_json::to_value(&pending)?, 0)?;
-            self.process(id, pending, validate, handle, notify_failure)
-                .await?;
             offset = id + 1;
+            if journal.completed(id)? {
+                self.storage
+                    .set("offset", &json!(offset), received_at + OFFSET_TTL_MS)?;
+            } else {
+                let pending = journal.claim(value, received_at, false)?;
+                journal
+                    .process(id, pending, validate, handle, notify_failure)
+                    .await?;
+            }
         }
         Ok(())
-    }
-
-    async fn process<V, H, F, N, NF>(
-        &self,
-        id: i32,
-        mut pending: Pending,
-        validate: &mut V,
-        handle: &mut H,
-        notify_failure: &mut N,
-    ) -> Result<()>
-    where
-        V: FnMut(&Update) -> bool,
-        H: FnMut(Update) -> F,
-        F: Future<Output = Result<()>>,
-        N: FnMut(Update) -> NF,
-        NF: Future<Output = ()>,
-    {
-        let update = decode_update(id, &pending.update);
-        if matches!(update.kind, UpdateKind::Error(_))
-            || pending.failures >= MAX_HANDLER_FAILURES
-            || !validate(&update)
-        {
-            notify_failure(update).await;
-        } else if let Err(error) = handle(update.clone()).await {
-            pending.failures += 1;
-            self.storage
-                .set(PENDING, &serde_json::to_value(&pending)?, 0)?;
-            if pending.failures < MAX_HANDLER_FAILURES {
-                return Err(error);
-            }
-            notify_failure(update).await;
-        }
-        self.storage.replace(
-            &[PENDING, ACTION_RECEIPT, WRITE_RECEIPT, LANGUAGE_RECEIPT],
-            &[(
-                "offset",
-                &json!(id + 1),
-                pending.received_at + OFFSET_TTL_MS,
-            )],
-        )
     }
 
     /// Stops fetching and claiming updates on shutdown, leaving the active handler to finish.
