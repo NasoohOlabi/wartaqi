@@ -592,6 +592,9 @@ async fn append(
             .await?
             .ok_or(Problem::Forbidden)?;
         tx.commit().await?;
+        if let Some(push) = &app.push {
+            push.wake();
+        }
         return Ok(value);
     }
 
@@ -633,7 +636,7 @@ async fn append(
             ],
         )
         .await?;
-    let value = if let Some(row) = saved {
+    let (value, check_queue) = if let Some(row) = saved {
         let mut result = message(&row, &auth.subject);
         if let Some(upload) = attachment {
             media::insert(&tx, id, &auth.subject, upload).await?;
@@ -642,16 +645,20 @@ async fn append(
         if poll.is_some() {
             result["poll"] = poll_view(&tx, auth, room, id).await?;
         }
-        if app.push.is_some() {
-            message_push::enqueue(&tx, id).await?;
-        }
-        result
+        let queued = app.push.is_some() && message_push::enqueue(&tx, id).await? > 0;
+        (result, queued)
     } else {
-        retry(&tx, auth, room, id, body, poll, attachment)
-            .await?
-            .ok_or(Problem::Conflict)?
+        (
+            retry(&tx, auth, room, id, body, poll, attachment)
+                .await?
+                .ok_or(Problem::Conflict)?,
+            true,
+        )
     };
     tx.commit().await?;
+    if check_queue && let Some(push) = &app.push {
+        push.wake();
+    }
     Ok(value)
 }
 

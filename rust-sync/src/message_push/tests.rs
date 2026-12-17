@@ -1,5 +1,24 @@
 use super::*;
+use futures_util::FutureExt;
 use web_push_native::p256::{SecretKey, elliptic_curve::sec1::ToEncodedPoint};
+
+#[tokio::test]
+async fn serverless_push_waits_for_a_signal_when_the_queue_is_empty() {
+    let wake = Notify::new();
+    assert!(wait_for_work(&wake, None).now_or_never().is_none());
+    // Keep an enqueue signal even if it arrives before the worker starts waiting.
+    wake.notify_one();
+    assert!(wait_for_work(&wake, None).now_or_never().is_some());
+    assert!(wait_for_work(&wake, None).now_or_never().is_none());
+
+    wake.notify_one();
+    tokio::time::timeout(
+        Duration::from_secs(2),
+        wait_for_work(&wake, Some(MAX_ACTIVE_WAIT)),
+    )
+    .await
+    .unwrap();
+}
 
 #[test]
 fn limits_delivery_to_browser_push_providers() {
@@ -280,6 +299,8 @@ async fn queues_only_current_members_and_rechecks_after_membership_or_session_ch
     assert_eq!(job.session_id, recipient.session);
     assert_eq!(job.attempts, 1);
     assert!(claim(&tx).await.unwrap().is_empty());
+    let lease = next_delivery(&tx).await.unwrap().unwrap();
+    assert!((Duration::from_secs(85)..=Duration::from_secs(90)).contains(&lease));
     let device = authorized_device(&tx, &job).await.unwrap().unwrap();
     assert_eq!(device.preview.sender_name, "Push fixture");
     assert_eq!(device.preview.body, "Hello");
@@ -287,6 +308,25 @@ async fn queues_only_current_members_and_rechecks_after_membership_or_session_ch
         .await
         .unwrap();
     assert!(claim(&tx).await.unwrap().is_empty());
+    let retry = next_delivery(&tx).await.unwrap().unwrap();
+    assert!((Duration::from_secs(15)..=Duration::from_secs(20)).contains(&retry));
+
+    settle(
+        &tx,
+        &job,
+        None,
+        Delivery::Retry(Some(Duration::from_secs(300))),
+    )
+    .await
+    .unwrap();
+    assert_eq!(next_delivery(&tx).await.unwrap(), Some(MAX_ACTIVE_WAIT));
+    tx.execute(
+        "UPDATE message_push_deliveries SET available_at = expires_at WHERE message_id = $1::text::uuid",
+        &[&first],
+    )
+    .await
+    .unwrap();
+    assert_eq!(next_delivery(&tx).await.unwrap(), None);
 
     let second = enqueue_test_message(&tx, &course, &sender.subject, "").await;
     tx.execute(

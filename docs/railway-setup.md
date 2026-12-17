@@ -1,5 +1,15 @@
 # Railway setup and migration
 
+## Serverless operation
+
+Keep Postgres running and retain both service volumes. Deploy verified `main` with Wait for CI on both application services. Check each service's deployed commit before enabling its new mode.
+
+- Set `WARTAQI_SERVERLESS=true` on `wartaqi`. See [message delivery](messaging.md) for idle behavior. Active clients and monitoring traffic can keep the service awake.
+- Switch `wartaq-telegram` to the [authenticated webhook](telegram.md) before enabling sleep. Keep a single replica, the existing public origin, OAuth callback and encrypted volume. Preserve pending updates throughout the switch.
+- Enable Railway Serverless (`deploy.sleepApplication`) for each application and redeploy. Verify both running deployment manifests, the two health endpoints and webhook registration. Check that unauthenticated webhook requests fail. Leave both services unprobed during an idle window, check for sleep through Railway, then request health again to test wake-up. A successful health check alone does not demonstrate sleeping or Telegram delivery.
+
+To revert, disable sleep and redeploy both applications before reverting the Telegram transport or removing the web flag. Keep the existing database and volumes.
+
 Railway replaces Neon hosting, managed Auth and Postgres. The web container serves React, Better Auth at `/api/auth`, the notebook API and Socket.IO on one HTTPS origin. The six application tables retain all role/assignment restrictions and store courses and student enrollments. See [courses](courses.md) for enrollment fields and attendance scope. Better Auth uses separate tables in the retained `neon_auth` schema; the name preserves queries without contacting Neon. Source filenames containing `neon` remain for compatibility.
 
 ## Deployment

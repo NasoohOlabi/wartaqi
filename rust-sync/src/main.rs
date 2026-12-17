@@ -40,6 +40,7 @@ mod operation_receipts;
 mod production_db;
 mod roster_accounts;
 mod roster_admin;
+mod serverless;
 mod session_identity;
 mod staff_reads;
 mod student_identity;
@@ -132,14 +133,23 @@ async fn gate(
     next.run(req).await
 }
 
-async fn listen(database_url: String, io: SocketIo, hints: messages::Hints) {
+async fn listen(
+    database_url: &str,
+    io: &SocketIo,
+    hints: &messages::Hints,
+    serverless: bool,
+    push: Option<&message_push::Push>,
+) {
     let mut delay = 250;
     loop {
         let result = async {
             let mut config: tokio_postgres::Config = database_url.parse()?;
-            let url = url::Url::parse(&database_url)?;
+            let url = url::Url::parse(database_url)?;
             if !url.query_pairs().any(|(key, _)| key == "application_name") {
                 config.application_name("wartaq-rust-workspace-listener");
+            }
+            if serverless {
+                config.keepalives(false);
             }
             let (client, mut connection) =
                 tokio::time::timeout(Duration::from_secs(10), config.connect(NoTls)).await??;
@@ -161,6 +171,9 @@ async fn listen(database_url: String, io: SocketIo, hints: messages::Hints) {
             delay = 250;
             let _ = io.emit("workspace:changed", &[(); 0]).await;
             let _ = hints.send(None);
+            if let Some(push) = push {
+                push.wake();
+            }
             while let Some(message) = poll_fn(|cx| connection.poll_message(cx)).await {
                 match message {
                     Ok(AsyncMessage::Notification(n)) if n.channel() == "wartaq_workspace_changed" => {
@@ -174,6 +187,9 @@ async fn listen(database_url: String, io: SocketIo, hints: messages::Hints) {
                     Ok(AsyncMessage::Notification(n)) if n.channel() == "wartaq_course_message" => {
                         if let Some(room) = messages::Room::from_notification(n.payload()) {
                             let _ = hints.send(Some(messages::RoomChange::Course(room)));
+                            if let Some(push) = push {
+                                push.wake();
+                            }
                         }
                     }
                     Ok(AsyncMessage::Notification(n)) if n.channel() == "wartaq_direct_message" => {
@@ -225,6 +241,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         None => env::var("WORKSPACE_ORIGIN")?,
     };
     let database_url = env::var("DATABASE_URL")?;
+    let serverless = serverless::enabled();
     let secret = Arc::<str>::from(env::var("BETTER_AUTH_SECRET")?);
     let telegram_secret = env::var("TELEGRAM_WORKER_SECRET").ok();
     let api = api::create(
@@ -241,7 +258,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
     let (hints, _) = tokio::sync::broadcast::channel(256);
     let (stop_polls, shutdown) = tokio::sync::watch::channel(());
-    let push = message_push::Push::from_env()?;
+    let push = message_push::Push::from_env(serverless)?;
     let push_task = push
         .clone()
         .map(|settings| tokio::spawn(message_push::run(pool.clone(), settings)));
@@ -252,7 +269,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         origin.starts_with("https://"),
         hints.clone(),
         shutdown.clone(),
-        push,
+        push.clone(),
     );
     let asset_root = env::var_os("ASSET_DIR")
         .map(|root| PathBuf::from(root).canonicalize())
@@ -281,7 +298,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         assistant,
         assistant_build,
     );
-    let assistant_cleanup = tokio::spawn(assistant::expire(pool.clone()));
     let (socket_service, io) = SocketIo::builder().max_payload(4096).build_svc();
     io.ns(
         "/",
@@ -310,7 +326,33 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
     let listener = tokio::net::TcpListener::bind(("0.0.0.0", port)).await?;
     let address = listener.local_addr()?;
-    let task = tokio::spawn(listen(database_url, io.clone(), hints));
+    let mut background = tokio::task::JoinSet::new();
+    let activity = if serverless {
+        let (activity, requests) = tokio::sync::watch::channel(None);
+        background.spawn(serverless::listen_on_demand(
+            database_url,
+            io.clone(),
+            hints,
+            requests.clone(),
+            push.clone(),
+        ));
+        background.spawn(serverless::maintain_on_request(
+            pool.clone(),
+            production,
+            requests,
+            push,
+        ));
+        background.spawn(serverless::close_idle_connections(pool.clone()));
+        Some(activity)
+    } else {
+        let io = io.clone();
+        background.spawn(async move { listen(&database_url, &io, &hints, false, None).await });
+        background.spawn(assistant::expire(pool.clone()));
+        if production {
+            background.spawn(production_db::maintain(pool.clone()));
+        }
+        None
+    };
     let mut app = Router::new()
         .merge(routes)
         .merge(message_routes)
@@ -367,7 +409,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }),
     );
     if production {
-        tokio::spawn(production_db::maintain(pool.clone()));
         app = app.route(
             "/health",
             get(move || async move { production_db::health(&pool).await }),
@@ -446,17 +487,21 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     },
                 )),
         );
-    let app = app
-        .route_service("/socket.io/", socket_service)
-        .layer(middleware::from_fn(move |req, next| {
-            gate(req, next, origin.clone(), shutdown.clone())
+    let mut app = app.route_service("/socket.io/", socket_service);
+    if let Some(activity) = activity {
+        app = app.layer(middleware::from_fn(move |req, next: Next| {
+            activity.send_replace(Some(tokio::time::Instant::now()));
+            next.run(req)
         }));
+    }
+    let app = app.layer(middleware::from_fn(move |req, next| {
+        gate(req, next, origin.clone(), shutdown.clone())
+    }));
     println!("Listening on http://127.0.0.1:{}", address.port());
     axum::serve(listener, app)
         .with_graceful_shutdown(async move {
             shutdown_signal().await;
-            task.abort();
-            assistant_cleanup.abort();
+            background.abort_all();
             if let Some(task) = push_task {
                 task.abort();
             }

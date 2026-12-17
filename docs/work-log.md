@@ -3563,3 +3563,9 @@ The owner requested idle savings for both applications. Keep Postgres running. L
 
 Before rollout the production endpoint returned Railway's fallback 404 and the previous deployments had been removed. Restarted the configured PostgreSQL 18 image on the existing volume and restored both applications at verified main 90921d4. Both health endpoints returned 200. This recovery check predates the serverless change.
 `npm run verify` and 30 Telegram tests passed, including duplicate delivery and recovery after a committed attendance write. The default MSVC shell lacked link.exe. The GNU Rust rerun passed with the cold-start inference probe disabled in webhook mode. Live webhook delivery and idle savings remain unverified.
+
+## 2026-12-17 04:05 Asia/Damascus - Verify web idle behavior and rollout steps
+
+For the requested Railway switch, added request-driven maintenance, idle connection cleanup, push wakeups and retry scheduling. All 83 Rust web tests passed against PostgreSQL 17. A local idle and wake check observed no remaining background database sessions while idle.
+
+The release run passed npm run verify, then recorded 492 browser passes, 10 skips and four sync failures while concurrent verification rebuilt the shared assets. A fresh verification build passed all 26 desktop and mobile sync tests. History scanning and the dependency audit passed separately. Railway sleep, live push delivery and webhook registration require the merged deployment.
