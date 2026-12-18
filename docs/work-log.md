@@ -3599,3 +3599,9 @@ The three Rust suites, npm run verify and the file scan passed locally. Syntheti
 ## 2026-12-18 17:53 Asia/Damascus - Enable the assistant's Google Sheets reader
 
 The owner supplied a temporary service account. Configured both Railway services privately and granted workbook editing. The live provider rejected the unbalanced field selection and an expanded response timed out. Closed the selection, requested compact JSON and checked field nesting in the fixture. The 48 agent tests and a temporary read-only Rust check of the actual workbook passed. No attendance cells were changed. Live writes and conversational confirmation remain untested. Release checks follow separately.
+
+## 2026-12-18 20:20 Asia/Damascus - Clean up and tighten AGENTS.md
+
+The owner requested auditing and rewriting `AGENTS.md` by removing stale or redundant items (score 4), compressing branch-specific guidance (score 3), consolidating repeated pointers and rules, and rewriting the document cleanly. Removed historical cutover provenance, duplicate benchmark skill pointers, Prettier-enforced style cache, and the outdated six-table summary; moved full Docker container/volume benchmark cleanup steps into `.agents/skills/benchmark-wartaqi/SKILL.md`; consolidated scattered doc pointers and security rules; and resolved the push-authorization wording conflict with the standing v0.1.0 delivery policy.
+
+`npm run verify` passed (Prettier format check, 198 Vitest passes / 27 skips, 12 assistant-quality tests, oxlint with 0 warnings, production build, and artifact boundary check). No runtime or UI code changed; hosted CI and Railway deployment verification follow through the PR.
