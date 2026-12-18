@@ -30,37 +30,3 @@ export const productionResponseSchema = z.object({
   content: z.string().max(4000).nullable().optional().default(null),
   tool_calls: z.array(callSchema).max(1).optional(),
 })
-
-export function createProductionModel(
-  config: { url: string; model: string; key: string },
-  request: typeof fetch = fetch,
-): ProductionModel {
-  return async (messages, tools) => {
-    const response = await request(config.url, {
-      method: 'POST',
-      redirect: 'error',
-      signal: AbortSignal.timeout(15000),
-      headers: { 'content-type': 'application/json', authorization: `Bearer ${config.key}` },
-      body: JSON.stringify({
-        model: config.model,
-        temperature: 0,
-        max_tokens: 700,
-        messages,
-        tools: tools.map((tool) => ({
-          type: 'function',
-          function: {
-            name: tool.name,
-            description: tool.description,
-            parameters: tool.inputSchema,
-          },
-        })),
-        tool_choice: 'auto',
-      }),
-    })
-    if (!response.ok) throw new Error('Model unavailable')
-    const body = z
-      .object({ choices: z.array(z.object({ message: productionResponseSchema })).length(1) })
-      .parse(await response.json())
-    return body.choices[0].message
-  }
-}

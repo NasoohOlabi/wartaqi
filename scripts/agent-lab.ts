@@ -1,13 +1,12 @@
 import { parseArgs } from 'node:util'
 import { createAgent, type AgentModel } from '../telegram/runtime/agent'
-import { createAgentModel } from '../telegram/runtime/agent-model'
 import { labCases, syntheticAccess, type LabCase } from './agent-lab-fixtures'
 
-export async function runLabCase(fixture: LabCase, live?: AgentModel) {
+export async function runLabCase(fixture: LabCase) {
   const calls: string[] = []
   let modelCalls = 0
   const model: AgentModel | undefined =
-    live ?? (fixture.plan === undefined ? undefined : async () => fixture.plan)
+    fixture.plan === undefined ? undefined : async () => fixture.plan
   const run = createAgent(
     model &&
       (async (...args) => {
@@ -31,26 +30,17 @@ if (import.meta.main) {
   const { positionals, values } = parseArgs({
     allowPositionals: true,
     options: {
-      live: { type: 'boolean' },
       json: { type: 'boolean' },
       ar: { type: 'boolean' },
       role: { type: 'string', default: 'guest' },
-      model: { type: 'string', default: 'prism-ml/bonsai-27b' },
     },
   })
   const role = values.role
   if (role !== 'guest' && role !== 'student' && role !== 'staff')
     throw new Error('Choose --role guest, student or staff.')
-  const model = values.live
-    ? createAgentModel({
-        url: 'http://127.0.0.1:8081/v1/chat/completions',
-        model: values.model,
-        key: '',
-      })
-    : undefined
   if (positionals.length > 0) {
     const calls: string[] = []
-    const result = await createAgent(model)({
+    const result = await createAgent()({
       question: positionals.join(' '),
       lang: values.ar ? 'ar' : 'en',
       access: syntheticAccess(role, 'normal', calls),
@@ -58,16 +48,9 @@ if (import.meta.main) {
     console.info(values.json ? JSON.stringify({ ...result, calls }) : result.text)
   } else {
     let passed = 0
-    let livePassed = 0
-    let liveCount = 0
     for (const fixture of labCases) {
-      const live = fixture.live ? model : undefined
-      const result = await runLabCase(fixture, live)
+      const result = await runLabCase(fixture)
       if (result.ok) passed++
-      if (live) {
-        liveCount += result.modelCalls
-        if (result.ok) livePassed += result.modelCalls
-      }
       console.info(
         values.json
           ? JSON.stringify({ id: fixture.id, question: fixture.question, ...result })
@@ -76,7 +59,6 @@ if (import.meta.main) {
     }
     const report = values.json ? console.error : console.info
     report(`${passed}/${labCases.length} cases passed.`)
-    if (model) report(`${livePassed}/${liveCount} real LM Studio tool selections passed.`)
     if (passed !== labCases.length) process.exitCode = 1
   }
 }

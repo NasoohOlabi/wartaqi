@@ -35,20 +35,19 @@ Sign in to an active Wartaq account with `/linkaccount` or your verified account
 
 When the bot can make a change, it shows what it will save with **Confirm** and **Cancel**. Review the target, date and values before tapping. If the outcome is uncertain, check the record in `/menu` before trying again. Account security changes and private invitation messages use the existing menus and browser steps. Use `/cancel` to clear the current request or `/menu` to open the notebook.
 
-The [shared Rust assistant](assistant.md) sends questions and selected record details to the configured provider, OpenAI or LM Studio. Telegram keeps short-lived context encrypted and checks the current account's permissions each time it reads or writes a record. Leave passwords, link codes and phone numbers out of questions. Existing sign-in, menus and written help remain available during an inference outage. See the [production agent specification](telegram-agent.md) for tool access and testing details.
+The [shared Rust assistant](assistant.md) sends questions and selected record details to OpenAI when enabled. Telegram keeps short-lived context encrypted and checks the current account's permissions each time it reads or writes a record. Leave passwords, link codes and phone numbers out of questions. Existing sign-in, menus and written help remain available during an inference outage. See the [production agent specification](telegram-agent.md) for tool access and testing details.
 
 ## Headless assistant lab
 
-The offline lab exercises the original deterministic routes and fallbacks against made-up Wartaq records. It needs no Telegram account, bot token or database. Run the bilingual examples, ask a new question, or test tool selection against LM Studio on this computer.
+The offline lab exercises the original deterministic routes and fallbacks against made-up Wartaq records. It needs no Telegram account, bot token or database. Run the bilingual examples or ask a new question.
 
 ```powershell
 npm run agent:lab
 npm run agent:lab -- --role student 'Show my attendance'
 npm run agent:lab -- --role staff --ar 'اعرض الدورات'
-npm run agent:lab -- --live
 ```
 
-The suite checks the answer, the tools called and the intended fallback. `--json` shows the synthetic question, reply and calls for each example. `--live` uses the model at `127.0.0.1:8081` for the marked cases and reports those results separately. It defaults to `prism-ml/bonsai-27b`. Pass `--model MODEL_ID` to try another model loaded in the local server. Use synthetic names and records when testing.
+The suite checks the answer, the tools called and the intended fallback. `--json` shows the synthetic question, reply and calls for each example.
 
 | Ask                                                 | What happens                                                     |
 | --------------------------------------------------- | ---------------------------------------------------------------- |
@@ -64,14 +63,7 @@ The native worker tests cover multi-step reads, fresh follow-ups, exact confirma
 cargo test --locked --manifest-path rust-telegram/Cargo.toml
 ```
 
-To compare inference and database writes against the previous TypeScript implementation, start Docker and local LM Studio, then run:
-
-```powershell
-powershell -NoProfile -File scripts/verify-telegram-agent-headless.ps1
-powershell -NoProfile -File scripts/verify-telegram-agent-headless.ps1 -Question 'Who was absent from Demo Recitation on 2026-11-21?'
-```
-
-The comparison uses disposable synthetic data and captures replies to Telegram-shaped updates. It needs no Telegram account, bot token or production database access.
+To compare the TypeScript worker against a disposable PostgreSQL database with simulated Telegram delivery, start Docker and run `powershell -NoProfile -File scripts/verify-telegram-agent-headless.ps1`. The test uses synthetic records and requires no provider key.
 
 Set `TELEGRAM_LANGGRAPH_ENABLED=1` to use the shared Rust agent. Browser-linked users with an expired token can open `/menu` to refresh it. Set the flag to `0` to return to the original help-only assistant. In that mode, Wartaq Administrators can review retained help exchanges for three days.
 
@@ -156,7 +148,7 @@ To return to polling, disable Serverless and call Telegram's `deleteWebhook` wit
 
 ### Assistant setup and diagnostics
 
-See [shared provider settings](assistant.md#configuration-and-recovery) for OpenAI and the no-inference mode. For LM Studio, configure `LM_STUDIO_BASE_URL` with the inference tunnel's HTTPS URL ending in `/v1`, `LM_STUDIO_MODEL` with `prism-ml/bonsai-27b`, and `LM_STUDIO_API_KEY` with the proxy bearer token. Set them on `wartaq-telegram` in `production`. Pass the token through Railway's private variable input. The Windows host must be online with LM Studio and the tunnel running for this provider. The original help-only mode also requires a signed-in account. Its smoke probe uses the LM Studio settings independently of the shared agent.
+See [shared provider settings](assistant.md#configuration-and-recovery) for OpenAI and the no-inference mode. With the shared agent disabled, signed-in users receive an unavailable reply to free-text questions. The Telegram menus remain available.
 
 Administrators open **Settings → Telegram** on the website to browse recent conversations. Select a conversation to read its questions, replies and delivery status. The worker groups exchanges under an opaque identifier that it derives from the private chat. It stores the assistant exchange with backend trace metadata and masks recognizable contact details, URLs and credential values. Commands, forwarded messages, contact sharing, sign-in replies and notebook prompt replies are excluded. Exchange capture is best effort and the Telegram reply is sent first. The web service hides exchanges after three days and removes expired rows hourly. Selective notebook transfers omit them. Full infrastructure backups follow the provider's retention lifecycle.
 
@@ -168,6 +160,6 @@ railway logs --service wartaq-telegram --environment production --since 24h --fi
 
 Read the inference outcome and delivery outcome together. The events record the prompt version, configured model, timing, provider status and token usage when available. A transcript write failure is logged under the same trace. Railway logs contain metadata only. To reproduce an issue, use a synthetic question that describes the same workflow.
 
-In polling mode, the worker probes configured help inference at startup when the agent is disabled. Webhook mode skips this probe to avoid inference charges on cold starts. Worker health is available independently at `/health`. To run the same probe on a local candidate, start `wartaq-telegram --assistant-smoke` with the local inference configuration. The probe makes no Telegram calls and exits with a failure status if it cannot get a usable answer.
+Check worker health at `/health`. This endpoint does not call the inference provider.
 
 To roll back a bot release, redeploy the previous successful worker image or take only the bot service offline. Keep its volume. Changes users already saved through Wartaq follow the website's normal correction and management workflows.

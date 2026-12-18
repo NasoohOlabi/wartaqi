@@ -1,7 +1,4 @@
-use wartaq_telegram::{
-    assistant::HelpModel,
-    worker::{Config, Worker},
-};
+use wartaq_telegram::worker::{Config, Worker};
 
 #[tokio::main]
 async fn main() -> std::process::ExitCode {
@@ -15,12 +12,9 @@ async fn main() -> std::process::ExitCode {
 }
 
 async fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    if std::env::args().any(|argument| argument == "--assistant-smoke") {
-        return if HelpModel::from_env()?.smoke("smoke").await? {
-            Ok(())
-        } else {
-            Err("assistant smoke did not get a usable answer".into())
-        };
+    // A retired diagnostic invocation must never start a live worker.
+    if std::env::args_os().nth(1).is_some() {
+        return Err("unexpected worker argument".into());
     }
     let config = Config::from_env()?;
     let listener = tokio::net::TcpListener::bind(("0.0.0.0", config.port)).await?;

@@ -254,9 +254,11 @@ async fn model(State(mock): State<Arc<Fixtures>>, Json(body): Json<Value>) -> Js
     if mock.stall_model.swap(false, Ordering::Relaxed) {
         mock.release_model.notified().await;
     }
-    Json(
-        json!({"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"Synthetic model reply"}}]}),
-    )
+    Json(json!({"status":"completed","output":[{
+        "type":"message","role":"assistant","status":"completed","content":[{
+            "type":"output_text","text":"Synthetic model reply"
+        }]
+    }]}))
 }
 
 async fn transcript(
@@ -1293,8 +1295,13 @@ async fn assistant_denies_unlinked_expired_and_revoked_chats_before_any_reply_or
             mock.update(message(13, 2, "What should I review this week?"));
             poll(&worker, &mut poller).await?;
             settle_assistant(&worker, 2).await?;
-            assert_eq!(mock.last("SendMessage")["text"], "Synthetic model reply");
-            assert_eq!(mock.count("model"), 1);
+            assert!(
+                mock.last("SendMessage")["text"]
+                    .as_str()
+                    .unwrap()
+                    .starts_with("The assistant is unavailable.")
+            );
+            assert_eq!(mock.count("model"), 0);
             assert_eq!(mock.count("transcript"), 1);
         }
         task.abort();
@@ -1308,7 +1315,7 @@ async fn assistant_discards_in_flight_answers_after_revocation_and_other_chats_c
     for shared_agent in [false, true] {
         let mock = Arc::new(Fixtures::default());
         mock.stall_access.store(true, Ordering::Relaxed);
-        mock.stall_model.store(true, Ordering::Relaxed);
+        mock.stall_model.store(shared_agent, Ordering::Relaxed);
         let (worker, task) = assistant_worker(mock.clone(), shared_agent).await?;
         worker
             .auth
@@ -1328,8 +1335,15 @@ async fn assistant_discards_in_flight_answers_after_revocation_and_other_chats_c
                 .unwrap()
                 .contains("Type your phone number")
         );
+        if !shared_agent {
+            mock.stall_access.store(true, Ordering::Relaxed);
+        }
         mock.release_access.notify_one();
-        wait_for_calls(&mock, "model", 1).await?;
+        if shared_agent {
+            wait_for_calls(&mock, "model", 1).await?;
+        } else {
+            wait_for_calls(&mock, "assistant-access", 2).await?;
+        }
         mock.update(message(3, 1, "Hello"));
         poll(&worker, &mut poller).await?;
         wait_for_calls(&mock, "SendMessage", 2).await?;
@@ -1341,7 +1355,11 @@ async fn assistant_discards_in_flight_answers_after_revocation_and_other_chats_c
         );
 
         mock.revoked_grant.store(true, Ordering::Relaxed);
-        mock.release_model.notify_one();
+        if shared_agent {
+            mock.release_model.notify_one();
+        } else {
+            mock.release_access.notify_one();
+        }
         settle_assistant(&worker, 1).await?;
         assert_eq!(mock.last("SendMessage")["chat_id"], 1);
         assert!(
@@ -1351,7 +1369,7 @@ async fn assistant_discards_in_flight_answers_after_revocation_and_other_chats_c
                 .starts_with("Sign in to Wartaq")
         );
         assert_eq!(mock.count("SendMessage"), 3);
-        assert_eq!(mock.count("model"), 1);
+        assert_eq!(mock.count("model"), usize::from(shared_agent));
         assert_eq!(mock.count("transcript"), 0);
         assert!(worker.auth.store.get("native-agent-context:1")?.is_none());
         task.abort();
@@ -1486,12 +1504,13 @@ async fn assistant_worker(
         .route("/api/telegram/teacher-mcp", post(mcp))
         .route("/mcp", post(mcp))
         .route("/api/telegram/conversations", post(transcript))
-        .route("/v1/chat/completions", post(model));
+        .route("/v1/responses", post(model));
     let (url, task) = spawn(server.with_state(mock)).await?;
     let mut worker = test_worker(&url, &url)?;
-    worker.assistant = Arc::new(HelpModel::with_fixture(&url)?);
     if shared_agent {
-        worker.agent = Some(Arc::new(Agent::with_fixture(&url)?));
+        worker.agent = Some(Arc::new(Agent::with_fixture(
+            url.socket_addrs(|| None)?[0],
+        )?));
     }
     Ok((worker, task))
 }
@@ -1511,7 +1530,6 @@ fn worker_with_storage(telegram: &Url, origin: &Url, store: Storage) -> Result<W
     Ok(Worker {
         telegram: Telegram::new("test", telegram.clone())?,
         auth: Arc::new(auth),
-        assistant: Arc::new(HelpModel::unconfigured()?),
         agent: None,
         webhook: None,
         active_questions: Arc::default(),

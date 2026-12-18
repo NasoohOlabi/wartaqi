@@ -1,10 +1,10 @@
 # Production Telegram agent
 
-The website and Telegram run the [same Rust harness](assistant.md). Telegram owns its chat bindings, encrypted state and delivery. The harness selects either OpenAI or LM Studio from server configuration.
+The website and Telegram run the [same Rust harness](assistant.md). Telegram owns its chat bindings, encrypted state and delivery. The harness uses OpenAI only when explicitly configured.
 
-For supported OpenAI models the signed-in worker reads [the administrator's selection](assistant.md#choose-the-model-and-review-usage) from the site's private worker endpoint before each turn. The selection applies for that turn only. If the read fails or the override is empty, the service uses its environment default. The worker reports OpenAI attempts and token counts with the effective model, without a chat ID, question or reply. The worker credential cannot change the settings. Keep the existing worker secret configured on both services. The help-only path, built-in answers, LM Studio and custom models outside the picker do not contribute OpenAI usage to the chart.
+For supported OpenAI models the signed-in worker reads [the administrator's selection](assistant.md#choose-the-model-and-review-usage) from the site's private worker endpoint before each turn. The selection applies for that turn only. If the read fails or the override is empty, the service uses its environment default. The worker reports OpenAI attempts and token counts with the effective model, without a chat ID, question or reply. The worker credential cannot change the settings. Keep the existing worker secret configured on both services. The help-only path, built-in answers and custom models outside the picker do not contribute OpenAI usage to the chart.
 
-Users can ask Wartaq in Arabic or English, refer to the records from a recent answer, and inspect or change the same authorized notebook records they use on the site. Common help and essential navigation are available when the local model is offline. Keep the existing menus accessible with `/menu`.
+Users can ask Wartaq in Arabic or English, refer to the records from a recent answer, and inspect or change the same authorized notebook records they use on the site. Common help and essential navigation are available when inference is unavailable. Keep the existing menus accessible with `/menu`.
 
 ## Conversation
 
@@ -30,7 +30,7 @@ The shared assistant resolves conversational corrections and mixed-language date
 ## Acceptance and release
 
 1. Test tool discovery, unsupported and invalid tool requests, multi-step read results and follow-up context below the Telegram boundary. Keep the bilingual canned and fallback fixtures and add cases for delegation, ambiguity, injection and provider failures.
-2. Run `cargo test --locked --manifest-path rust-telegram/Cargo.toml` for the native worker. The tests supply simulated private-chat updates and scoped MCP and inference responses. The previous TypeScript comparison still has a local LM Studio and disposable Postgres runner at `scripts/verify-telegram-agent-headless.ps1`.
+2. Run `cargo test --locked --manifest-path rust-telegram/Cargo.toml` for the native worker. The tests supply simulated private-chat updates and scoped MCP and inference responses.
 3. Use the separate role tests for OAuth consent, phone grants, withdrawals and administrator/teacher/student boundaries. The headless worker tests cover cancellation, conflicting changes, an uncertain response and the chat/message binding. The acceptance run needs no Telegram account, chat or bot token.
 4. Run repository release checks, deploy the exact validated `main` commit with Wait for CI, switch on the production agent and verify both health endpoints and the inference service. Record which checks used real services and which were simulated. Telegram client delivery is outside the headless run.
 

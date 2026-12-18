@@ -379,7 +379,6 @@ pub(super) fn model_label(name: &str) -> &'static str {
         "gpt-5" => "gpt-5",
         "gpt-5-mini" => "gpt-5-mini",
         "gpt-5-nano" => "gpt-5-nano",
-        "prism-ml/bonsai-27b" => "prism-ml/bonsai-27b",
         _ => "custom",
     }
 }
@@ -443,7 +442,7 @@ mod tests {
         let calls = Arc::new(AtomicUsize::new(0));
         let requests = calls.clone();
         let fixture = Router::new().route(
-            "/v1/chat/completions",
+            "/v1/responses",
             post(move || {
                 let count = requests.fetch_add(1, Ordering::Relaxed);
                 let (status, body) = responses[count.min(responses.len() - 1)].clone();
@@ -457,9 +456,7 @@ mod tests {
             }),
         );
         let listener = TcpListener::bind("127.0.0.1:0").await?;
-        let url = format!("http://{}", listener.local_addr()?);
-        let agent =
-            Agent::with_lm_studio(&url, "private-model-marker".into(), "fixture-key".into())?;
+        let agent = Agent::with_openai_fixture(listener.local_addr()?, "private-model-marker")?;
         let server = tokio::spawn(async move { axum::serve(listener, fixture).await.unwrap() });
         Ok((agent, calls, server))
     }
@@ -468,7 +465,9 @@ mod tests {
         (
             StatusCode::OK,
             json!({
-                "choices":[{"message":{"role":"assistant","content":text}}],
+                "status": "completed",
+                "output": [{"type":"message","role":"assistant","status":"completed",
+                    "content":[{"type":"output_text","text":text}]}],
                 "usage": {"total_tokens": tokens},
                 "model": "untrusted-model-marker"
             }),
@@ -479,10 +478,9 @@ mod tests {
         (
             StatusCode::OK,
             json!({
-                "choices":[{"message":{"role":"assistant","tool_calls":[{
-                    "id":"private-call-id","type":"function",
-                    "function":{"name":name,"arguments":args.to_string()}
-                }]}}],
+                "status": "completed",
+                "output": [{"type":"function_call", "call_id":"private-call-id",
+                    "name":name,"arguments":args.to_string()}],
                 "usage": {"total_tokens": tokens}
             }),
         )
@@ -510,7 +508,7 @@ mod tests {
         assert!(matches!(reply, Reply::Answer(text) if text == "Private Answer Marker"));
         assert_eq!(calls.load(Ordering::Relaxed), 2);
         assert_eq!(observed.route, "inference");
-        assert_eq!(observed.provider, "lm_studio");
+        assert_eq!(observed.provider, "openai");
         assert_eq!(observed.model, "custom");
         assert_eq!(observed.version, VERSION);
         assert_eq!(observed.tools, ["list_courses"]);

@@ -19,3 +19,6 @@ unicode-normalization = "0.1"
 url = "2"
 wartaq-agent = { path = "../rust-agent" }
 wartaq-common = { path = "../rust-common" }
+
+[dev-dependencies]
+wartaq-agent = { path = "../rust-agent", features = ["test-support"] }

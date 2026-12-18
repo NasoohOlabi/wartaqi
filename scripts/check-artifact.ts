@@ -22,7 +22,6 @@ for (const file of files) {
     process.env.NEON_API_KEY,
     process.env.BETTER_AUTH_SECRET,
     process.env.OPENAI_API_KEY,
-    process.env.LM_STUDIO_API_KEY,
     process.env.TELEGRAM_WORKER_SECRET,
     process.env.MIGRATION_TARGET_DATABASE_URL,
   ])

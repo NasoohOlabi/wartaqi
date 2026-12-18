@@ -1,5 +1,5 @@
 mod agent;
-pub mod assistant;
+mod assistant;
 mod auth;
 mod mcp;
 pub mod polling;

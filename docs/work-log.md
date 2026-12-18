@@ -3569,3 +3569,11 @@ Before rollout the production endpoint returned Railway's fallback 404 and the p
 For the requested Railway switch, added request-driven maintenance, idle connection cleanup, push wakeups and retry scheduling. All 83 Rust web tests passed against PostgreSQL 17. A local idle and wake check observed no remaining background database sessions while idle.
 
 The release run passed npm run verify, then recorded 492 browser passes, 10 skips and four sync failures while concurrent verification rebuilt the shared assets. A fresh verification build passed all 26 desktop and mobile sync tests. History scanning and the dependency audit passed separately. Railway sleep, live push delivery and webhook registration require the merged deployment.
+
+## 2026-12-18 09:08 Asia/Damascus - Retire local inference
+
+The owner requested removal of the LM Studio integration. Removed both services' three production variables, the Rust and TypeScript clients, startup probe, live lab mode and setup instructions. OpenAI was already selected on both services and remains opt-in. Kept historical labels readable in the quality reports and preserved migrations and earlier log entries.
+
+Railway readback showed no remaining provider-specific local variables, both main triggers waiting for CI and both health endpoints returning 200 on 446fec2 after configuration cleanup. The replacement code still requires merged deployment verification. No live model call or Telegram message was sent.
+
+After a server interruption, the GNU Rust suites passed 39 agent and 30 worker tests. All 53 offline cases passed. npm run verify:release passed including npm run verify, 496 browser passes, 10 browser skips, security scans and audit.

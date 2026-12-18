@@ -144,12 +144,12 @@ exit $LASTEXITCODE
     # Copy of the parent environment. Removals below affect only this child.
     $privateNames = @(
         'TEST_RAILWAY_DATABASE_URL',
+        'TEST_TELEGRAM_AGENT_DATABASE_URL',
         'TEST_STUDENT_NAMES_DATABASE_URL',
         'TEST_STUDENT_TRANSFER_DATABASE_URL',
         'TEST_RUST_BROWSER_BINARY',
         'TEST_RUST_SYNC_BINARY',
         'TEST_RUST_WEB_BINARY',
-        'TEST_LM_STUDIO_ORIGIN',
         'DATABASE_URL',
         'DATABASE_URL_UNPOOLED',
         'MIGRATION_TARGET_DATABASE_URL',
@@ -157,10 +157,7 @@ exit $LASTEXITCODE
         'BETTER_AUTH_URL',
         'NEON_API_KEY',
         'TELEGRAM_BOT_TOKEN',
-        'TELEGRAM_WORKER_SECRET',
-        'LM_STUDIO_API_KEY',
-        'LM_STUDIO_BASE_URL',
-        'LM_STUDIO_MODEL'
+        'TELEGRAM_WORKER_SECRET'
     )
     foreach ($name in $privateNames) {
         if ($start.EnvironmentVariables.ContainsKey($name)) {

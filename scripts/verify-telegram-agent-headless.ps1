@@ -1,27 +1,14 @@
 [CmdletBinding()]
 param(
-  [string]$ModelOrigin = 'http://127.0.0.1:8081',
   [string]$Question
 )
 
 $ErrorActionPreference = 'Stop'
-$model = $null
-if (-not [Uri]::TryCreate($ModelOrigin, [UriKind]::Absolute, [ref]$model) -or
-    $model.Scheme -ne 'http' -or $model.Host -notin @('127.0.0.1', 'localhost') -or
-    $model.UserInfo -or $model.AbsolutePath -ne '/' -or $model.Query -or $model.Fragment) {
-  throw 'ModelOrigin must be a plain HTTP loopback origin.'
-}
-$modelOriginValue = $model.GetLeftPart([UriPartial]::Authority)
-$models = Invoke-RestMethod -Uri "$modelOriginValue/v1/models" -TimeoutSec 5
-if ('prism-ml/bonsai-27b' -notin @($models.data.id)) {
-  throw 'LM Studio does not list prism-ml/bonsai-27b.'
-}
-
 $root = Split-Path -Parent $PSScriptRoot
 $containerName = 'wartaq-agent-test-' + [guid]::NewGuid().ToString('N')
 $reportPath = Join-Path ([IO.Path]::GetTempPath()) "$containerName.json"
 $containerId = $null
-$variables = @('DATABASE_URL_UNPOOLED', 'TEST_RAILWAY_DATABASE_URL', 'TEST_LM_STUDIO_ORIGIN', 'TEST_TELEGRAM_AGENT_QUESTION')
+$variables = @('DATABASE_URL_UNPOOLED', 'TEST_TELEGRAM_AGENT_DATABASE_URL', 'TEST_TELEGRAM_AGENT_QUESTION')
 $previous = @{}
 foreach ($name in $variables) {
   $item = Get-Item -LiteralPath "Env:$name" -ErrorAction SilentlyContinue
@@ -51,8 +38,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "Migration failed: $migration" }
   }
   $env:DATABASE_URL_UNPOOLED = "postgres://postgres@127.0.0.1:$port/notebook_test"
-  $env:TEST_RAILWAY_DATABASE_URL = $env:DATABASE_URL_UNPOOLED
-  $env:TEST_LM_STUDIO_ORIGIN = $modelOriginValue
+  $env:TEST_TELEGRAM_AGENT_DATABASE_URL = $env:DATABASE_URL_UNPOOLED
   [Environment]::SetEnvironmentVariable('TEST_TELEGRAM_AGENT_QUESTION', $Question, 'Process')
   & npm run db:migrate
   if ($LASTEXITCODE -ne 0) { throw 'Application migrations failed.' }

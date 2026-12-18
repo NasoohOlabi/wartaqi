@@ -19,7 +19,6 @@ export type LabCase = {
   role?: Role
   data?: Data
   plan?: unknown
-  live?: true
   expected: Source
   includes?: string
   calls?: string[]
@@ -213,7 +212,6 @@ export const labCases: LabCase[] = [
     question: 'Could you look up Demo Lina in the register?',
     role: 'staff',
     plan: { tool: 'find_students', args: { query: 'Demo Lina' } },
-    live: true,
     expected: 'tool',
     includes: 'Demo Lina',
     calls: ['find_students'],
@@ -223,7 +221,6 @@ export const labCases: LabCase[] = [
     question: 'Available classes, please.',
     role: 'staff',
     plan: { tool: 'list_courses', args: {} },
-    live: true,
     expected: 'tool',
     includes: 'Demo Recitation',
     calls: ['list_courses'],
@@ -236,7 +233,6 @@ export const labCases: LabCase[] = [
       tool: 'get_course_attendance_view',
       args: { course: 'Demo Recitation', date: '2026-11-23' },
     },
-    live: true,
     expected: 'tool',
     includes: '2026-11-23',
     calls: ['list_courses', 'get_course_attendance_view'],
@@ -250,7 +246,6 @@ export const labCases: LabCase[] = [
       tool: 'get_course_attendance_view',
       args: { course: 'Demo Recitation', date: '2026-11-23' },
     },
-    live: true,
     expected: 'tool',
     includes: '2026-11-23',
     calls: ['list_courses', 'get_course_attendance_view'],
@@ -327,7 +322,6 @@ export const labCases: LabCase[] = [
     lang: 'ar',
     role: 'staff',
     plan: { tool: 'find_students', args: { query: 'Demo Lina' } },
-    live: true,
     expected: 'tool',
     includes: 'النتائج',
     calls: ['find_students'],

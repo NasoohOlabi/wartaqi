@@ -14,8 +14,8 @@ const hour = DAY / 24
 const at = (hours) => new Date(now + hours * hour).toISOString()
 const timestamp = at(-12)
 const observation = {
-  provider: 'lm_studio',
-  model: 'prism-ml/bonsai-27b',
+  provider: 'openai',
+  model: 'gpt-6-luna',
   version: 'wartaq_agent_v1',
   tools: ['get_my_attendance'],
   signal: 'ok',
