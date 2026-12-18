@@ -1,45 +1,39 @@
 # wartaqi
 
-Implementation and public publication were authorized on 2026-11-13. Preserve historical prototype `2d8fbe5`. Railway replacement of Neon was requested on 2026-11-15: read `docs/railway-setup.md` for current deployment, data transfer and access management; preserve `backup/neon-current-2026-11-15` at `77cedae`; `docs/implementation-plan.md` tracks delivery. Local and synthetic tests never prove live provider behavior.
+Attendance and tagged-note app: React/TypeScript + Vite frontend, Rust web server, Better Auth-compatible sessions, and Railway Postgres.
 
-Independent attendance and tagged-note app. React/TypeScript + Vite frontend, Rust web server with Better Auth-compatible sessions, OAuth and Railway Postgres. Auth tables retain the `neon_auth` schema name for compatibility. Six application tables serve roles, roster and courses: `app_accounts` maps Auth identities to Administrator, Teacher or Student, alongside `teachers`, `students`, `courses`, `course_enrollments` and append-only `events`. Read `docs/courses.md` before changing enrollment or course attendance semantics. Add no further tables without a concrete requirement. Students receive only their own projected attendance, never notes or raw events. Role approval is server-owned; signup grants no application access. Database credentials and signing secrets stay server-side and private local environment. Read `docs/architecture.md` before changing event semantics or retries.
+## Environment and docs
 
-Before changing a Rust route, storage format, Telegram worker or release gate, identify the runtime in the target commit and consult the [architecture audit and open tasks](docs/rust-architecture-audit.md). The root Dockerfile and web router establish what ships.
-
-Teacher access and student profile fields are documented in `docs/assigned-roster.md`. Preserve the full student register, including inactive historical students with no teacher assignment. Ignore the unmaintained old/former source flag. Keep real roster data and credentials outside Git.
-
-For role approval, roster import or access withdrawal, follow the private-input CLI in `docs/railway-setup.md`.
-
-Use PowerShell, Bun 1.3.0 for dependencies, and Node.js 24 with npm 11 for scripts. No worktrees without asking. Keep responses concise. This file is the canonical instruction source for every agent; host-specific instruction files only point here.
+- **Toolchain:** Use Bun for dependencies and Node/npm for scripts. Ask before creating worktrees.
+- **Schema:** Keep the `neon_auth` schema name for compatibility. Add no new database tables without a concrete requirement.
+- **Read before changing:**
+  - Event semantics, retries, or sync: `docs/architecture.md`
+  - Courses, enrollments, or course attendance: `docs/courses.md`
+  - Roster, teacher access, or student fields: `docs/assigned-roster.md`
+  - Rust routes, storage format, Telegram worker, or release gates: `docs/rust-architecture-audit.md` (the root `Dockerfile` and web router define what ships)
+  - Deployment, rollback, role approval, roster import, or access withdrawal: `docs/railway-setup.md`
+  - Commits, hooks, and PR conventions: `CONTRIBUTING.md`
+  - Credentials, live checks, or publishing: `SECURITY.md`
+  - Release and rollback policy: `docs/releases.md`
 
 ## Agent routing
 
-The orchestrator scopes tasks, reviews diffs, runs gates and owns final commits/publication. Delegate every new feature implementation to GPT-6.2 Sol on the `codex` provider (never `codex_techguilds`) with `high` or `medium` reasoning; split independent units across parallel workers when helpful. Give each worker bounded acceptance criteria and disjoint file ownership in this checkout. Report model unavailability before substituting. Workers implement and verify their unit without spawning further workers or committing shared state. The orchestrator stages and commits serially and can handle small integration fixes and repository tooling. Read the relevant feature map and source.
+- **Orchestrator:** Scope tasks, review diffs, run gates, handle small integration/tooling fixes, and own serial staging, commits, and publication.
+- **Feature workers:** Delegate every new feature implementation to **GPT-6.2 Sol** on the `codex` provider (never `codex_techguilds`) with `high` or `medium` reasoning. Split independent units across parallel workers with bounded acceptance criteria and disjoint file ownership in this checkout. Report model unavailability before substituting. Workers implement and verify their unit without spawning further workers or committing shared state.
+- **Process cleanup:** After merge, stop every dev server, watcher, or background process started for the task and verify it exited before handback.
+- **Benchmark cleanup:** After any benchmark—including failure or cancellation—stop and remove task Docker containers without `-v`, preserve named volumes, and verify via `docker ps -a` and `docker volume ls`. Leave unrelated containers alone.
 
-After implementation is complete and the PR is merged, stop the dev servers, watchers and other background processes you started for the task. Verify they have exited before handing back.
+## Domain and UI invariants
 
-On the owner's command, use [benchmark-wartaqi](.agents/skills/benchmark-wartaqi/SKILL.md) to measure the current checkout, or [maintain-wartaqi-benchmark](.agents/skills/maintain-wartaqi-benchmark/SKILL.md) to refresh the workload and coverage. Keep benchmarks opt-in and out of CI. Reuse or extend relevant correctness tests when feature behavior changes.
+- **Access and privacy:** Role approval is server-owned; signup grants no access. Students receive only their own projected attendance—never notes or raw events. Preserve the full student register (including inactive/unassigned students) and ignore the unmaintained old/former flag.
+- **Ledger and attendance:** Append events only (`GET`/`POST` teacher transport); corrections reference existing event IDs; project in database sequence order, never device clocks. Choices and totals are Present, Absent, and Excused; project legacy `early`/`late` marks as Present while preserving raw payloads and exact retry identity.
+- **Navigation and layout:** Use mobile-first pages: open lists on saved records, give add/edit/membership/grading their own pages, and keep primary/course-row actions visible on phones. Default to icon-only Back and Export buttons (`>= 44x44px`, tooltip, localized accessible name, Back beside the title pointing left in EN and right in AR); keep visible labels for records, destinations, and unfamiliar actions. Omit repeated role labels and generic intros, wrap related controls, and check desktop and phone in English and Arabic with no horizontal scroll.
+- **Tables, levels, and enrollment:** Use labelled table columns on desktop and vertically stacked labelled fields on phones; student selectors show names only. In a selected course, show only that course's enrollment level (blank stays blank—no roster or other-course fallback); outside courses, show the roster level. Course enrollment uses a searchable list with membership switches and course levels; course-context Add student creates student and enrollment atomically; toggling membership off preserves history and grades.
+- **Filters and search:** Keep view filters in `src/queryState.ts`. Use the shared Fuse.js matcher for free-text search; keep choice filters and structured lookups (dates, numbers, phones) literal.
 
-**Benchmark cleanup is required before handback.** As soon as benchmarking ends, even after failure or cancellation, stop and remove any remaining Docker containers created by this task. Remove containers without `-v` and preserve their volumes for reuse. Use named volumes for data that must survive automatic container removal, and record their names for reattachment. Verify container IDs are absent from `docker ps -a` and retained volumes are listed by `docker volume ls`. Preserve benchmark reports and leave containers from other runs and services alone.
+## Verification, security, and delivery
 
-## UI
-
-- Use icon-only Back and Export controls by default. Give icon buttons a localized accessible name and tooltip and a 44 × 44 px minimum target. Keep Back beside the page title when they fit. Point it left in English and right in Arabic. Keep visible labels for records, destinations and unfamiliar actions.
-- Use mobile-first pages. Open lists on saved records and give add, edit, membership and grading actions their own pages. Keep course row actions visible on phones.
-- Omit repeated role labels and generic intros. Place related controls side by side where they fit and wrap them on narrow screens. Check desktop and phone layouts in English and Arabic for overflow and hidden controls.
-
-## Validation and safety
-
-- Run `npm run verify` before completing any repository change. For UI changes use `.agents/skills/verify-halaqa/SKILL.md` and the affected feature map. Run `npm run verify:release` before stable promotion/publication. Fix failed checks; document provider checks that cannot run locally.
-- Append events only. Teacher transport permits GET and POST. Corrections reference existing event IDs. Projection uses database sequence order, never device clocks.
-- Attendance choices and totals are Present, Absent and Excused. Project legacy early/late marks as Present while preserving original event payloads and exact retry identity.
-- Parse external data with Zod. Use named payload variants and derive types from schemas. Single quotes, no semicolons; React functions and hooks; Tailwind for the teacher UI.
-- Give distinct student/course values their own labelled table columns on desktop and labelled, vertically stacked fields on phones. Phone records and their controls must fit without horizontal scrolling, including grouped and searched attendance, roster, student portal and history. Keep primary actions visible; group secondary actions only when needed. Student selectors contain names only. In a selected course, show only that student's enrollment level; outside courses, show the current roster level. A blank course level stays blank, without a roster/other-course fallback.
-- Course enrollment uses a searchable student list with membership switches and course levels. Keep course editing, membership and later grade entry on separate navigable screens. Course-context Add student reuses the normal form and creates the student/enrollment atomically; switching membership off preserves history and grades.
-- Keep view filters in `src/queryState.ts`. Railway uses same-origin HttpOnly Better Auth sessions; server session checks establish identity; never put tokens or database URLs in query parameters, source, assets or logs. Only public Auth/API endpoints may be bundled.
-- Use the shared Fuse.js matcher for free-text search. Keep choice filters and lookups of structured values such as dates, numbers and phone identifiers literal.
-- Follow `CONTRIBUTING.md` for atomic commits, hooks, PRs and release rules. Inspect starting status/diff; preserve unrelated changes. Stage explicit paths/hunks, inspect staged diff and run `git diff --cached --check`. Append Asia/Damascus date/time, request/reason, changes, verification and limits to `docs/work-log.md`. Commit before handback unless instructed otherwise; incomplete work gets a WIP commit. Report hashes, remaining paths/ownership and push status. Rewrite/amend/push only with authorization; never bypass hooks to hide failures.
-- Read `SECURITY.md` before touching credentials or publishing. Database URLs and signing secrets stay local/server-side. Neither production data nor real credentials belong in history, test fixtures, screenshots or reports. Disable traces for live Auth verification.
-- The current v0.1.0 release is in development. Every completed feature, fix or documentation change must be committed, pushed, merged through a PR into `main` after required checks pass, then deployed to Railway with Wait for CI enabled. The owner gives standing authorization for this delivery sequence; complete it without asking again unless the owner explicitly limits the task. Before handback, verify Railway deployed the exact resulting `main` commit, check health and affected behavior, and record the results and limitations. Incomplete work remains a clearly labelled WIP commit. Nightly builds and deployments stay disabled until the owner explicitly requests them; legacy Pages publishing is retired. Retain Neon data/services for recovery; its old application grants are paused after cutover. Follow `docs/railway-setup.md` before any rollback. See `docs/releases.md`; the original Firebase workflow does not apply.
-
-The first commit is an authorized snapshot of the original working copy, including changes of unknown provenance. It is preserved for reference; current behavior is described in this fork's docs.
+- **Verification:** Run `npm run verify` before finishing any change. For UI changes, follow `.agents/skills/verify-halaqa/SKILL.md` and the affected feature map. Run `npm run verify:release` before stable promotion. Fix failures and note provider checks that cannot run locally (local/synthetic checks never prove live provider behavior).
+- **Security:** Keep database URLs, signing secrets, credentials, and real production/roster data server-side and out of Git, query parameters, client bundles, test fixtures, screenshots, and logs; bundle only public Auth/API endpoints. Disable traces during live Auth checks.
+- **Git and work log:** Follow `CONTRIBUTING.md`. Inspect starting status/diff and preserve unrelated changes. Stage explicit paths/hunks, inspect the staged diff, and run `git diff --cached --check`. Append an Asia/Damascus entry (request, changes, verification, limits) to `docs/work-log.md`. Commit before handback (WIP commit if incomplete) and report commit hashes, remaining paths/ownership, and push status. Never bypass hooks; amend or rewrite history only when authorized.
+- **Standing v0.1.0 delivery:** The owner grants standing authorization—unless explicitly limited for a task—to commit, push, open and merge a PR into `main` after required checks pass, and deploy via Railway with Wait for CI enabled. Before handback, verify Railway deployed the exact resulting `main` commit, check health and affected behavior, and record results and limits.
