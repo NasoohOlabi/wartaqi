@@ -600,13 +600,16 @@ impl Agent {
             Confirmation::Unavailable => diagnostic("approval_unavailable"),
             Confirmation::AccessChanged => diagnostic("scope_changed"),
             Confirmation::Uncertain => diagnostic("uncertain"),
-            Confirmation::Conflict { .. } | Confirmation::Saved => {
+            Confirmation::Conflict { .. }
+            | Confirmation::Saved
+            | Confirmation::SheetReadback { .. } => {
                 let _guard = STATE.lock().map_err(|_| "agent state lock failed")?;
                 if auth.store.get(&receipt)? == Some(identity) {
                     auth.store.delete(&receipt)?;
                 }
                 diagnostic(match confirmation {
                     Confirmation::Saved => "submitted",
+                    Confirmation::SheetReadback { .. } => "verified_readback",
                     _ => "conflict",
                 });
             }
@@ -632,7 +635,7 @@ fn receipt_reply(
         if auth.store.get(&binding.key("receipt", chat))? == Some(binding.receipt(handle)) {
             uncertain(lang)
         } else {
-            expired(lang)
+            expired(lang).into()
         },
     ))
 }
@@ -721,6 +724,6 @@ fn expired(lang: Language) -> &'static str {
     )
 }
 
-fn uncertain(lang: Language) -> &'static str {
+fn uncertain(lang: Language) -> std::borrow::Cow<'static, str> {
     Confirmation::Uncertain.text(lang)
 }

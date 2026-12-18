@@ -1203,6 +1203,7 @@ dependencies = [
  "regex",
  "reqwest",
  "ring",
+ "rustls-pki-types",
  "serde",
  "serde_json",
  "tokio",

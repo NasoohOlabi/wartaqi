@@ -7,8 +7,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::{
-    Allowed, Context, Draft, Labels, Language, Name, Reply, Turn, attendance, bounded, diagnostic,
-    has_private_input, intent, matches, requests_write, schema, tools,
+    Allowed, Context, Draft, Labels, Language, Name, Reply, Turn, attendance, boolean_matrix,
+    bounded, diagnostic, has_private_input, intent, matches, requests_write, schema, tools,
 };
 use crate::observation::{Recorder, Signal, model_label};
 use crate::{
@@ -233,6 +233,13 @@ impl OpenAi {
         turn: &mut Turn<'_, impl Backend>,
     ) -> Option<Reply> {
         let mut messages = messages(question, today, lang, context);
+        let sheet_skill = available
+            .iter()
+            .any(|tool| tool.name == Name::PreviewBooleanMatrix);
+        let mut matrix_evidence = boolean_matrix::Evidence::default();
+        if sheet_skill {
+            messages.insert(1, json!({"role":"system","content":boolean_matrix::SKILL}));
+        }
         // Scope is a hint for the next turn only. Never persist result rows.
         let mut selected = HashSet::new();
         let mut replay = Replay::new();
@@ -242,7 +249,7 @@ impl OpenAi {
         let subject = intent::words(question);
         let requested_date = intent::exact_day(question, today);
         // A follow-up may refer to a target, but it never inherits an earlier write request.
-        let write = requests_write(question);
+        let write = !sheet_skill && requests_write(question);
         let definitions: Vec<_> = available
             .iter()
             .filter(|tool| write || !tool.name.write())
@@ -286,6 +293,20 @@ impl OpenAi {
             };
             match proposal {
                 Proposal::Answer(content) => {
+                    if sheet_skill {
+                        let text = match content.as_deref().and_then(Clarification::parse)? {
+                            Clarification::Course => lang
+                                .text("Which course should I compare?", "أي دورة تريد مقارنتها؟"),
+                            Clarification::Date => lang
+                                .text("Which dates should I compare?", "أي تواريخ تريد مقارنتها؟"),
+                            _ => lang.text(
+                                "Specify the course and dates for the configured worksheet.",
+                                "حدّد الدورة والتواريخ لورقة العمل المهيّأة.",
+                            ),
+                        };
+                        turn.observation.mark(Signal::Clarification);
+                        return Some(Reply::Answer(text.into()));
+                    }
                     if write {
                         turn.observation.mark(Signal::Clarification);
                         return Some(not_saved(lang));
@@ -350,6 +371,7 @@ impl OpenAi {
                         turn,
                         write,
                         file,
+                        sheet_skill.then_some((&mut matrix_evidence, today)),
                     )
                     .await;
                     match proposal {
@@ -404,7 +426,9 @@ impl OpenAi {
             }
         }
         let provider_issue = turn.observation.provider_issue().is_some();
-        if write {
+        if sheet_skill {
+            None
+        } else if write {
             if provider_issue {
                 return None;
             }
@@ -450,10 +474,61 @@ async fn process_call(
     turn: &mut Turn<'_, impl Backend>,
     write: bool,
     file: bool,
+    matrix: Option<(&mut boolean_matrix::Evidence, NaiveDate)>,
 ) -> Result<CallResult> {
     let mut args: Value = serde_json::from_str(proposal)?;
     if !args.is_object() {
         return Err("agent arguments must be an object".into());
+    }
+    if tool.name.virtual_tool() || tool.name == Name::GetCourseAttendanceMatrix {
+        let (evidence, today) = matrix.ok_or("Worksheet tool unavailable")?;
+        let sheets = turn.sheets.ok_or("Worksheet integration unavailable")?;
+        tool.validate(&args)?;
+        let safe = match tool.name {
+            Name::GetCourseAttendanceMatrix => {
+                if !args["courseId"]
+                    .as_str()
+                    .is_some_and(|id| courses.contains(id))
+                {
+                    return Err("Course must be discovered".into());
+                }
+                if args["courseId"] != sheets.course_id() {
+                    return Ok(CallResult::Reply(Reply::Answer(
+                        lang.text(
+                            "There is no configured worksheet for that course.",
+                            "لا توجد ورقة عمل مهيّأة لهذه الدورة.",
+                        )
+                        .into(),
+                    )));
+                }
+                boolean_matrix::date_scope(&mut args, question, today)?;
+                let raw = turn.read(tool, args.clone()).await?;
+                evidence.read_source(sheets, args, raw)?
+            }
+            Name::ReadBooleanWorksheet => {
+                turn.current()?;
+                let grid = tokio::time::timeout_at(turn.deadline, async {
+                    sheets.read(&sheets.token().await?).await
+                })
+                .await??;
+                turn.current()?;
+                turn.observation.record_tool(tool.name);
+                turn.required_tools.insert(tool.name);
+                evidence.read_grid(grid)
+            }
+            Name::PreviewBooleanMatrix => {
+                turn.observation.record_tool(tool.name);
+                turn.required_tools.insert(tool.name);
+                return Ok(CallResult::Reply(evidence.preview(&args, question, lang)?));
+            }
+            _ => return Err("Invalid worksheet tool".into()),
+        };
+        return Ok(CallResult::Read(Read {
+            name: tool.name,
+            session: false,
+            raw: Value::Null,
+            safe,
+        }));
     }
     if tool.name.write() {
         if !write {

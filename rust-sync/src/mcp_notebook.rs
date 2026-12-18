@@ -38,6 +38,31 @@ pub(crate) fn attendance_filter(args: &Value) -> Result<Value, ()> {
     Ok(json!({"courseId":course,"date":date,"view":view,"language":language}))
 }
 
+pub(crate) fn matrix_filter(args: &Value) -> Result<Value, ()> {
+    let fields = args.as_object().ok_or(())?;
+    if fields
+        .keys()
+        .any(|key| !matches!(key.as_str(), "courseId" | "from" | "through"))
+    {
+        return Err(());
+    }
+    optional_uuid(args, "courseId")?.ok_or(())?;
+    for field in ["from", "through"] {
+        if args
+            .get(field)
+            .is_some_and(|date| !date.as_str().is_some_and(ledger::date))
+        {
+            return Err(());
+        }
+    }
+    if let (Some(from), Some(through)) = (args["from"].as_str(), args["through"].as_str())
+        && from > through
+    {
+        return Err(());
+    }
+    Ok(args.clone())
+}
+
 pub(crate) fn choice<'a>(
     args: &'a Value,
     key: &str,
@@ -415,6 +440,74 @@ pub(crate) fn attendance_summary(snapshot: &Value) -> Result<Value, &'static str
     )
 }
 
+/// Complete active membership and explicit effective marks for a bounded date selection.
+pub(crate) fn attendance_matrix(snapshot: &Value, filter: &Value) -> Result<Value, &'static str> {
+    let course_id = string(filter, "courseId");
+    let course = array(snapshot, "courses")?
+        .iter()
+        .find(|course| course["id"] == course_id)
+        .ok_or("Course not found")?;
+    let projection = Projection::new(snapshot)?;
+    let dates: Vec<_> = projection
+        .course_dates
+        .get(course_id)
+        .into_iter()
+        .flatten()
+        .copied()
+        .filter(|date| {
+            filter["from"].as_str().is_none_or(|from| *date >= from)
+                && filter["through"]
+                    .as_str()
+                    .is_none_or(|through| *date <= through)
+        })
+        .collect();
+    let students: HashMap<_, _> = array(snapshot, "students")?
+        .iter()
+        .filter(|student| student["active"] == true)
+        .map(|student| (string(student, "studentId"), student))
+        .collect();
+    let enrollments: Vec<_> = array(snapshot, "enrollments")?
+        .iter()
+        .filter(|entry| entry["courseId"] == course_id && entry["active"] == true)
+        .filter_map(|entry| {
+            Some((
+                string(entry, "id"),
+                students.get(string(entry, "studentId"))?,
+            ))
+        })
+        .collect();
+    if dates.len() > 200 || enrollments.len() > 1_000 || dates.len() * enrollments.len() > 40_000 {
+        return Err("Attendance matrix exceeds limit");
+    }
+    let rows: Vec<_> = enrollments
+        .into_iter()
+        .map(|(enrollment, student)| {
+            let id = string(student, "studentId");
+            let marks: Vec<_> = dates
+                .iter()
+                .map(|date| {
+                    projection
+                        .version((id, enrollment, date))
+                        .and_then(|record| {
+                            let value = record.value.as_ref()?;
+                            Some(json!([value["status"], record.event["id"]]))
+                        })
+                })
+                .collect();
+            let name = format!(
+                "{} {}",
+                string(student, "firstName"),
+                string(student, "lastName")
+            );
+            json!({"key":name.trim(),"rowId":id,"recordId":enrollment,"values":marks})
+        })
+        .collect();
+    Ok(
+        json!({"courseId":course_id,"name":course["name"],"positiveValue":"present",
+            "valueOptions":["present","absent","excused"],"columns":dates,"rows":rows}),
+    )
+}
+
 pub(crate) fn student_details(snapshot: &Value, filter: &Value) -> Result<Value, &'static str> {
     let id = string(filter, "studentId");
     let selected_course = filter["courseId"].as_str();
@@ -774,6 +867,21 @@ mod tests {
         assert_eq!(rows[1]["eventId"], "clear-own");
         assert_eq!(rows[2]["status"], "absent");
         assert!(rows[2]["eventId"].is_null());
+
+        let matrix = attendance_matrix(
+            &snapshot,
+            &json!({"courseId":"course","from":past,"through":future}),
+        )
+        .unwrap();
+        assert_eq!(matrix["columns"], json!([past, future]));
+        let rows = matrix["rows"].as_array().unwrap();
+        assert_eq!(rows.len(), 3);
+        assert_eq!(
+            rows[0]["values"],
+            json!([["present", "legacy"], ["present", "future"]])
+        );
+        assert_eq!(rows[1]["values"], json!([null, null]));
+        assert_eq!(rows[2]["values"], json!([null, null]));
 
         for day in [cleared, reversed] {
             let session = read("course", day, "session");

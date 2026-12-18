@@ -52,6 +52,14 @@ Session attendance replies show up to eight rows at first. A full table counts t
 
 To propose a change, try **Mark Sync Student excused in Sync Course on 2026-11-18**. Check the name, course, date and mark. Confirm once or cancel. If the result is uncertain, check the actual record before requesting another change. A follow-up question or a message saying “yes” cannot approve an operation.
 
+## Google Sheets attendance
+
+Administrators can ask **Compare all attendance for Sync Course with Google Sheets** or **قارن حضور الدورة مع الشيت**. To review a proposed update, ask **Sync Sync Course attendance with Google Sheets** or **زامن حضور الدورة مع الشيت**. Include a date, an inclusive ISO date range, or ask for all recorded dates through today in Damascus. Check the workbook, tab, dates and counts before confirming. The same skill runs on the site and in Telegram when the service has inference and a configured worksheet.
+
+The comparison matches unique full names and live dates. It proposes checking plain unchecked boxes for saved Present marks. It counts Absent and Excused separately, preserves existing checks, and skips unmarked rows, ambiguous matches, formulas, protected cells and configured exceptions. The server checks for changes to the reviewed inputs before sending a sparse batch. It then reads the affected boxes and reports the verified count. If the result is uncertain or the plan is stale, check the sheet and request a new comparison.
+
+The Sheets API supports values-only updates and readback. It does not expose a conditional write for this batch, so avoid simultaneous edits to the managed tab during confirmation. The assistant does not retry an uncertain batch automatically. [Google Sheets API update cells](https://developers.google.com/workspace/sheets/api/reference/rest/v4/spreadsheets/request#UpdateCellsRequest)
+
 ## What the model can do
 
 Both Rust services use the same `wartaq-agent` library. The library handles language selection, tool selection and validation, bounded follow-ups, attendance planning, proposal review and outcome checks. Each service supplies a trusted Wartaq dispatcher and stores its own approval records.
@@ -72,6 +80,16 @@ Configure the web and Telegram services independently using private Railway vari
 | No inference | Leave `WARTAQ_AGENT_PROVIDER` unset or set it to `none` for built-in help and supported exact attendance and lookup requests.                                                                                                               |
 
 Selecting OpenAI sends questions and selected results to a paid external service. Review [API data controls](https://developers.openai.com/api/docs/guides/your-data) and [guidance for minors](https://developers.openai.com/api/docs/guides/safety-checks/under-18-api-guidance) first. Disabling response storage does not provide Zero Data Retention. Disable inference unless the project has the required controls for the records it will process. Never put provider keys in Vite variables, prompts, URLs or browser storage.
+
+### Enable Google Sheets
+
+Set the following private variables on each Rust service that should support Sheets. Enable the Google Sheets API for the service account's project and share the workbook with the service account as an editor. Keep the account key out of source, deployment logs and chat. [Google service account authorization](https://developers.google.com/identity/protocols/oauth2/service-account)
+
+- `WARTAQ_SHEETS_SERVICE_ACCOUNT_JSON` holds the Google service account key JSON. The service exchanges a short-lived signed assertion for a Sheets-scoped access token.
+- `WARTAQ_SHEETS_TARGET` is a private JSON object. Set `spreadsheetId` to the workbook ID, `sheetId` to its numeric tab ID and `courseId` to the Wartaq course UUID. Set `headerRow` and `nameColumns` to one-based positions. For separate first and family names in columns A and B, use `"nameColumns":[1,2]`. For a single full name in column A, use `"nameColumns":[1]`.
+- Provide `exceptions` as an array of objects with a full `name` and ISO `date` for approved exceptions, or an empty array after checking for exceptions. A review tab can also be allowlisted by adding `reviewSheetId`. In that tab, use columns A and B with literal headers `name` and `date` and one protected name/date pair per row. The assistant rereads that tab and never edits it. Include any approved exceptions from other review layouts in the private configuration.
+
+The destination accepts ISO text dates or literal Sheets dates and plain Boolean checkboxes. The configured grids must fit within 2,000 rows and 200 columns. Source results are complete within limits of 1,000 active students, 200 dates and 40,000 matrix entries. For a preview with more than 1,000 changes, request a shorter date range. Inference receives the course and workbook labels, dates and coverage counts. Row-level names, marks, worksheet content and credentials stay outside the model conversation. The bundled [skill](../rust-agent/src/skills/wartaq-attendance-sheets.md) coordinates the general read, compare and approval operations.
 
 ### Choose the model and review usage
 
