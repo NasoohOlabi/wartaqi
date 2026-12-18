@@ -284,10 +284,9 @@ impl Agent {
     }
 
     #[cfg(test)]
-    pub(crate) fn with_fixture(origin: &url::Url) -> Result<Self> {
+    pub(crate) fn with_fixture(address: std::net::SocketAddr) -> Result<Self> {
         Ok(Self(
-            Harness::with_lm_studio(origin.as_str(), "synthetic".into(), "synthetic".into())?
-                .for_telegram(),
+            Harness::with_openai_fixture(address, "synthetic")?.for_telegram(),
         ))
     }
 

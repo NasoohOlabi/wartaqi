@@ -1,6 +1,7 @@
 ﻿import { expect, test } from 'vitest-runner'
 import { z } from 'zod'
 import { createWorker } from '../telegram/runtime'
+import type { ProductionModel } from '../telegram/runtime/agent-inference'
 
 const env = {
   TELEGRAM_BOT_TOKEN: 'test',
@@ -10,9 +11,6 @@ const env = {
   TELEGRAM_STORAGE_KEY: Buffer.alloc(32).toString('base64'),
   TELEGRAM_WORKER_SECRET: 's'.repeat(32),
   TELEGRAM_LANGGRAPH_ENABLED: '1',
-  LM_STUDIO_BASE_URL: 'https://model.example/v1',
-  LM_STUDIO_MODEL: 'test',
-  LM_STUDIO_API_KEY: 'synthetic',
 }
 
 const tool = {
@@ -31,8 +29,23 @@ test('worker approves an exact write once and binds it to the originating messag
   const sent: { text: string; message_id: number; data?: string }[] = []
   const calls: unknown[] = []
   let failWrite = false
-  let holdModel: Promise<void> | undefined
-  let modelStarted: (() => void) | undefined
+  let holdProposal: Promise<void> | undefined
+  let proposalStarted: (() => void) | undefined
+  const model: ProductionModel = async () => {
+    proposalStarted?.()
+    await holdProposal
+    return {
+      role: 'assistant',
+      content: null,
+      tool_calls: [
+        {
+          id: 'call',
+          type: 'function',
+          function: { name: 'update_profile', arguments: JSON.stringify({ name: 'Synthetic' }) },
+        },
+      ],
+    }
+  }
   globalThis.fetch = async (input: string | URL | Request, init?: RequestInit) => {
     const url = new URL(input instanceof Request ? input.url : input)
     const body = z.record(z.string(), z.unknown()).parse(JSON.parse(String(init?.body)))
@@ -51,30 +64,6 @@ test('worker approves an exact write once and binds it to the originating messag
       }
       return Response.json({ ok: true, result: true })
     }
-    if (url.origin === 'https://model.example') {
-      modelStarted?.()
-      await holdModel
-      return Response.json({
-        choices: [
-          {
-            message: {
-              role: 'assistant',
-              content: null,
-              tool_calls: [
-                {
-                  id: 'call',
-                  type: 'function',
-                  function: {
-                    name: 'update_profile',
-                    arguments: JSON.stringify({ name: 'Synthetic' }),
-                  },
-                },
-              ],
-            },
-          },
-        ],
-      })
-    }
     if (url.origin === 'https://wartaq.example') {
       if (body.method === 'tools/list') return Response.json({ result: { tools: [tool] } })
       if (body.method === 'tools/call') {
@@ -85,7 +74,7 @@ test('worker approves an exact write once and binds it to the originating messag
     }
     throw new Error('Unexpected request')
   }
-  const worker = createWorker(env)
+  const worker = createWorker(env, model)
   worker.store.set('teacher:1', 'synthetic-grant')
   const message = (id: number, text: string) =>
     worker.process({
@@ -134,18 +123,18 @@ test('worker approves an exact write once and binds it to the originating messag
     await click(12, uncertainData, uncertain?.message_id ?? 0)
     expect(sent.at(-1)?.text).toContain('outcome is unknown')
     expect(calls).toHaveLength(2)
-    let releaseModel = () => {}
-    holdModel = new Promise<void>((resolve) => {
-      releaseModel = resolve
+    let releaseProposal = () => {}
+    holdProposal = new Promise<void>((resolve) => {
+      releaseProposal = resolve
     })
     const started = new Promise<void>((resolve) => {
-      modelStarted = resolve
+      proposalStarted = resolve
     })
     const inFlight = message(13, 'Change my name to Synthetic')
     await started
     await message(14, '/cancel')
     const count = sent.length
-    releaseModel()
+    releaseProposal()
     await inFlight
     expect(sent).toHaveLength(count)
     expect(calls).toHaveLength(2)
@@ -207,7 +196,7 @@ test('attendance conflict is never reported as saved', async () => {
     })
   }
   try {
-    const delivery = createAgentDelivery(env.WARTAQI_ORIGIN, auth, null, store, telegramApi('test'))
+    const delivery = createAgentDelivery(env.WARTAQI_ORIGIN, auth, store, telegramApi('test'))
     await delivery.callback('1', 1, 7, 'agent:c:handle', 'en', async (_chat, text) => {
       replies.push(text)
     })
@@ -225,35 +214,28 @@ test('worker sends a model-selected read through the teacher MCP and returns the
   let modelCalls = 0
   let toolCalls = 0
   const sent: string[] = []
+  const model: ProductionModel = async () => {
+    modelCalls++
+    return modelCalls === 1
+      ? {
+          role: 'assistant',
+          content: null,
+          tool_calls: [
+            {
+              id: 'read',
+              type: 'function',
+              function: { name: 'list_courses', arguments: '{}' },
+            },
+          ],
+        }
+      : { role: 'assistant', content: 'Demo course is open.' }
+  }
   globalThis.fetch = async (input: string | URL | Request, init?: RequestInit) => {
     const url = new URL(input instanceof Request ? input.url : input)
     const body = z.record(z.string(), z.unknown()).parse(JSON.parse(String(init?.body)))
     if (url.origin === 'https://api.telegram.org') {
       sent.push(z.string().parse(body.text))
       return Response.json({ ok: true, result: { message_id: 1 } })
-    }
-    if (url.origin === 'https://model.example') {
-      modelCalls++
-      return Response.json({
-        choices: [
-          {
-            message:
-              modelCalls === 1
-                ? {
-                    role: 'assistant',
-                    content: null,
-                    tool_calls: [
-                      {
-                        id: 'read',
-                        type: 'function',
-                        function: { name: 'list_courses', arguments: '{}' },
-                      },
-                    ],
-                  }
-                : { role: 'assistant', content: 'Demo course is open.' },
-          },
-        ],
-      })
     }
     if (url.pathname === '/api/telegram/teacher-mcp') {
       if (body.method === 'tools/list')
@@ -275,7 +257,7 @@ test('worker sends a model-selected read through the teacher MCP and returns the
     }
     throw new Error('Unexpected request')
   }
-  const worker = createWorker(env)
+  const worker = createWorker(env, model)
   worker.store.set('teacher:1', 'synthetic-grant')
   try {
     await worker.process({

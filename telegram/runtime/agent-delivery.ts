@@ -5,9 +5,8 @@ import type { Storage } from '../storage'
 import { Mcp } from '../transport'
 import { fallbackReply } from './agent-copy'
 import { agentContextSchema, createProductionAgent, productionCannedReply } from './agent-graph'
-import { createProductionModel } from './agent-inference'
+import type { ProductionModel } from './agent-inference'
 import { agentCatalog, validateAgentCall } from './agent-tools'
-import type { assistantConfig } from './assistant'
 import type { telegramApi } from './telegram'
 import { offlineAttendanceResponseSchema } from '../../shared/offlineAttendance'
 import { offlineStudentOutcomeSchema } from '../../shared/offlineStudent'
@@ -30,11 +29,11 @@ const nonce = () => randomBytes(18).toString('base64url')
 export function createAgentDelivery(
   origin: string,
   auth: Auth,
-  config: ReturnType<typeof assistantConfig>,
   store: Storage,
   api: ReturnType<typeof telegramApi>,
+  model?: ProductionModel,
 ) {
-  const run = createProductionAgent(config ? createProductionModel(config) : undefined)
+  const run = createProductionAgent(model)
   const reject = (reason: string) =>
     console.info(JSON.stringify({ message: 'agent_rejected', reason }))
   const grant = (chat: string) => {

@@ -119,10 +119,23 @@ pub(crate) struct OpenAi {
     http: Client,
     configuration: Configuration,
     authorization: header::HeaderValue,
+    #[cfg(any(test, feature = "test-support"))]
+    fixture_endpoint: Option<url::Url>,
 }
 
 impl OpenAi {
-    pub(crate) fn from_env() -> Result<Self> {
+    pub(crate) fn from_env() -> Result<Option<Self>> {
+        if env::var("WARTAQ_AGENT_PROVIDER").as_deref() != Ok("openai")
+            || [
+                "LANGCHAIN_TRACING",
+                "LANGCHAIN_TRACING_V2",
+                "LANGSMITH_TRACING",
+            ]
+            .iter()
+            .any(|name| env::var_os(name).is_some_and(|value| !value.is_empty()))
+        {
+            return Ok(None);
+        }
         let key = env::var("OPENAI_API_KEY").map_err(|_| "OpenAI API key unavailable")?;
         if key.is_empty() || !key.bytes().all(|byte| byte.is_ascii_graphic()) {
             return Err("invalid OpenAI API key".into());
@@ -154,10 +167,25 @@ impl OpenAi {
             .timeout(Duration::from_secs(15))
             .build()
             .map_err(|_| "OpenAI HTTP client unavailable")?;
-        Ok(Self {
+        Ok(Some(Self {
             http,
             configuration: Configuration::Environment(model),
             authorization,
+            #[cfg(any(test, feature = "test-support"))]
+            fixture_endpoint: None,
+        }))
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub(super) fn with_fixture(address: std::net::SocketAddr, model: &str) -> Result<Self> {
+        if !address.ip().is_loopback() {
+            return Err("OpenAI fixture must use a loopback address".into());
+        }
+        Ok(Self {
+            http: Client::builder().no_proxy().build()?,
+            configuration: Configuration::Environment(model.into()),
+            authorization: header::HeaderValue::from_static("Bearer fixture-key"),
+            fixture_endpoint: Some(format!("http://{address}/v1/responses").parse()?),
         })
     }
 
@@ -192,6 +220,8 @@ impl OpenAi {
             http: self.http.clone(),
             configuration: Configuration::Override(selection.clone()),
             authorization: self.authorization.clone(),
+            #[cfg(any(test, feature = "test-support"))]
+            fixture_endpoint: self.fixture_endpoint.clone(),
         })
     }
 
@@ -202,7 +232,13 @@ impl OpenAi {
         replay: &mut Replay,
         observation: &mut Recorder,
     ) -> Result<Value> {
-        self.propose_at(ENDPOINT, messages, definitions, replay, observation)
+        let endpoint = ENDPOINT;
+        #[cfg(any(test, feature = "test-support"))]
+        let endpoint = self
+            .fixture_endpoint
+            .as_ref()
+            .map_or(endpoint, url::Url::as_str);
+        self.propose_at(endpoint, messages, definitions, replay, observation)
             .await
     }
 
@@ -541,16 +577,14 @@ mod tests {
     use tokio::net::TcpListener;
 
     use super::*;
-    use crate::{
-        Agent, Reply,
-        model::{Model, RateLimited},
-    };
+    use crate::{Agent, Reply, model::RateLimited};
 
     fn provider(model: &str) -> OpenAi {
         OpenAi {
             http: Client::builder().no_proxy().build().unwrap(),
             configuration: Configuration::Environment(model.into()),
             authorization: header::HeaderValue::from_static("Bearer fixture-key"),
+            fixture_endpoint: None,
         }
     }
 
@@ -757,7 +791,7 @@ mod tests {
     #[test]
     fn applies_selection_to_a_clone_without_changing_provider_or_default() -> Result<()> {
         let agent = Agent {
-            model: Some(Model::OpenAi(provider(DEFAULT_MODEL))),
+            model: Some(provider(DEFAULT_MODEL)),
             telegram_help: false,
         }
         .for_telegram();
@@ -769,7 +803,7 @@ mod tests {
             agent.openai_selection(),
             Some(selection(DEFAULT_MODEL, "none", "standard"))
         );
-        let Some(Model::OpenAi(provider)) = turn.model else {
+        let Some(provider) = turn.model else {
             panic!("OpenAI expected");
         };
         assert_eq!(provider.authorization, "Bearer fixture-key");
@@ -782,15 +816,9 @@ mod tests {
                 .with_openai_selection(&selection(DEFAULT_MODEL, "none", "pro"))
                 .is_err()
         );
-        let lm = Agent::with_lm_studio(
-            "http://127.0.0.1:1234",
-            "local".into(),
-            "fixture-key".into(),
-        )?;
-        for unavailable in [Agent::without_model(), lm] {
-            assert_eq!(unavailable.openai_selection(), None);
-            assert!(unavailable.with_openai_selection(&selected).is_err());
-        }
+        let unavailable = Agent::without_model();
+        assert_eq!(unavailable.openai_selection(), None);
+        assert!(unavailable.with_openai_selection(&selected).is_err());
         Ok(())
     }
 

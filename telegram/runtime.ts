@@ -6,8 +6,9 @@ import { createHttp } from './runtime/http'
 import { createNavigation } from './runtime/navigation'
 import { telegramApi } from './runtime/telegram'
 import { createUpdates } from './runtime/updates'
-import { assistantConfig, createAssistant } from './runtime/assistant'
+import { createAssistant } from './runtime/assistant'
 import { createAgentDelivery } from './runtime/agent-delivery'
+import type { ProductionModel } from './runtime/agent-inference'
 
 const configSchema = z.object({
   TELEGRAM_BOT_TOKEN: z.string().min(1),
@@ -19,7 +20,7 @@ const configSchema = z.object({
   TELEGRAM_LANGGRAPH_ENABLED: z.enum(['0', '1']).optional(),
   PORT: z.coerce.number().int().min(1).max(65535).default(3000),
 })
-export function createWorker(env: Record<string, string | undefined>) {
+export function createWorker(env: Record<string, string | undefined>, model?: ProductionModel) {
   const parsed = configSchema.safeParse(env)
   if (!parsed.success) throw new Error('Invalid Telegram worker configuration')
   const config = parsed.data
@@ -37,15 +38,13 @@ export function createWorker(env: Record<string, string | undefined>) {
   )
   const api = telegramApi(config.TELEGRAM_BOT_TOKEN)
   const navigation = createNavigation(store, auth, api, config.WARTAQI_ORIGIN)
-  const model = assistantConfig(env)
   const agentEnabled = config.TELEGRAM_LANGGRAPH_ENABLED === '1'
   const agent = agentEnabled
-    ? createAgentDelivery(config.WARTAQI_ORIGIN, auth, model, store, api)
+    ? createAgentDelivery(config.WARTAQI_ORIGIN, auth, store, api, model)
     : undefined
   const assistant =
     agent ??
     createAssistant(
-      model,
       config.TELEGRAM_WORKER_SECRET
         ? { origin: config.WARTAQI_ORIGIN, secret: config.TELEGRAM_WORKER_SECRET }
         : undefined,

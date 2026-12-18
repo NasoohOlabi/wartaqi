@@ -3,7 +3,6 @@ import { z } from 'zod'
 import { runLabCase } from '../scripts/agent-lab'
 import { labCases, syntheticAccess } from '../scripts/agent-lab-fixtures'
 import { createWorker } from '../telegram/runtime'
-import { createAgentModel } from '../telegram/runtime/agent-model'
 
 for (const fixture of labCases) {
   test(`headless Wartaq agent: ${fixture.id}`, async () => {
@@ -16,44 +15,6 @@ for (const fixture of labCases) {
     if (fixture.expected === 'canned') expect(result.modelCalls).toBe(0)
   })
 }
-
-test('LM Studio tool protocol uses the permitted functions and no record data', async () => {
-  const request = async (_input: string | URL | Request, init?: RequestInit) => {
-    const body: unknown = JSON.parse(String(init?.body))
-    expect(body).toMatchObject({
-      model: 'test-model',
-      tools: [{ function: { name: 'find_students' } }],
-      messages: [{ role: 'system' }, { role: 'user', content: 'Find student Demo Lina' }],
-    })
-    expect(JSON.stringify(body)).not.toContain('get_my_attendance')
-    expect(init?.signal).toBeDefined()
-    return Response.json({
-      choices: [
-        {
-          message: {
-            tool_calls: [
-              {
-                type: 'function',
-                function: {
-                  name: 'find_students',
-                  arguments: '{"query":"Demo Lina"}',
-                },
-              },
-            ],
-          },
-        },
-      ],
-    })
-  }
-  const model = createAgentModel(
-    { url: 'https://model.example/v1/chat/completions', model: 'test-model', key: 'synthetic' },
-    request,
-  )
-  expect(await model('Find student Demo Lina', 'en', ['find_students'])).toEqual({
-    tool: 'find_students',
-    args: { query: 'Demo Lina' },
-  })
-})
 
 test('private updates use a fresh phone grant and suppress a result if the grant was removed', async () => {
   const original = globalThis.fetch

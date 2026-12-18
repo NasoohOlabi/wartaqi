@@ -162,7 +162,7 @@ pub enum Reply {
 }
 
 pub struct Agent {
-    model: Option<model::Model>,
+    model: Option<openai::OpenAi>,
     telegram_help: bool,
 }
 
@@ -298,7 +298,7 @@ impl Confirmation {
 impl Agent {
     pub fn from_env() -> Result<Self> {
         Ok(Self {
-            model: model::Model::from_env()?,
+            model: openai::OpenAi::from_env()?,
             telegram_help: false,
         })
     }
@@ -310,28 +310,27 @@ impl Agent {
         }
     }
 
-    pub fn with_lm_studio(base: &str, name: String, key: String) -> Result<Self> {
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn with_openai_fixture(address: std::net::SocketAddr, model: &str) -> Result<Self> {
         Ok(Self {
-            model: model::Model::configured(base, name, key)?,
+            model: Some(openai::OpenAi::with_fixture(address, model)?),
             telegram_help: false,
         })
     }
 
     /// Return the effective selection if the configured OpenAI model is selectable.
     pub fn openai_selection(&self) -> Option<OpenAiSelection> {
-        match self.model.as_ref()? {
-            model::Model::OpenAi(model) => model.selection(),
-            model::Model::LmStudio(_) => None,
-        }
+        self.model.as_ref()?.selection()
     }
 
     /// Use a validated OpenAI selection for a turn, sharing the configured client.
     pub fn with_openai_selection(&self, selection: &OpenAiSelection) -> Result<Self> {
-        let Some(model::Model::OpenAi(model)) = &self.model else {
+        let Some(model) = &self.model else {
             return Err("OpenAI provider unavailable".into());
         };
         Ok(Self {
-            model: Some(model::Model::OpenAi(model.with_selection(selection)?)),
+            model: Some(model.with_selection(selection)?),
             telegram_help: self.telegram_help,
         })
     }

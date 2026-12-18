@@ -87,24 +87,23 @@ async fn turn(agent: &Agent, auth: &Auth, question: &str) -> Result<Screen> {
         .await
 }
 
-fn selected(name: &str, args: Value) -> Json<Value> {
-    Json(json!({"choices":[{"message":{
-        "role":"assistant","tool_calls":[{
-            "id":"call-synthetic","type":"function","function":{"name":name,"arguments":args.to_string()}
-        }]
-    }}]}))
+fn selected(name: &str, args: Value, step: usize) -> Json<Value> {
+    Json(json!({"status":"completed","output":[{
+        "type":"function_call", "call_id":format!("call_{step}"),
+        "name":name, "arguments":args.to_string()
+    }]}))
 }
 
 async fn fake_model(State(fake): State<Arc<Mutex<Fake>>>, Json(request): Json<Value>) -> Response {
     let mut fake = fake.lock().unwrap();
-    let messages = request["messages"].as_array().unwrap();
+    let messages = request["input"].as_array().unwrap();
     let last = messages.last().unwrap();
     fake.requests.push(("model".into(), request.clone()));
     let tools = request["tools"].as_array().unwrap();
     assert!(
         !tools
             .iter()
-            .any(|tool| tool["function"]["name"] == "reset_account_password")
+            .any(|tool| tool["name"] == "reset_account_password")
     );
     assert!(!request.to_string().contains("private@example.invalid"));
     assert!(!request.to_string().contains("PRIVATE_NOTE"));
@@ -116,12 +115,13 @@ async fn fake_model(State(fake): State<Arc<Mutex<Fake>>>, Json(request): Json<Va
             return selected(
                 "get_course_attendance_view",
                 json!({"courseId": COURSE, "date": "2026-11-20", "view":"session"}),
+                messages.len(),
             )
             .into_response();
         }
-        return selected("list_courses", json!({})).into_response();
+        return selected("list_courses", json!({}), messages.len()).into_response();
     }
-    let data: Value = serde_json::from_str(last["content"].as_str().unwrap()).unwrap();
+    let data: Value = serde_json::from_str(last["output"].as_str().unwrap()).unwrap();
     if data.is_array() {
         if messages.iter().any(|message| {
             message["content"] == "Download the Demo Recitation course report as XLSX"
@@ -129,16 +129,23 @@ async fn fake_model(State(fake): State<Arc<Mutex<Fake>>>, Json(request): Json<Va
             return selected(
                 "export_course_report",
                 json!({"courseId": COURSE, "format":"xlsx"}),
+                messages.len(),
             )
             .into_response();
         }
         return selected(
             "get_course_attendance_view",
             json!({"courseId": COURSE, "date": "2026-11-20", "view":"session"}),
+            messages.len(),
         )
         .into_response();
     }
-    Json(json!({"choices":[{"message":{"role":"assistant","content":"Incorrect model prose. Demo Lina was present."}}]})).into_response()
+    Json(json!({"status":"completed","output":[{
+        "type":"message","role":"assistant","status":"completed","content":[{
+            "type":"output_text","text":"Incorrect model prose. Demo Lina was present."
+        }]
+    }]}))
+    .into_response()
 }
 
 async fn fake_mcp(State(fake): State<Arc<Mutex<Fake>>>, Json(request): Json<Value>) -> Response {
@@ -221,11 +228,12 @@ async fn fake_student(
 async fn server() -> Result<(Auth, Agent, Arc<Mutex<Fake>>, tokio::task::JoinHandle<()>)> {
     let fake = Arc::new(Mutex::new(Fake::default()));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
-    let origin: url::Url = format!("http://{}", listener.local_addr()?).parse()?;
+    let address = listener.local_addr()?;
+    let origin: url::Url = format!("http://{address}").parse()?;
     let app = Router::new()
         .route("/api/telegram/teacher-mcp", post(fake_mcp))
         .route("/api/telegram/student", post(fake_student))
-        .route("/v1/chat/completions", post(fake_model))
+        .route("/v1/responses", post(fake_model))
         .with_state(fake.clone());
     let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     let auth = Auth::new(
@@ -238,10 +246,7 @@ async fn server() -> Result<(Auth, Agent, Arc<Mutex<Fake>>, tokio::task::JoinHan
         .set("teacher:101", &json!("synthetic-teacher-grant"), 0)?;
     auth.store
         .set("assistant-epoch:101", &json!(WORKER_EPOCH), 0)?;
-    let agent = Agent(
-        Harness::with_lm_studio(origin.as_str(), "synthetic".into(), "synthetic".into())?
-            .for_telegram(),
-    );
+    let agent = Agent::with_fixture(address)?;
     Ok((auth, agent, fake, task))
 }
 
@@ -297,7 +302,7 @@ async fn dated_followups_reread_current_scope_and_preserve_context_for_the_model
             .iter()
             .filter(|(name, _)| name == "model")
             .any(|(_, body)| {
-                body["messages"].as_array().unwrap().iter().any(|message| {
+                body["input"].as_array().unwrap().iter().any(|message| {
                     message["content"].as_str().is_some_and(|text| {
                         text.contains("Who was absent") && text.contains("طيب ويوم")
                     })

@@ -56,11 +56,10 @@ Configure the web and Telegram services independently using private Railway vari
 
 | Provider     | Configuration                                                                                                                                                                                                                               |
 | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| LM Studio    | Leave `WARTAQ_AGENT_PROVIDER` unset and supply `LM_STUDIO_BASE_URL`, `LM_STUDIO_MODEL` and `LM_STUDIO_API_KEY` as described in [Telegram setup](telegram.md#assistant-setup-and-diagnostics).                                               |
 | OpenAI       | Set `WARTAQ_AGENT_PROVIDER=openai` and `OPENAI_API_KEY` privately. The default `WARTAQ_OPENAI_MODEL` is `gpt-6-luna`. The client calls the fixed OpenAI Responses endpoint with storage disabled and only application function definitions. |
-| No inference | Set `WARTAQ_AGENT_PROVIDER=none` for built-in help and supported exact attendance and lookup requests.                                                                                                                                      |
+| No inference | Leave `WARTAQ_AGENT_PROVIDER` unset or set it to `none` for built-in help and supported exact attendance and lookup requests.                                                                                                               |
 
-Selecting OpenAI sends questions and selected results to a paid external service. Review [API data controls](https://developers.openai.com/api/docs/guides/your-data) and [guidance for minors](https://developers.openai.com/api/docs/guides/safety-checks/under-18-api-guidance) first. Disabling response storage does not provide Zero Data Retention. Keep the local provider or disable inference unless the project has the required controls for the records it will process. Never put provider keys in Vite variables, prompts, URLs or browser storage.
+Selecting OpenAI sends questions and selected results to a paid external service. Review [API data controls](https://developers.openai.com/api/docs/guides/your-data) and [guidance for minors](https://developers.openai.com/api/docs/guides/safety-checks/under-18-api-guidance) first. Disabling response storage does not provide Zero Data Retention. Disable inference unless the project has the required controls for the records it will process. Never put provider keys in Vite variables, prompts, URLs or browser storage.
 
 ### Choose the model and review usage
 

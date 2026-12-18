@@ -33,7 +33,7 @@ mod tests;
 mod webhook;
 
 use crate::agent::{Agent, AssistantAccess, SignInRequired};
-use crate::assistant::{ActiveQuestions, HelpModel};
+use crate::assistant::{ActiveQuestions, FallbackTurn};
 use crate::screens::{Screen, render};
 use crate::{
     Telegram,
@@ -122,7 +122,6 @@ impl Config {
 pub struct Worker {
     telegram: Telegram,
     auth: Arc<Auth>,
-    assistant: Arc<HelpModel>,
     agent: Option<Arc<Agent>>,
     webhook: Option<Arc<Webhook>>,
     active_questions: Arc<ActiveQuestions>,
@@ -219,7 +218,6 @@ impl Worker {
         Ok(Self {
             telegram,
             auth: Arc::new(auth),
-            assistant: Arc::new(HelpModel::from_env()?),
             webhook: config.webhook.map(Arc::new),
             agent: config
                 .agent_enabled
@@ -232,12 +230,6 @@ impl Worker {
     }
 
     pub async fn run(self, listener: tokio::net::TcpListener) -> Result<()> {
-        if self.webhook.is_none() && self.agent.is_none() && self.assistant.configured() {
-            let model = self.assistant.clone();
-            tokio::spawn(async move {
-                let _ = model.smoke("startup").await;
-            });
-        }
         let mut poller = Poller::new(&self.telegram, &self.auth.store);
         let ready = poller.readiness();
         if self.webhook.is_some() {
@@ -975,7 +967,7 @@ impl Worker {
             }
             return Ok(());
         }
-        let turn = self.assistant.request(&text, lang, "telegram").await?;
+        let turn = FallbackTurn::new(lang)?;
         if !self.assistant_current(chat, epoch) {
             return Ok(());
         }
@@ -983,12 +975,10 @@ impl Worker {
         if !self.assistant_current(chat, epoch) {
             return Ok(());
         }
-        let reply = turn.answer.as_deref().unwrap_or_else(|| {
-            lang.text(
-                "The assistant is unavailable. Try later or ask your teacher.",
-                "المساعد غير متاح حالياً. حاول لاحقاً أو اسأل معلّمك.",
-            )
-        });
+        let reply = lang.text(
+            "The assistant is unavailable. Try later or ask your teacher.",
+            "المساعد غير متاح حالياً. حاول لاحقاً أو اسأل معلّمك.",
+        );
         let sent = self.say(chat, reply).await.is_ok();
         if self.assistant_current(chat, epoch)
             && verified.recheck(&self.auth, &chat_name).await.is_ok()

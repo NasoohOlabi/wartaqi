@@ -77,6 +77,7 @@ const feature = z.enum([
   'month_name',
   'mixed_language',
 ])
+// Retain historical labels for read-only reports over pre-retirement events.
 const observation = z.object({
   provider: z.enum(['none', 'openai', 'lm_studio']),
   model: z.enum([
