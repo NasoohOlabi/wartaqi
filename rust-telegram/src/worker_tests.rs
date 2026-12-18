@@ -1109,10 +1109,14 @@ async fn help_mode_discloses_capture_and_redacts_transcripts_even_without_model(
     mock.update(message(3, 1, "Will q@synthetic.example help me sign in?"));
     poll(&worker, &mut poller).await?;
     settle_assistant(&worker, 1).await?;
+    assert_eq!(mock.count("transcript"), 0);
+    mock.update(message(4, 1, "How do I sign in?"));
+    poll(&worker, &mut poller).await?;
+    settle_assistant(&worker, 1).await?;
     let transcript = mock.last("transcript");
     assert_eq!(transcript["outcome"], "unconfigured");
     assert_eq!(transcript["delivery"], "sent");
-    assert_eq!(transcript["question"], "Will [redacted] help me sign in?");
+    assert_eq!(transcript["question"], "How do I sign in?");
     assert_eq!(transcript["conversationId"].as_str().unwrap().len(), 64);
     assert!(
         transcript["reply"]

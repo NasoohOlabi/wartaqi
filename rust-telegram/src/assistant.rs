@@ -1,9 +1,8 @@
 use std::sync::LazyLock;
 
-use chrono::NaiveDate;
 use regex::Regex;
 
-use crate::worker::{Language, normalize_digits};
+use crate::worker::Language;
 
 use std::{
     collections::HashSet,
@@ -145,35 +144,4 @@ impl Drop for ActiveQuestion {
             active.remove(&self.chat);
         }
     }
-}
-
-pub(crate) fn sensitive(question: &str) -> bool {
-    static CREDENTIAL: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(
-        r"(?iu)(?:password|passcode|token|secret|كلمة (?:السر|المرور)|رمز التحقق)\s*(?:[:=]|\bis\b|ه[وي]\s)\s*\S+"
-    ).unwrap()
-    });
-    static DATE: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"\b[0-9]{4}-[0-9]{2}-[0-9]{2}\b").unwrap());
-    static DIGIT_RUN: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"(?:\p{Nd}[\s()+-]*){8,}").unwrap());
-    if CREDENTIAL.is_match(question) {
-        return true;
-    }
-    let digits = normalize_digits(question);
-    let mut sanitized = String::new();
-    let mut cursor = 0;
-    for found in DATE.find_iter(&digits) {
-        sanitized.push_str(&digits[cursor..found.start()]);
-        let adjacent =
-            digits[..found.start()].ends_with(['+', '-']) || digits[found.end()..].starts_with('-');
-        if !adjacent && NaiveDate::parse_from_str(found.as_str(), "%Y-%m-%d").is_ok() {
-            sanitized.push('.');
-        } else {
-            sanitized.push_str(found.as_str());
-        }
-        cursor = found.end();
-    }
-    sanitized.push_str(&digits[cursor..]);
-    DIGIT_RUN.is_match(&sanitized)
 }

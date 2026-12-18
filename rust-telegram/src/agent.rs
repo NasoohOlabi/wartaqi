@@ -275,19 +275,17 @@ impl std::error::Error for ApprovalAlreadyConsumed {}
 
 impl Agent {
     pub(crate) fn from_env() -> Result<Self> {
-        Ok(Self(Harness::from_env()?.for_telegram()))
+        Ok(Self(Harness::from_env()?))
     }
 
     #[cfg(test)]
     pub(crate) fn without_model() -> Self {
-        Self(Harness::without_model().for_telegram())
+        Self(Harness::without_model())
     }
 
     #[cfg(test)]
     pub(crate) fn with_fixture(address: std::net::SocketAddr) -> Result<Self> {
-        Ok(Self(
-            Harness::with_openai_fixture(address, "synthetic")?.for_telegram(),
-        ))
+        Ok(Self(Harness::with_openai_fixture(address, "synthetic")?))
     }
 
     pub(crate) fn invalidate(auth: &Auth, chat: &str) -> Result<()> {
@@ -345,11 +343,12 @@ impl Agent {
         };
         let harness = configured.as_ref().unwrap_or(&self.0);
         let mut context = load_context(auth, chat, &grant)?;
-        let lang = context.response_language(question, lang);
         let original = context.clone();
-        let (reply, observation) = harness
-            .respond_observed(&backend, question, lang, &mut context)
-            .await?;
+        let wartaq_agent::TurnOutcome {
+            reply,
+            observation,
+            language: lang,
+        } = harness.turn(&backend, question, lang, &mut context).await?;
         if let Some(selection) = harness.openai_selection() {
             settings::report_usage(auth, &selection, &observation);
         }
@@ -370,6 +369,11 @@ impl Agent {
         let context_key = key("context", chat);
         let expiry = now()?;
         match reply {
+            Reply::Guidance { telegram, .. } => {
+                auth.store
+                    .set(&context_key, &context, expiry + CONTEXT_TTL)?;
+                Ok(screen(telegram))
+            }
             Reply::Answer(text) => {
                 auth.store
                     .set(&context_key, &context, expiry + CONTEXT_TTL)?;

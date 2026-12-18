@@ -340,7 +340,7 @@ impl Recorder {
         match reply {
             Reply::Approval { .. } => self.features.push("approval"),
             Reply::Report(_) => self.features.push("report"),
-            Reply::Answer(_) => {}
+            Reply::Answer(_) | Reply::Guidance { .. } => {}
         }
         Observation {
             provider: self.provider.into(),

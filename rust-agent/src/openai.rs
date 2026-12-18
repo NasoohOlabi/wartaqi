@@ -792,12 +792,9 @@ mod tests {
     fn applies_selection_to_a_clone_without_changing_provider_or_default() -> Result<()> {
         let agent = Agent {
             model: Some(provider(DEFAULT_MODEL)),
-            telegram_help: false,
-        }
-        .for_telegram();
+        };
         let selected = selection("gpt-6.2-sol", "low", "pro");
         let turn = agent.with_openai_selection(&selected)?;
-        assert!(turn.telegram_help);
         assert_eq!(turn.openai_selection(), Some(selected.clone()));
         assert_eq!(
             agent.openai_selection(),

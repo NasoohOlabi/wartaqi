@@ -151,11 +151,7 @@ impl Input {
                 Self::Ask {
                     question, revision, ..
                 } => {
-                    !question.trim().is_empty()
-                        && question.encode_utf16().count() <= 1000
-                        && !question
-                            .chars()
-                            .any(|ch| ch.is_control() && !matches!(ch, '\r' | '\n' | '\t'))
+                    wartaq_agent::valid_question(question)
                         && revision.is_none_or(|revision| revision >= 0)
                 }
                 Self::Confirm {
@@ -517,12 +513,15 @@ async fn handle_turn(app: &App, identity: &BrowserSession, input: Input) -> Http
                 tx.commit().await.map_err(unavailable)?;
                 started
             };
-            let language = context.response_language(question, language);
             turn.invalidate()?;
             let selected_agent = settings::for_ask(&app.pool, &app.agent).await;
             let agent = selected_agent.as_ref().unwrap_or(&app.agent);
-            let (reply, observation) = agent
-                .respond_observed(&backend, question, language, &mut context)
+            let wartaq_agent::TurnOutcome {
+                reply,
+                observation,
+                language,
+            } = agent
+                .turn(&backend, question, language, &mut context)
                 .await
                 .map_err(unavailable)?;
             // Usage belongs to the provider attempt, even if the chat cannot be saved.
@@ -652,6 +651,9 @@ fn prepare_reply(
     use chats::{Kind, Message};
 
     match reply {
+        Reply::Guidance { site, .. } => {
+            prepare_reply(approval_slots, language, Reply::Answer(site.into()))
+        }
         Reply::Answer(text) if text.len() <= TEXT_LIMIT => {
             let message = Message::display(Kind::Answer, &text, language);
             Ok((Output::Answer { text }, message, None))

@@ -470,3 +470,17 @@ async fn legacy_approvals_bind_the_original_message_and_keep_uncertain_receipts(
     server.abort();
     Ok(())
 }
+
+#[tokio::test]
+async fn telegram_renders_navigation_and_uses_shared_private_input_reply() -> Result<()> {
+    let (auth, agent, fake, server) = server().await?;
+    let help = turn(&agent, &auth, "How do I take attendance?").await?;
+    assert!(help.text.contains("/menu"));
+    let private = turn(&agent, &auth, "password: synthetic").await?;
+    assert!(private.text.contains("leave out any private links"));
+    let calls = &fake.lock().unwrap().requests;
+    assert!(!calls.is_empty());
+    assert!(calls.iter().all(|(name, _)| name == "catalog"));
+    server.abort();
+    Ok(())
+}
