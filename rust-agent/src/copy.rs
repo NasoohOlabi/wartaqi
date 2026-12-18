@@ -1,16 +1,15 @@
-use super::{Language, clean_words, matches};
+use super::{Language, Reply, clean_words, matches};
 
-pub(super) fn inline_report(lang: Language, telegram: bool) -> &'static str {
-    if telegram {
-        lang.text(
+pub(super) fn inline_report(lang: Language) -> Reply {
+    Reply::Guidance {
+        telegram: lang.text(
             "The Wartaq site can show an inline table of recorded session attendance. Here I can share the report as text. I can’t run or render arbitrary HTML.",
             "يعرض موقع وارتق جدولاً ضمن المحادثة للحضور المسجّل. هون فيني أعرض التقرير كنص. ما فيني شغّل أو أعرض HTML مخصّص.",
-        )
-    } else {
-        lang.text(
+        ),
+        site: lang.text(
             "On the Wartaq site, I can show an inline table from recorded session attendance. I can’t run or render arbitrary HTML.",
             "على موقع وارتق، فيني أعرض جدولاً ضمن المحادثة من سجل حضور الجلسة. ما فيني شغّل أو أعرض HTML مخصّص.",
-        )
+        ),
     }
 }
 
@@ -21,28 +20,24 @@ pub(super) fn no_html(lang: Language) -> &'static str {
     )
 }
 
-pub(super) fn account(lang: Language, telegram: bool) -> &'static str {
-    if telegram {
-        lang.text(
+pub(super) fn account(lang: Language) -> Reply {
+    Reply::Guidance {
+        telegram: lang.text(
             "Open /menu → My account → Profile for account changes. Ask an administrator for help with access.",
             "افتح /menu ثم حسابي ثم الملف الشخصي لتعديل الحساب. اسأل المسؤول للمساعدة في صلاحية الدخول.",
-        )
-    } else {
-        lang.text(
+        ),
+        site: lang.text(
             "Open Profile in Wartaq to manage your account. Ask an administrator for help with access.",
             "افتح الملف الشخصي في وارتق لإدارة حسابك. اسأل المسؤول للمساعدة في صلاحية الدخول.",
-        )
+        ),
     }
 }
 
-pub(super) fn canned(question: &str, lang: Language, telegram: bool) -> Option<&'static str> {
+pub(super) fn canned(question: &str, lang: Language) -> Option<Reply> {
     let question = clean_words(question);
-    let guidance = |en, ar, web_en, web_ar| {
-        if telegram {
-            lang.text(en, ar)
-        } else {
-            lang.text(web_en, web_ar)
-        }
+    let guidance = |en, ar, web_en, web_ar| Reply::Guidance {
+        telegram: lang.text(en, ar),
+        site: lang.text(web_en, web_ar),
     };
     if matches(
         r#"^(hi|hello|hey|salam|مرحبا|اهلا|هلا|السلام عليكم|سلام|صباح الخير|مسا الخير)$"#,
@@ -59,10 +54,10 @@ pub(super) fn canned(question: &str, lang: Language, telegram: bool) -> Option<&
         r#"\b(privacy|who can (?:see|read) my (?:questions|messages))\b|خصوصي|مين بيشوف اسئلتي"#,
         &question,
     ) {
-        return Some(lang.text(
+        return Some(Reply::Answer(lang.text(
             r#"The assistant uses the text of some questions to choose where to look. Leave out passwords, codes and phone numbers. Students can only see their own attendance."#,
             r#"يستخدم المساعد نص بعض الأسئلة ليحدد أين يبحث. لا ترسل كلمات المرور أو الرموز أو أرقام الهاتف. الطالب يشوف سجل حضوره فقط."#,
-        ));
+        ).into()));
     }
     if matches(
         r#"^(what can (?:you|this bot) do|help(?: me)?|شو بتقدر تعمل|شو فيني اعمل)$"#,
@@ -101,23 +96,22 @@ pub(super) fn canned(question: &str, lang: Language, telegram: bool) -> Option<&
     ) {
         return None;
     }
-    if telegram
-        && matches(r#"\b(code|codes)\b|كود|رمز"#, &question)
+    if matches(r#"\b(code|codes)\b|كود|رمز"#, &question)
         && matches(r#"\b(expired|expire|expires)\b|انته|خلص|صلاحي"#, &question)
     {
-        return Some(lang.text(
-            r#"A link code lasts five minutes. Send /cancel then /linkaccount. Sign in and approve again, then send the new eight-digit code by itself in this same private chat."#,
-            r#"رمز الربط صالح لخمس دقائق. أرسل /cancel ثم /linkaccount. سجّل الدخول ووافق من جديد، ثم أرسل الرمز الجديد من ثمانية أرقام وحده في نفس المحادثة الخاصة."#,
-        ));
+        return Some(Reply::Answer(lang.text(
+            r#"A Telegram link code lasts five minutes. Send /cancel then /linkaccount. Sign in and approve again, then send the new eight-digit code by itself in the same private Telegram chat."#,
+            r#"رمز ربط تيليغرام صالح لخمس دقائق. أرسل /cancel ثم /linkaccount في تيليغرام. سجّل الدخول ووافق من جديد، ثم أرسل الرمز الجديد من ثمانية أرقام وحده في نفس المحادثة الخاصة."#,
+        ).into()));
     }
     if matches(
         r#"\bwhat does excused mean\b|شو يعني معذور|ما معني معذور"#,
         &question,
     ) {
-        return Some(lang.text(
+        return Some(Reply::Answer(lang.text(
             r#"Excused means the teacher marked the absence as excused. Wartaq counts it separately from Present and Absent."#,
             r#"معذور يعني أن المعلم سجّل غيابك بعذر. وارتق يحسبه بشكل منفصل عن حاضر وغائب."#,
-        ));
+        ).into()));
     }
     if !matches(
         r#"\b(how|help|guide|steps|where|can i|what is|what are|explain)\b|كيف|شلون|شو الطريقة|كيفيه|وين|ساعدني|مساعده|ما هو|ما هي"#,
@@ -139,16 +133,14 @@ pub(super) fn canned(question: &str, lang: Language, telegram: bool) -> Option<&
             "افتح الملف الشخصي لتغيير كلمة المرور. إذا نسيتها، اطلب من المسؤول إعادة تعيينها.",
         ));
     }
-    if telegram
-        && matches(
-            r#"\b(unlink|disconnect|unpair)\b|الغاء الربط|الغي الربط|فك الربط|افصل الحساب"#,
-            &question,
-        )
-    {
-        return Some(lang.text(
-            r#"Send /unlink to disconnect this chat from Wartaq. Messages already delivered to Telegram may remain visible."#,
-            r#"أرسل /unlink لإلغاء ربط هذه المحادثة بوارتق. قد تبقى الرسائل التي وصلت إلى تيليغرام ظاهرة."#,
-        ));
+    if matches(
+        r#"\b(unlink|disconnect|unpair)\b|الغاء الربط|الغي الربط|فك الربط|افصل الحساب"#,
+        &question,
+    ) {
+        return Some(Reply::Answer(lang.text(
+            r#"Send /unlink in your private Telegram chat to disconnect it from Wartaq. Messages already delivered to Telegram may remain visible."#,
+            r#"أرسل /unlink في محادثة تيليغرام الخاصة لإلغاء ربطها بوارتق. قد تبقى الرسائل التي وصلت إلى تيليغرام ظاهرة."#,
+        ).into()));
     }
     if matches(
         r#"\b(language|arabic|english)\b|اللغ[ةه]|العربي[ةه]|الانجليزي[ةه]|عربي|انكليزي"#,
@@ -161,11 +153,11 @@ pub(super) fn canned(question: &str, lang: Language, telegram: bool) -> Option<&
             "استخدم إعداد اللغة للتبديل بين العربية والإنجليزية.",
         ));
     }
-    if telegram && matches(r#"\b(link|connect|linking)\b|ربط|اربط"#, &question) {
-        return Some(lang.text(
-            r#"Send /linkaccount, open Wartaq, sign in and approve the connection. Copy the eight-digit code and send it in this same private chat within five minutes. Administrators use this browser route."#,
-            r#"أرسل /linkaccount وافتح وارتق، ثم سجّل الدخول ووافق على الربط. انسخ الرمز المؤلف من ثمانية أرقام وأرسله في نفس المحادثة الخاصة خلال خمس دقائق. المسؤول يستخدم الربط عبر المتصفح."#,
-        ));
+    if matches(r#"\b(link|connect|linking)\b|ربط|اربط"#, &question) {
+        return Some(Reply::Answer(lang.text(
+            r#"In Telegram, send /linkaccount, open Wartaq, sign in and approve the connection. Copy the eight-digit code and send it in the same private Telegram chat within five minutes. Administrators use this browser route."#,
+            r#"أرسل /linkaccount في تيليغرام وافتح وارتق، ثم سجّل الدخول ووافق على الربط. انسخ الرمز المؤلف من ثمانية أرقام وأرسله في نفس المحادثة الخاصة خلال خمس دقائق. المسؤول يستخدم الربط عبر المتصفح."#,
+        ).into()));
     }
     if matches(
         r#"\b(phone|number|sign in|signin|log in|login|start|account)\b|هاتف|رقم|تسجيل الدخول|سجل دخول|ادخل|حساب"#,
@@ -182,19 +174,19 @@ pub(super) fn canned(question: &str, lang: Language, telegram: bool) -> Option<&
         r#"\b(privacy|private|secure|data|questions|messages)\b|خصوصي|سري|بيانات|اسئلتي|رسائلي"#,
         &question,
     ) {
-        return Some(lang.text(
+        return Some(Reply::Answer(lang.text(
             r#"The assistant uses the text of some questions to choose where to look. Leave out passwords, codes and phone numbers."#,
             r#"يستخدم المساعد نص بعض الأسئلة ليحدد أين يبحث. لا ترسل كلمات المرور أو الرموز أو أرقام الهاتف."#,
-        ));
+        ).into()));
     }
     if matches(
         r#"\b(offline|internet|browser|website)\b|بدون نت|بدون انترنت|اوفلاين|متصفح|الموقع"#,
         &question,
     ) {
-        return Some(lang.text(
+        return Some(Reply::Answer(lang.text(
             r#"Offline attendance and device settings are available on the Wartaq website in your browser. Reconnect to sync pending changes."#,
             r#"الحضور دون إنترنت وإعدادات الجهاز متاحة على موقع وارتق في المتصفح. أعد الاتصال لمزامنة التغييرات المعلّقة."#,
-        ));
+        ).into()));
     }
     if matches(
         r#"\b(export|download|excel|report|reports)\b|تصدير|صدر|تحميل|نزل|اكسل|تقارير|تقرير"#,

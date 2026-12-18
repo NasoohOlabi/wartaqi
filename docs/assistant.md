@@ -6,6 +6,12 @@ Try a question using an exact course or student name. With the synthetic course 
 
 On the site, select a suggested question to edit it before sending. Press Enter to send on desktop or Shift+Enter to start a new line. On a phone, use the arrow to send. **Jump to latest** returns to the end of a long reply. **Copy answer** copies the original text, including collapsed rows.
 
+## Shared assistant
+
+The site and Telegram call the same Rust `Agent::turn` for questions. It chooses the language, checks private input, resolves follow-ups, selects tools and returns the reply and quality observation together. It receives no channel flag. Navigation help carries both sets of instructions so the site can show page names and Telegram can show commands. Account linking questions explain the Telegram steps on either surface.
+
+The adapters authenticate the caller, load and save conversation state, and render replies. Both use the same tool policy and confirmation checks. A disabled Telegram assistant sends an unavailable notice and excludes private questions from fallback transcripts.
+
 ## Saved chats on the website
 
 The site saves conversations to your Wartaq account. Reopen the assistant to continue the most recent active chat. **New chat** opens an empty conversation and leaves earlier chats in history. Unsent drafts are temporary. Earlier versions discarded web conversations when closed, so those chats cannot be recovered. Telegram has its own separate, short-lived context.

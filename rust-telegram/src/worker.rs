@@ -802,7 +802,7 @@ impl Worker {
                 }
                 self.queue_assistant(
                     chat,
-                    lang.for_question(text),
+                    lang,
                     AssistantRequest::Question {
                         text: text.into(),
                         forwarded: message.forward_origin().is_some(),
@@ -938,9 +938,8 @@ impl Worker {
             AssistantRequest::Question { text, forwarded } => (text, forwarded),
         };
         if forwarded
-            || text.is_empty()
-            || text.encode_utf16().count() > 1000
-            || crate::assistant::sensitive(&text)
+            || !wartaq_agent::valid_question(&text)
+            || (self.agent.is_none() && wartaq_agent::has_private_input(&text))
         {
             return self
                 .say(

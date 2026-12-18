@@ -561,9 +561,10 @@ async fn migrated_database_scopes_approvals_to_the_session_and_dispatches_once()
 
     let question = "Mark Assistant Learner absent in Assistant Alpha on 2026-12-01";
     let Reply::Approval { draft, .. } = Agent::without_model()
-        .respond(&backend, question, Language::En, &mut Context::default())
+        .turn(&backend, question, Language::En, &mut Context::default())
         .await
         .unwrap()
+        .reply
     else {
         panic!("attendance change should generate a draft");
     };

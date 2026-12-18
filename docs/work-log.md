@@ -3577,3 +3577,9 @@ The owner requested removal of the LM Studio integration. Removed both services'
 Railway readback showed no remaining provider-specific local variables, both main triggers waiting for CI and both health endpoints returning 200 on 446fec2 after configuration cleanup. The replacement code still requires merged deployment verification. No live model call or Telegram message was sent.
 
 After a server interruption, the GNU Rust suites passed 39 agent and 30 worker tests. All 53 offline cases passed. npm run verify:release passed including npm run verify, 496 browser passes, 10 browser skips, security scans and audit.
+
+## 2026-12-18 11:02 Asia/Damascus - One assistant harness
+
+The owner requested one Wartaqi harness for site and Telegram, following Ashbal. Both clients use Agent::turn for language, privacy, help, tools and replies. The agent has no channel flag. Navigation replies contain display variants, and the web dispatcher derives read/write policy from the shared tool names. Private input no longer enters disabled Telegram fallback transcripts.
+
+All 41 agent, 31 Telegram and 83 web tests passed, including a web run against disposable PostgreSQL 17. Removed the test container. npm run verify:release passed, including npm run verify, 496 browser passes, 10 skips, security scans and audit. No live model or Telegram message was tested. Hosted checks and deployment verification follow the PR.

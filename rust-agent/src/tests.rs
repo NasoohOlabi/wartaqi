@@ -368,13 +368,15 @@ async fn ask(
     question: &str,
     context: &mut Context,
 ) -> Result<String> {
-    let Reply::Answer(text) = agent
-        .respond(backend, question, Language::En, context)
+    match agent
+        .turn(backend, question, Language::En, context)
         .await?
-    else {
-        panic!("expected a read-only text reply for {question}");
-    };
-    Ok(text)
+        .reply
+    {
+        Reply::Answer(text) => Ok(text),
+        Reply::Guidance { site, .. } => Ok(site.into()),
+        _ => panic!("expected a read-only text reply for {question}"),
+    }
 }
 
 #[tokio::test]
@@ -475,7 +477,7 @@ async fn website_prompts_use_the_same_verified_session_path_with_or_without_a_pr
             )
         );
         let html = ask(&agent, &backend, HTML_QUESTION, &mut context).await?;
-        assert_eq!(html, copy::inline_report(Language::En, false));
+        assert!(html.contains("inline table") && !html.contains("as text"));
         assert!(backend.session_calls().is_empty());
 
         context = serde_json::from_slice(&serde_json::to_vec(&context)?)?;
@@ -1031,7 +1033,7 @@ async fn private_messages_skip_inference_and_web_help_uses_site_navigation() -> 
         )
         .await?;
     assert!(
-        matches!(help, Reply::Answer(text) if text.contains("open Attendance") && !text.contains("/menu"))
+        matches!(help, Reply::Guidance { site, telegram } if site.contains("open Attendance") && !site.contains("/menu") && telegram.contains("/menu"))
     );
     assert!(requests.lock().unwrap().is_empty());
     assert!(backend.calls().is_empty());
@@ -1169,4 +1171,32 @@ fn inferred_absence_does_not_replace_the_saved_write_version() {
     assert!(!attendance::matches_source(&draft, &source));
     draft["records"][0]["expectedEventId"] = json!(cleared);
     assert!(attendance::matches_source(&draft, &source));
+}
+
+#[test]
+fn transport_classification_uses_the_harness_allowlist() {
+    assert_eq!(Tool::is_write("get_course_attendance_view"), Some(false));
+    assert_eq!(Tool::is_write("sync_attendance"), Some(true));
+    assert_eq!(Tool::is_write("manage_accounts"), None);
+    assert_eq!(Tool::is_write("SYNC_ATTENDANCE"), None);
+}
+
+#[tokio::test]
+async fn linking_help_is_resolved_without_a_channel_or_inference() -> Result<()> {
+    let (agent, requests, server) = model_fixture().await?;
+    let backend = FakeBackend::new(&["list_courses"]);
+    for (question, command) in [
+        ("How do I link my account?", "/linkaccount"),
+        ("How do I unlink my account?", "/unlink"),
+        ("My code expired", "/cancel"),
+    ] {
+        let outcome = agent
+            .turn(&backend, question, Language::Ar, &mut Context::default())
+            .await?;
+        assert!(matches!(outcome.language, Language::En));
+        assert!(matches!(outcome.reply, Reply::Answer(text) if text.contains(command)));
+    }
+    assert!(requests.lock().unwrap().is_empty());
+    server.abort();
+    Ok(())
 }

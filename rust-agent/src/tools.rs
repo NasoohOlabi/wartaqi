@@ -41,6 +41,11 @@ pub(super) enum Name {
 }
 
 impl Name {
+    pub(super) fn parse(name: &str) -> Option<Self> {
+        Self::deserialize(serde::de::value::StrDeserializer::<serde::de::value::Error>::new(name))
+            .ok()
+    }
+
     pub(super) fn wire(self) -> &'static str {
         match self {
             Self::GetAccount => "get_account",
@@ -259,7 +264,7 @@ pub(super) struct Allowed {
 
 impl Allowed {
     pub(super) fn from_tool(tool: Tool) -> Option<Self> {
-        let name = serde_json::from_value(Value::String(tool.name)).ok()?;
+        let name = Name::parse(&tool.name)?;
         if tool.input_schema["type"] != "object" || !schema::supported(&tool.input_schema, 0) {
             return None;
         }

@@ -51,6 +51,13 @@ pub struct Tool {
     pub input_schema: Value,
 }
 
+impl Tool {
+    /// Unknown names are unavailable even if a transport advertises them.
+    pub fn is_write(name: &str) -> Option<bool> {
+        Name::parse(name).map(Name::write)
+    }
+}
+
 fn default_input_schema() -> Value {
     serde_json::json!({"type":"object"})
 }
@@ -113,7 +120,7 @@ fn deserialize_turns<'de, D: serde::Deserializer<'de>>(
 
 impl Context {
     /// Keep short date and course-number replies in the discussion's language.
-    pub fn response_language(&self, question: &str, fallback: Language) -> Language {
+    fn response_language(&self, question: &str, fallback: Language) -> Language {
         let today = intent::damascus_date(chrono::Utc::now());
         let neutral_followup = |text: &str| {
             matches(r"^\p{Nd}+$", text.trim())
@@ -155,15 +162,28 @@ pub struct Draft {
     args: Value,
 }
 
+pub struct TurnOutcome {
+    pub language: Language,
+    pub reply: Reply,
+    pub observation: Observation,
+}
+
 pub enum Reply {
+    /// Navigation copy only. Both clients receive the same decision.
+    Guidance {
+        site: &'static str,
+        telegram: &'static str,
+    },
     Answer(String),
-    Approval { text: String, draft: Draft },
+    Approval {
+        text: String,
+        draft: Draft,
+    },
     Report(Vec<u8>),
 }
 
 pub struct Agent {
     model: Option<openai::OpenAi>,
-    telegram_help: bool,
 }
 
 struct Turn<'a, B> {
@@ -299,15 +319,11 @@ impl Agent {
     pub fn from_env() -> Result<Self> {
         Ok(Self {
             model: openai::OpenAi::from_env()?,
-            telegram_help: false,
         })
     }
 
     pub fn without_model() -> Self {
-        Self {
-            model: None,
-            telegram_help: false,
-        }
+        Self { model: None }
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -315,7 +331,6 @@ impl Agent {
     pub fn with_openai_fixture(address: std::net::SocketAddr, model: &str) -> Result<Self> {
         Ok(Self {
             model: Some(openai::OpenAi::with_fixture(address, model)?),
-            telegram_help: false,
         })
     }
 
@@ -331,17 +346,11 @@ impl Agent {
         };
         Ok(Self {
             model: Some(model.with_selection(selection)?),
-            telegram_help: self.telegram_help,
         })
     }
 
-    /// Use Telegram navigation instructions in canned help replies.
-    pub fn for_telegram(mut self) -> Self {
-        self.telegram_help = true;
-        self
-    }
-
-    pub async fn respond(
+    #[cfg(test)]
+    async fn respond(
         &self,
         backend: &impl Backend,
         question: &str,
@@ -353,13 +362,26 @@ impl Agent {
             .map(|(reply, _)| reply)
     }
 
-    pub async fn respond_observed(
+    #[cfg(test)]
+    async fn respond_observed(
         &self,
         backend: &impl Backend,
         question: &str,
         lang: Language,
         context: &mut Context,
     ) -> Result<(Reply, Observation)> {
+        let outcome = self.turn(backend, question, lang, context).await?;
+        Ok((outcome.reply, outcome.observation))
+    }
+
+    /// The only production entry point for questions, independent of delivery channel.
+    pub async fn turn(
+        &self,
+        backend: &impl Backend,
+        question: &str,
+        lang: Language,
+        context: &mut Context,
+    ) -> Result<TurnOutcome> {
         let question = question.trim();
         let lang = context.response_language(question, lang);
         let mut turn = Turn::new(backend);
@@ -368,7 +390,11 @@ impl Agent {
             .respond_turn(question, lang, context, &mut turn)
             .await?;
         let observation = turn.observation.finish(&reply);
-        Ok((reply, observation))
+        Ok(TurnOutcome {
+            language: lang,
+            reply,
+            observation,
+        })
     }
 
     async fn respond_turn(
@@ -395,10 +421,7 @@ impl Agent {
                 return Ok(Reply::Answer(unavailable(lang).into()));
             }
         };
-        if question.is_empty()
-            || question.encode_utf16().count() > MAX_QUESTION
-            || has_private_input(question)
-        {
+        if !valid_question(question) || has_private_input(question) {
             turn.observation.mark(Signal::Invalid);
             return Ok(Reply::Answer(invalid(lang).into()));
         }
@@ -421,12 +444,12 @@ impl Agent {
                 .iter()
                 .all(|name| catalog.iter().any(|tool| tool.name == *name))
             {
-                copy::inline_report(lang, self.telegram_help)
+                copy::inline_report(lang)
             } else {
                 turn.observation.mark(Signal::Unsupported);
-                copy::no_html(lang)
+                Reply::Answer(copy::no_html(lang).into())
             };
-            return Ok(Reply::Answer(text.into()));
+            return Ok(text);
         }
         if (!intent::is_attendance(&subject) || intent::guidance(&subject))
             && !matches(
@@ -435,12 +458,12 @@ impl Agent {
             )
             && (!requests_write(question)
                 || matches(r"(?i)\b(how|steps|guide)\b|كيف|شلون", question))
-            && let Some(text) = copy::canned(question, lang, self.telegram_help)
+            && let Some(text) = copy::canned(question, lang)
         {
             context.attendance = None;
             context.clarifying = false;
             turn.observation.help();
-            return Ok(Reply::Answer(text.into()));
+            return Ok(text);
         }
         if matches(
             r"(?i)\b(password|passcode|sign.in phone|verification code)\b|كلمة (?:السر|المرور)|رقم الدخول|رمز التحقق",
@@ -449,9 +472,7 @@ impl Agent {
             context.attendance = None;
             context.clarifying = false;
             turn.observation.help();
-            return Ok(Reply::Answer(
-                copy::account(lang, self.telegram_help).into(),
-            ));
+            return Ok(copy::account(lang));
         }
         // Reserve time to recheck the current tool scope after inference.
         let deadline = turn.deadline;
@@ -726,6 +747,14 @@ fn shortlist<'a>(question: &str, context: &Context, tools: &'a [Allowed]) -> Vec
         .iter()
         .filter(|tool| !matched || names.contains(&tool.name))
         .collect()
+}
+
+pub fn valid_question(question: &str) -> bool {
+    !question.trim().is_empty()
+        && question.encode_utf16().count() <= MAX_QUESTION
+        && !question
+            .chars()
+            .any(|ch| ch.is_control() && !matches!(ch, '\r' | '\n' | '\t'))
 }
 
 /// Detects private input that must be excluded from assistant processing and chat storage.
