@@ -6,17 +6,20 @@ use tokio::time::Instant;
 use unicode_normalization::UnicodeNormalization;
 
 mod attendance;
+mod boolean_matrix;
 mod copy;
 mod intent;
 mod model;
 mod observation;
 mod openai;
 mod schema;
+mod sheets;
 mod tools;
 
 #[cfg(test)]
 mod tests;
 
+pub use boolean_matrix::attendance_matrix_tool;
 pub use observation::Observation;
 pub use openai::{OpenAiSelection, openai_options};
 
@@ -184,10 +187,12 @@ pub enum Reply {
 
 pub struct Agent {
     model: Option<openai::OpenAi>,
+    sheets: Option<std::sync::Arc<sheets::Sheets>>,
 }
 
 struct Turn<'a, B> {
     backend: &'a B,
+    sheets: Option<&'a sheets::Sheets>,
     required_tools: HashSet<Name>,
     deadline: Instant,
     observation: Recorder,
@@ -197,6 +202,7 @@ impl<'a, B: Backend> Turn<'a, B> {
     fn new(backend: &'a B) -> Self {
         Self {
             backend,
+            sheets: None,
             required_tools: HashSet::new(),
             deadline: Instant::now() + TURN_LIMIT,
             observation: Recorder::new(),
@@ -217,10 +223,16 @@ impl<'a, B: Backend> Turn<'a, B> {
         let mut names = HashSet::new();
         let mut allowed = Vec::new();
         for tool in catalog.into_iter().filter_map(Allowed::from_tool) {
+            if tool.name.virtual_tool() {
+                continue;
+            }
             if !names.insert(tool.name) {
                 return Err("duplicate agent tool definition".into());
             }
             allowed.push(tool);
+        }
+        if self.sheets.is_some() && names.contains(&Name::GetCourseAttendanceMatrix) {
+            allowed.extend(boolean_matrix::definitions().filter_map(Allowed::from_tool));
         }
         Ok(allowed)
     }
@@ -283,13 +295,29 @@ pub enum Confirmation {
     Unavailable,
     AccessChanged,
     Uncertain,
-    Conflict { attendance: bool },
+    Conflict {
+        attendance: bool,
+    },
     Saved,
+    SheetReadback {
+        expected: usize,
+        verified: usize,
+        url: String,
+    },
 }
 
 impl Confirmation {
-    pub fn text(&self, lang: Language) -> &'static str {
+    pub fn text(&self, lang: Language) -> std::borrow::Cow<'static, str> {
         match self {
+            Self::SheetReadback { expected, verified, url } => {
+                let check = if expected == verified { "" } else { lang.text(
+                    "\nSome changes could not be verified. Check the worksheet before trying again.",
+                    "\nتعذّر التحقق من بعض التغييرات. راجع الورقة قبل إعادة المحاولة.",
+                ) };
+                return format!(
+                    "{} {verified}/{expected}\n{url}{check}", lang.text("Checkboxes verified", "خانات تم التحقق منها")
+                ).into();
+            }
             Self::Unavailable => lang.text(
                 "This request is no longer available.",
                 "لم يعد الطلب متاحاً.",
@@ -311,19 +339,30 @@ impl Confirmation {
                 "Request submitted. Check the updated record in Wartaq.",
                 "تم إرسال الطلب. تحقق من السجل المحدّث في وارتق.",
             ),
-        }
+        }.into()
     }
 }
 
 impl Agent {
     pub fn from_env() -> Result<Self> {
+        let sheets = match sheets::Sheets::from_env() {
+            Ok(configured) => configured.map(std::sync::Arc::new),
+            Err(_) => {
+                diagnostic("sheets_configuration_invalid");
+                None
+            }
+        };
         Ok(Self {
             model: openai::OpenAi::from_env()?,
+            sheets,
         })
     }
 
     pub fn without_model() -> Self {
-        Self { model: None }
+        Self {
+            model: None,
+            sheets: None,
+        }
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -331,6 +370,7 @@ impl Agent {
     pub fn with_openai_fixture(address: std::net::SocketAddr, model: &str) -> Result<Self> {
         Ok(Self {
             model: Some(openai::OpenAi::with_fixture(address, model)?),
+            sheets: None,
         })
     }
 
@@ -346,6 +386,7 @@ impl Agent {
         };
         Ok(Self {
             model: Some(model.with_selection(selection)?),
+            sheets: self.sheets.clone(),
         })
     }
 
@@ -385,6 +426,7 @@ impl Agent {
         let question = question.trim();
         let lang = context.response_language(question, lang);
         let mut turn = Turn::new(backend);
+        turn.sheets = self.sheets.as_deref();
         turn.observation.language(lang);
         let reply = self
             .respond_turn(question, lang, context, &mut turn)
@@ -477,7 +519,40 @@ impl Agent {
         // Reserve time to recheck the current tool scope after inference.
         let deadline = turn.deadline;
         turn.deadline = deadline - Duration::from_secs(2);
-        let reply = if let Some(reply) = attendance::plan(question, lang, &catalog, turn).await {
+        let reply = if boolean_matrix::request(question) {
+            next.attendance = None;
+            let available: Vec<_> = catalog
+                .iter()
+                .filter(|tool| {
+                    matches!(
+                        tool.name,
+                        Name::ListCourses
+                            | Name::GetCourseAttendanceMatrix
+                            | Name::ReadBooleanWorksheet
+                            | Name::PreviewBooleanMatrix
+                    )
+                })
+                .collect();
+            if let Some(model) = &self.model
+                && available
+                    .iter()
+                    .any(|tool| tool.name == Name::PreviewBooleanMatrix)
+            {
+                model.answer(question, today, lang, &mut next, &available, turn).await
+                    .unwrap_or_else(|| Reply::Answer(lang.text(
+                        "I couldn't complete the worksheet comparison. Specify the course and dates, or ask for all recorded dates.",
+                        "تعذّرت مقارنة ورقة العمل. حدّد الدورة والتواريخ أو اطلب كل التواريخ المسجّلة.",
+                    ).into()))
+            } else {
+                Reply::Answer(
+                    lang.text(
+                        "Google Sheets is unavailable for this account.",
+                        "جداول بيانات Google غير متاحة لهذا الحساب.",
+                    )
+                    .into(),
+                )
+            }
+        } else if let Some(reply) = attendance::plan(question, lang, &catalog, turn).await {
             next.attendance = None;
             reply
         } else if attendance::course_listing(&subject)
@@ -542,7 +617,8 @@ impl Agent {
         draft: Draft,
         before_dispatch: impl FnOnce() -> Result<()> + Send,
     ) -> Result<Confirmation> {
-        let turn = Turn::new(backend);
+        let mut turn = Turn::new(backend);
+        turn.sheets = self.sheets.as_deref();
         let catalog = match turn.catalog().await {
             Ok(catalog) => catalog,
             Err(_) => return Ok(Confirmation::Unavailable),
@@ -551,6 +627,23 @@ impl Agent {
             return Ok(Confirmation::Unavailable);
         }
         before_dispatch()?;
+        if draft.name == Name::ApplyBooleanMatrix {
+            let Some(sheets) = turn.sheets else {
+                return Ok(Confirmation::Unavailable);
+            };
+            let result = tokio::time::timeout_at(
+                turn.deadline,
+                boolean_matrix::confirm(&turn, sheets, draft.args),
+            )
+            .await;
+            if turn.current().is_err() {
+                return Ok(Confirmation::AccessChanged);
+            }
+            return Ok(result
+                .ok()
+                .and_then(std::result::Result::ok)
+                .unwrap_or(Confirmation::Uncertain));
+        }
         let send = backend.call(draft.name.wire(), draft.args.clone());
         let result = tokio::time::timeout(TURN_LIMIT, send).await;
         if turn.current().is_err() {
@@ -687,10 +780,13 @@ fn outcome(name: Name, args: &Value, result: &Value) -> Option<bool> {
 
 fn shortlist<'a>(question: &str, tools: &'a [Allowed]) -> Vec<&'a Allowed> {
     use Name::*;
+    let standard = tools
+        .iter()
+        .filter(|tool| !tool.name.virtual_tool() && tool.name != GetCourseAttendanceMatrix);
     // Reads have already been filtered by the current role and live grant. Don't
     // let a keyword from a previous question hide the tool needed for this one.
     if !requests_write(question) {
-        return tools.iter().filter(|tool| !tool.name.write()).collect();
+        return standard.filter(|tool| !tool.name.write()).collect();
     }
     let subject = question;
     let mut names = HashSet::from([
@@ -743,8 +839,7 @@ fn shortlist<'a>(question: &str, tools: &'a [Allowed]) -> Vec<&'a Allowed> {
         r"(?i)profile|account|ملف|حساب",
         &[GetAccount, GetProfile, UpdateProfile],
     );
-    tools
-        .iter()
+    standard
         .filter(|tool| !matched || names.contains(&tool.name))
         .collect()
 }

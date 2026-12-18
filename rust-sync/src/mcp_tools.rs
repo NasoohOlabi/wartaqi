@@ -60,6 +60,10 @@ fn tools(access: &Access) -> Vec<(&'static str, &'static str)> {
     }
     if admin_write(access) {
         result.extend([
+            (
+                "get_course_attendance_matrix",
+                "/mcp/course-attendance-matrix",
+            ),
             ("open_password_reset", "/mcp/handoff/reset"),
             ("verify_account_phone", "/api/admin/accounts/verify-phone"),
         ]);
@@ -161,6 +165,10 @@ pub(crate) fn discovery(access: &Access, year: i32) -> Vec<Value> {
     tools(access)
         .into_iter()
         .map(|(name, _)| {
+            if name == "get_course_attendance_matrix" {
+                return serde_json::to_value(wartaq_agent::attendance_matrix_tool())
+                    .expect("valid attendance matrix tool");
+            }
             let mut tool = CATALOG[name].clone();
             update_birth_year(&mut tool["inputSchema"], year);
             tool
@@ -277,6 +285,15 @@ pub(crate) fn operation(
         .ok_or(())?;
     if !arguments.is_object() {
         return Err(());
+    }
+    if name == "get_course_attendance_matrix" {
+        return Ok(Operation {
+            path,
+            method: "GET",
+            body: Some(crate::mcp_notebook::matrix_filter(arguments)?),
+            edit: None,
+            response: ResponseMapping::Direct,
+        });
     }
     if path.starts_with("/mcp/handoff/") {
         if name == "open_password_reset"
@@ -771,6 +788,33 @@ mod tests {
             .unwrap(),
             json!({"saved":1})
         );
+    }
+
+    #[test]
+    fn bulk_attendance_requires_a_current_administrator_with_both_scopes() {
+        let args = json!({"courseId":"10000000-0000-4000-8000-000000000001","from":"2026-11-18","through":"2026-11-19"});
+        let name = "get_course_attendance_matrix";
+        for (role, read, write) in [
+            (Role::Teacher, true, true),
+            (Role::Student, true, true),
+            (Role::Administrator, true, false),
+            (Role::Administrator, false, true),
+        ] {
+            let grant = access(role, read, write);
+            assert!(
+                !discovery(&grant, 2026)
+                    .iter()
+                    .any(|tool| tool["name"] == name)
+            );
+            assert!(operation(&grant, name, &args, 2026).is_err());
+        }
+        let admin = access(Role::Administrator, true, true);
+        let request = operation(&admin, name, &args, 2026).unwrap();
+        assert_eq!(request.method, "GET");
+        assert_eq!(request.body.unwrap(), args);
+        let mut inverted = args;
+        inverted["through"] = json!("2026-11-01");
+        assert!(operation(&admin, name, &inverted, 2026).is_err());
     }
 
     #[test]

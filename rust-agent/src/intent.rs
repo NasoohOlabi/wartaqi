@@ -70,6 +70,10 @@ pub(super) fn date_followup(question: &str, today: NaiveDate) -> bool {
         )
 }
 
+pub(super) fn unclear_day(question: &str, today: NaiveDate) -> bool {
+    matches!(dates::parse(question, today).day, Day::Unclear)
+}
+
 pub(super) fn own(question: &str) -> bool {
     matches(
         r"\b(?:my (?:attendance|absences?)|did i attend|was i (?:marked )?(?:present|absent|excused)|am i (?:marked )?(?:present|absent|excused)|have i attended)\b|\b(?:حضوري|غيابي|كنت (?:حاضر[ةه]?|غايب[ةه]?|غائب[ةه]?|معذور[ةه]?)|انا حضرت|حضرت انا|انا غبت|سجل حضوري)\b",

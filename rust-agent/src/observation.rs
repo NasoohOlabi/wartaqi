@@ -269,7 +269,12 @@ impl Recorder {
     }
 
     pub(super) fn record_tool(&mut self, tool: Name) {
-        if !self.tools.contains(&tool) {
+        // The quality event schema records the existing Wartaq tool catalog.
+        // Restricted worksheet operations stay out of those persisted events.
+        if !tool.virtual_tool()
+            && tool != Name::GetCourseAttendanceMatrix
+            && !self.tools.contains(&tool)
+        {
             self.tools.push(tool);
         }
     }

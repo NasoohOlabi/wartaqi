@@ -6,6 +6,7 @@ use tokio_postgres::Transaction;
 use crate::{
     access::{self, Grant},
     admin_accounts, auth_invitation_profile, auth_profile, catalog, ledger, ledger_writes,
+    mcp_notebook,
     mcp_tools::{Access, EditVersion, Operation, ResponseMapping, Role, map_failure, map_success},
     oauth, roster_admin, session_identity, staff_reads, student_writes, telegram_teacher,
     writes::Error,
@@ -336,6 +337,7 @@ async fn execute(
             "/api/notebook"
                 | "/api/student/attendance"
                 | "/mcp/course-workflow"
+                | "/mcp/course-attendance-matrix"
                 | "/mcp/course-report"
         )
     {
@@ -429,6 +431,20 @@ async fn execute(
                 .map_err(Error::Other)?;
             let board = staff_reads::admin_board(&tx).await.map_err(Error::Other)?;
             json!({"notebook":snapshot,"admin":board})
+        }
+        ("GET", "/mcp/course-attendance-matrix")
+            if admin && identity.has_scope("mcp:read") && identity.has_scope("mcp:write") =>
+        {
+            let snapshot = staff_reads::snapshot(&tx, &grant, true)
+                .await
+                .map_err(Error::Other)?;
+            mcp_notebook::attendance_matrix(&snapshot, input()?).map_err(|error| {
+                if error == "Attendance matrix exceeds limit" {
+                    Error::TooLarge
+                } else {
+                    Error::Invalid
+                }
+            })?
         }
         ("POST", "/api/student/update") if staff && grant.can_write() => {
             student_writes::apply(&tx, path, subject, &grant, input()?.clone()).await?

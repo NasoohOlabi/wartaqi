@@ -21,6 +21,10 @@ pub(super) enum Name {
     FindStudents,
     GetStudentDetails,
     GetCourseAttendanceView,
+    GetCourseAttendanceMatrix,
+    ReadBooleanWorksheet,
+    PreviewBooleanMatrix,
+    ApplyBooleanMatrix,
     GetCourseWorkflow,
     GetNotebookHistory,
     ExportCourseReport,
@@ -55,6 +59,10 @@ impl Name {
             Self::FindStudents => "find_students",
             Self::GetStudentDetails => "get_student_details",
             Self::GetCourseAttendanceView => "get_course_attendance_view",
+            Self::GetCourseAttendanceMatrix => "get_course_attendance_matrix",
+            Self::ReadBooleanWorksheet => "read_boolean_worksheet",
+            Self::PreviewBooleanMatrix => "preview_boolean_matrix",
+            Self::ApplyBooleanMatrix => "apply_boolean_matrix",
             Self::GetCourseWorkflow => "get_course_workflow",
             Self::GetNotebookHistory => "get_notebook_history",
             Self::ExportCourseReport => "export_course_report",
@@ -75,6 +83,13 @@ impl Name {
         }
     }
 
+    pub(super) fn virtual_tool(self) -> bool {
+        matches!(
+            self,
+            Self::ReadBooleanWorksheet | Self::PreviewBooleanMatrix | Self::ApplyBooleanMatrix
+        )
+    }
+
     pub(super) fn write(self) -> bool {
         match self {
             Self::GetAccount
@@ -84,10 +99,14 @@ impl Name {
             | Self::FindStudents
             | Self::GetStudentDetails
             | Self::GetCourseAttendanceView
+            | Self::GetCourseAttendanceMatrix
+            | Self::ReadBooleanWorksheet
+            | Self::PreviewBooleanMatrix
             | Self::GetCourseWorkflow
             | Self::GetNotebookHistory
             | Self::ExportCourseReport => false,
-            Self::UpdateProfile
+            Self::ApplyBooleanMatrix
+            | Self::UpdateProfile
             | Self::UpdateStudent
             | Self::SyncAttendance
             | Self::SyncStudent
@@ -127,7 +146,7 @@ impl Name {
     }
 }
 
-fn field(key: &str, lang: Language) -> &str {
+pub(super) fn field(key: &str, lang: Language) -> &str {
     match key {
         "studentId" => lang.text("Student", "الطالب"),
         "courseId" => lang.text("Course", "الدورة"),
