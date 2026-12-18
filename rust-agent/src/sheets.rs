@@ -17,7 +17,7 @@ const MAX_PROVIDER_BODY: usize = 8 * 1024 * 1024;
 const TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
 const JWT_GRANT: &str = "urn:ietf:params:oauth:grant-type:jwt-bearer";
 const SHEETS_SCOPE: &str = "https://www.googleapis.com/auth/spreadsheets";
-const GRID_FIELDS: &str = "spreadsheetId,properties(title),namedRanges(namedRangeId,range),sheets(properties(sheetId,title,sheetType,gridProperties(rowCount,columnCount)),merges,protectedRanges(range,namedRangeId),data(startRow,startColumn,rowData(values(userEnteredValue,effectiveValue,effectiveFormat(numberFormat(type)),dataValidation(condition,strict))))";
+const GRID_FIELDS: &str = "spreadsheetId,properties(title),namedRanges(namedRangeId,range),sheets(properties(sheetId,title,sheetType,gridProperties(rowCount,columnCount)),merges,protectedRanges(range,namedRangeId),data(startRow,startColumn,rowData(values(userEnteredValue,effectiveValue,effectiveFormat(numberFormat(type)),dataValidation(condition,strict)))))";
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -250,7 +250,7 @@ impl Sheets {
                 self.base_url
                     .join(&format!("./{}:getByDataFilter", self.config.spreadsheet_id))?,
             )
-            .query(&[("fields", GRID_FIELDS)])
+            .query(&[("fields", GRID_FIELDS), ("prettyPrint", "false")])
             .bearer_auth(token)
             .json(&json!({"dataFilters":filters}))
             .send()

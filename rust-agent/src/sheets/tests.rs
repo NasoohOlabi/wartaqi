@@ -143,11 +143,25 @@ async fn token_fixture(State(state): State<Fixture>, body: String) -> Json<Value
 }
 
 async fn read_fixture(
+    axum::extract::Query(query): axum::extract::Query<std::collections::HashMap<String, String>>,
     State(state): State<Fixture>,
     headers: HeaderMap,
     Json(args): Json<Value>,
 ) -> Json<Value> {
     assert_eq!(headers["authorization"], "Bearer fixture_token");
+    let mut depth = 0;
+    for ch in query["fields"].chars() {
+        match ch {
+            '(' => depth += 1,
+            ')' => depth -= 1,
+            _ => continue,
+        }
+        assert!(
+            depth >= 0,
+            "unexpected closing parenthesis in Sheets fields"
+        );
+    }
+    assert_eq!(depth, 0, "unclosed Sheets field selection");
     assert_eq!(
         args["dataFilters"],
         json!([{"gridRange":{"sheetId":7}},{"gridRange":{"sheetId":8}}])
