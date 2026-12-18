@@ -559,6 +559,41 @@ async fn migrated_database_scopes_approvals_to_the_session_and_dispatches_once()
     .await;
     assert_eq!(event_count().await, 1);
 
+    // Exercise the real scoped notebook projection after the first Present mark.
+    let mut focus = Context::default();
+    let agent = Agent::without_model();
+    let outcome = agent
+        .turn(
+            &backend,
+            "مين يلي ولا مرة إجوا لسا ع الدورة",
+            Language::Ar,
+            &mut focus,
+        )
+        .await
+        .unwrap();
+    assert_eq!(outcome.observation.intent, "attendance_read");
+    assert_eq!(outcome.observation.signal, "ok");
+    assert_eq!(
+        outcome.observation.tools,
+        ["list_courses", "get_course_attendance_view"]
+    );
+    assert!(
+        matches!(outcome.reply, Reply::Answer(ref text) if text.contains("Assistant Alpha") && text.contains("0 من أصل 1") && !text.contains("Assistant Learner"))
+    );
+    let last = agent
+        .turn(
+            &backend,
+            "Who attended last session?",
+            Language::En,
+            &mut focus,
+        )
+        .await
+        .unwrap();
+    assert!(
+        matches!(last.reply, Reply::Answer(ref text) if text.contains("Assistant Learner") && text.contains("2026-12-01"))
+    );
+    assert_eq!(event_count().await, 1);
+
     let question = "Mark Assistant Learner absent in Assistant Alpha on 2026-12-01";
     let Reply::Approval { draft, .. } = Agent::without_model()
         .turn(&backend, question, Language::En, &mut Context::default())

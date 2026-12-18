@@ -85,6 +85,7 @@ async fn turn(agent: &Agent, auth: &Auth, question: &str) -> Result<Screen> {
     agent
         .respond(auth, CHAT, question, Language::En, WORKER_EPOCH, verified)
         .await
+        .map(|(screen, _)| screen)
 }
 
 fn selected(name: &str, args: Value, step: usize) -> Json<Value> {

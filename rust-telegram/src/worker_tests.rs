@@ -100,6 +100,10 @@ async fn telegram(
             "message_id": body["message_id"].as_i64().unwrap_or(mock.count("SendMessage") as i64),
             "date": 1, "chat": {"id": body["chat_id"], "type": "private"}, "text": body["text"],
         }),
+        "EditMessageReplyMarkup" => json!({
+            "message_id": body["message_id"], "date": 1,
+            "chat": {"id": body["chat_id"], "type": "private"},
+        }),
         _ => panic!("unexpected Telegram method {method}"),
     };
     Json(json!({"ok": true, "result": result})).into_response()
@@ -1125,6 +1129,80 @@ async fn help_mode_discloses_capture_and_redacts_transcripts_even_without_model(
             .contains("The assistant is unavailable.")
     );
     server_task.abort();
+    Ok(())
+}
+
+#[tokio::test]
+async fn assistant_feedback_is_bound_durable_and_replaceable() -> Result<()> {
+    use super::feedback::Rating;
+
+    let mock = Arc::new(Fixtures::default());
+    let (worker, task) = assistant_worker(mock.clone(), true).await?;
+    for chat in [1, 2] {
+        worker
+            .auth
+            .store
+            .set(&format!("student:{chat}"), &json!("synthetic-student"), 0)?;
+    }
+    let mut poller = Poller::new(&worker.telegram, &worker.auth.store);
+    mock.update(message(1, 1, "Show my attendance"));
+    poll(&worker, &mut poller).await?;
+    settle_assistant(&worker, 1).await?;
+    let initial = mock.last("SendMessage");
+    let up = handle(initial.clone(), "👍");
+    let down = handle(initial, "👎");
+    let rating =
+        || -> Result<Option<Rating>> { Ok(worker.delivered_answer(&down)?.unwrap().rating) };
+    assert!(rating()?.is_none());
+    assert_eq!(mock.count("model"), 0);
+
+    let mut other_sender = press(2, 2, 1, &down);
+    other_sender["callback_query"]["message"]["chat"] = private(1);
+    for update in [other_sender, press(3, 2, 1, &down), press(4, 1, 2, &down)] {
+        mock.update(update);
+        poll(&worker, &mut poller).await?;
+    }
+    assert!(rating()?.is_none());
+    assert_eq!(mock.count("EditMessageReplyMarkup"), 0);
+
+    mock.revoked_grant.store(true, Ordering::Relaxed);
+    mock.update(press(5, 1, 1, &down));
+    poll(&worker, &mut poller).await?;
+    assert!(rating()?.is_none());
+    assert_eq!(mock.count("EditMessageReplyMarkup"), 0);
+    mock.revoked_grant.store(false, Ordering::Relaxed);
+
+    let first = press(6, 1, 1, &down);
+    mock.update(first.clone());
+    poll(&worker, &mut poller).await?;
+    assert_eq!(rating()?, Some(Rating::Down));
+    assert_eq!(handle(mock.last("EditMessageReplyMarkup"), "👎 ✓"), down);
+
+    // Even on direct redispatch, an older or replayed update cannot toggle
+    // a persisted rating.
+    worker.handle(crate::decode_update(6, &first)).await?;
+    worker
+        .handle(crate::decode_update(5, &press(5, 1, 1, &up)))
+        .await?;
+    assert_eq!(rating()?, Some(Rating::Down));
+    assert_eq!(mock.count("EditMessageReplyMarkup"), 1);
+    mock.update(press(7, 1, 1, &up));
+    poll(&worker, &mut poller).await?;
+    assert_eq!(rating()?, Some(Rating::Up));
+    assert_eq!(handle(mock.last("EditMessageReplyMarkup"), "👍 ✓"), up);
+    mock.update(press(8, 1, 1, &up));
+    poll(&worker, &mut poller).await?;
+    assert!(rating()?.is_none());
+    assert_eq!(handle(mock.last("EditMessageReplyMarkup"), "👍"), up);
+
+    worker.auth.store.delete("student:1")?;
+    mock.update(press(9, 1, 1, &down));
+    poll(&worker, &mut poller).await?;
+    assert!(rating()?.is_none());
+    assert_eq!(mock.count("EditMessageReplyMarkup"), 3);
+    assert_eq!(mock.count("SendMessage"), 1);
+    assert_eq!(mock.count("transcript"), 0);
+    task.abort();
     Ok(())
 }
 

@@ -379,7 +379,7 @@ impl Allowed {
                 "List accessible courses. Resolve a named course or unique course number before reading a session or exporting a report. For attendance on a specific day with no course specified, supply attendanceDate. Use the course with recordedOnDate true, even if closed. Ask which course only if several match."
             }
             Name::GetCourseAttendanceView => {
-                "Read projected session attendance for an authorized course and date. Use status for attendance and savedStatus for explicitly saved or unmarked rows. Use session for dated attendance, overview for recent sessions and overall counts, and chart for anonymous chart rows."
+                "Read projected session attendance for an authorized course and date. Use status for attendance and savedStatus for explicitly saved or unmarked rows. Use session for one day, chart for anonymous rows, and overview for active students. presentThroughDate counts through the requested day. Other totals span all dates. omittedStudents counts missing rows."
             }
             Name::GetMyAttendance => {
                 "Read the signed-in student's own projected marks, including course names and dates. Use no arguments. Never use these records to answer for another student or an entire course."

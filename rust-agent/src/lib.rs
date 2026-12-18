@@ -490,18 +490,17 @@ impl Agent {
         {
             reply
         } else {
-            let available = shortlist(question, &next, &catalog);
-            let reply = if let Some(model) = &self.model
+            let available = shortlist(question, &catalog);
+            if let Some(model) = &self.model
                 && let Some(reply) = model
                     .answer(question, today, lang, &mut next, &available, turn)
                     .await
             {
                 reply
             } else {
+                next.attendance = None;
                 attendance::fallback(question, lang, &catalog, turn).await
-            };
-            next.attendance = None;
-            reply
+            }
         };
         turn.deadline = deadline;
         let draft = match &reply {
@@ -686,13 +685,14 @@ fn outcome(name: Name, args: &Value, result: &Value) -> Option<bool> {
     }
 }
 
-fn shortlist<'a>(question: &str, context: &Context, tools: &'a [Allowed]) -> Vec<&'a Allowed> {
+fn shortlist<'a>(question: &str, tools: &'a [Allowed]) -> Vec<&'a Allowed> {
     use Name::*;
-    let subject = if requests_write(question) || intent::is_attendance(&intent::words(question)) {
-        question.to_owned()
-    } else {
-        format!("{} {question}", context.turns.join(" "))
-    };
+    // Reads have already been filtered by the current role and live grant. Don't
+    // let a keyword from a previous question hide the tool needed for this one.
+    if !requests_write(question) {
+        return tools.iter().filter(|tool| !tool.name.write()).collect();
+    }
+    let subject = question;
     let mut names = HashSet::from([
         ListCourses,
         FindStudents,
@@ -701,7 +701,7 @@ fn shortlist<'a>(question: &str, context: &Context, tools: &'a [Allowed]) -> Vec
     ]);
     let mut matched = false;
     let mut include = |pattern, tools: &[Name]| {
-        if matches(pattern, &subject) {
+        if matches(pattern, subject) {
             matched = true;
             names.extend(tools);
         }

@@ -13,7 +13,7 @@ use serde::Serialize;
 use serde_json::Value;
 use teloxide_core::{
     Bot, RequestError,
-    payloads::{EditMessageTextSetters, SendMessageSetters},
+    payloads::{EditMessageReplyMarkupSetters, EditMessageTextSetters, SendMessageSetters},
     requests::{JsonRequest, Payload, Request, Requester},
     types::{
         AllowedUpdate, InputFile, LinkPreviewOptions, MessageId, MessageKind, MessageOrigin,
@@ -160,6 +160,20 @@ impl Telegram {
             .answer_callback_query(teloxide_core::types::CallbackQueryId(id.into()))
             .send()
             .await
+    }
+
+    pub(crate) async fn edit_keyboard(
+        &self,
+        chat: teloxide_core::types::ChatId,
+        message: MessageId,
+        markup: teloxide_core::types::InlineKeyboardMarkup,
+    ) -> Result<(), RequestError> {
+        self.api
+            .edit_message_reply_markup(chat, message)
+            .reply_markup(markup)
+            .send()
+            .await?;
+        Ok(())
     }
 
     pub async fn send_document(

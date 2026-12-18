@@ -134,7 +134,7 @@ Use canonical HTTPS origins without a trailing slash. The worker needs no applic
 
 Set `TELEGRAM_WORKER_SECRET` on the `wartaqi` service and reference it from `wartaq-telegram` to enable phone sign-in. Use at least 32 random bytes encoded as base64url. Telegram phone sessions expire after 30 days.
 
-The worker claims each Telegram update before handling it. After an interruption or uncertain write, reopen the record to check its state. Buttons expire after fifteen minutes and are tied to their user, private chat and message. The bot edits the open message as you navigate. `/unlink` clears local access and requests provider revocation.
+The worker claims each Telegram update before handling it. After an interruption or uncertain write, reopen the record to check its state. Menu buttons expire after fifteen minutes and are tied to their user, private chat and message. The bot edits the open message as you navigate. `/unlink` clears local access and requests provider revocation.
 
 To restore the Telegram command menu and both public descriptions, run `node --import tsx scripts/configure-telegram.ts` with the bot token in the private environment. Use a separate bot identity for local long polling. Run `npm run verify:release` and build the worker with `docker build -f telegram/Dockerfile .`. A migrated disposable `TEST_RAILWAY_DATABASE_URL` enables the actual OAuth, role-switching and roster-write test.
 
@@ -147,6 +147,8 @@ To restore the Telegram command menu and both public descriptions, run `node --i
 To return to polling, disable Serverless and call Telegram's `deleteWebhook` with `drop_pending_updates: false`. Remove `TELEGRAM_WEBHOOK_SECRET` and redeploy with the same volume and key. Confirm `getWebhookInfo` has an empty URL, then check `/health` and a private test message. Allow a brief delivery pause during either switch.
 
 ### Assistant setup and diagnostics
+
+New assistant answers have **👍** and **👎** buttons. Changing or clearing a rating requires the same signed-in private chat, original answer and current grant within seven days. The local receipt is encrypted. Only fixed rating, intent, signal and language values go to the quality log. The buttons use the existing callback subscription. Native emoji reactions and older replies cannot supply feedback through this mechanism.
 
 See [shared provider settings](assistant.md#configuration-and-recovery) for OpenAI and the no-inference mode. With the shared agent disabled, signed-in users receive an unavailable reply to free-text questions. The Telegram menus remain available.
 

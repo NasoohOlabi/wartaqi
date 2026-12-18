@@ -282,6 +282,7 @@ struct Sessions {
     recorded: Vec<&'static str>,
     courses: Mutex<Value>,
     calls: Mutex<Vec<(String, Value)>>,
+    overview_incomplete: bool,
 }
 
 impl Sessions {
@@ -293,6 +294,7 @@ impl Sessions {
                 {"id":COURSE,"name":"اسم 6","open":true},
             ])),
             calls: Mutex::new(Vec::new()),
+            overview_incomplete: false,
         }
     }
 
@@ -345,6 +347,35 @@ impl Backend for Sessions {
                     .iter()
                     .find(|course| course["id"] == args["courseId"])
                     .unwrap();
+                if args["view"] == "overview" {
+                    let recorded = self.recorded.contains(&course["id"].as_str().unwrap());
+                    let amal = "10000000-0000-4000-8000-000000000005";
+                    let withdrawn = "10000000-0000-4000-8000-000000000006";
+                    let inactive = "10000000-0000-4000-8000-000000000007";
+                    let mut overview = json!({
+                        "course":course,
+                        "date":args["date"],
+                        "session":[
+                            {"studentId":STUDENT,"name":"Demo Lina","status":"unmarked"},
+                            {"studentId":amal,"name":"Demo Amal","status":"unmarked"}
+                        ],
+                        "breakdown": if recorded { json!([
+                            {"date":DATE,"present":1,"absent":0,"excused":1},
+                            {"date":"2099-12-01","present":1,"absent":1,"excused":0}
+                        ]) } else { json!([]) },
+                        "recentDates": if recorded { json!([DATE, "2099-12-01"]) } else { json!([]) },
+                        "totals":[
+                            {"studentId":STUDENT,"name":"Demo Lina","active":true,"membershipActive":true,"present":u32::from(recorded),"presentThroughDate":u32::from(recorded)},
+                            {"studentId":amal,"name":"Demo Amal","active":true,"membershipActive":true,"present":u32::from(recorded),"presentThroughDate":0},
+                            {"studentId":withdrawn,"name":"Former member","active":true,"membershipActive":false,"present":0,"presentThroughDate":0},
+                            {"studentId":inactive,"name":"Inactive student","active":false,"membershipActive":true,"present":0,"presentThroughDate":0}
+                        ]
+                    });
+                    if self.overview_incomplete {
+                        overview["totals"].as_array_mut().unwrap().remove(1);
+                    }
+                    return Ok(overview);
+                }
                 if !self.recorded.contains(&course["id"].as_str().unwrap()) {
                     return Ok(json!({"course":course,"date":args["date"],"session":[
                         {"name":"Demo Amal","status":"unmarked","savedStatus":"unmarked"}
@@ -377,6 +408,152 @@ async fn ask(
         Reply::Guidance { site, .. } => Ok(site.into()),
         _ => panic!("expected a read-only text reply for {question}"),
     }
+}
+
+#[tokio::test]
+async fn never_attended_uses_course_history_and_only_current_enrollments() -> Result<()> {
+    let backend = Sessions::new();
+    let agent = Agent::without_model();
+    let mut context = Context::default();
+    let answer = ask(
+        &agent,
+        &backend,
+        "مين يلي ولا مرة إجوا لسّا ع الدورة",
+        &mut context,
+    )
+    .await?;
+    assert!(
+        answer.contains("اسم 6") && answer.contains("Demo Amal"),
+        "{answer}"
+    );
+    for student in ["Demo Lina", "Former member", "Inactive student"] {
+        assert!(!answer.contains(student), "{answer}");
+    }
+    let reads = backend.session_calls();
+    assert_eq!(reads.len(), 1);
+    assert_eq!(reads[0]["view"], "overview");
+    assert_eq!(reads[0]["courseId"], COURSE);
+
+    for question in [
+        "مين ما إجا ولا مرة؟",
+        "Who hasn't come yet?",
+        "مين ما حضر ولا مرة؟",
+    ] {
+        let reply = agent
+            .turn(&backend, question, Language::En, &mut context)
+            .await?;
+        assert_eq!(reply.observation.intent, "attendance_read");
+        assert_eq!(reply.observation.signal, "ok");
+        assert!(
+            matches!(reply.reply, Reply::Answer(ref text) if text.contains("Demo Amal") && !text.contains("Demo Lina")),
+            "{question}"
+        );
+    }
+    let answer = ask(&agent, &backend, "course 5", &mut context).await?;
+    assert!(
+        answer.contains("اسم 5") && answer.contains("Demo Amal"),
+        "{answer}"
+    );
+    let answer = ask(&agent, &backend, "Who has never attended?", &mut context).await?;
+    assert!(
+        answer.contains("اسم 5") && answer.contains("Demo Amal"),
+        "{answer}"
+    );
+
+    let answer = ask(
+        &agent,
+        &backend,
+        "Who was present in course 6 on 2026-11-23?",
+        &mut context,
+    )
+    .await?;
+    assert!(answer.contains("Demo Nour"), "{answer}");
+    assert_eq!(backend.session_calls().last().unwrap()["view"], "session");
+    Ok(())
+}
+
+#[tokio::test]
+async fn never_attended_clarifies_course_and_distinguishes_empty_history() -> Result<()> {
+    let backend = Sessions {
+        recorded: vec![],
+        ..Sessions::new()
+    };
+    backend.courses.lock().unwrap()[0]["open"] = json!(true);
+    let agent = Agent::without_model();
+    let mut context = Context::default();
+    let answer = ask(
+        &agent,
+        &backend,
+        "Which students have never attended the course?",
+        &mut context,
+    )
+    .await?;
+    assert!(
+        answer.contains("اسم 5") && answer.contains("اسم 6"),
+        "{answer}"
+    );
+    assert!(backend.session_calls().is_empty());
+    let outcome = agent
+        .turn(&backend, "5", Language::En, &mut context)
+        .await?;
+    assert_eq!(outcome.observation.signal, "ok");
+    assert!(matches!(outcome.reply, Reply::Answer(text)
+        if text.contains("No attendance has been recorded") && !text.contains("Demo Amal")));
+    assert_eq!(backend.session_calls()[0]["courseId"], CLOSED_COURSE);
+    Ok(())
+}
+
+#[tokio::test]
+async fn never_attended_flags_incomplete_roster_evidence() -> Result<()> {
+    let backend = Sessions {
+        overview_incomplete: true,
+        ..Sessions::new()
+    };
+    let outcome = Agent::without_model()
+        .turn(
+            &backend,
+            "Who hasn't attended any sessions yet?",
+            Language::En,
+            &mut Context::default(),
+        )
+        .await?;
+    assert_eq!(outcome.observation.signal, "no_evidence");
+    assert!(matches!(outcome.reply, Reply::Answer(text)
+        if text.contains("couldn’t verify") && !text.contains("Demo Lina")));
+    Ok(())
+}
+
+#[tokio::test]
+async fn latest_session_uses_the_most_recent_recorded_day_through_today() -> Result<()> {
+    let backend = Sessions::new();
+    let agent = Agent::without_model();
+    let mut context = Context::default();
+    for (question, name) in [
+        ("Who attended the latest session in course 5?", "Demo Nour"),
+        (
+            "Show attendance for the last class in course 5",
+            "Demo Nour",
+        ),
+        ("مين غاب آخر جلسة؟", "Demo Lina"),
+        ("Who missed the last session?", "Demo Lina"),
+        ("Who was absent in course 5 last session?", "Demo Lina"),
+        ("مين غاب بالدورة 5 آخر جلسة؟", "Demo Lina"),
+    ] {
+        let answer = ask(&agent, &backend, question, &mut context).await?;
+        assert!(
+            answer.contains("اسم 5") && answer.contains(DATE) && answer.contains(name),
+            "{answer}"
+        );
+        let calls = backend.session_calls();
+        let [overview, session] = &calls[calls.len() - 2..] else {
+            unreachable!()
+        };
+        assert_eq!(overview["courseId"], CLOSED_COURSE);
+        assert_eq!(overview["view"], "overview");
+        assert_eq!(session["view"], "session");
+        assert_eq!(session["date"], DATE);
+    }
+    Ok(())
 }
 
 #[tokio::test]
@@ -673,6 +850,10 @@ async fn model_needs_relevant_evidence_for_complex_attendance_answers() -> Resul
 
     let answer = ask(&agent, &backend, COMPLEX_REPORT, &mut context).await?;
     assert_eq!(answer, "The selected session has an unmarked student.");
+    assert!(matches!(
+        context.attendance.as_ref().and_then(|a| a.course.as_ref()),
+        Some(intent::CourseRef::Selected(id)) if id == COURSE
+    ));
     assert_eq!(
         backend.calls(),
         ["list_courses", "list_courses", "get_course_attendance_view"]

@@ -31,7 +31,7 @@ pub struct Observation {
 }
 
 // Keep this version in sync with changes to the agent's prompt.
-const VERSION: &str = "wartaq_agent_v1";
+const VERSION: &str = "wartaq_agent_v3";
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Signal {
@@ -227,7 +227,7 @@ impl Recorder {
                 ),
                 (file, "file_requested"),
                 (
-                    matches(
+                    intent::never_attended(&subject) || matches(
                         r"\b(?:present|absent|excused|unmarked)\b|حاضر|غائب|غايب|معذور|غير مسجل",
                         &subject,
                     ),

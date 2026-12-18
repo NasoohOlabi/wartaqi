@@ -121,11 +121,36 @@ function demo(now) {
       }),
     }),
   )
+  const unresolved = parseTelegram(
+    JSON.stringify({
+      timestamp: second,
+      message: 'wartaq_assistant_quality',
+      channel: 'telegram',
+      ...observation,
+      version: 'wartaq_agent_v3',
+      signal: 'no_evidence',
+      tools: ['get_course_attendance_view'],
+    }),
+  )
+  const feedback = parseTelegram(
+    JSON.stringify({
+      timestamp: new Date(now - (7 * DAY) / 24).toISOString(),
+      message: 'wartaq_assistant_quality',
+      channel: 'telegram',
+      event: 'feedback',
+      rating: 'down',
+      signal: 'no_evidence',
+      intent: 'attendance_read',
+      locale: 'ar',
+    }),
+  )
   return [
     ...parseWebsite(
       [web, followup, { complete: true }].map((row) => JSON.stringify(row)).join('\n'),
     ),
     telegram,
+    unresolved,
+    feedback,
   ]
 }
 

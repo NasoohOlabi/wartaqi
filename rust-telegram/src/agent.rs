@@ -25,6 +25,14 @@ static STATE: Mutex<()> = Mutex::new(());
 
 pub(crate) struct Agent(Harness);
 
+#[derive(Deserialize, Serialize)]
+pub(crate) struct AnswerFeedback {
+    pub(crate) grant: String,
+    pub(crate) intent: String,
+    pub(crate) signal: String,
+    pub(crate) locale: Language,
+}
+
 #[derive(Serialize)]
 struct QualityEvent {
     message: &'static str,
@@ -301,7 +309,7 @@ impl Agent {
         lang: Language,
         worker_epoch: &str,
         verified: AssistantAccess,
-    ) -> Result<Screen> {
+    ) -> Result<(Screen, Option<AnswerFeedback>)> {
         let epoch = nonce::<18>()?;
         let epoch_key = key("epoch", chat);
         {
@@ -354,13 +362,24 @@ impl Agent {
         }
         let _guard = STATE.lock().map_err(|_| "agent state lock failed")?;
         backend.finish()?;
-        if !wartaq_agent::has_private_input(question) {
+        let feedback = if !wartaq_agent::has_private_input(question) {
+            let feedback = matches!(reply, Reply::Answer(_) | Reply::Guidance { .. }).then(|| {
+                AnswerFeedback {
+                    grant: grant.clone(),
+                    intent: observation.intent.clone(),
+                    signal: observation.signal.clone(),
+                    locale: lang,
+                }
+            });
             QualityEvent::new(observation).log();
-        }
+            feedback
+        } else {
+            None
+        };
         if context == original
             && let Reply::Answer(text) = reply
         {
-            return Ok(screen(text));
+            return Ok((screen(text), feedback));
         }
         let context = serde_json::to_value(BoundContext {
             grant: grant.clone(),
@@ -372,19 +391,19 @@ impl Agent {
             Reply::Guidance { telegram, .. } => {
                 auth.store
                     .set(&context_key, &context, expiry + CONTEXT_TTL)?;
-                Ok(screen(telegram))
+                Ok((screen(telegram), feedback))
             }
             Reply::Answer(text) => {
                 auth.store
                     .set(&context_key, &context, expiry + CONTEXT_TTL)?;
-                Ok(screen(text))
+                Ok((screen(text), feedback))
             }
             Reply::Report(bytes) => {
                 auth.store
                     .set(&context_key, &context, expiry + CONTEXT_TTL)?;
                 let mut answer = screen(lang.text("Course report", "تقرير الدورة"));
                 answer.document = Some(("course-report.xlsx".into(), bytes));
-                Ok(answer)
+                Ok((answer, None))
             }
             Reply::Approval { text, draft } => {
                 let handle = nonce::<18>()?;
@@ -414,7 +433,7 @@ impl Agent {
                         Action::new("agent_cancel").arg("approval", handle),
                     ),
                 ]];
-                Ok(answer)
+                Ok((answer, None))
             }
         }
     }
@@ -658,7 +677,7 @@ fn current_at(auth: &Auth, chat: &str, key: &str, epoch: &str, grant: &str) -> R
     check_access(auth, chat, grant)
 }
 
-fn check_access(auth: &Auth, chat: &str, grant: &str) -> Result<()> {
+pub(crate) fn check_access(auth: &Auth, chat: &str, grant: &str) -> Result<()> {
     if auth
         .current_access(chat)?
         .as_ref()

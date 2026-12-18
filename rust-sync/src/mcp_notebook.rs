@@ -483,6 +483,7 @@ pub(crate) fn student_details(snapshot: &Value, filter: &Value) -> Result<Value,
 #[derive(Default)]
 struct Counts {
     present: usize,
+    present_through_date: usize,
     absent: usize,
     excused: usize,
     notes: usize,
@@ -602,6 +603,9 @@ pub(crate) fn attendance_view(
         records.insert((mark.student, mark.date), mark.status);
         if let Some(count) = totals.get_mut(mark.student) {
             count.record(mark.status);
+            if mark.status == "present" && mark.date <= date {
+                count.present_through_date += 1;
+            }
             dates.entry(mark.date).or_default().record(mark.status);
         }
     }
@@ -679,7 +683,7 @@ pub(crate) fn attendance_view(
         let id = string(student, "studentId");
         let enrollment = enrollments.get(id).copied().unwrap_or(&Value::Null);
         let count = &totals[id];
-        json!({"studentId":id,"name":student["name"],"enrollmentId":enrollment["id"],"active":student["active"],"membershipActive":enrollment["active"],"present":count.present,"absent":count.absent,"excused":count.excused,"notes":count.notes,"rate":count.rate()})
+        json!({"studentId":id,"name":student["name"],"enrollmentId":enrollment["id"],"active":student["active"],"membershipActive":enrollment["active"],"present":count.present,"presentThroughDate":count.present_through_date,"absent":count.absent,"excused":count.excused,"notes":count.notes,"rate":count.rate()})
     }).collect::<Vec<_>>());
     Ok(result)
 }
@@ -781,6 +785,11 @@ mod tests {
         assert_eq!(unscoped["session"][1]["status"], "unmarked");
 
         let overview = read("course", peer_only, "overview");
+        let earlier = read("course", cleared, "overview");
+        assert_eq!(earlier["totals"][0]["present"], 2);
+        assert_eq!(earlier["totals"][0]["presentThroughDate"], 1);
+        assert_eq!(earlier["totals"][1]["presentThroughDate"], 0);
+        assert_eq!(overview["totals"][0]["presentThroughDate"], 2);
         assert_eq!(overview["recentDates"], json!([past, future, peer_only]));
         assert_eq!(overview["session"][0]["status"], "unmarked");
         assert_eq!(overview["session"][1]["status"], "absent");

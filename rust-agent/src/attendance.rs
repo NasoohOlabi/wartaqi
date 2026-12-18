@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
@@ -151,7 +151,6 @@ pub(super) async fn list_courses(
         }
     };
     if results.is_empty() {
-        turn.observation.mark(Signal::NoEvidence);
         return reply(lang, "No courses available.", "لا توجد دورات متاحة.");
     }
     let mut lines: Vec<_> = results
@@ -320,6 +319,9 @@ fn choices(candidates: &[&Course], lookup: &intent::Lookup, lang: Language) -> R
                 "أي دورة بدك شيّك عليها بتاريخ"
             )
         ),
+        None if lookup.intent.never_attended || lookup.intent.latest_session => lang
+            .text("Which course should I check?", "أي دورة بدك شيّك عليها؟")
+            .to_owned(),
         None => lang
             .text(
                 "Which course and date should I check?",
@@ -357,7 +359,7 @@ pub(super) async fn lookup(
     let result = if lookup.intent.own {
         lookup_own(&lookup, lang, catalog, turn).await
     } else {
-        lookup_session(&mut lookup, lang, catalog, turn).await
+        lookup_session(&mut lookup, today, lang, catalog, turn).await
     };
     let reply = result.unwrap_or_else(|_| {
         turn.observation.mark(Signal::Unavailable);
@@ -371,6 +373,107 @@ pub(super) async fn lookup(
     Some(reply)
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CourseTotal {
+    student_id: String,
+    name: String,
+    active: bool,
+    membership_active: bool,
+    present: usize,
+    present_through_date: Option<usize>,
+}
+
+fn never_attended_answer(
+    raw: &Value,
+    course: &Course,
+    date: &str,
+    count_only: bool,
+    lang: Language,
+) -> Option<String> {
+    let session = Session::parse(raw).ok()?;
+    check_session(&session, course, date).ok()?;
+    let mut dates = HashSet::new();
+    for row in raw["breakdown"].as_array()? {
+        let day = row["date"].as_str().filter(|day| schema::date(day))?;
+        if !dates.insert(day) {
+            return None;
+        }
+    }
+    let recorded = dates.iter().filter(|day| **day <= date).count();
+    let includes_future = recorded < dates.len();
+    let rows = raw["totals"].as_array()?;
+    if rows.len() > 10_000 || raw.get("coverage").is_some() {
+        return None;
+    }
+    let mut expected = HashMap::new();
+    for row in &session.session {
+        let id = row.student_id.as_deref().filter(|id| schema::uuid(id))?;
+        if expected.insert(id, row.name.as_str()).is_some() {
+            return None;
+        }
+    }
+    let mut names = Vec::new();
+    for row in rows {
+        let total: CourseTotal = serde_json::from_value(row.clone()).ok()?;
+        if total.active && total.membership_active {
+            if expected.remove(total.student_id.as_str()) != Some(total.name.as_str()) {
+                return None;
+            }
+            let present = if includes_future {
+                total.present_through_date?
+            } else {
+                total.present
+            };
+            if present > total.present || present > recorded {
+                return None;
+            }
+            if present == 0 {
+                names.push(total.name);
+            }
+        }
+    }
+    if !expected.is_empty() {
+        return None;
+    }
+    let name = &course.name;
+    if recorded == 0 {
+        return Some(match lang {
+            Language::En => format!("{name}\nNo attendance has been recorded through {date}."),
+            Language::Ar => format!("{name}\nما تسجّل حضور لهالدورة لغاية {date}."),
+        });
+    }
+    let enrolled = session.session.len();
+    let never = names.len();
+    let mut text = match lang {
+        Language::En => format!(
+            "{name}\nNo recorded presence: {never} of {enrolled} currently enrolled students. Checked {recorded} recorded sessions through {date}."
+        ),
+        Language::Ar => format!(
+            "{name}\nطلاب ما حضروا ولا مرة: {never} من أصل {enrolled} طالب مسجّل حالياً. راجعت {recorded} جلسة مسجّلة لغاية {date}."
+        ),
+    };
+    if !count_only {
+        let more = lang.text(
+            "\nOpen Attendance for the remaining names.",
+            "\nافتح الحضور لعرض باقي الأسماء.",
+        );
+        for name in names {
+            if text.encode_utf16().count()
+                + 3
+                + name.encode_utf16().count()
+                + more.encode_utf16().count()
+                > ANSWER_LIMIT
+            {
+                text.push_str(more);
+                break;
+            }
+            text.push_str(&format!("\n• {name}"));
+        }
+    }
+    Some(text)
+}
+
 fn clarify_date(lang: Language) -> Reply {
     reply(
         lang,
@@ -381,6 +484,7 @@ fn clarify_date(lang: Language) -> Reply {
 
 async fn lookup_session(
     lookup: &mut intent::Lookup,
+    today: NaiveDate,
     lang: Language,
     catalog: &[Allowed],
     turn: &mut Turn<'_, impl Backend>,
@@ -440,13 +544,22 @@ async fn lookup_session(
     {
         candidates.retain(|course| course.recorded_on_date == Some(true));
         if candidates.is_empty() {
-            turn.observation.mark(Signal::NoEvidence);
             let message = lang.text("No attendance was recorded for", "ما تسجّل حضور بتاريخ");
             return Ok(Some(Reply::Answer(format!("{message} {date}."))));
         }
     }
+    let chooses_course = lookup.intent.never_attended || lookup.intent.latest_session;
+    if chooses_course
+        && lookup.intent.course.is_none()
+        && candidates.iter().filter(|course| course.open).count() == 1
+    {
+        candidates.retain(|course| course.open);
+    }
     let [course] = candidates.as_slice() else {
         turn.observation.mark(Signal::Clarification);
+        if chooses_course {
+            lookup.intent.course = None;
+        }
         return Ok(Some(if candidates.is_empty() {
             choices(&available.iter().collect::<Vec<_>>(), lookup, lang)
         } else {
@@ -454,6 +567,48 @@ async fn lookup_session(
         }));
     };
     lookup.intent.course = Some(CourseRef::Selected(course.id.clone()));
+    if chooses_course {
+        let through = today.to_string();
+        let raw = turn
+            .read(
+                view,
+                json!({
+                    "courseId": course.id, "date": through, "view": "overview",
+                    "language":lang.text("en", "ar")
+                }),
+            )
+            .await?;
+        if lookup.intent.never_attended {
+            let Some(text) =
+                never_attended_answer(&raw, course, &through, lookup.intent.count_only, lang)
+            else {
+                turn.observation.mark(Signal::NoEvidence);
+                return Ok(Some(reply(
+                    lang,
+                    "The course history is incomplete. I couldn’t verify who has never attended.",
+                    "سجل الدورة ناقص، فما قدرت أتأكد مين ما حضر ولا مرة.",
+                )));
+            };
+            return Ok(Some(Reply::Answer(text)));
+        }
+        check_session(&Session::parse(&raw)?, course, &through)?;
+        let recent: Vec<String> = serde_json::from_value(raw["recentDates"].clone())?;
+        if recent.iter().any(|day| !schema::date(day)) || raw.get("coverage").is_some() {
+            return Err("invalid session date history".into());
+        }
+        let Some(date) = recent.into_iter().filter(|day| day <= &through).max() else {
+            return Ok(Some(Reply::Answer(format!(
+                "{}\n{}",
+                course.name,
+                lang.text(
+                    "No attendance has been recorded through today.",
+                    "ما تسجّل حضور لهالدورة لهلّق."
+                )
+            ))));
+        };
+        lookup.intent.date = Some(date);
+        lookup.intent.latest_session = false;
+    }
     let Some(date) = &lookup.intent.date else {
         turn.observation.mark(Signal::Clarification);
         let prompt = lang.text(
@@ -465,9 +620,6 @@ async fn lookup_session(
     let raw = turn.read(view, args(course, date, lang)).await?;
     let session = Session::parse(&raw)?;
     check_session(&session, course, date)?;
-    if session.session.is_empty() {
-        turn.observation.mark(Signal::NoEvidence);
-    }
     if lookup.intent.status.is_some() || lookup.intent.count_only {
         return Ok(Some(Reply::Answer(filtered_session(
             &session,
@@ -749,7 +901,6 @@ fn own_result(
         lang.text("Your attendance summary", "ملخص حضورك")
     )];
     if data.attendance.is_empty() {
-        turn.observation.mark(Signal::NoEvidence);
         lines.push(
             lang.text(
                 "No attendance marks were found for that selection.",
@@ -843,7 +994,6 @@ pub(super) async fn fallback(
                 if let Some(issue) = provider_issue {
                     return Ok(provider_reply(issue, false, lang, catalog));
                 }
-                turn.observation.mark(Signal::NoEvidence);
                 return Ok(reply(lang, "No students found. Try another name or open Students.", "لم أجد طلاباً بهذا الاسم. جرّب اسماً آخر أو افتح الطلاب."));
             }
             return Ok(Reply::Answer(tools::render_result(&safe, lang)));
