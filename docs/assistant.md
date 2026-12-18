@@ -26,11 +26,17 @@ The site saves conversations to your Wartaq account. Reopen the assistant to con
 
 Select **Helpful answer** or **Unhelpful answer** beside a website answer. Select the same thumb again to remove your rating, or the other thumb to change it. One answer has at most one rating. Ratings are optional. Answers from before this feature, expired ratings and confirmation receipts have no rating controls.
 
+In Telegram, tap **👍** or **👎** below a new assistant answer. Tap the selected button again to clear it. Buttons work for seven days while the original account connection is active. The review counts button presses that change a rating. Telegram’s separate emoji reactions are outside this review.
+
 Administrators can open **Messages → Site assistant → Quality**. The seven-day website summary shows daily volume, flagged turns, helpful and unhelpful ratings, and common problems. A flag is a reason to investigate. For example, a teacher might repeat a successful question to get updated results. The dashboard counts turns and treats unrated answers separately from negative ratings.
 
 The [quality review](assistant-quality.md) checks fixed diagnostic categories and tool names. It receives no chat text, names, tool arguments, student records or approval secrets. Website feedback and diagnostics expire after seven days. Deleting a chat also removes its ratings and diagnostics. This is separate from saving your own conversation history. The shared Telegram agent emits diagnostic categories to service logs. Its messages and follow-up context stay separate from website history.
 
 ## Attendance questions
+
+Ask **Who has never attended?** or **مين يلي ولا مرة إجوا لسا ع الدورة؟** for the names and count of active students with no recorded presence in the course through today. A student with only excused marks has no recorded presence. If there are no recorded sessions, the assistant says so and leaves the roster out. If the roster is incomplete, it reports that it cannot verify the result.
+
+Ask **Who missed the last session?** or **مين غاب آخر جلسة؟** to use the latest recorded day through today in Damascus. For these two kinds of request, naming a course overrides the course selected earlier in the chat. Without a selection the assistant prefers the only open course, or asks you to choose when several match. It checks access and rereads records each time.
 
 Ask **Who attended yesterday?** or **مين غاب مبارح؟**. Relative dates use Damascus time. If you have several courses and don’t name one, the assistant checks which had attendance on that date. It answers directly for one match, lists the matches if several qualify, and tells you if none had attendance. Closed courses count on dates with attendance. You can still name any accessible course or ask about unmarked students on a day without records.
 

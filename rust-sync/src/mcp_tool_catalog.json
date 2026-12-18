@@ -199,7 +199,7 @@
   },
   "get_course_attendance_view": {
     "name": "get_course_attendance_view",
-    "description": "Read the session roster and marks for a course and date, including event IDs for sync_attendance. Choose overview for six-session follow-up and all-date totals, or chart for anonymous chart rows and the browser export link. Use none for historical unscoped records.",
+    "description": "Read a course session and its event IDs for sync_attendance. Overview includes the six most recent sessions, all-date totals and each student's presentThroughDate count through the requested day. Chart returns anonymous rows. Use none for historical unscoped records.",
     "inputSchema": {
       "type": "object",
       "properties": {

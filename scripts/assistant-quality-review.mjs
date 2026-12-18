@@ -83,6 +83,7 @@ function annotate(rows, until) {
   const sessions = new Map()
   const turns = []
   for (const row of rows) {
+    if (row.event === 'feedback') continue
     const observed = Date.parse(row.observed_at)
     if (observed >= until || observed < until - TTL) continue
     const key = identity(row)
@@ -127,6 +128,30 @@ function annotate(rows, until) {
   return turns
 }
 
+function reactionsInRetention(rows, until) {
+  const reactions = new Map()
+  for (const row of rows) {
+    if (row.event !== 'feedback') continue
+    const observed = Date.parse(row.observed_at)
+    if (observed >= until || observed < until - TTL) continue
+    const key = createHash('sha256')
+      .update(
+        JSON.stringify([
+          row.channel,
+          row.event,
+          row.observed_at,
+          row.rating,
+          row.intent,
+          row.signal,
+          row.locale,
+        ]),
+      )
+      .digest('hex')
+    reactions.set(key, { row, observed })
+  }
+  return reactions
+}
+
 function count(counts, key) {
   counts.set(key, (counts.get(key) ?? 0) + 1)
 }
@@ -135,20 +160,29 @@ function ranked(counts) {
   return [...counts].sort(([a, x], [b, y]) => y - x || a.localeCompare(b))
 }
 
-function summarize(turns) {
+function summarize(turns, reactions) {
   const issues = new Map()
   const signals = new Map()
   const feedback = { up: 0, down: 0 }
   let failuresFound = 0
+  let unresolvedAnswers = 0
   for (const { row, issues: observedIssues } of turns) {
-    if (failures.has(row.signal)) failuresFound += 1
+    const unresolved = row.version !== 'wartaq_agent_v1' && row.signal === 'no_evidence'
+    if (failures.has(row.signal) || unresolved) failuresFound += 1
+    if (unresolved) unresolvedAnswers += 1
     if (row.rating) feedback[row.rating] += 1
     count(signals, row.signal)
     for (const label of observedIssues) count(issues, label)
   }
+  for (const { row } of reactions) {
+    if (row.rating === 'cleared') continue
+    feedback[row.rating] += 1
+    if (row.rating === 'down') count(issues, 'negative_feedback')
+  }
   return {
     turns: turns.length,
     failures: failuresFound,
+    unresolved_answers: unresolvedAnswers,
     failure_rate_basis_points: turns.length
       ? Math.round((failuresFound / turns.length) * 10_000)
       : null,
@@ -158,12 +192,21 @@ function summarize(turns) {
   }
 }
 
-function period(turns, from, until) {
+function period(turns, reactions, from, until) {
   const inWindow = turns.filter(({ observed }) => observed >= from && observed < until)
+  const ratings = [...reactions.values()].filter(
+    ({ observed }) => observed >= from && observed < until,
+  )
   return {
-    all: summarize(inWindow),
-    website: summarize(inWindow.filter(({ row }) => row.channel === 'website')),
-    telegram: summarize(inWindow.filter(({ row }) => row.channel === 'telegram')),
+    all: summarize(inWindow, ratings),
+    website: summarize(
+      inWindow.filter(({ row }) => row.channel === 'website'),
+      [],
+    ),
+    telegram: summarize(
+      inWindow.filter(({ row }) => row.channel === 'telegram'),
+      ratings,
+    ),
   }
 }
 
@@ -183,12 +226,14 @@ function safeTurn(row) {
 export function buildReview(rows, window, previous) {
   const { since, until, retentionGap } = window
   const turns = annotate(rows, until)
-  const current = period(turns, until - DAY, until)
-  const prior = period(turns, until - 2 * DAY, until - DAY)
+  const reactions = reactionsInRetention(rows, until)
+  const current = period(turns, reactions, until - DAY, until)
+  const prior = period(turns, reactions, until - 2 * DAY, until - DAY)
   const next = { version: 1, through: until, seen: {} }
   const patterns = new Map()
   const findings = { website: new Map(), telegram: new Map() }
   const feedbackChanges = new Map()
+  const telegramFeedbackChanges = new Map()
   let backlogFindings = 0
 
   for (const { row, key, observed, issues, prior: preceding } of turns) {
@@ -224,6 +269,28 @@ export function buildReview(rows, window, previous) {
     }
   }
 
+  for (const [key, { row, observed }] of reactions) {
+    const before = previous?.seen[key]
+    if (observed < since && !before) continue
+    const issues = row.rating === 'down' ? ['negative_feedback'] : []
+    next.seen[key] = { issues, rating: row.rating === 'cleared' ? null : row.rating }
+    if (before) continue
+    count(feedbackChanges, row.rating)
+    count(telegramFeedbackChanges, row.rating)
+    if (row.rating === 'down') {
+      count(findings.telegram, 'negative_feedback')
+      if (observed < until - DAY) backlogFindings += 1
+      count(
+        patterns,
+        JSON.stringify({
+          channel: 'telegram',
+          issue: 'negative_feedback',
+          rating_context: { signal: row.signal, intent: row.intent, locale: row.locale },
+        }),
+      )
+    }
+  }
+
   const currentRate = current.all.failure_rate_basis_points
   const priorRate = prior.all.failure_rate_basis_points
   return {
@@ -243,6 +310,7 @@ export function buildReview(rows, window, previous) {
       ),
       backlog_findings: backlogFindings,
       feedback_changes: Object.fromEntries(ranked(feedbackChanges)),
+      telegram_feedback_changes: Object.fromEntries(ranked(telegramFeedbackChanges)),
       patterns: ranked(patterns)
         .slice(0, 12)
         .map(([pattern, count]) => ({ ...JSON.parse(pattern), count })),

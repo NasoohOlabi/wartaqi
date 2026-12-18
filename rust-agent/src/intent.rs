@@ -6,7 +6,7 @@ use super::{attendance::Status, clean_words, matches, normalize_digits, schema};
 mod dates;
 use dates::Day;
 
-const COURSE_SELECTOR: &str = r"\b(?:(?:in|for|from|of) (?:the )?(?:(?:course|class)(?: (?:number|no))? )?|(?:course|class)(?: (?:number|no))? |(?:في )?(?:بالدورة|بالحلقة|بالصف|للدورة|الدورة|الحلقة|دورة|حلقة|بصف|الصف)(?: رقم)? )(.+)$";
+const COURSE_SELECTOR: &str = r"\b(?:(?:in|for|from|of) (?:the )?(?:(?:course|class)(?: (?:number|no))? )?|(?:course|class)(?: (?:number|no))? |(?:في )?(?:بالدورة|بدورة|بالحلقة|بحلقة|بالصف|للدورة|الدورة|الحلقة|دورة|حلقة|بصف|الصف)(?: رقم)? )(.+)$";
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub(super) enum CourseRef {
@@ -21,6 +21,10 @@ pub(super) struct Attendance {
     pub(super) status: Option<Status>,
     pub(super) count_only: bool,
     pub(super) own: bool,
+    #[serde(default, skip_serializing_if = "super::observation::false_value")]
+    pub(super) never_attended: bool,
+    #[serde(default, skip_serializing_if = "super::observation::false_value")]
+    pub(super) latest_session: bool,
 }
 
 impl Attendance {
@@ -75,11 +79,31 @@ pub(super) fn own(question: &str) -> bool {
 
 pub(super) fn is_attendance(question: &str) -> bool {
     own(question)
+        || never_attended(question)
+        || (matches(r"\bmissed\b", question) && matches(LATEST_SESSION, question))
         || matches(
             r"\b(?:attendance|attendence|attendanc|atendance|attendnance|attende?d|attend|present|absent|absences?|excused|unmarked|no shows?)\b|\b(?:[بول]?(?:ال)?حضور|(?:ال)?غياب|حضر(?:وا)?|بيحضروا|غاب(?:وا)?|غيابهم|تغيب|حاضر(?:ة|ين|ون)?|غائب(?:ة|ين|ون)?|غايب(?:ة|ين|ون)?|معذور(?:ة|ين|ون)?)\b|لم يسجل|غير مسجل",
             question,
         )
 }
+
+pub(super) fn never_attended(question: &str) -> bool {
+    matches(
+        r"(?x)
+        \b(?:never\s(?:once\s)?(?:attend(?:ed)?|show(?:ed)?\sup|came)
+            |(?:zero|0)\s(?:attendance|(?:sessions?\s)?attended|(?:sessions?\s)?present)
+            |(?:attended|present\sfor)\s(?:zero|0)\ssessions?
+            |(?:hasn\st|haven\st|has\snot|have\snot)\s(?:attended|come|shown\sup)\s(?:at\sall|yet|once|any\ssessions?)
+        )\b
+        |\b(?:ولا\sمر[ةه]\s(?:حضر(?:وا)?|اجوا|جوا|اجا)
+            |(?:حضر(?:وا)?|اجوا|جوا|اجا)\sولا\sمر[ةه]
+            |(?:ما\s(?:حضر(?:وا)?|اجوا|جوا|اجا)|لم\sيحضر(?:وا)?)\s(?:ابدا|(?:ولا|اي)\s(?:مر[ةه]|جلس[ةه])|لسا|لسه|حتي\sالان)
+        )\b",
+        question,
+    )
+}
+
+const LATEST_SESSION: &str = r"\b(?:last|latest|most recent|previous) (?:recorded )?(?:session|meeting|class)\b|\bاخر (?:جلس[ةه]|لقاء|حص[ةه])\b|\b(?:الجلس[ةه]|الحص[ةه]) (?:الماضي[ةه]|الاخير[ةه]|اللي فاتت)\b";
 
 pub(super) fn file_requested(question: &str) -> bool {
     matches(
@@ -133,7 +157,7 @@ fn status(question: &str) -> Option<Status> {
     let negation = schema::regex(r"\bما حضر(?:وا)?\b").expect("negative attendance pattern");
     let positive = negation.replace_all(question, "");
     let mut statuses = [
-        (Status::Absent, r"\b(?:absent|absences?|no shows?|didn t attend|did not attend)\b|\b(?:غاب(?:وا)?|و?(?:ال)?غائب(?:ة|ين|ون)?|و?(?:ال)?غايب(?:ة|ين|ون)?|غيابي|تغيب|ما حضر(?:وا)?)\b"),
+        (Status::Absent, r"\b(?:absent|absences?|no shows?|missed|didn t attend|did not attend)\b|\b(?:غاب(?:وا)?|و?(?:ال)?غائب(?:ة|ين|ون)?|و?(?:ال)?غايب(?:ة|ين|ون)?|غيابي|تغيب|ما حضر(?:وا)?)\b"),
         (Status::Present, r"\b(?:attende?d|present|did i attend)\b|\b(?:حضر(?:وا)?|و?(?:ال)?حاضر(?:ة|ين|ون)?)\b"),
         (Status::Excused, r"\bexcused\b|\bو?(?:ال)?معذور(?:ة|ين|ون)?\b"),
         (Status::Unmarked, r"\b(?:unmarked|not marked)\b|لم يسجل|غير مسجل"),
@@ -152,7 +176,7 @@ fn course_query(question: &str) -> Option<String> {
     let value = selector.captures(question)?.get(1)?.as_str();
     (super::tools::safe_label(value)
         && !matches(
-            r"^(?:attendance|the attendance|session attendance|الحضور|الغياب)$",
+            r"^(?:course|class|the course|the class|attendance|the attendance|session attendance|الحضور|الغياب)$",
             value,
         ))
     .then(|| value.to_owned())
@@ -199,20 +223,80 @@ pub(super) fn lookup(
         remainder,
         corrected,
     } = dates::parse(question, today);
-    if about_individual(&remainder) {
-        return None;
-    }
     let filler = schema::regex(r" (?:please|لو سمحت|من فضلك)$").expect("date connector pattern");
     let without_dates = filler.replace(&remainder, "");
+    let latest = schema::regex(LATEST_SESSION)
+        .and_then(|regex| regex.find(&without_dates))
+        .filter(|_| is_attendance(&clean));
+    if about_individual(&remainder)
+        && !latest.is_some_and(|phrase| {
+            matches(
+                r"^(?:please )?(?:(?:show(?: me)?|list|check) )?(?:the )?(?:session )?attendance (?:in|for) (?:the )?$",
+                &without_dates[..phrase.start()],
+            )
+        })
+    {
+        return None;
+    }
     let course = course_query(&without_dates);
+    let count_only = matches(
+        r"\b(?:how many|number of|count)\b|\b(?:كم|قديش|عدد)\b",
+        &clean,
+    ) && !matches(r"\b(?:who|which students|list)\b|\b(?:مين|اسماء)\b", &clean);
+    let never = never_attended(&clean);
+    if (never || latest.is_some()) && !own(&clean) {
+        let course = match latest {
+            Some(phrase) => course_query(without_dates[phrase.end()..].trim())
+                .or_else(|| course_query(without_dates[..phrase.start()].trim())),
+            None => course,
+        };
+        return matches!(day, Day::None).then(|| Lookup {
+            intent: Attendance {
+                course: course.map(CourseRef::Query).or_else(|| {
+                    previous.and_then(|prior| match &prior.course {
+                        Some(CourseRef::Selected(_)) => prior.course.clone(),
+                        _ => None,
+                    })
+                }),
+                count_only,
+                never_attended: never,
+                latest_session: latest.is_some() && !never,
+                status: (!never).then(|| status(&without_dates)).flatten(),
+                ..Attendance::default()
+            },
+            bare_course: false,
+            needs_date: false,
+        });
+    }
+    if let Some(prior) = previous.filter(|prior| prior.never_attended || prior.latest_session)
+        && matches!(day, Day::None)
+        && !is_attendance(&clean)
+    {
+        let (_, bare) = followup(&without_dates, course.as_deref(), false);
+        let bare = bare
+            && (prior.course.is_none() || without_dates.bytes().all(|byte| byte.is_ascii_digit()));
+        return course
+            .or_else(|| bare.then(|| without_dates.into_owned()))
+            .map(|course| Lookup {
+                intent: Attendance {
+                    course: Some(CourseRef::Query(course)),
+                    ..prior.clone()
+                },
+                bare_course: bare,
+                needs_date: false,
+            });
+    }
+    // A dated question following a whole-course report can reuse the course,
+    // but should run a session lookup for the date the user just supplied.
+    let previous_session = previous.filter(|prior| !prior.never_attended && !prior.latest_session);
     let partial_date = matches!(day, Day::None)
-        && previous
+        && previous_session
             .is_some_and(|prior| !prior.own && prior.course.is_some() && prior.date.is_none())
         && matches(r"^[0-9]{1,2}$", &without_dates);
 
     let mut bare_course = false;
     let short_status_question = matches!(day, Day::None)
-        && previous.is_some_and(|prior| !prior.own)
+        && previous_session.is_some_and(|prior| !prior.own)
         && matches(
             r"^(?:(?:who|which students) (?:attended|(?:was|were|is|are) (?:absent|present|excused|unmarked))|مين (?:حضر|غاب|ما حضر))$",
             &clean,
@@ -224,7 +308,7 @@ pub(super) fn lookup(
         );
     let filter = status(&without_dates);
     let mut intent =
-        if let (Some(previous), true, Some(status)) = (previous, status_followup, filter) {
+        if let (Some(previous), true, Some(status)) = (previous_session, status_followup, filter) {
             Attendance {
                 status: Some(status),
                 count_only: false,
@@ -232,16 +316,13 @@ pub(super) fn lookup(
             }
         } else if is_attendance(&without_dates) {
             let own = own(&without_dates);
-            let count_only =
-                matches(
-                    r"\b(?:how many|number of|count)\b|\b(?:كم|قديش|عدد)\b",
-                    &clean,
-                ) && !matches(r"\b(?:who|which students|list)\b|\b(?:مين|اسماء)\b", &clean);
             let continued_course = previous
                 .filter(|prior| {
                     own == prior.own
                         && !matches!(day, Day::None)
-                        && (corrected
+                        && (prior.never_attended
+                            || prior.latest_session
+                            || corrected
                             || (filter == prior.status
                                 && count_only == prior.count_only
                                 && !matches(r"\bhtml\b", &clean)))
@@ -255,7 +336,7 @@ pub(super) fn lookup(
                 ..Attendance::default()
             }
         } else {
-            let previous = previous?;
+            let previous = previous_session?;
             let (is_followup, is_bare) = if partial_date {
                 (true, false)
             } else {

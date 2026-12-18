@@ -98,7 +98,7 @@ const observation = z.object({
     'gpt-5-nano',
     'prism-ml/bonsai-27b',
   ]),
-  version: z.literal('wartaq_agent_v1'),
+  version: z.enum(['wartaq_agent_v1', 'wartaq_agent_v3']),
   tools: z.array(tools).max(16),
   signal: z.enum([
     'ok',
@@ -136,12 +136,14 @@ const observation = z.object({
 
 const timestamp = z.iso.datetime({ offset: true }).max(35)
 export const rating = z.enum(['up', 'down']).nullable()
+const role = z.enum(['administrator', 'teacher', 'student'])
+const locale = z.enum(['en', 'ar'])
 const website = observation
   .extend({
     observed_at: timestamp,
     updated_at: timestamp,
-    role: z.enum(['administrator', 'teacher', 'student']),
-    locale: z.enum(['en', 'ar']),
+    role,
+    locale,
     build: z
       .string()
       .regex(/^(?:[0-9a-f]{16}|[0-9a-f]{40})$/)
@@ -159,14 +161,21 @@ const telegram = observation
     channel: z.literal('telegram'),
   })
   .strict()
-const logEnvelope = z.object({ timestamp, message: z.string().max(4096) })
-const flatLog = telegram
+const telegramFeedback = telegram
+  .pick({ message: true, channel: true, intent: true, signal: true })
   .extend({
-    timestamp,
-    level: z.enum(['info', 'warn', 'error', 'debug', 'trace']).optional(),
-    severity: z.enum(['info', 'warn', 'error', 'debug', 'trace']).optional(),
+    event: z.literal('feedback'),
+    rating: z.enum(['up', 'down', 'cleared']),
+    locale,
   })
-  .strict()
+const logEnvelope = z.object({ timestamp, message: z.string().max(4096) })
+const logMetadata = {
+  timestamp,
+  level: z.enum(['info', 'warn', 'error', 'debug', 'trace']).optional(),
+  severity: z.enum(['info', 'warn', 'error', 'debug', 'trace']).optional(),
+}
+const telegramPayload = z.union([telegram, telegramFeedback])
+const flatLog = z.union([telegram.extend(logMetadata), telegramFeedback.extend(logMetadata)])
 const completion = z.strictObject({ complete: z.literal(true) })
 
 function json(line) {
@@ -212,7 +221,11 @@ export function parseTelegram(line) {
   const payload =
     message === marker
       ? validate(flatLog, input, 'telegram_metadata_invalid')
-      : validate(telegram, json(message), 'telegram_metadata_invalid')
+      : validate(telegramPayload, json(message), 'telegram_metadata_invalid')
+  if ('event' in payload) {
+    const { channel, event, intent, signal, rating, locale } = payload
+    return { channel, event, intent, signal, rating, locale, observed_at }
+  }
   const row = validate(observation, payload, 'telegram_metadata_invalid')
   return {
     ...row,

@@ -26,8 +26,17 @@ const observation = {
   features: ['language_ar', 'weekday', 'correction', 'month_name', 'mixed_language'],
 }
 const telegram = { ...observation, message: 'wartaq_assistant_quality', channel: 'telegram' }
-const wrapped = (payload) =>
+const wrapped = (payload, timestamp = at(-12)) =>
   JSON.stringify({ timestamp, level: 'error', message: JSON.stringify(payload) })
+const telegramFeedback = {
+  message: telegram.message,
+  channel: 'telegram',
+  event: 'feedback',
+  rating: 'down',
+  locale: 'ar',
+  signal: 'ok',
+  intent: 'attendance_read',
+}
 const website = {
   ...observation,
   observed_at: timestamp,
@@ -65,6 +74,56 @@ test('distinguishes upstream rate limits from failures to understand the request
   assert.deepEqual(report.new_findings.website, { rate_limited: 1 })
   assert.deepEqual(report.new_findings.telegram, { rate_limited: 1 })
   assert.equal(report.current_24h.all.failures, 2)
+})
+
+test('reports an unresolved Telegram attendance lookup without failing empty results or a first clarification', () => {
+  const rows = [
+    { version: 'wartaq_agent_v3', signal: 'no_evidence', tools: ['get_course_attendance_view'] },
+    { version: 'wartaq_agent_v3', signal: 'clarification', tools: ['list_courses'] },
+    { version: 'wartaq_agent_v3', signal: 'ok', tools: ['get_course_attendance_view'] },
+    { version: 'wartaq_agent_v1', signal: 'no_evidence', tools: ['get_course_attendance_view'] },
+  ].map((row, index) => parseTelegram(wrapped({ ...telegram, ...row }, at(-12 + index))))
+  const { report } = buildReview(rows, reviewWindow(now), null)
+  assert.deepEqual(report.new_findings.telegram, { no_evidence: 2 })
+  assert.equal(report.current_24h.telegram.turns, 4)
+  assert.equal(report.current_24h.telegram.failures, 1)
+  assert.equal(report.current_24h.telegram.unresolved_answers, 1)
+  assert.equal(report.current_24h.telegram.failure_rate_basis_points, 2500)
+})
+
+test('Telegram feedback contributes findings once without becoming a turn', () => {
+  const downAt = at(-25)
+  const down = parseTelegram(wrapped(telegramFeedback, downAt))
+  assert.deepEqual(parseTelegram(JSON.stringify({ timestamp: downAt, ...telegramFeedback })), down)
+  const turn = parseTelegram(wrapped(telegram, at(-28)))
+  const previous = buildReview([turn], reviewWindow(now - 2 * DAY), null).next
+  const { report, next } = buildReview([turn, down, down], reviewWindow(now, previous), previous)
+  assert.deepEqual(report.new_findings.telegram, { negative_feedback: 1 })
+  assert.equal(report.backlog_findings, 1)
+  assert.equal(report.current_24h.telegram.turns, 0)
+  assert.equal(report.previous_24h.telegram.turns, 1)
+  assert.equal(report.previous_24h.telegram.failures, 0)
+  assert.deepEqual(report.previous_24h.telegram.feedback, { up: 0, down: 1 })
+  assert.deepEqual(report.feedback_changes, { down: 1 })
+  assert.deepEqual(report.telegram_feedback_changes, { down: 1 })
+  assert.deepEqual(report.patterns[0].rating_context, {
+    intent: 'attendance_read',
+    signal: 'ok',
+    locale: 'ar',
+  })
+  assert.ok(stateSchema.safeParse(next).success)
+
+  const up = parseTelegram(wrapped({ ...telegramFeedback, rating: 'up' }, at(0.5)))
+  const clear = parseTelegram(wrapped({ ...telegramFeedback, rating: 'cleared' }, at(1)))
+  const later = now + 2 * hour
+  const rerun = buildReview([down, up, clear, clear], reviewWindow(later, next), next)
+  assert.deepEqual(rerun.report.new_findings.telegram, {})
+  assert.deepEqual(rerun.report.telegram_feedback_changes, { cleared: 1, up: 1 })
+  assert.deepEqual(rerun.report.current_24h.telegram.feedback, { up: 1, down: 0 })
+  assert.equal(rerun.report.current_24h.telegram.turns, 0)
+  assert.deepEqual(rerun.report.current_24h.telegram.issues, {})
+  const overlap = buildReview([up, clear], reviewWindow(later + hour, rerun.next), rerun.next)
+  assert.deepEqual(overlap.report.telegram_feedback_changes, {})
 })
 
 test('uses fixed read-only Railway commands and scope and accepts both JSON log envelopes', () => {
@@ -141,6 +200,11 @@ test('rejects free text, unknown labels and malformed responses with fixed error
     { ...telegram, features: [privateText] },
     { ...telegram, message: privateText },
     { ...telegram, elapsed_ms: -10 },
+    { ...telegramFeedback, role: 'teacher' },
+    { ...telegramFeedback, message_id: 1 },
+    { ...telegramFeedback, rating: privateText },
+    { ...telegramFeedback, intent: privateText },
+    { ...telegramFeedback, locale: privateText },
   ]) {
     assert.throws(() => parseTelegram(wrapped(payload)), { message: 'telegram_metadata_invalid' })
   }

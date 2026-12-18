@@ -26,6 +26,8 @@ use teloxide_core::types::{
 use tokio::sync::watch;
 use url::Url;
 
+#[path = "worker_feedback.rs"]
+mod feedback;
 #[cfg(test)]
 #[path = "worker_tests.rs"]
 mod tests;
@@ -572,6 +574,7 @@ impl Worker {
             return Ok(());
         }
         let saved_action: Option<Action> = self.auth.get(ACTION_RECEIPT)?;
+        let update_id = update.id.0;
         match update.kind {
             UpdateKind::CallbackQuery(callback) => {
                 let _ = tokio::time::timeout(
@@ -591,6 +594,11 @@ impl Worker {
                 let Some(handle) = callback.data else {
                     return Ok(());
                 };
+                if handle.starts_with(feedback::PREFIX) {
+                    self.handle_feedback(chat, message.id(), update_id, &handle)
+                        .await;
+                    return Ok(());
+                }
                 if handle.len() > 64 {
                     return Ok(());
                 }
@@ -954,11 +962,14 @@ impl Worker {
         let epoch = epoch.ok_or("assistant question missing its epoch")?;
         self.clear(chat, &["agent-generation"])?;
         if let Some(agent) = &self.agent {
-            let screen = agent
+            let (screen, feedback) = agent
                 .respond(&self.auth, &chat_name, &text, lang, epoch, verified)
                 .await?;
             if self.assistant_current(chat, epoch) {
-                let delivered = self.deliver(chat, screen, None).await;
+                let delivered = match feedback {
+                    Some(feedback) => self.send_feedback_answer(chat, screen.text, feedback).await,
+                    None => self.deliver(chat, screen, None).await,
+                };
                 if delivered.is_err() && self.assistant_current(chat, epoch) {
                     self.invalidate_assistant(chat)?;
                 }
