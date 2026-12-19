@@ -245,9 +245,9 @@ pub(crate) async fn call(
     origin: &str,
     secret: Option<&str>,
     identity: Identity<'_>,
-    operation: Operation,
+    mut operation: Operation,
 ) -> Value {
-    let result = execute(pool, origin, secret, identity, &operation).await;
+    let result = execute(pool, origin, secret, identity, &mut operation).await;
     match result {
         Ok(value) => {
             let result = match &operation.response {
@@ -315,7 +315,7 @@ async fn execute(
     origin: &str,
     secret: Option<&str>,
     identity: Identity<'_>,
-    operation: &Operation,
+    operation: &mut Operation,
 ) -> Result<Value, Error> {
     let mut db = pool
         .get()
@@ -412,6 +412,18 @@ async fn execute(
             ))
         }
         ("GET", "/api/notebook") if staff && grant.can_read() => {
+            if let ResponseMapping::AttendanceView(filter) = &mut operation.response
+                && filter["date"].is_null()
+            {
+                let date: String = tx
+                    .query_one(
+                        "SELECT to_char(statement_timestamp() AT TIME ZONE 'Asia/Damascus', 'YYYY-MM-DD')",
+                        &[],
+                    )
+                    .await?
+                    .get(0);
+                filter["date"] = json!(date);
+            }
             staff_reads::snapshot(&tx, &grant, true)
                 .await
                 .map_err(Error::Other)?

@@ -20,6 +20,7 @@ const STUDENT: &str = "10000000-0000-4000-8000-000000000002";
 const ENROLLMENT: &str = "10000000-0000-4000-8000-000000000003";
 const OLD_EVENT: &str = "10000000-0000-4000-8000-000000000004";
 const DATE: &str = "2026-11-23";
+const STUDENT_QUESTION: &str = "بدي حضور Demo Lina";
 
 #[test]
 fn quality_event_has_only_the_shared_observation_fields() -> Result<()> {
@@ -108,14 +109,24 @@ async fn fake_model(State(fake): State<Arc<Mutex<Fake>>>, Json(request): Json<Va
     );
     assert!(!request.to_string().contains("private@example.invalid"));
     assert!(!request.to_string().contains("PRIVATE_NOTE"));
+    let question = messages
+        .iter()
+        .rev()
+        .find(|item| item["role"] == "user")
+        .unwrap();
     if last["role"] == "user" {
-        if last["content"]
-            .as_str()
-            .is_some_and(|text| text.starts_with("طيب"))
-        {
+        if last["content"] == "How do I take attendance?" {
             return selected(
-                "get_course_attendance_view",
-                json!({"courseId": COURSE, "date": "2026-11-20", "view":"session"}),
+                "show_guidance",
+                json!({"topic":"attendance"}),
+                messages.len(),
+            )
+            .into_response();
+        }
+        if last["content"] == STUDENT_QUESTION {
+            return selected(
+                "find_students",
+                json!({"query":"Demo Lina"}),
                 messages.len(),
             )
             .into_response();
@@ -123,10 +134,22 @@ async fn fake_model(State(fake): State<Arc<Mutex<Fake>>>, Json(request): Json<Va
         return selected("list_courses", json!({}), messages.len()).into_response();
     }
     let data: Value = serde_json::from_str(last["output"].as_str().unwrap()).unwrap();
+    if data["students"].is_array() {
+        let student = &data["students"][0];
+        return selected(
+            "get_student_details",
+            json!({
+                "studentId":student["studentId"], "courseId":student["courses"][0]["courseId"]
+            }),
+            messages.len(),
+        )
+        .into_response();
+    }
+    if data["attendanceSummary"].is_object() {
+        return selected("render_student_attendance", json!({}), messages.len()).into_response();
+    }
     if data.is_array() {
-        if messages.iter().any(|message| {
-            message["content"] == "Download the Demo Recitation course report as XLSX"
-        }) {
+        if question["content"] == "Download the Demo Recitation course report as XLSX" {
             return selected(
                 "export_course_report",
                 json!({"courseId": COURSE, "format":"xlsx"}),
@@ -134,19 +157,34 @@ async fn fake_model(State(fake): State<Arc<Mutex<Fake>>>, Json(request): Json<Va
             )
             .into_response();
         }
+        let date = if question["content"].as_str().unwrap().starts_with("طيب") {
+            "2026-11-24"
+        } else {
+            DATE
+        };
         return selected(
             "get_course_attendance_view",
-            json!({"courseId": COURSE, "date": "2026-11-20", "view":"session"}),
+            json!({"courseId": COURSE, "date": date, "view":"session"}),
             messages.len(),
         )
         .into_response();
     }
-    Json(json!({"status":"completed","output":[{
-        "type":"message","role":"assistant","status":"completed","content":[{
-            "type":"output_text","text":"Incorrect model prose. Demo Lina was present."
-        }]
-    }]}))
-    .into_response()
+    if tools.iter().any(|tool| tool["name"] == "sync_attendance") && data["session"].is_array() {
+        let row = &data["session"][0];
+        return selected(
+            "sync_attendance",
+            json!({"records":[{
+                "event":{"payload":{"kind":"attendance","studentId":row["studentId"],
+                    "enrollmentId":row["enrollmentId"],"date":data["date"],"status":"present"}},
+                "expectedEventId":row["eventId"]
+            }]}),
+            messages.len(),
+        )
+        .into_response();
+    }
+    assert!(data["session"].is_array());
+    assert!(tools.iter().any(|tool| tool["name"] == "render_session"));
+    selected("render_session", json!({"view":"absent"}), messages.len()).into_response()
 }
 
 async fn fake_mcp(State(fake): State<Arc<Mutex<Fake>>>, Json(request): Json<Value>) -> Response {
@@ -158,6 +196,8 @@ async fn fake_mcp(State(fake): State<Arc<Mutex<Fake>>>, Json(request): Json<Valu
         let catalog = catalog();
         let mut names = vec![
             "list_courses",
+            "find_students",
+            "get_student_details",
             "get_course_attendance_view",
             "export_course_report",
             "reset_account_password",
@@ -170,6 +210,23 @@ async fn fake_mcp(State(fake): State<Arc<Mutex<Fake>>>, Json(request): Json<Valu
         let content = match name {
             "list_courses" => {
                 json!([{"id":COURSE,"name":"Demo Recitation","open":true,"email":"private@example.invalid"}])
+            }
+            "find_students" => json!({"total":1,"offset":0,"students":[{
+                "studentId":STUDENT,"name":"Demo Lina","active":true,"courses":[{
+                    "courseId":COURSE,"name":"Demo Recitation","active":true,"open":true,"enrollmentId":ENROLLMENT
+                }]
+            }]}),
+            "get_student_details" => {
+                assert_eq!(args["studentId"], STUDENT);
+                assert_eq!(args["courseId"], COURSE);
+                let summary = json!({"total":1,"present":0,"absent":1,"excused":0,"rate":0});
+                json!({
+                    "student":{"studentId":STUDENT,"name":"Demo Lina","email":"private@example.invalid"},
+                    "courses":[{"courseId":COURSE,"name":"Demo Recitation","active":true,"open":true,
+                        "enrollmentId":ENROLLMENT,"attendanceSummary":summary}],
+                    "attendance":[{"date":DATE,"courseId":COURSE,"courseName":"Demo Recitation","inferred":true,"status":"absent"}],
+                    "attendanceSummary":summary,"notes":[{"text":"PRIVATE_NOTE"}]
+                })
             }
             "get_course_attendance_view" => json!({
                 "course":{"id":COURSE,"name":"Demo Recitation","open":true},
@@ -269,7 +326,7 @@ async fn dated_followups_reread_current_scope_and_preserve_context_for_the_model
     .await?;
     assert!(first.text.contains(DATE));
     assert!(first.text.contains("Demo Lina: Absent"));
-    assert!(!first.text.contains("Incorrect model prose"));
+    assert!(first.text.contains("Absent: 1"));
     let second = turn(&agent, &auth, "طيب ويوم ٢٠٢٦-١١-٢٤؟").await?;
     assert!(second.text.contains("2026-11-24"));
     assert!(second.text.contains("Demo Lina: غائب"));
@@ -278,7 +335,7 @@ async fn dated_followups_reread_current_scope_and_preserve_context_for_the_model
         assert_eq!(
             calls
                 .iter()
-                .filter(|(name, _)| name != "catalog")
+                .filter(|(name, _)| name != "catalog" && name != "model")
                 .map(|(name, _)| name.as_str())
                 .collect::<Vec<_>>(),
             [
@@ -289,8 +346,7 @@ async fn dated_followups_reread_current_scope_and_preserve_context_for_the_model
             ]
         );
     }
-    // The scoped attendance reads need no model. A subsequent model-assisted
-    // request still receives the earlier questions and no raw session data.
+    // The next turn can refer to earlier questions without replaying the rows.
     turn(
         &agent,
         &auth,
@@ -303,14 +359,70 @@ async fn dated_followups_reread_current_scope_and_preserve_context_for_the_model
             .iter()
             .filter(|(name, _)| name == "model")
             .any(|(_, body)| {
-                body["input"].as_array().unwrap().iter().any(|message| {
-                    message["content"].as_str().is_some_and(|text| {
-                        text.contains("Who was absent") && text.contains("طيب ويوم")
-                    })
-                })
+                let input = body["input"].to_string();
+                input.contains("Who was absent")
+                    && input.contains("طيب ويوم")
+                    && input.contains("as XLSX")
+                    && !input.contains(OLD_EVENT)
             })
     );
     server.abort();
+    Ok(())
+}
+
+#[tokio::test]
+async fn student_report_delivers_only_plain_text_and_preserves_feedback() -> Result<()> {
+    let (auth, agent, fake, server) = server().await?;
+    let access = AssistantAccess::verify(&auth, CHAT).await?;
+    let (answer, feedback) = agent
+        .respond(
+            &auth,
+            CHAT,
+            STUDENT_QUESTION,
+            Language::En,
+            WORKER_EPOCH,
+            access,
+        )
+        .await?;
+    server.abort();
+    assert!(feedback.is_some());
+    assert!(answer.document.is_none() && answer.rows.is_empty());
+    for label in ["Demo Lina", "Demo Recitation", DATE, "غائب"] {
+        assert!(answer.text.contains(label), "missing {label}");
+    }
+    for private in [
+        STUDENT,
+        ENROLLMENT,
+        COURSE,
+        "PRIVATE_NOTE",
+        "private@example.invalid",
+        "<",
+    ] {
+        assert!(!answer.text.contains(private));
+    }
+    let context = auth
+        .get::<Value>(&key("context", CHAT))?
+        .unwrap()
+        .to_string();
+    assert!(!context.contains("<article") && !context.contains(DATE));
+    let fake = fake.lock().unwrap();
+    assert!(fake.writes.is_empty());
+    let calls: Vec<_> = fake
+        .requests
+        .iter()
+        .map(|(name, _)| name.as_str())
+        .filter(|name| *name != "catalog")
+        .collect();
+    assert_eq!(
+        calls,
+        [
+            "model",
+            "find_students",
+            "model",
+            "get_student_details",
+            "model"
+        ]
+    );
     Ok(())
 }
 
@@ -480,8 +592,17 @@ async fn telegram_renders_navigation_and_uses_shared_private_input_reply() -> Re
     let private = turn(&agent, &auth, "password: synthetic").await?;
     assert!(private.text.contains("leave out any private links"));
     let calls = &fake.lock().unwrap().requests;
-    assert!(!calls.is_empty());
-    assert!(calls.iter().all(|(name, _)| name == "catalog"));
+    assert_eq!(calls.iter().filter(|(name, _)| name == "model").count(), 1);
+    assert!(
+        calls
+            .iter()
+            .all(|(name, _)| name == "catalog" || name == "model")
+    );
+    assert!(
+        calls
+            .iter()
+            .all(|(_, arg)| !arg.to_string().contains("password: synthetic"))
+    );
     server.abort();
     Ok(())
 }

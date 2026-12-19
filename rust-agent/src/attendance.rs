@@ -150,6 +150,15 @@ pub(super) async fn list_courses(
             return Reply::Answer(unavailable(lang).into());
         }
     };
+    course_list_reply(&results, lang)
+}
+
+pub(super) fn render_courses(raw: &Value, lang: Language) -> Option<Reply> {
+    let courses: Vec<Course> = serde_json::from_value(raw.clone()).ok()?;
+    Some(course_list_reply(&courses, lang))
+}
+
+fn course_list_reply(results: &[Course], lang: Language) -> Reply {
     if results.is_empty() {
         return reply(lang, "No courses available.", "لا توجد دورات متاحة.");
     }
@@ -752,9 +761,19 @@ pub(super) fn verify_read(args: &Value, raw: &Value) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn render(raw: &Value, lang: Language) -> Option<String> {
+pub(super) fn render(raw: &Value, view: &str, lang: Language) -> Option<String> {
     let data = Session::parse(raw).ok()?;
-    Some(render_session(&data, lang))
+    if view == "all" {
+        return Some(render_session(&data, lang));
+    }
+    let intent = Attendance {
+        status: match view {
+            "totals" => None,
+            _ => Some(serde_json::from_value(json!(view)).ok()?),
+        },
+        ..Default::default()
+    };
+    Some(filtered_session(&data, &intent, lang))
 }
 
 fn render_session(data: &Session, lang: Language) -> String {

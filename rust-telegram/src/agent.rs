@@ -363,13 +363,15 @@ impl Agent {
         let _guard = STATE.lock().map_err(|_| "agent state lock failed")?;
         backend.finish()?;
         let feedback = if !wartaq_agent::has_private_input(question) {
-            let feedback = matches!(reply, Reply::Answer(_) | Reply::Guidance { .. }).then(|| {
-                AnswerFeedback {
-                    grant: grant.clone(),
-                    intent: observation.intent.clone(),
-                    signal: observation.signal.clone(),
-                    locale: lang,
-                }
+            let feedback = matches!(
+                reply,
+                Reply::Answer(_) | Reply::Widget { .. } | Reply::Guidance { .. }
+            )
+            .then(|| AnswerFeedback {
+                grant: grant.clone(),
+                intent: observation.intent.clone(),
+                signal: observation.signal.clone(),
+                locale: lang,
             });
             QualityEvent::new(observation).log();
             feedback
@@ -377,7 +379,7 @@ impl Agent {
             None
         };
         if context == original
-            && let Reply::Answer(text) = reply
+            && let Reply::Answer(text) | Reply::Widget { text, .. } = reply
         {
             return Ok((screen(text), feedback));
         }
@@ -393,7 +395,7 @@ impl Agent {
                     .set(&context_key, &context, expiry + CONTEXT_TTL)?;
                 Ok((screen(telegram), feedback))
             }
-            Reply::Answer(text) => {
+            Reply::Answer(text) | Reply::Widget { text, .. } => {
                 auth.store
                     .set(&context_key, &context, expiry + CONTEXT_TTL)?;
                 Ok((screen(text), feedback))

@@ -245,6 +245,7 @@ integration(
       await client.connect(transport)
       const tools = (await client.listTools()).tools.map(({ name }) => name)
       expect(client.getInstructions()).toContain('list_courses')
+      expect(client.getInstructions()).toContain('get_student_details')
       expect(tools).toContain('get_course_attendance_view')
       expect(tools).not.toContain('get_course_workflow')
       expect(tools).not.toContain('get_notebook_history')
@@ -255,6 +256,24 @@ integration(
       })
       expect(JSON.stringify(matches.content)).toContain(studentId)
       expect(JSON.stringify(matches.content)).not.toContain(peerId)
+      const readData = async (name: string, args: Record<string, string>) => {
+        const reply = await client.callTool({ name, arguments: args })
+        expect(reply.isError).not.toBe(true)
+        const [item] = z.array(z.object({ text: z.string() })).parse(reply.content)
+        return JSON.parse(item.text)
+      }
+      const roster = await readData('find_students', {})
+      expect(roster.students).toMatchObject([
+        { studentId, courses: [{ courseId, enrollmentId, name: 'MCP course', active: true }] },
+      ])
+      expect(
+        (await client.callTool({ name: 'get_student_details', arguments: { studentId: peerId } }))
+          .isError,
+      ).toBe(true)
+      const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Damascus' })
+      const before = today.format(new Date())
+      const current = await readData('get_course_attendance_view', { courseId })
+      expect([before, today.format(new Date())]).toContain(current.date)
       // Pending invitees can open setup in their browser and then keep using the original grant.
       await pool.query(
         'UPDATE app_accounts SET invitation_request_id = $2, invitation_requires_setup = true WHERE auth_user_id = $1',
@@ -360,6 +379,29 @@ integration(
         arguments: { courseId, date: attendance.payload.date },
       })
       expect(JSON.stringify(sessionView.content)).toContain(attendance.id)
+      const day = attendance.payload.date
+      const attendanceHistory = await readData('get_student_details', {
+        studentId,
+        courseId,
+        from: day,
+        through: day,
+      })
+      expect(attendanceHistory.attendance).toMatchObject([
+        { courseId, date: day, status: 'present', inferred: false, eventId: attendance.id },
+      ])
+      expect(attendanceHistory.attendanceSummary).toEqual({
+        present: 1,
+        absent: 0,
+        excused: 0,
+        total: 1,
+        rate: 100,
+      })
+      expect(attendanceHistory.courses[0].attendanceSummary).toEqual(
+        attendanceHistory.attendanceSummary,
+      )
+      const empty = await readData('get_student_details', { studentId, through: '2026-11-18' })
+      expect(empty.attendance).toEqual([])
+      expect(empty.attendanceSummary).toMatchObject({ total: 0, rate: null })
       expect(
         (await pool.query('SELECT id FROM events WHERE student_id = $1', [studentId])).rowCount,
       ).toBe(2)

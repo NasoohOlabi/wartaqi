@@ -83,6 +83,7 @@ impl Backend for FakeBackend {
     async fn call(&self, name: &str, args: Value) -> Result<Value> {
         self.called.lock().unwrap().push(name.into());
         match name {
+            "get_account" => Ok(json!({"account":{"name":"Demo Teacher","role":"teacher"}})),
             "get_my_attendance" => Ok(json!({"attendance":[{"date": DATE,"status":"excused"}]})),
             "list_courses" => Ok(json!([{
                 "id": COURSE, "name": "Demo Course", "open": true,
@@ -96,6 +97,41 @@ impl Backend for FakeBackend {
                     "name": "Demo Student", "status": "unmarked",
                 }],
             })),
+            "find_students" if args["query"] == "Demo" && args.get("courseId").is_none() => {
+                Ok(json!({
+                    "students":[
+                        {"studentId":STUDENT,"name":"Demo Student","courses":[{"courseId":COURSE,"name":"Demo Course","active":true}]},
+                        {"studentId":"10000000-0000-4000-8000-000000000008","name":"Demo Peer","courses":[{"courseId":CLOSED_COURSE,"name":"Other Course","active":true}]}
+                    ], "total":2
+                }))
+            }
+            "find_students" => Ok(json!({
+                "students":[{"studentId":STUDENT,"name":"Demo Student","phone":"protected@example.invalid",
+                    "courses":[{"courseId":COURSE,"enrollmentId":ENROLLMENT,"name":"Demo Course","open":true,"active":true,"level":"A"}]}],
+                "total":1,
+            })),
+            "get_student_details" => {
+                assert_eq!(args["studentId"], STUDENT);
+                let mut marks = vec![
+                    json!({"date":DATE,"status":"present","courseId":COURSE,"courseName":"Demo Course",
+                        "inferred":false,"note":"HIDDEN_ATTENDANCE_NOTE"}),
+                    json!({"date":"2026-11-20","status":"excused","courseId":COURSE,
+                        "courseName":"Demo Course","inferred":false}),
+                ];
+                let summary = if args["from"] == DATE {
+                    marks.truncate(1);
+                    json!({"present":1,"absent":0,"excused":0,"total":1,"rate":100})
+                } else {
+                    json!({"present":1,"absent":0,"excused":1,"total":2,"rate":50})
+                };
+                Ok(json!({
+                    "student":{"studentId":STUDENT,"name":"Demo Student","phone":"protected@example.invalid"},
+                    "courses":[{"courseId":COURSE,"enrollmentId":ENROLLMENT,"name":"Demo Course","active":true,
+                        "attendanceSummary":summary}],
+                    "attendance":marks,"attendanceSummary":summary,
+                    "notes":[{"text":"HIDDEN_NOTE","date":DATE,"studentId":STUDENT}],
+                }))
+            }
             "sync_attendance" => Err("response lost after dispatch".into()),
             _ => panic!("unexpected backend call: {name}"),
         }
@@ -130,7 +166,11 @@ async fn mock_model(
         })
     };
     let next = match question {
-        COMPLEX_REPORT | NO_EVIDENCE if turns.last().unwrap()["type"] != "function_call_output" => {
+        COMPLEX_REPORT | NO_EVIDENCE
+            if !turns
+                .iter()
+                .any(|item| item["type"] == "function_call_output") =>
+        {
             proposal("list_courses", json!({}))
         }
         COMPLEX_REPORT => {
@@ -139,7 +179,7 @@ async fn mock_model(
             if result.is_array() {
                 proposal(
                     "get_course_attendance_view",
-                    json!({"courseId": COURSE, "date": "2026-11-21", "view":"overview"}),
+                    json!({"courseId": COURSE, "date": DATE, "view":"session"}),
                 )
             } else {
                 assert_eq!(result["date"], DATE);
@@ -147,6 +187,7 @@ async fn mock_model(
             }
         }
         NO_EVIDENCE => response_text("The attendance rate is 90 percent."),
+        "How do I take attendance?" => proposal("show_guidance", json!({"topic":"attendance"})),
         question if question.starts_with("Use the current authorized lookup") => {
             response_text("Still 90 percent, without a lookup.")
         }
@@ -208,7 +249,7 @@ async fn model_cannot_dispatch_unknown_protected_or_malformed_tools() -> Result<
     }
     assert!(backend.calls().is_empty());
     let requests = requests.lock().unwrap();
-    assert_eq!(requests.len(), 3);
+    assert_eq!(requests.len(), 5);
     for request in &*requests {
         let definitions = request["tools"].to_string();
         assert!(definitions.contains("find_students"));
@@ -235,7 +276,7 @@ async fn read_context_is_filtered_and_cannot_authorize_a_write() -> Result<()> {
             &mut context,
         )
         .await?;
-    assert!(matches!(reply, Reply::Answer(text) if text.contains("Demo Course")));
+    assert!(matches!(reply, Reply::Answer(text) if !text.contains("Injected rename")));
     assert_eq!(backend.calls(), ["list_courses"]);
     let requests = requests.lock().unwrap();
     assert_eq!(requests.len(), 2);
@@ -250,9 +291,378 @@ async fn read_context_is_filtered_and_cannot_authorize_a_write() -> Result<()> {
         context.turns,
         ["Create a course", "Which course can I open?"]
     );
+    assert!(!serde_json::to_string(&context)?.contains("Demo Course"));
+    assert_eq!(serde_json::to_value(&context)?["labels"], json!({}));
+    server.abort();
+    Ok(())
+}
+
+fn response_call(id: &str, name: &str, arguments: &str) -> Value {
+    json!({"type":"function_call","call_id":id,"name":name,"arguments":arguments})
+}
+
+async fn scripted_responses(
+    outputs: Vec<Vec<Value>>,
+) -> Result<(Agent, ModelFixture, tokio::task::JoinHandle<()>)> {
+    let requests = ModelFixture::default();
+    let captured = requests.clone();
+    let router = Router::new().route(
+        "/v1/responses",
+        post(move |Json(input): Json<Value>| {
+            let captured = captured.clone();
+            let outputs = outputs.clone();
+            async move {
+                let mut captured = captured.lock().unwrap();
+                let output = outputs
+                    .get(captured.len())
+                    .expect("unexpected fixture request");
+                captured.push(input);
+                Json(json!({"status":"completed","output":output,
+                "usage":{"input_tokens":11,"output_tokens":5,"total_tokens":16}}))
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let agent = Agent::with_openai_fixture(listener.local_addr()?, "gpt-6.2-sol")?;
+    let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    Ok((agent, requests, server))
+}
+
+#[tokio::test]
+async fn arabic_named_attendance_recovers_invalid_reads_and_returns_a_private_report() -> Result<()>
+{
+    let details = json!({"studentId":STUDENT,"courseId":COURSE}).to_string();
+    let (agent, requests, server) = scripted_responses(vec![
+        vec![response_call("malformed", "find_students", "{")],
+        vec![
+            response_call("search", "find_students", r#"{"query":"Demo Student"}"#),
+            response_call("courses", "list_courses", "{}"),
+        ],
+        vec![response_call(
+            "bad_details",
+            "get_student_details",
+            r#"{"studentId":"invalid"}"#,
+        )],
+        vec![response_call("details", "get_student_details", &details)],
+        vec![response_call(
+            "show_history",
+            "render_student_attendance",
+            "{}",
+        )],
+    ])
+    .await?;
+    let backend = FakeBackend::new(&[
+        "find_students",
+        "list_courses",
+        "get_student_details",
+        "sync_attendance",
+    ]);
+    let mut context = Context::default();
+    let (reply, observed) = agent
+        .respond_observed(
+            &backend,
+            "بدي حضور Demo Student",
+            Language::En,
+            &mut context,
+        )
+        .await?;
+    let Reply::Widget { text, html } = reply else {
+        panic!("expected student history")
+    };
+    assert!(text.contains("Demo Student") && html.contains(DATE) && html.contains("2026-11-20"));
+    assert_eq!(observed.signal, "ok");
+    assert_eq!(observed.version, "wartaq_agent_v4");
+    assert_eq!(observed.requests, 5);
+    assert_eq!(observed.metered_requests, 5);
+    assert_eq!(observed.tokens, Some(80));
+    assert!(observed.features.contains(&"report".into()));
     assert_eq!(
-        context.labels.get(COURSE).map(String::as_str),
-        Some("Demo Course")
+        backend.calls(),
+        ["find_students", "list_courses", "get_student_details"]
+    );
+    let requests = requests.lock().unwrap();
+    let first = requests[0]["input"][0]["content"].as_str().unwrap();
+    assert!(first.contains("Reply briefly in Arabic") && first.contains("Asia/Damascus"));
+    assert!(first.contains("بدي حضور ليان"));
+    let first_tools = requests[0]["tools"].to_string();
+    assert!(first_tools.contains("get_student_details"));
+    assert!(!first_tools.contains("sync_attendance") && !first_tools.contains("render_html"));
+    assert_eq!(requests[0]["parallel_tool_calls"], true);
+    let repaired = requests[1]["input"].as_array().unwrap();
+    assert!(
+        repaired
+            .iter()
+            .any(|item| item["type"] == "function_call_output"
+                && item["call_id"] == "malformed"
+                && item["output"].to_string().contains("Invalid arguments"))
+    );
+    let replayed = requests[2]["input"].as_array().unwrap();
+    for id in ["search", "courses"] {
+        assert!(
+            replayed
+                .iter()
+                .any(|item| item["type"] == "function_call" && item["call_id"] == id)
+        );
+        assert!(
+            replayed
+                .iter()
+                .any(|item| item["type"] == "function_call_output" && item["call_id"] == id)
+        );
+    }
+    let final_input = requests[4]["input"].to_string();
+    assert!(final_input.contains("attendanceSummary") && final_input.contains(DATE));
+    for private in ["HIDDEN_", "protected@example.invalid"] {
+        assert!(!final_input.contains(private));
+        assert!(!html.contains(private));
+    }
+    let saved = serde_json::to_string(&context)?;
+    for item in [DATE, STUDENT, "attendanceSummary", "<table", "متاح"] {
+        assert!(!saved.contains(item));
+    }
+    server.abort();
+    Ok(())
+}
+
+#[tokio::test]
+async fn arabic_clarification_and_bare_course_name_resolve_the_student_after_reload() -> Result<()>
+{
+    let question = "بدي سجل حضور Demo";
+    let clarification = "أي دورة تقصد: Demo Course أو Other Course؟";
+    let (agent, requests, server) = scripted_responses(vec![
+        vec![response_call(
+            "lookup",
+            "find_students",
+            r#"{"query":"Demo"}"#,
+        )],
+        vec![response_text(clarification)],
+        vec![response_call("courses", "list_courses", "{}")],
+        vec![response_call(
+            "scoped",
+            "find_students",
+            &json!({"query":"Demo","courseId":COURSE}).to_string(),
+        )],
+        vec![response_call(
+            "details",
+            "get_student_details",
+            &json!({"studentId":STUDENT,"courseId":COURSE}).to_string(),
+        )],
+        vec![response_call("show", "render_student_attendance", "{}")],
+    ])
+    .await?;
+    let backend = FakeBackend::new(&[
+        "find_students",
+        "list_courses",
+        "get_student_details",
+        "sync_attendance",
+    ]);
+    let mut context = Context::default();
+    let (reply, first) = agent
+        .respond_observed(&backend, question, Language::En, &mut context)
+        .await?;
+    assert!(matches!(reply, Reply::Answer(text) if text == clarification));
+    assert_eq!(first.signal, "clarification");
+    assert!(!first.features.iter().any(|f| f == "write_requested"));
+    context = serde_json::from_slice(&serde_json::to_vec(&context)?)?;
+    let (reply, second) = agent
+        .respond_observed(&backend, "Demo Course", Language::En, &mut context)
+        .await?;
+    assert!(matches!(reply, Reply::Widget { text, html }
+        if text.contains("Demo Student") && text.contains("50%") && html.contains("نسبة الحضور")));
+    assert_eq!(second.signal, "ok");
+    assert!(second.features.contains(&"followup".to_owned()));
+    assert_eq!(
+        backend.calls(),
+        [
+            "find_students",
+            "list_courses",
+            "find_students",
+            "get_student_details"
+        ]
+    );
+    let requests = requests.lock().unwrap();
+    let replayed = requests[2]["input"].to_string();
+    assert!(replayed.contains(question) && replayed.contains(clarification));
+    assert!(!replayed.contains(STUDENT) && !replayed.contains("Demo Peer"));
+    assert!(context.clarification.is_none());
+    server.abort();
+    Ok(())
+}
+
+#[tokio::test]
+async fn terse_followup_sees_english_clarification_and_reads_current_records() -> Result<()> {
+    let prompt = "Which student named Demo did you mean?";
+    let question = json!({"question":prompt}).to_string();
+    let details = json!({"studentId":STUDENT,"from":DATE,"through":DATE}).to_string();
+    let (agent, requests, server) = scripted_responses(vec![
+        vec![response_call("clarify", "ask_clarification", &question)],
+        vec![response_call(
+            "lookup",
+            "find_students",
+            r#"{"query":"Demo Student"}"#,
+        )],
+        vec![response_call("read", "get_student_details", &details)],
+        vec![response_text("Demo Student was present on 2026-11-23.")],
+        vec![response_call(
+            "unavailable",
+            "render_html",
+            r#"{"summary":"Made up","html":"<p>Present</p>"}"#,
+        )],
+    ])
+    .await?;
+    let backend = FakeBackend::new(&["find_students", "get_student_details"]);
+    let mut context = Context::default();
+    let first = format!("Did Demo attend on {DATE}?");
+    let reply = agent
+        .respond(&backend, &first, Language::En, &mut context)
+        .await?;
+    assert!(matches!(reply, Reply::Answer(text) if text == prompt));
+    context = serde_json::from_slice(&serde_json::to_vec(&context)?)?;
+    let reply = agent
+        .respond(&backend, "Demo Student", Language::En, &mut context)
+        .await?;
+    assert!(matches!(reply, Reply::Answer(text) if text.contains("was present")));
+    let reply = agent
+        .respond(&backend, "Show it as a table", Language::En, &mut context)
+        .await?;
+    assert!(matches!(reply, Reply::Answer(text) if !text.contains("Made up")));
+    assert_eq!(backend.calls(), ["find_students", "get_student_details"]);
+    let requests = requests.lock().unwrap();
+    let input = requests[1]["input"].as_array().unwrap();
+    assert!(
+        input
+            .iter()
+            .any(|item| item["role"] == "assistant" && item["content"] == prompt)
+    );
+    assert!(input.iter().any(|item| {
+        item["content"]
+            .as_str()
+            .is_some_and(|text| text.contains(DATE))
+    }));
+    assert!(!requests[4]["input"].to_string().contains("was present"));
+    assert!(!requests[4]["tools"].to_string().contains("render_html"));
+    server.abort();
+    Ok(())
+}
+
+#[tokio::test]
+async fn grounded_html_stays_local_and_write_batches_do_not_dispatch() -> Result<()> {
+    let details = json!({"studentId":STUDENT}).to_string();
+    let html_args = json!({
+        "summary":"Demo Student was present.",
+        "html":"<table><tr><td data-status='present'>Present</td></tr></table><script>hidden</script>",
+    }).to_string();
+    let (agent, requests, server) = scripted_responses(vec![
+        vec![response_call("read", "get_student_details", &details)],
+        vec![response_call("render", "render_html", &html_args)],
+        vec![
+            response_call("lookup", "list_courses", "{}"),
+            response_call("write", "save_course", "{}"),
+        ],
+        vec![response_call("read", "get_student_details", &details)],
+        vec![response_text("I saved the updated attendance.")],
+        vec![response_text("The revision was successfully submitted.")],
+    ])
+    .await?;
+    let backend = FakeBackend::new(&["list_courses", "get_student_details", "save_course"]);
+    let mut context = Context::default();
+    let (reply, observed) = agent
+        .respond_observed(
+            &backend,
+            "Make an HTML report of Demo Student's attendance",
+            Language::En,
+            &mut context,
+        )
+        .await?;
+    assert!(matches!(reply, Reply::Widget { text, html }
+        if text == "Demo Student was present." && html.contains("data-status=\"present\"")
+            && !html.contains("hidden")));
+    assert_eq!(observed.tools, ["get_student_details"]);
+    let reply = agent
+        .respond(&backend, "Create a course", Language::En, &mut context)
+        .await?;
+    assert!(matches!(reply, Reply::Answer(text) if text.contains("No change has been saved")));
+    let reply = agent
+        .respond(
+            &backend,
+            "What is Demo Student's attendance rate?",
+            Language::En,
+            &mut context,
+        )
+        .await?;
+    assert!(
+        matches!(reply, Reply::Answer(text) if !text.contains("submitted") && !text.contains("saved"))
+    );
+    assert_eq!(
+        backend.calls(),
+        ["get_student_details", "get_student_details"]
+    );
+    let requests = requests.lock().unwrap();
+    assert_eq!(requests[2]["parallel_tool_calls"], false);
+    assert!(!requests[3]["tools"].to_string().contains("save_course"));
+    server.abort();
+    Ok(())
+}
+
+#[tokio::test]
+async fn custom_course_directory_uses_current_courses_without_exposing_write_tools() -> Result<()> {
+    let markup = json!({"summary":"Demo Course is open.",
+        "html":"<article><h3>Demo Course</h3><p>Open</p></article>"})
+    .to_string();
+    let (agent, requests, server) = scripted_responses(vec![
+        vec![response_call("list", "list_courses", "{}")],
+        vec![response_call("show", "render_html", &markup)],
+    ])
+    .await?;
+    let backend = FakeBackend::new(&["list_courses", "save_course"]);
+    let reply = agent
+        .respond(
+            &backend,
+            "Create an HTML card for my courses",
+            Language::En,
+            &mut Context::default(),
+        )
+        .await?;
+    assert!(matches!(reply, Reply::Widget { text, html }
+        if text == "Demo Course is open." && html.contains("<h3>Demo Course</h3>")));
+    assert_eq!(backend.calls(), ["list_courses"]);
+    let requests = requests.lock().unwrap();
+    assert!(!requests[0]["tools"].to_string().contains("render_html"));
+    assert!(!requests[1]["tools"].to_string().contains("save_course"));
+    assert!(
+        !requests[1]["input"]
+            .to_string()
+            .contains("private@example.invalid")
+    );
+    server.abort();
+    Ok(())
+}
+
+#[tokio::test]
+async fn account_information_cannot_ground_student_attendance() -> Result<()> {
+    let (agent, requests, server) = scripted_responses(vec![
+        vec![response_call("account", "get_account", "{}")],
+        vec![response_text(
+            "Demo Student was present 90 percent of the time.",
+        )],
+        vec![response_text("The attendance rate was 90 percent.")],
+    ])
+    .await?;
+    let backend = FakeBackend::new(&["get_account"]);
+    let (reply, observed) = agent
+        .respond_observed(
+            &backend,
+            "What is Demo Student's attendance rate?",
+            Language::En,
+            &mut Context::default(),
+        )
+        .await?;
+    assert!(matches!(reply, Reply::Answer(text) if !text.contains("90 percent")));
+    assert_eq!(observed.signal, "no_evidence");
+    assert_eq!(backend.calls(), ["get_account"]);
+    assert!(
+        !requests.lock().unwrap()[1]["tools"]
+            .to_string()
+            .contains("render_html")
     );
     server.abort();
     Ok(())
@@ -275,6 +685,9 @@ async fn student_attendance_record_is_a_read_in_both_languages() -> Result<()> {
     assert_eq!(backend.calls(), ["get_my_attendance", "get_my_attendance"]);
     assert!(requests_write("سجل غياب طالب"));
     assert!(requests_write("Record an absence"));
+    assert!(!requests_write(
+        "Create an inline HTML attendance widget for Demo"
+    ));
     Ok(())
 }
 
@@ -636,14 +1049,13 @@ async fn date_discovery_only_offers_recorded_courses_and_respects_explicit_looku
 }
 
 #[tokio::test]
-async fn website_prompts_use_the_same_verified_session_path_with_or_without_a_provider()
--> Result<()> {
-    let (configured, requests, server) = model_fixture().await?;
+async fn website_prompts_use_the_verified_session_path_without_a_provider() -> Result<()> {
     let yesterday = intent::damascus_date(chrono::Utc::now())
         .pred_opt()
         .unwrap()
         .to_string();
-    for agent in [Agent::without_model(), configured] {
+    {
+        let agent = Agent::without_model();
         let backend = Sessions::new();
         let mut context = Context::default();
         let prompt = ask(&agent, &backend, REPORT_REQUEST, &mut context).await?;
@@ -718,8 +1130,6 @@ async fn website_prompts_use_the_same_verified_session_path_with_or_without_a_pr
             ]
         );
     }
-    assert!(requests.lock().unwrap().is_empty());
-    server.abort();
     Ok(())
 }
 
@@ -844,16 +1254,13 @@ async fn model_needs_relevant_evidence_for_complex_attendance_answers() -> Resul
     ]);
     let mut context = Context::default();
     let fallback = ask(&agent, &backend, NO_EVIDENCE, &mut context).await?;
-    assert!(fallback.contains("For a session lookup, give one course and date"));
+    assert!(fallback.contains("couldn't verify"));
     assert!(!fallback.contains("Demo Course") && !fallback.contains("90 percent"));
     assert_eq!(backend.calls(), ["list_courses"]);
 
     let answer = ask(&agent, &backend, COMPLEX_REPORT, &mut context).await?;
     assert_eq!(answer, "The selected session has an unmarked student.");
-    assert!(matches!(
-        context.attendance.as_ref().and_then(|a| a.course.as_ref()),
-        Some(intent::CourseRef::Selected(id)) if id == COURSE
-    ));
+    assert!(context.attendance.is_none());
     assert_eq!(
         backend.calls(),
         ["list_courses", "list_courses", "get_course_attendance_view"]
@@ -885,7 +1292,7 @@ fn report_keeps_complete_rows_and_notice_at_the_reply_budget() {
     let long = format!("Demo {}", "ن".repeat(195));
     let rows = vec![json!({"name":long,"status":"present"}); 30];
     let raw = json!({"course":{"id": COURSE, "name":"Demo Course", "open":true},"date":DATE,"session":rows});
-    let text = attendance::render(&raw, Language::En).unwrap();
+    let text = attendance::render(&raw, "all", Language::En).unwrap();
     let lines: Vec<_> = text.lines().collect();
     assert!(text.encode_utf16().count() <= 3500);
     assert_eq!(lines.last(), Some(&"Open Attendance to see the rest."));
@@ -1184,7 +1591,7 @@ async fn signed_out_or_withdrawn_access_blocks_even_built_in_replies() -> Result
     assert!(requests.lock().unwrap().is_empty());
     assert!(backend.calls().is_empty());
     assert_eq!(context.turns.len(), 0);
-    assert!(context.labels.is_empty());
+    assert!(context.clarification.is_none());
     server.abort();
     Ok(())
 }
@@ -1216,9 +1623,9 @@ async fn private_messages_skip_inference_and_web_help_uses_site_navigation() -> 
     assert!(
         matches!(help, Reply::Guidance { site, telegram } if site.contains("open Attendance") && !site.contains("/menu") && telegram.contains("/menu"))
     );
-    assert!(requests.lock().unwrap().is_empty());
+    assert_eq!(requests.lock().unwrap().len(), 1);
     assert!(backend.calls().is_empty());
-    assert!(context.turns.is_empty());
+    assert_eq!(context.turns, ["How do I take attendance?"]);
     server.abort();
     Ok(())
 }

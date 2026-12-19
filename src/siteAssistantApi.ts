@@ -11,6 +11,7 @@ const answerFeedback = {
   feedbackId: z.uuid().optional(),
   rating: assistantRatingSchema.optional(),
 }
+const answerHtml = z.string().optional().catch(undefined)
 
 const assistantChatSchema = z.object({
   id: z.uuid(),
@@ -21,12 +22,15 @@ const assistantChatSchema = z.object({
   archived: z.boolean(),
   revision: z.number().int().positive(),
 })
-const assistantChatMessageSchema = z.object({
-  kind: z.enum(['question', 'answer', 'proposal', 'report']),
+const savedMessage = z.object({
   text: z.string(),
   at: assistantTimestamp,
   ...answerFeedback,
 })
+const assistantChatMessageSchema = z.discriminatedUnion('kind', [
+  savedMessage.extend({ kind: z.literal('answer'), html: answerHtml }),
+  savedMessage.extend({ kind: z.enum(['question', 'proposal', 'report']) }),
+])
 const assistantChatListSchema = z.object({ chats: z.array(assistantChatSchema) })
 const assistantChatChangeSchema = z.object({ chat: assistantChatSchema })
 const assistantChatOpenSchema = assistantChatChangeSchema.extend({
@@ -46,6 +50,7 @@ const assistantSavedTurnSchema = z.object({ chat: assistantChatSchema.optional()
 const assistantAnswerSchema = assistantSavedTurnSchema.extend({
   kind: z.literal('answer'),
   text: z.string().min(1),
+  html: answerHtml,
   ...answerFeedback,
 })
 const assistantApprovalSchema = assistantSavedTurnSchema.extend({

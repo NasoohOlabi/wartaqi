@@ -1,5 +1,7 @@
 import { ChevronDown, ChevronUp } from 'lucide-react'
-import { useId, useState } from 'react'
+import { useId, useMemo, useState } from 'react'
+import { AssistantReport } from './AssistantReport'
+import { reportMarkup } from './assistantReportMarkup'
 import {
   attendanceStatuses,
   attendanceStatusLabels,
@@ -185,13 +187,16 @@ function SessionAttendance({ answer, language }: { answer: SessionAnswer; langua
   )
 }
 
-export function AssistantAnswer({ text }: { text: string }) {
+export function AssistantAnswer({ text, html }: { text: string; html?: string }) {
   const { language } = useLanguage()
-  const session = parseSessionAnswer(text)
+  const report = useMemo(() => reportMarkup(html, language), [html, language])
+  const session = report ? undefined : parseSessionAnswer(text)
 
   return (
     <div className="assistant-answer">
-      {session ? (
+      {report ? (
+        <AssistantReport content={report} language={language} />
+      ) : session ? (
         <SessionAttendance key={text} answer={session} language={language} />
       ) : (
         <ProseAnswer text={text} />

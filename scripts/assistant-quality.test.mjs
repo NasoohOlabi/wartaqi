@@ -76,6 +76,23 @@ test('distinguishes upstream rate limits from failures to understand the request
   assert.equal(report.current_24h.all.failures, 2)
 })
 
+test('accepts student report metadata on both channels without admitting report contents', () => {
+  const report = {
+    version: 'wartaq_agent_v4',
+    tools: ['find_students', 'get_student_details'],
+    features: ['language_ar', 'student_reference', 'report'],
+    intent: 'attendance_report',
+  }
+  const [site] = parseWebsite(webOutput({ ...website, ...report }))
+  const bot = parseTelegram(wrapped({ ...telegram, ...report }))
+  assert.deepEqual(site.tools, report.tools)
+  assert.deepEqual(bot.features, report.features)
+  for (const extra of [{ html: '<p>Private</p>' }, { version: 'wartaq_agent_v99' }]) {
+    assert.throws(() => parseWebsite(webOutput({ ...website, ...report, ...extra })))
+    assert.throws(() => parseTelegram(wrapped({ ...telegram, ...report, ...extra })))
+  }
+})
+
 test('reports an unresolved Telegram attendance lookup without failing empty results or a first clarification', () => {
   const rows = [
     { version: 'wartaq_agent_v3', signal: 'no_evidence', tools: ['get_course_attendance_view'] },

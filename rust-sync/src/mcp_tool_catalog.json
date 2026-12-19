@@ -154,11 +154,11 @@
   },
   "find_students": {
     "name": "find_students",
-    "description": "Find accessible students by name, with optional status and course filters. Course filter includes active memberships only.",
+    "description": "Find accessible students and their courses. Omit query to browse. Filter by courseId for active students with active memberships in that course.",
     "inputSchema": {
       "type": "object",
       "properties": {
-        "query": { "type": "string", "maxLength": 200 },
+        "query": { "default": "", "type": "string", "maxLength": 200 },
         "status": { "default": "all", "type": "string", "enum": ["all", "active", "inactive"] },
         "courseId": {
           "type": "string",
@@ -168,7 +168,6 @@
         "offset": { "default": 0, "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
         "limit": { "default": 20, "type": "integer", "minimum": 1, "maximum": 50 }
       },
-      "required": ["query"],
       "$schema": "http://json-schema.org/draft-07/schema#"
     },
     "annotations": { "readOnlyHint": true },
@@ -176,7 +175,7 @@
   },
   "get_student_details": {
     "name": "get_student_details",
-    "description": "Get one accessible student profile, enrollments and effective attendance and notes. Optional course scopes attendance and selected level.",
+    "description": "Get a student profile, courses, notes and effective attendance with totals and percentages. Use courseId to scope attendance and level, and from and through for inclusive ISO date bounds.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -189,6 +188,16 @@
           "type": "string",
           "format": "uuid",
           "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "from": {
+          "type": "string",
+          "format": "date",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+        },
+        "through": {
+          "type": "string",
+          "format": "date",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
         }
       },
       "required": ["studentId"],
@@ -199,7 +208,7 @@
   },
   "get_course_attendance_view": {
     "name": "get_course_attendance_view",
-    "description": "Read a course session and its event IDs for sync_attendance. Overview includes the six most recent sessions, all-date totals and each student's presentThroughDate count through the requested day. Chart returns anonymous rows. Use none for historical unscoped records.",
+    "description": "Read a course session and its event IDs for sync_attendance. Date defaults to today in Damascus. Overview shows six sessions through that date, all-date totals and presentThroughDate. Chart shows anonymous all-date rows. Use none for historical unscoped records.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -225,7 +234,7 @@
         },
         "language": { "default": "en", "type": "string", "enum": ["en", "ar"] }
       },
-      "required": ["courseId", "date"],
+      "required": ["courseId"],
       "$schema": "http://json-schema.org/draft-07/schema#"
     },
     "annotations": { "readOnlyHint": true },

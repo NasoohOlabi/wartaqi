@@ -31,7 +31,7 @@ pub struct Observation {
 }
 
 // Keep this version in sync with changes to the agent's prompt.
-const VERSION: &str = "wartaq_agent_v3";
+const VERSION: &str = "wartaq_agent_v4";
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Signal {
@@ -154,7 +154,8 @@ impl Recorder {
             && (matches(
                 r"^(?:and|also|what about|how about|same|طيب|وماذا|ماذا عن|ونفس|كمان)\b",
                 &subject,
-            ) || correction
+            ) || (context.clarification.is_some() && question.split_whitespace().count() <= 3)
+                || correction
                 || intent::date_followup(question, today));
         let report = matches(r"\b(?:reports?|exports?)\b|تقارير|تقرير|تصدير", &subject);
         self.intent = if guidance {
@@ -256,7 +257,9 @@ impl Recorder {
     }
 
     pub(super) fn help(&mut self) {
-        self.route = "help";
+        if self.provider == "none" {
+            self.route = "help";
+        }
         if self.intent == "unknown" {
             self.intent = "help";
         }
@@ -333,18 +336,10 @@ impl Recorder {
         }
     }
 
-    pub(super) fn intent(&self) -> &'static str {
-        self.intent
-    }
-
-    pub(super) fn is_followup(&self) -> bool {
-        self.features.contains(&"followup")
-    }
-
     pub(super) fn finish(mut self, reply: &Reply) -> Observation {
         match reply {
             Reply::Approval { .. } => self.features.push("approval"),
-            Reply::Report(_) => self.features.push("report"),
+            Reply::Report(_) | Reply::Widget { .. } => self.features.push("report"),
             Reply::Answer(_) | Reply::Guidance { .. } => {}
         }
         Observation {
@@ -484,7 +479,7 @@ mod tests {
             StatusCode::OK,
             json!({
                 "status": "completed",
-                "output": [{"type":"function_call", "call_id":"private-call-id",
+                "output": [{"type":"function_call", "call_id":format!("private-call-{name}-{tokens}"),
                     "name":name,"arguments":args.to_string()}],
                 "usage": {"total_tokens": tokens}
             }),
@@ -495,7 +490,7 @@ mod tests {
     async fn observes_executed_tools_and_usage_without_private_content() -> Result<()> {
         let (agent, calls, server) = model(vec![
             call("list_courses", json!({}), 17),
-            answer("Private Answer Marker", 31),
+            call("show_lookup", json!({}), 31),
         ])
         .await?;
         let question = "List my courses, Private Question Marker";
@@ -510,7 +505,7 @@ mod tests {
             )
             .await?;
         server.abort();
-        assert!(matches!(reply, Reply::Answer(text) if text == "Private Answer Marker"));
+        assert!(matches!(reply, Reply::Answer(text) if text.contains("Private Course Marker")));
         assert_eq!(calls.load(Ordering::Relaxed), 2);
         assert_eq!(observed.route, "inference");
         assert_eq!(observed.provider, "openai");
@@ -526,7 +521,7 @@ mod tests {
             "Private Answer Marker",
             "private-model-marker",
             "untrusted-model-marker",
-            "private-call-id",
+            "private-call-list_courses-17",
             "fixture-key",
             "10000000-0000-4000-8000-000000000001",
         ] {
@@ -582,12 +577,6 @@ mod tests {
                 "ما هي أول دورة بدأت؟",
                 "rate_limited",
                 "بلغت خدمة الذكاء الاصطناعي حدّ الاستخدام.",
-            ),
-            (
-                StatusCode::OK,
-                "Which course started first?",
-                "provider_failure",
-                "The AI service is temporarily unavailable.",
             ),
             (
                 StatusCode::SERVICE_UNAVAILABLE,
@@ -679,34 +668,43 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn course_list_is_local_but_course_details_still_reach_inference() -> Result<()> {
+    async fn ordinary_course_listing_uses_inference_and_keeps_exact_outage_fallback() -> Result<()>
+    {
         let (agent, calls, server) = model(vec![
             call("list_courses", json!({}), 12),
+            call("show_lookup", json!({}), 11),
             (StatusCode::TOO_MANY_REQUESTS, json!({})),
         ])
         .await?;
         let backend = Fixture {
             names: &["list_courses", "get_course_attendance_view"],
         };
-        for (question, expected) in [
-            ("List my courses, please!", "Private Course Marker — Open"),
-            ("List courses", "Private Course Marker — Open"),
-            (
-                "Please list the available courses.",
-                "Private Course Marker — Open",
-            ),
-            ("اعرض دوراتي؟", "Private Course Marker — مفتوحة"),
-            ("اعرض الدورات", "Private Course Marker — مفتوحة"),
-        ] {
-            let (reply, observed) = agent
-                .respond_observed(&backend, question, Language::En, &mut Context::default())
-                .await?;
-            assert!(matches!(reply, Reply::Answer(answer) if answer == expected));
-            assert_eq!(observed.signal, "ok");
-            assert_eq!(observed.route, "deterministic");
-            assert_eq!(observed.tools, ["list_courses"]);
-        }
-        assert_eq!(calls.load(Ordering::Relaxed), 0);
+        let (reply, observed) = agent
+            .respond_observed(
+                &backend,
+                "List courses",
+                Language::En,
+                &mut Context::default(),
+            )
+            .await?;
+        assert!(matches!(reply, Reply::Answer(answer) if answer.contains("Private Course Marker")));
+        assert_eq!(observed.route, "inference");
+        assert_eq!(observed.signal, "ok");
+        assert_eq!(observed.tools, ["list_courses"]);
+
+        let (reply, observed) = agent
+            .respond_observed(
+                &backend,
+                "اعرض الدورات",
+                Language::En,
+                &mut Context::default(),
+            )
+            .await?;
+        assert!(
+            matches!(reply, Reply::Answer(answer) if answer == "Private Course Marker — مفتوحة")
+        );
+        assert_eq!(observed.signal, "rate_limited");
+        assert_eq!(observed.tools, ["list_courses"]);
 
         let (reply, observed) = agent
             .respond_observed(
@@ -716,64 +714,69 @@ mod tests {
                 &mut Context::default(),
             )
             .await?;
-        server.abort();
-        assert!(
-            matches!(reply, Reply::Answer(answer) if answer.contains("I can still check attendance and list your courses.") && !answer.contains("Private Course Marker"))
-        );
+        assert!(matches!(reply, Reply::Answer(answer)
+            if answer.contains("I can still check attendance and list your courses.")
+                && !answer.contains("Private Course Marker")));
         assert_eq!(observed.signal, "rate_limited");
-        assert_eq!(observed.route, "inference");
-        assert_eq!(observed.tools, ["list_courses"]);
-        assert_eq!(calls.load(Ordering::Relaxed), 2);
+        assert!(observed.tools.is_empty());
+        assert_eq!(calls.load(Ordering::Relaxed), 4);
+        server.abort();
         Ok(())
     }
 
     #[tokio::test]
-    async fn clarifications_are_localized_scoped_and_exclude_untrusted_prose() -> Result<()> {
-        let (agent, calls, server) = model(vec![answer("ASK_COURSE", 9)]).await?;
-        let mut context = Context::default();
+    async fn clarifications_keep_the_models_question_and_flag_loops() -> Result<()> {
         let question = "اعرض أعلى درجات الطلاب";
-        let authorized = Fixture {
+        let clarification = "عن أي دورة بدك تعرف مين جاب أعلى علامة؟";
+        let (agent, calls, server) = model(vec![call(
+            "ask_clarification",
+            json!({"question": clarification}),
+            9,
+        )])
+        .await?;
+        let mut context = Context::default();
+        let backend = Fixture {
             names: &["get_course_workflow"],
         };
         let (reply, observed) = agent
-            .respond_observed(&authorized, question, Language::En, &mut context)
+            .respond_observed(&backend, question, Language::En, &mut context)
             .await?;
-        assert!(matches!(reply, Reply::Answer(text) if text == "أي دورة بدك شيّك عليها؟"));
+        assert!(matches!(reply, Reply::Answer(text) if text == clarification));
         assert_eq!(observed.signal, "clarification");
-        assert_eq!(calls.load(Ordering::Relaxed), 1);
+        assert_eq!(context.clarification.as_deref(), Some(clarification));
         let (_, observed) = agent
-            .respond_observed(&authorized, question, Language::En, &mut context)
+            .respond_observed(&backend, question, Language::En, &mut context)
             .await?;
         assert_eq!(observed.signal, "clarification_loop");
-        assert!(
-            observed
-                .features
-                .iter()
-                .any(|label| label == "repeated_question")
-        );
-        let (reply, _) = agent
+        assert!(observed.features.contains(&"repeated_question".into()));
+        assert!(observed.tools.is_empty());
+        assert_eq!(calls.load(Ordering::Relaxed), 2);
+        server.abort();
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn invalid_provider_output_does_not_trigger_outage_fallback() -> Result<()> {
+        let (agent, calls, server) =
+            model(vec![answer("The attendance rate is 90 percent.", 12)]).await?;
+        let backend = Fixture {
+            names: &["list_courses"],
+        };
+        let (reply, observed) = agent
             .respond_observed(
-                &Fixture {
-                    names: &["get_my_attendance"],
-                },
-                question,
-                Language::Ar,
+                &backend,
+                "List courses",
+                Language::En,
                 &mut Context::default(),
             )
             .await?;
         assert!(
-            matches!(reply, Reply::Answer(text) if text != "أي دورة بدك شيّك عليها؟" && !text.contains("ASK_COURSE"))
+            matches!(reply, Reply::Answer(text) if !text.contains("90") && !text.contains("Private Course Marker"))
         );
-        assert_eq!(calls.load(Ordering::Relaxed), 4);
-        server.abort();
-
-        let (agent, calls, server) = model(vec![answer("ASK_COURSE Private Prose", 12)]).await?;
-        let (reply, _) = agent
-            .respond_observed(&authorized, question, Language::Ar, &mut Context::default())
-            .await?;
-        server.abort();
-        assert!(matches!(reply, Reply::Answer(text) if !text.contains("Private Prose")));
+        assert_eq!(observed.signal, "no_evidence");
+        assert!(observed.tools.is_empty());
         assert_eq!(calls.load(Ordering::Relaxed), 2);
+        server.abort();
         Ok(())
     }
 

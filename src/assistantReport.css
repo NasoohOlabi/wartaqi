@@ -1,0 +1,298 @@
+.assistant-report-preview,
+.assistant-report-dialog {
+  border: 1px solid var(--assistant-border);
+  border-radius: 1rem;
+  background: var(--assistant-raised);
+  color: var(--assistant-text);
+}
+
+.assistant-report-content {
+  container-type: inline-size;
+  min-width: 0;
+  padding: clamp(0.75rem, 3vw, 1.4rem);
+  overflow-wrap: anywhere;
+  text-align: start;
+  font-size: 0.9375rem;
+  line-height: 1.55;
+}
+
+.assistant-report-content :where(article, section, div, header, footer, details) > * + *,
+.assistant-report-content > * + * {
+  margin-block-start: 0.65rem;
+}
+
+.assistant-report-content :where(h2, h3, h4) {
+  font-weight: 700;
+  line-height: 1.3;
+}
+
+.assistant-report-content :where(h2, h3) {
+  font-size: clamp(1.15rem, 4vw, 1.45rem);
+}
+
+.assistant-report-content :where(small, footer, time) {
+  color: var(--assistant-muted);
+}
+
+.assistant-report-content time {
+  unicode-bidi: isolate;
+}
+
+.assistant-report-content :where(time, strong, dd) {
+  font-variant-numeric: tabular-nums;
+}
+
+.assistant-report-content :where(ul, ol) {
+  padding-inline-start: 1.4rem;
+}
+
+.assistant-report-content ul {
+  list-style: disc;
+}
+
+.assistant-report-content ol {
+  list-style: decimal;
+}
+
+.assistant-report-content hr {
+  border-color: var(--assistant-border);
+}
+
+.assistant-report-content article > header {
+  padding: clamp(0.75rem, 3vw, 1.15rem);
+  border-inline-start: 3px solid var(--assistant-accent);
+  border-radius: 0.65rem;
+  background: color-mix(in srgb, var(--assistant-accent) 8%, var(--assistant-raised));
+}
+
+.assistant-report-content header :where(p, dt) {
+  color: var(--assistant-muted);
+}
+
+.assistant-report-content header strong {
+  color: var(--assistant-accent);
+  font-size: 1.2em;
+}
+
+.assistant-report-content progress {
+  display: block;
+  inline-size: 100%;
+  block-size: 0.6rem;
+  appearance: none;
+  overflow: hidden;
+  border: 0;
+  border-radius: 999px;
+  background: var(--assistant-border);
+  accent-color: var(--assistant-accent);
+}
+
+.assistant-report-content progress::-webkit-progress-bar {
+  border-radius: inherit;
+  background: var(--assistant-border);
+}
+
+.assistant-report-content progress::-webkit-progress-value {
+  border-radius: inherit;
+  background: var(--assistant-accent);
+}
+
+.assistant-report-content progress::-moz-progress-bar {
+  border-radius: inherit;
+  background: var(--assistant-accent);
+}
+
+.assistant-report-content dl {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 0.3rem 0.65rem;
+}
+
+.assistant-report-content dl:has(> div) {
+  grid-template-columns: repeat(auto-fit, minmax(min(6rem, 100%), 1fr));
+}
+
+.assistant-report-content dl > div {
+  min-width: 0;
+  padding: 0.35rem 0.65rem;
+  border: 1px solid var(--assistant-border);
+  border-radius: 0.55rem;
+  background: var(--assistant-raised);
+}
+
+.assistant-report-content dl > div + div,
+.assistant-report-content dl > div > * + * {
+  margin-block-start: 0;
+}
+
+.assistant-report-content dd {
+  font-weight: 700;
+}
+
+.assistant-report-content [data-status] {
+  color: var(--report-status);
+}
+
+.assistant-report-content [data-status='present'] {
+  --report-status: var(--answer-present);
+}
+
+.assistant-report-content [data-status='absent'] {
+  --report-status: var(--answer-absent);
+}
+
+.assistant-report-content [data-status='excused'] {
+  --report-status: var(--answer-excused);
+}
+
+.assistant-report-content :where(span, mark)[data-status],
+.assistant-report-content mark {
+  padding: 0.12em 0.45em;
+  border-radius: 0.35rem;
+  background: color-mix(in srgb, currentColor 9%, transparent);
+  box-decoration-break: clone;
+}
+
+.assistant-report-content mark {
+  color: var(--report-status, var(--assistant-review-text));
+}
+
+.assistant-report-content table {
+  inline-size: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+}
+
+.assistant-report-content caption {
+  padding-block: 0.4rem;
+  text-align: start;
+  font-weight: 650;
+}
+
+.assistant-report-content :is(th, td) {
+  padding: 0.45rem;
+  border-block-end: 1px solid var(--assistant-border);
+  text-align: start;
+  vertical-align: top;
+}
+
+.assistant-report-content thead {
+  background: var(--assistant-surface);
+  color: var(--assistant-muted);
+  font-size: 0.875rem;
+}
+
+.assistant-report-mobile-label {
+  display: none;
+}
+
+.assistant-report-content summary,
+.assistant-report-expand {
+  min-block-size: 44px;
+  color: var(--assistant-accent);
+  cursor: pointer;
+  font-weight: 650;
+}
+
+.assistant-report-content summary {
+  padding-block: 0.6rem;
+}
+
+.assistant-report-expand {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  max-inline-size: 100%;
+  margin: 0 0.65rem 0.45rem;
+  padding-inline: 0.6rem;
+  border-radius: 0.5rem;
+  font-size: 0.875rem;
+  text-align: start;
+}
+
+.assistant-report-expand svg {
+  flex: none;
+}
+
+.assistant-report-expand:hover,
+.assistant-report-content summary:hover {
+  text-decoration: underline;
+  text-underline-offset: 0.18em;
+}
+
+.assistant-report-expand:hover {
+  background: var(--assistant-question);
+}
+
+.assistant-report-dialog {
+  position: fixed;
+  inset: 0;
+  inline-size: min(64rem, calc(100% - 1rem));
+  max-inline-size: none;
+  max-block-size: calc(100dvh - 1rem);
+  margin: auto;
+  padding: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scroll-padding-block-start: 4rem;
+  box-shadow: 0 1rem 3rem #091a2440;
+}
+
+.assistant-report-dialog::backdrop {
+  background: #10232b80;
+}
+
+.assistant-report-toolbar {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.3rem 0.6rem;
+  padding-inline-start: clamp(0.75rem, 3vw, 1.4rem);
+  border-block-end: 1px solid var(--assistant-border);
+  background: var(--assistant-raised);
+}
+
+.assistant-report-toolbar h2 {
+  font-size: 1rem;
+  font-weight: 700;
+}
+
+@container (max-width: 30rem) {
+  .assistant-report-stacked-table,
+  .assistant-report-stacked-table :is(caption, tbody, tfoot, tr) {
+    display: block;
+  }
+
+  .assistant-report-stacked-table thead {
+    position: absolute;
+    overflow: hidden;
+    inline-size: 1px;
+    block-size: 1px;
+    clip-path: inset(50%);
+  }
+
+  .assistant-report-stacked-table :is(tbody, tfoot) tr {
+    padding-block: 0.35rem;
+    border-block-start: 1px solid var(--assistant-border);
+  }
+
+  .assistant-report-stacked-table :is(tbody, tfoot) :is(th, td) {
+    display: grid;
+    grid-template-columns: minmax(0, 38%) minmax(0, 1fr);
+    gap: 0.5rem;
+    align-items: baseline;
+    padding: 0.1rem 0;
+    border: 0;
+  }
+
+  .assistant-report-stacked-table .assistant-report-mobile-label {
+    display: block;
+    color: var(--assistant-muted);
+    font-size: 0.8125rem;
+    font-weight: 500;
+  }
+}

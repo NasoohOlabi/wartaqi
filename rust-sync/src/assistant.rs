@@ -27,7 +27,7 @@ use tokio::{
     sync::{OwnedSemaphorePermit, Semaphore},
     time::timeout,
 };
-use wartaq_agent::{Agent, Draft, Language, Reply, has_private_input};
+use wartaq_agent::{Agent, Draft, HTML_LIMIT, Language, Reply, has_private_input};
 
 use crate::{
     ledger, mcp_http,
@@ -181,9 +181,18 @@ impl Input {
     rename_all_fields = "camelCase"
 )]
 enum Output {
-    Answer { text: String },
-    Approval { text: String, approval_id: String },
-    Report { base64: String },
+    Answer {
+        text: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        html: Option<String>,
+    },
+    Approval {
+        text: String,
+        approval_id: String,
+    },
+    Report {
+        base64: String,
+    },
 }
 
 #[derive(Serialize)]
@@ -615,7 +624,7 @@ async fn handle_turn(app: &App, identity: &BrowserSession, input: Input) -> Http
             let summary = chat.finish_decision(&tx, position, message).await?;
             tx.commit().await.map_err(unavailable)?;
             Ok(TurnOutput {
-                output: Output::Answer { text },
+                output: Output::Answer { text, html: None },
                 chat: Some(summary),
                 feedback_id: None,
             })
@@ -656,7 +665,22 @@ fn prepare_reply(
         }
         Reply::Answer(text) if text.len() <= TEXT_LIMIT => {
             let message = Message::display(Kind::Answer, &text, language);
-            Ok((Output::Answer { text }, message, None))
+            Ok((Output::Answer { text, html: None }, message, None))
+        }
+        Reply::Widget { text, html }
+            if text.len() <= TEXT_LIMIT
+                && html.len() <= HTML_LIMIT
+                && !has_private_input(&text) =>
+        {
+            let message = Message::widget(&text, &html, language);
+            Ok((
+                Output::Answer {
+                    text,
+                    html: Some(html),
+                },
+                message,
+                None,
+            ))
         }
         Reply::Approval { text, draft }
             if text.len() <= TEXT_LIMIT

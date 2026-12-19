@@ -254,13 +254,38 @@ async fn mcp(
 }
 
 async fn model(State(mock): State<Arc<Fixtures>>, Json(body): Json<Value>) -> Json<Value> {
-    mock.record("model", body);
+    mock.record("model", body.clone());
     if mock.stall_model.swap(false, Ordering::Relaxed) {
         mock.release_model.notified().await;
     }
+    let input = body["input"].as_array().unwrap().last().unwrap();
+    let call = |name: &str, args: Value| {
+        Json(json!({"status":"completed","output":[{
+            "type":"function_call","call_id":"fixture","name":name,"arguments":args.to_string()
+        }]}))
+    };
+    if input["content"] == "Hello" {
+        return call("show_guidance", json!({"topic":"greeting"}));
+    }
+    if input["content"] == "Show my attendance" {
+        let tools = body["tools"].as_array().unwrap();
+        assert!(tools.iter().any(|tool| tool["name"] == "get_my_attendance"));
+        assert!(
+            !tools
+                .iter()
+                .any(|tool| tool["name"] == "get_student_details")
+        );
+        return call("get_my_attendance", json!({}));
+    }
+    let text = if input["type"] == "function_call_output" {
+        let data: Value = serde_json::from_str(input["output"].as_str().unwrap()).unwrap();
+        format!("Excused: {}", data["totals"]["excused"])
+    } else {
+        "Synthetic model reply".to_owned()
+    };
     Json(json!({"status":"completed","output":[{
         "type":"message","role":"assistant","status":"completed","content":[{
-            "type":"output_text","text":"Synthetic model reply"
+            "type":"output_text","text":text
         }]
     }]}))
 }
@@ -1149,12 +1174,13 @@ async fn assistant_feedback_is_bound_durable_and_replaceable() -> Result<()> {
     poll(&worker, &mut poller).await?;
     settle_assistant(&worker, 1).await?;
     let initial = mock.last("SendMessage");
+    assert_eq!(initial["text"], "Excused: 1");
     let up = handle(initial.clone(), "👍");
     let down = handle(initial, "👎");
     let rating =
         || -> Result<Option<Rating>> { Ok(worker.delivered_answer(&down)?.unwrap().rating) };
     assert!(rating()?.is_none());
-    assert_eq!(mock.count("model"), 0);
+    assert_eq!(mock.count("model"), 2);
 
     let mut other_sender = press(2, 2, 1, &down);
     other_sender["callback_query"]["message"]["chat"] = private(1);
@@ -1345,7 +1371,8 @@ async fn assistant_denies_unlinked_expired_and_revoked_chats_before_any_reply_or
                     .unwrap()
                     .contains("Wartaq")
             );
-            assert_eq!(mock.count("assistant-access"), 5);
+            assert_eq!(mock.count("assistant-access"), 6);
+            assert_eq!(mock.count("model"), 1);
             let before = mock.calls.lock().unwrap().len();
             mock.update(message(14, 2, "Show my attendance"));
             poll(&worker, &mut poller).await?;
@@ -1357,9 +1384,9 @@ async fn assistant_denies_unlinked_expired_and_revoked_chats_before_any_reply_or
                     .contains("Excused: 1")
             );
             assert_eq!(mock.count("attendance"), 2);
-            // A direct lookup still checks access before the read and before
-            // delivery. It needs no model round trip or inference recheck.
-            assert_eq!(mock.count("model"), 0);
+            // Check access before inference, before returning data to the
+            // provider and before delivery to the student.
+            assert_eq!(mock.count("model"), 3);
             assert_eq!(
                 mock.calls.lock().unwrap()[before..]
                     .iter()
@@ -1368,7 +1395,10 @@ async fn assistant_denies_unlinked_expired_and_revoked_chats_before_any_reply_or
                     .collect::<Vec<_>>(),
                 [
                     "assistant-access",
+                    "model",
                     "attendance",
+                    "assistant-access",
+                    "model",
                     "assistant-access",
                     "SendMessage"
                 ]
