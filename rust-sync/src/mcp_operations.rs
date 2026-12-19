@@ -424,7 +424,7 @@ async fn execute(
                     .get(0);
                 filter["date"] = json!(date);
             }
-            staff_reads::snapshot(&tx, &grant, true)
+            staff_reads::tool_snapshot(&tx, &grant)
                 .await
                 .map_err(Error::Other)?
         }
@@ -438,7 +438,7 @@ async fn execute(
             staff_reads::admin_board(&tx).await.map_err(Error::Other)?
         }
         ("GET", "/mcp/course-workflow" | "/mcp/course-report") if admin => {
-            let snapshot = staff_reads::snapshot(&tx, &grant, true)
+            let snapshot = staff_reads::tool_snapshot(&tx, &grant)
                 .await
                 .map_err(Error::Other)?;
             let board = staff_reads::admin_board(&tx).await.map_err(Error::Other)?;
@@ -447,7 +447,7 @@ async fn execute(
         ("GET", "/mcp/course-attendance-matrix")
             if admin && identity.has_scope("mcp:read") && identity.has_scope("mcp:write") =>
         {
-            let snapshot = staff_reads::snapshot(&tx, &grant, true)
+            let snapshot = staff_reads::tool_snapshot(&tx, &grant)
                 .await
                 .map_err(Error::Other)?;
             mcp_notebook::attendance_matrix(&snapshot, input()?).map_err(|error| {

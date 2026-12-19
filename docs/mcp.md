@@ -42,6 +42,8 @@ Use the browser for device account switching, password entry, appearance, instal
 
 ## Student attendance lookups
 
+Each Rust notebook tool reads one consistent snapshot of committed records. If an enrollment edit is still open, the report uses the last saved level. A new lookup after the edit commits shows the new level. The server still checks the signed-in role and protects the teacher's active student assignments during the read.
+
 - `find_students` accepts an omitted or empty `query` to browse the authorized roster. Each match includes compact course memberships with `courseId`, `enrollmentId`, `name`, `open`, `active` and `level`. With a `courseId` filter, only active students with active memberships in that course match, and each result shows just that membership and its level. When a question could refer to several students or courses, use these matches to ask which one the user means.
 - `get_student_details` accepts optional inclusive `from` and `through` dates in `YYYY-MM-DD` format. A single bound leaves the other end open. Omit both for all recorded dates or use the same date for both to select one day. The tool rejects invalid dates and inverted ranges. These bounds apply to attendance and its summaries. Profile fields and tagged notes keep their existing scope.
 - Attendance rows are newest first and include `courseId`, `courseName` and `inferred`. Historical unscoped rows have null course fields and stay separate from course marks on the same day. Inferred absences have a null `eventId` and apply to eligible active memberships on recorded course dates, including dates established by peers outside the caller's roster. Legacy early and late marks count as Present.

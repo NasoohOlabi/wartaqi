@@ -809,12 +809,7 @@ async fn migrated_database_scopes_approvals_to_the_session_and_dispatches_once()
         conversation,
         request_change["approvalId"].as_str().unwrap(),
     );
-    db.execute(
-        "UPDATE students SET teacher_id = NULL WHERE id = $1::text::uuid",
-        &[student],
-    )
-    .await
-    .unwrap();
+    reports::revoke_during_read(&pool, &backend, student).await;
     assert_eq!(backend.revalidate().await, Err(StatusCode::UNAUTHORIZED));
     history(
         &restarted,
@@ -894,15 +889,8 @@ async fn migrated_database_scopes_approvals_to_the_session_and_dispatches_once()
             .await
             .is_err()
     );
-    let report = admin_backend
-        .call(
-            "export_course_report",
-            json!({
-                "courseId":course,"report":"attendance","format":"xlsx","language":"en"
-            }),
-        )
-        .await
-        .unwrap();
+    let report =
+        reports::export_during_edit(&pool, &admin_backend, enrollment, student, course).await;
     let workbook = general_purpose::STANDARD
         .decode(report["blob"].as_str().unwrap())
         .unwrap();

@@ -4,6 +4,88 @@ use axum::routing::post;
 const QUESTION: &str = "بدي حضور Assistant Learner";
 const FOLLOWUP: &str = "Show the date in a compact HTML card.";
 
+// Wait for the teacher's snapshot to reach the assignment lock before
+// withdrawing access. A fixed delay could miss this race on a busy runner.
+pub(super) async fn revoke_during_read(pool: &Pool, backend: &impl Backend, student: &str) {
+    let mut writer = pool.get().await.unwrap();
+    let edit = writer.transaction().await.unwrap();
+    edit.execute(
+        "UPDATE students SET teacher_id = NULL WHERE id = $1::text::uuid",
+        &[&student],
+    )
+    .await
+    .unwrap();
+    let read = backend.call("get_student_details", json!({"studentId":student}));
+    let commit = async {
+        loop {
+            let blocked = edit
+                .query_opt(
+                    "SELECT 1 FROM pg_locks WHERE locktype = 'transactionid'
+                     AND transactionid = pg_current_xact_id()::xid AND NOT granted LIMIT 1",
+                    &[],
+                )
+                .await
+                .unwrap();
+            if blocked.is_some() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        edit.commit().await.unwrap();
+    };
+    let result = timeout(Duration::from_secs(10), async {
+        tokio::join!(read, commit).0
+    })
+    .await
+    .expect("the teacher read must finish after reassignment");
+    assert!(result.is_err());
+}
+
+pub(super) async fn export_during_edit(
+    pool: &Pool,
+    admin: &impl Backend,
+    enrollment: &str,
+    student: &str,
+    course: &str,
+) -> Value {
+    // A report must see a consistent committed snapshot without waiting on
+    // an enrollment editor. The next tool call must see the committed change.
+    let mut writer = pool.get().await.unwrap();
+    let edit = writer.transaction().await.unwrap();
+    edit.execute(
+        "UPDATE course_enrollments SET level = 'Level 2' WHERE id = $1::text::uuid",
+        &[&enrollment],
+    )
+    .await
+    .unwrap();
+    let details = || {
+        admin.call(
+            "get_student_details",
+            json!({"studentId":student, "courseId":course}),
+        )
+    };
+    let report = timeout(Duration::from_secs(5), async {
+        let workbook = admin
+            .call(
+                "export_course_report",
+                json!({
+                    "courseId":course,"report":"attendance","format":"xlsx","language":"en"
+                }),
+            )
+            .await
+            .unwrap();
+        assert_eq!(details().await.unwrap()["level"], "");
+        workbook
+    })
+    .await
+    .expect("an open enrollment edit blocked a report");
+    edit.commit().await.unwrap();
+    let refreshed = details().await.unwrap();
+    assert_eq!(refreshed["level"], "Level 2");
+    assert_eq!(refreshed["attendanceSummary"]["present"], 1);
+    report
+}
+
 // Use the IDs returned by real, authorized MCP reads. The fixture never gets
 // database access and cannot answer the follow-up from the previous report.
 async fn provider(Json(request): Json<Value>) -> Json<Value> {

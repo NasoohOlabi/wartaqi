@@ -42,6 +42,28 @@ pub(crate) async fn snapshot(
     grant: &Grant,
     include_inactive: bool,
 ) -> Result<Value, Error> {
+    collect_snapshot(tx, grant, include_inactive, SnapshotUse::Write).await
+}
+
+// MCP read transactions use REPEATABLE READ. Locking every course and
+// enrollment would abort the whole report if an unrelated edit committed.
+pub(crate) async fn tool_snapshot(tx: &Transaction<'_>, grant: &Grant) -> Result<Value, Error> {
+    collect_snapshot(tx, grant, true, SnapshotUse::Tool).await
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SnapshotUse {
+    Stream,
+    Tool,
+    Write,
+}
+
+async fn collect_snapshot(
+    tx: &Transaction<'_>,
+    grant: &Grant,
+    include_inactive: bool,
+    usage: SnapshotUse,
+) -> Result<Value, Error> {
     let mut snapshot = json!({"teacher":grant.view()});
     let teacher_id = grant.id();
     let params: &[&(dyn tokio_postgres::types::ToSql + Sync)] = if grant.is_admin() {
@@ -49,7 +71,7 @@ pub(crate) async fn snapshot(
     } else {
         &[&teacher_id]
     };
-    for (name, shape, sql) in snapshot_queries(grant, include_inactive, true) {
+    for (name, shape, sql) in snapshot_queries(grant, include_inactive, usage) {
         let mut values = Vec::new();
         read_rows(tx, &sql, params, |row| {
             values.push(snapshot_value(row, shape)?);
@@ -118,7 +140,7 @@ async fn encode_snapshot(
     } else {
         &[&teacher_id]
     };
-    for (name, shape, sql) in snapshot_queries(grant, true, false) {
+    for (name, shape, sql) in snapshot_queries(grant, true, SnapshotUse::Stream) {
         write!(out, ",\"{name}\":[")?;
         if let (Shape::Event, Some(slice)) = (shape, &slice) {
             for (index, event) in slice.events.iter().enumerate() {
@@ -162,9 +184,12 @@ async fn encode_snapshot(
 fn snapshot_queries(
     grant: &Grant,
     include_inactive: bool,
-    lock: bool,
+    usage: SnapshotUse,
 ) -> [(&'static str, Shape, String); 4] {
     let admin = grant.is_admin();
+    let lock = usage == SnapshotUse::Write;
+    // Teacher access depends on the active assignment on each student row.
+    let lock_students = lock || (usage == SnapshotUse::Tool && !admin);
     let scope = if admin {
         if include_inactive { "true" } else { "s.active" }
     } else {
@@ -172,11 +197,11 @@ fn snapshot_queries(
     };
     let students = format!(
         "SELECT jsonb_build_object('kind','student','studentId',s.id::text,'name',s.name,'group',s.group_name,'active',s.active,'firstName',COALESCE(s.first_name,s.name),'lastName',COALESCE(s.last_name,''),'whatsapp',s.whatsapp,'location',s.location,'birthYear',s.birth_year,'fatherName',s.father_name) FROM students s WHERE {scope} ORDER BY s.name,s.id{}",
-        if lock { " FOR SHARE" } else { "" }
+        if lock_students { " FOR SHARE" } else { "" }
     );
     let canonical_payload =
         "wartaq_event_payload(e.payload, e.payload_packed, e.student_id, e.enrollment_id)";
-    let event_payload = if lock {
+    let event_payload = if usage != SnapshotUse::Stream {
         format!("{canonical_payload} AS payload")
     } else {
         format!(
