@@ -6,6 +6,8 @@ For supported OpenAI models the signed-in worker reads [the administrator's sele
 
 Users can ask Wartaq in Arabic or English, refer to the records from a recent answer, and inspect or change the same authorized notebook records they use on the site. Common help and essential navigation are available when inference is unavailable. Keep the existing menus accessible with `/menu`.
 
+For student history, try **بدي حضور ليان**. The shared agent can use the student's course memberships and read their effective attendance without first asking for a session date. Telegram sends the plain-text version of a report, including totals and any note about omitted records. Website markup stays out of Telegram messages and follow-up context.
+
 ## Conversation
 
 1. In a private chat, use the existing phone or browser sign-in. Ask “Who was absent yesterday?” or “مين حضر مبارح؟” If prompted for a course, reply with its name or a unique course number such as “in course 6”. The assistant resolves the date in Damascus time, checks current course access and reads the session directly. On recorded course dates, unchecked active students count as absent. Asking for unmarked students finds rows without a saved mark. Telegram displays the report as text.

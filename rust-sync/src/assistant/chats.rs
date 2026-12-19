@@ -2,15 +2,16 @@ use axum::http::StatusCode;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio_postgres::{Row, Transaction};
-use wartaq_agent::{Context, Language, has_private_input};
+use wartaq_agent::{Context, HTML_LIMIT, Language, has_private_input};
 
 use super::{HttpResult, STATE_LIMIT, quality, unavailable};
 use crate::{ledger, mcp_operations::BrowserSession};
 
 const SAVED_CHATS_LIMIT: i64 = 128;
 const TRANSCRIPT_LIMIT: i32 = 1024 * 1024;
-// Includes JSON escaping, one maximum-sized reply, and its possible decision.
-const TURN_STORAGE_RESERVE: i32 = 40 * 1024;
+// Reserve the question, reply and possible decision, plus worst-case JSON
+// escaping for a display-only report. Report text has no raw control characters.
+const TURN_STORAGE_RESERVE: i32 = 40 * 1024 + 2 * HTML_LIMIT as i32;
 const TITLE_LIMIT: usize = 80;
 const PREVIEW_LIMIT: usize = 160;
 const SUMMARY: &str = r#"id::text, title, preview, pinned, archived, revision,
@@ -154,6 +155,7 @@ pub(super) enum Kind {
 pub(super) struct Message {
     kind: Kind,
     text: String,
+    html: Option<String>,
 }
 
 impl Message {
@@ -167,11 +169,26 @@ impl Message {
                 .filter(|ch| !ch.is_control() || matches!(ch, '\n' | '\t'))
                 .collect()
         };
-        Self { kind, text }
+        Self {
+            kind,
+            text,
+            html: None,
+        }
+    }
+
+    pub(super) fn widget(text: &str, html: &str, language: Language) -> Self {
+        Self {
+            html: Some(html.to_owned()),
+            ..Self::display(Kind::Answer, text, language)
+        }
     }
 
     fn json(&self, at: &str) -> Value {
-        json!({"kind": self.kind, "text": self.text, "at": at})
+        let mut message = json!({"kind": self.kind, "text": self.text, "at": at});
+        if let Some(html) = &self.html {
+            message["html"] = json!(html);
+        }
+        message
     }
 }
 

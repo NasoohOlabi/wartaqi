@@ -98,7 +98,7 @@ const observation = z.object({
     'gpt-5-nano',
     'prism-ml/bonsai-27b',
   ]),
-  version: z.enum(['wartaq_agent_v1', 'wartaq_agent_v3']),
+  version: z.enum(['wartaq_agent_v1', 'wartaq_agent_v3', 'wartaq_agent_v4']),
   tools: z.array(tools).max(16),
   signal: z.enum([
     'ok',

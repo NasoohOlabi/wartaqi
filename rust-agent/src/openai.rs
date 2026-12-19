@@ -262,7 +262,7 @@ impl OpenAi {
             .json(&request)
             .send()
             .await
-            .map_err(|_| "OpenAI request failed")?;
+            .map_err(|_| crate::model::ProviderUnavailable)?;
         let (message, items) = response_message(response, tools, observation).await?;
         if !items.is_empty() && selectable_model(self.name()).is_some() {
             replay.insert(messages.len(), items);
@@ -309,7 +309,7 @@ async fn response_body(mut response: Response) -> Result<Value> {
     while let Some(chunk) = response
         .chunk()
         .await
-        .map_err(|_| "OpenAI response read failed")?
+        .map_err(|_| crate::model::ProviderUnavailable)?
     {
         if chunk.len() > MAX_RESPONSE_BYTES - body.len() {
             return Err("OpenAI response too large".into());
@@ -337,7 +337,7 @@ fn response_request(
             .ok_or("invalid agent tool description")?;
         let parameters = &function["parameters"];
         if definition["type"] != "function"
-            || Name::deserialize(&function["name"]).is_err()
+            || !crate::model::known_function(name)
             || parameters["type"] != "object"
             || !names.insert(name)
         {
@@ -353,13 +353,13 @@ fn response_request(
     }
 
     let mut input = Vec::new();
-    let mut pending = None;
+    let mut pending = HashSet::new();
     let mut seen_calls = HashSet::new();
     for (index, message) in messages.iter().enumerate() {
         let role = message["role"].as_str().ok_or("invalid agent message")?;
         if role == "tool" {
             let id = call_id(&message["tool_call_id"])?;
-            if pending.take() != Some(id) {
+            if !pending.remove(id) {
                 return Err("unmatched agent tool result".into());
             }
             let output = message["content"]
@@ -368,7 +368,7 @@ fn response_request(
             input.push(json!({"type": "function_call_output", "call_id": id, "output": output}));
             continue;
         }
-        if pending.is_some() || !matches!(role, "system" | "developer" | "user" | "assistant") {
+        if !pending.is_empty() || !matches!(role, "system" | "developer" | "user" | "assistant") {
             return Err("invalid agent message history".into());
         }
         let content = &message["content"];
@@ -385,42 +385,59 @@ fn response_request(
             return Err("invalid agent message content".into());
         }
         match message.get("tool_calls") {
-            Some(Value::Array(calls)) if role == "assistant" && calls.is_empty() => {}
-            Some(Value::Array(calls)) if role == "assistant" && calls.len() == 1 => {
-                let call = &calls[0];
-                let id = call_id(&call["id"])?;
-                let function = &call["function"];
-                let name = function["name"]
-                    .as_str()
-                    .ok_or("invalid agent function call")?;
-                let arguments = arguments(&function["arguments"])?;
-                if call["type"] != "function" || !names.contains(name) || !seen_calls.insert(id) {
-                    return Err("invalid agent tool call history".into());
-                }
+            Some(Value::Array(calls))
+                if role == "assistant" && calls.len() <= crate::model::MAX_BATCH =>
+            {
                 if let Some(items) = previous_items {
                     input.extend(items.iter().cloned());
-                } else {
-                    input.push(json!({
-                        "type": "function_call", "call_id": id, "name": name, "arguments": arguments,
-                    }));
                 }
-                pending = Some(id);
+                for call in calls {
+                    let id = call_id(&call["id"])?;
+                    let function = &call["function"];
+                    let name = function["name"]
+                        .as_str()
+                        .ok_or("invalid agent function call")?;
+                    let arguments = arguments(&function["arguments"])?;
+                    if call["type"] != "function" || !names.contains(name) || !seen_calls.insert(id)
+                    {
+                        return Err("invalid agent tool call history".into());
+                    }
+                    if previous_items.is_none() {
+                        input.push(json!({
+                            "type": "function_call", "call_id": id, "name": name, "arguments": arguments,
+                        }));
+                    }
+                    pending.insert(id);
+                }
             }
             None => {}
             _ => return Err("invalid agent tool call history".into()),
         }
     }
-    if pending.is_some() {
+    if !pending.is_empty() {
         return Err("missing agent tool result".into());
     }
 
+    let parallel = tools.iter().all(|tool| {
+        !tool["name"]
+            .as_str()
+            .and_then(Name::parse)
+            .is_some_and(|name| {
+                name.write() || name.virtual_tool() || name == Name::GetCourseAttendanceMatrix
+            })
+    });
+    let output_limit = if tools.iter().any(|tool| tool["name"] == "render_html") {
+        2200
+    } else {
+        700
+    };
     let mut request = json!({
         "model": configuration.name(),
         "input": input,
         "tools": tools,
         "tool_choice": "auto",
-        "parallel_tool_calls": false,
-        "max_output_tokens": 700,
+        "parallel_tool_calls": parallel,
+        "max_output_tokens": output_limit,
         "store": false,
         "background": false,
     });
@@ -455,10 +472,7 @@ fn call_id(value: &Value) -> Result<&str> {
 fn arguments(value: &Value) -> Result<&str> {
     value
         .as_str()
-        .filter(|args| {
-            args.len() <= MAX_ARGUMENT_BYTES
-                && serde_json::from_str::<Value>(args).is_ok_and(|args| args.is_object())
-        })
+        .filter(|args| args.len() <= MAX_ARGUMENT_BYTES)
         .ok_or_else(|| "invalid OpenAI function arguments".into())
 }
 
@@ -470,7 +484,8 @@ fn assistant_message(response: &Value, tools: &[Value]) -> Result<(Value, Vec<Va
         .as_array()
         .ok_or("invalid OpenAI output")?;
     let mut text = String::new();
-    let mut call = None;
+    let mut calls = Vec::new();
+    let mut ids = HashSet::new();
     let mut replay = Vec::new();
     for item in output {
         match item["type"].as_str() {
@@ -498,13 +513,16 @@ fn assistant_message(response: &Value, tools: &[Value]) -> Result<(Value, Vec<Va
                 replay.push(message);
             }
             Some("function_call")
-                if call.is_none()
+                if calls.len() < crate::model::MAX_BATCH
                     && (item["status"].is_null() || item["status"] == "completed")
                     && (item["caller"].is_null() || item["caller"]["type"] == "direct")
                     && (item["async"].is_null() || item["async"] == false)
                     && item["namespace"].is_null() =>
             {
                 let id = call_id(&item["call_id"])?;
+                if !ids.insert(id) {
+                    return Err("duplicate OpenAI tool call ID".into());
+                }
                 let name = item["name"]
                     .as_str()
                     .ok_or("invalid OpenAI function name")?;
@@ -512,7 +530,7 @@ fn assistant_message(response: &Value, tools: &[Value]) -> Result<(Value, Vec<Va
                     return Err(WrongTool.into());
                 }
                 let arguments = arguments(&item["arguments"])?;
-                call = Some(json!({
+                calls.push(json!({
                     "id": id, "type": "function",
                     "function": {"name": name, "arguments": arguments},
                 }));
@@ -535,16 +553,16 @@ fn assistant_message(response: &Value, tools: &[Value]) -> Result<(Value, Vec<Va
             _ => return Err("unsupported OpenAI output item".into()),
         }
     }
-    if text.encode_utf16().count() > 4000 || (text.trim().is_empty() && call.is_none()) {
+    if text.encode_utf16().count() > 4000 || (text.trim().is_empty() && calls.is_empty()) {
         return Err("invalid OpenAI assistant message".into());
     }
-    if call.is_none() {
+    if calls.is_empty() {
         replay.clear();
     }
     let message = json!({
         "role": "assistant",
         "content": (!text.is_empty()).then_some(text),
-        "tool_calls": call.into_iter().collect::<Vec<_>>(),
+        "tool_calls": calls,
     });
     Ok((message, replay))
 }
@@ -851,9 +869,10 @@ mod tests {
                 "strict": false,
             }])
         );
-        for field in ["store", "background", "parallel_tool_calls"] {
+        for field in ["store", "background"] {
             assert_eq!(request[field], false);
         }
+        assert_eq!(request["parallel_tool_calls"], true);
         for field in ["previous_response_id", "conversation"] {
             assert!(request.get(field).is_none());
         }
@@ -966,7 +985,7 @@ mod tests {
     }
 
     #[test]
-    fn rejects_unexpected_response_items_and_parallel_calls() {
+    fn rejects_unexpected_items_and_bounds_parallel_calls() {
         let request = environment_request(DEFAULT_MODEL, &[], &[definition()]).unwrap();
         let tools = request["tools"].as_array().unwrap();
         let valid = json!({
@@ -979,12 +998,20 @@ mod tests {
         let mut second = valid.clone();
         second["call_id"] = json!("call_two");
         let parallel = json!({"status": "completed", "output": [valid, second]});
-        assert!(assistant_message(&parallel, tools).is_err());
+        assert_eq!(
+            assistant_message(&parallel, tools).unwrap().0["tool_calls"]
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
+        let duplicate = json!({"status":"completed","output":[valid, valid]});
+        assert!(assistant_message(&duplicate, tools).is_err());
         let incomplete = json!({"status": "incomplete", "output": [valid]});
         assert!(assistant_message(&incomplete, tools).is_err());
         for (field, invalid) in [
             ("name", json!("run_shell")),
-            ("arguments", json!("[]")),
+            ("arguments", json!([])),
             ("caller", json!({"type": "program"})),
             ("async", json!(true)),
         ] {

@@ -250,10 +250,12 @@ const MODEL_FIELDS: &[&str] = &[
     "courses",
     "teachers",
     "enrollment",
-    "notes",
     "session",
     "sessionCounts",
     "attendance",
+    "attendanceSummary",
+    "inferred",
+    "membershipActive",
     "rows",
     "records",
     "event",
@@ -397,8 +399,14 @@ impl Allowed {
             Name::ListCourses => {
                 "List accessible courses. Resolve a named course or unique course number before reading a session or exporting a report. For attendance on a specific day with no course specified, supply attendanceDate. Use the course with recordedOnDate true, even if closed. Ask which course only if several match."
             }
+            Name::FindStudents => {
+                "Search the authorized roster by name. Each result includes studentId and course memberships with courseId, name, enrollmentId, active (membership), open (course) and level. Omit query to browse or add courseId to limit to active members. Check total before assuming uniqueness."
+            }
+            Name::GetStudentDetails => {
+                "Read one accessible student's profile, courses and effective attendance, newest first. Use studentId from find_students. Omit courseId for all history. Optional from and through are inclusive YYYY-MM-DD. attendanceSummary covers all matching marks even if rows are shortened. rate is the integer percent present or null with no sessions. inferred marks are absences without a saved event. Private contact details and note bodies are withheld."
+            }
             Name::GetCourseAttendanceView => {
-                "Read projected session attendance for an authorized course and date. Use status for attendance and savedStatus for explicitly saved or unmarked rows. Use session for one day, chart for anonymous rows, and overview for active students. presentThroughDate counts through the requested day. Other totals span all dates. omittedStudents counts missing rows."
+                "Read attendance for an authorized course. Date defaults to today in Damascus. Use status for effective attendance and savedStatus for explicitly saved or unmarked rows. Use session for one day, chart for anonymous rows, and overview for active students. presentThroughDate counts through the requested day. Other totals span all dates. omittedStudents counts missing rows."
             }
             Name::GetMyAttendance => {
                 "Read the signed-in student's own projected marks, including course names and dates. Use no arguments. Never use these records to answer for another student or an entire course."

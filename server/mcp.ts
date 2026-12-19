@@ -47,7 +47,7 @@ export function createMcpHandler(
       { name: 'Wartaq', title: 'Wartaq attendance notebook', version: '0.1.0', websiteUrl: origin },
       {
         instructions:
-          'Tools follow the signed-in Wartaq account and its granted scopes. Start with get_account when available. Staff can use list_courses and find_students to resolve names to IDs. Read the selected session before syncing attendance. Reuse the same IDs, times and payloads on retries. Open private Wartaq links in a browser for setup, passwords and invitation messages.',
+          'Tools follow the signed-in Wartaq account and its granted scopes. Start with get_account when available. Staff can use list_courses and find_students to resolve names to IDs. For student attendance, use the memberships in find_students and read get_student_details. A unique match with one active course needs no course or date clarification for ordinary history. Read the selected session before syncing attendance. Reuse the same IDs, times and payloads on retries. Open private Wartaq links in a browser for setup, passwords and invitation messages.',
       },
     )
     const transport = new WebStandardStreamableHTTPServerTransport({ enableJsonResponse: true })

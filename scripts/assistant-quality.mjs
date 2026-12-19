@@ -127,7 +127,7 @@ function demo(now) {
       message: 'wartaq_assistant_quality',
       channel: 'telegram',
       ...observation,
-      version: 'wartaq_agent_v3',
+      version: 'wartaq_agent_v4',
       signal: 'no_evidence',
       tools: ['get_course_attendance_view'],
     }),

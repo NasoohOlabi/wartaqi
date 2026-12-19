@@ -819,6 +819,244 @@ test('session replies keep names, marks and date readable in both directions', a
   }
 })
 
+for (const language of ['en', 'ar'] as const) {
+  test(
+    'inline report renders live and from saved chat in ' + language,
+    async ({ page }, testInfo) => {
+      const ar = language === 'ar'
+      const mobile = testInfo.project.name === 'mobile'
+      const fixture = chatFixture(ar)
+      const title = ar ? 'طالبة تجريبية' : 'Sample learner'
+      const question = ar ? 'اعرض تقرير الحضور' : 'Show the attendance report'
+      const text = ar ? 'سجّلت الطالبة حضور جلسة واحدة.' : 'The learner attended one session.'
+      const date = ar ? 'التاريخ' : 'Date'
+      const status = ar ? 'الحالة' : 'Status'
+      const present = ar ? 'حاضر' : 'Present'
+      const absent = ar ? 'غائب' : 'Absent'
+      const inferred = ar ? 'مستنتج' : 'Inferred'
+      const caption = ar ? 'الجلسات الأخيرة' : 'Recent sessions'
+      const more = ar ? 'مزيد من الجلسات' : 'More sessions'
+      const expand = ar ? 'عرض التقرير كاملاً' : 'Open full report'
+      const fullTitle = ar ? 'تقرير المساعد' : 'Assistant report'
+      const closeReport = ar ? 'إغلاق التقرير' : 'Close report'
+      const helpful = ar ? 'إجابة مفيدة' : 'Helpful answer'
+      const feedbackId = '46000000-0000-4000-8000-000000000002'
+      const table = (label: string, day: string) =>
+        [
+          '<table>',
+          label && '<caption>' + label + '</caption>',
+          '<thead><tr><th scope="col">' +
+            date +
+            '</th><th scope="col">' +
+            status +
+            '</th></tr></thead>',
+          '<tbody><tr><th scope="row"><time dir="ltr">' + day + '</time></th>',
+          label
+            ? '<td data-status="present">' + present + '</td>'
+            : '<td data-status="absent">' + absent + ' <small>(' + inferred + ')</small></td>',
+          '</tr></tbody></table>',
+        ].join('')
+      const html = [
+        '<article dir="' + (ar ? 'rtl' : 'ltr') + '"><header><h3><bdi>' + title + '</bdi></h3>',
+        '<p><bdi>' +
+          (ar ? 'دورة تجريبية' : 'Sample course') +
+          ' &amp; ' +
+          'Ab'.repeat(50) +
+          '</bdi></p>',
+        '<strong>50%</strong><progress value="50" max="100"></progress>',
+        '</header><dl><dt data-status="present">' + present + '</dt><dd>1</dd>',
+        '<dt data-status="absent">' + absent + '</dt><dd>1</dd></dl>',
+        table(caption, '2026-12-18'),
+        '<details><summary>' +
+          more +
+          '</summary>' +
+          table('', '2026-12-12') +
+          '</details></article>',
+      ].join('')
+      let savedAnswer: AssistantChatMessage
+      const calls = await mockSite(
+        page,
+        'teacher',
+        (call, route) => {
+          const record = fixture.records.get(call.conversationId)!
+          const at = new Date().toISOString()
+          savedAnswer = { kind: 'answer', text, html, feedbackId, at }
+          record.messages.push({ kind: 'question', text: call.question!, at }, savedAnswer)
+          record.chat = { ...record.chat, updatedAt: at, revision: record.chat.revision + 1 }
+          return route.fulfill({
+            json: { kind: 'answer', text, html, feedbackId, chat: record.chat },
+          })
+        },
+        {},
+        fixture.history,
+        (route) => {
+          expect(route.request().postDataJSON()).toEqual({
+            action: 'rate',
+            feedbackId,
+            rating: 'up',
+          })
+          savedAnswer.rating = 'up'
+          return route.fulfill({ json: { ok: true } })
+        },
+      )
+      const copies: string[] = []
+      await page.exposeFunction('recordReportCopy', (value: string) => copies.push(value))
+      await page.addInitScript(() => {
+        localStorage.setItem('halaqa-theme', 'system')
+        Object.defineProperty(navigator, 'clipboard', {
+          value: { writeText: Reflect.get(window, 'recordReportCopy') },
+        })
+      })
+      if (mobile) await page.setViewportSize({ width: 320, height: 680 })
+      await page.emulateMedia({ colorScheme: ar ? 'dark' : 'light' })
+      await page.goto('/?page=app')
+      await signIn(page)
+      if (ar) await clickAccountAction(page, 'العربية')
+      await expect(page.locator('html')).toHaveAttribute('data-theme', ar ? 'dark' : 'light')
+      const dialog = await openAssistant(page, ar)
+      const report = dialog.locator('.assistant-report-preview')
+      const trigger = report.getByRole('button', { name: expand })
+      await ask(page, question, ar)
+      await expect(report.getByRole('heading', { name: title })).toBeVisible()
+      await expect(report.getByRole('article')).toHaveCSS('direction', ar ? 'rtl' : 'ltr')
+      await expect(report.getByRole('progressbar')).toHaveAttribute('value', '50')
+      await expect(dialog.getByText(text, { exact: true })).toHaveCount(0)
+      const recent = report.getByRole('table', { name: caption })
+      await expect(recent.getByRole('columnheader')).toHaveText([date, status])
+      await expect(recent.getByRole('rowheader').locator('time')).toHaveText('2026-12-18')
+      const fieldLabel = recent.locator('.assistant-report-mobile-label').first()
+      if (mobile) await expect(fieldLabel).toBeVisible()
+      else await expect(fieldLabel).toBeHidden()
+      await expect(report.getByText('2026-12-12', { exact: true })).toBeHidden()
+      await report.getByText(more, { exact: true }).click()
+      await expect(report.getByText('2026-12-12', { exact: true })).toBeVisible()
+      await expect(report.locator('td[data-status="absent"]')).toContainText(inferred)
+      await expectNoOverflow(page)
+      await expect(trigger).toHaveCSS('min-block-size', '44px')
+
+      await trigger.click()
+      const full = page.getByRole('dialog', { name: fullTitle, exact: true })
+      await expect(full.getByRole('heading', { name: fullTitle })).toBeFocused()
+      await page.keyboard.press('Tab')
+      await expect(full.getByRole('button', { name: closeReport })).toBeFocused()
+      await expect(full.getByRole('heading', { name: title })).toBeVisible()
+      await expect(full.getByRole('table', { name: caption })).toBeVisible()
+      expect(await full.evaluate((element) => element.scrollWidth <= element.clientWidth + 1)).toBe(
+        true,
+      )
+      await page.screenshot({ path: testInfo.outputPath('full-report.png'), scale: 'css' })
+      await page.keyboard.press('Escape')
+      await expect(full).toHaveCount(0)
+      await expect(trigger).toBeFocused()
+      await trigger.click()
+      await full.getByRole('button', { name: closeReport }).click()
+      await expect(trigger).toBeFocused()
+      await expect(report.getByText('2026-12-12', { exact: true })).toBeVisible()
+
+      const message = dialog.locator('.site-assistant-message[data-kind="answer"]').last()
+      await message.getByRole('button', { name: ar ? 'نسخ الإجابة' : 'Copy answer' }).click()
+      await expect.poll(() => copies).toEqual([text])
+      const up = message.getByRole('button', { name: helpful, exact: true })
+      await up.click()
+      await expect(up).toHaveAttribute('aria-pressed', 'true')
+      await expect(up).toBeEnabled()
+      await page.reload()
+      await openAssistant(page, ar)
+      await expect(report.getByRole('heading', { name: title })).toBeVisible()
+      await expect(up).toHaveAttribute('aria-pressed', 'true')
+      expect(calls.map((call) => call.question)).toEqual([question])
+    },
+  )
+}
+
+test('unsafe, malformed and oversized inline reports fall back to text', async ({ page }) => {
+  const fixture = chatFixture(false)
+  const record = fixture.records.values().next().value!
+  const rejected = [
+    '<article><img src="/report-probe/image">Unsafe image</article>',
+    '<article><link rel="stylesheet" href="/report-probe/style">Unsafe CSS</article>',
+    '<article><iframe src="/report-probe/frame"></iframe>Unsafe frame</article>',
+    '<article><report-probe>Unknown element</report-probe></article>',
+    '<article><a href="/report-probe/link">Link</a></article>',
+    '<article><svg><text>Foreign element</text></svg></article>',
+    '<article><script src="/report-probe/script"></script>Unsafe script</article>',
+    '<article><p onclick="void(0)" id="probe" class="probe">Arbitrary attributes</p></article>',
+    '<p style="background-image:url(/report-probe/background)">Inline style</p>',
+    '<p dir="up">Invalid direction</p>',
+    '<p data-status="other">Invalid status</p>',
+    '<p dir="ltr" dir="rtl">Duplicate attribute</p>',
+    '<article><progress value="101" max="100"></progress>Invalid progress</article>',
+    '<article><p>Unclosed paragraph</article>',
+    '<p>&nbsp;<br></p>',
+    'No report elements',
+    '<div>'.repeat(21) + 'Too deep' + '</div>'.repeat(21),
+    '<article>' + '<p>x</p>'.repeat(1_025) + '</article>',
+    '<p>' + 'ش'.repeat(16_384) + '</p>',
+    { html: '<p>Invalid field</p>' },
+  ]
+  const plain = '<em>Literal markup</em>'
+  const ignoredHtml = '<article><h2>Ignored HTML</h2></article>'
+  const at = record.chat.updatedAt
+  for (const [index, html] of rejected.entries()) {
+    // Wire fixtures deliberately include HTML outside the accepted contract.
+    const message = { kind: 'answer', at, text: 'Fallback ' + index, html } as AssistantChatMessage
+    record.messages.push(message)
+  }
+  for (const kind of ['question', 'proposal', 'report'] as const) {
+    const message = { kind, at, text: 'Saved ' + kind + ' ' + plain, html: ignoredHtml }
+    record.messages.push(message)
+  }
+  let probeRequests = 0
+  await page.context().route('**/report-probe/**', (route) => {
+    probeRequests += 1
+    return route.fulfill({ status: 204 })
+  })
+  await page.addInitScript(() =>
+    customElements.define(
+      'report-probe',
+      class extends HTMLElement {
+        constructor() {
+          super()
+          document.documentElement.dataset.reportProbe = 'upgraded'
+        }
+      },
+    ),
+  )
+  await mockSite(
+    page,
+    'teacher',
+    (call, route) =>
+      route.fulfill({
+        json:
+          call.question === plain
+            ? { kind: 'answer', text: plain, html: rejected[0] }
+            : { kind: 'approval', text: plain, approvalId, html: ignoredHtml },
+      }),
+    {},
+    fixture.history,
+  )
+  await page.goto('/?page=app')
+  await signIn(page)
+  const dialog = await openAssistant(page)
+  const log = dialog.getByRole('log')
+  for (const [index] of rejected.entries())
+    await expect(log.getByText('Fallback ' + index, { exact: true })).toBeVisible()
+  await expect(log.getByText('Saved question ' + plain, { exact: true })).toBeVisible()
+  await expect(log.getByText('Saved proposal ' + plain, { exact: true })).toBeVisible()
+  await expect(log.getByText('Saved report ' + plain, { exact: true })).toBeVisible()
+  await ask(page, plain)
+  await expect(log.getByText(plain, { exact: true })).toHaveCount(2)
+  await ask(page, 'Show a preview')
+  await expect(log.getByText(plain, { exact: true })).toHaveCount(3)
+  await expect(dialog.getByRole('button', { name: 'Confirm change' })).toBeVisible()
+  await expect(
+    log.locator('.assistant-report-preview, em, article, img, iframe, script, report-probe'),
+  ).toHaveCount(0)
+  await expect(log.getByText('Ignored HTML')).toHaveCount(0)
+  await expect(page.locator('html[data-report-probe]')).toHaveCount(0)
+  expect(probeRequests).toBe(0)
+})
+
 test('administrator gets a manual workbook download and safe bilingual layouts', async ({
   page,
 }, testInfo) => {

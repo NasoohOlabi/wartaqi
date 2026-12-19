@@ -7,6 +7,7 @@ use super::*;
 use crate::{api, auth_get_session};
 
 mod quality;
+mod reports;
 mod settings;
 
 const ORIGIN: &str = "http://assistant.test";
@@ -560,6 +561,8 @@ async fn migrated_database_scopes_approvals_to_the_session_and_dispatches_once()
     assert_eq!(event_count().await, 1);
 
     // Exercise the real scoped notebook projection after the first Present mark.
+    reports::round_trip(&pool, teacher, second_token, student_user).await;
+    assert_eq!(event_count().await, 1);
     let mut focus = Context::default();
     let agent = Agent::without_model();
     let outcome = agent

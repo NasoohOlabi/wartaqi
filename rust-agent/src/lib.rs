@@ -8,18 +8,21 @@ use unicode_normalization::UnicodeNormalization;
 mod attendance;
 mod boolean_matrix;
 mod copy;
+mod html;
 mod intent;
 mod model;
 mod observation;
 mod openai;
 mod schema;
 mod sheets;
+mod student_report;
 mod tools;
 
 #[cfg(test)]
 mod tests;
 
 pub use boolean_matrix::attendance_matrix_tool;
+pub use html::HTML_LIMIT;
 pub use observation::Observation;
 pub use openai::{OpenAiSelection, openai_options};
 
@@ -35,7 +38,7 @@ const WRITE_INTENT: &str = r"(?i)\b(mark|record|add|create|save|change|edit|upda
 fn requests_write(question: &str) -> bool {
     // “Record” and “سجل” also occur as nouns in attendance lookups.
     let Some(nouns) = schema::regex(
-        r"(?i)\battendance\s+(?:records?|marks?)\b|\b(?:create|prepare|build) (?:a |an |the )?(?:(?:small|short|html|attendance|session) )*report\b|(?:أرني|ارني|اعرض|عرض|شوف)\s+سجل\b|غير\s+(?:ال)?مسجّ?ل|لم\s+يُ?سجّ?ل",
+        r"(?i)\battendance\s+(?:records?|marks?)\b|\b(?:create|prepare|build) (?:a |an |the )?(?:(?:small|short|inline|html|attendance|student|session) )*(?:report|card|widget|chart|table|page)\b|(?:أرني|ارني|اعرض|عرض|شوف|بدي|ورجيني|فرجيني)\s+سجل\b|غير\s+(?:ال)?مسجّ?ل|لم\s+يُ?سجّ?ل",
     ) else {
         return false;
     };
@@ -97,9 +100,14 @@ impl Language {
 pub struct Context {
     #[serde(deserialize_with = "deserialize_turns")]
     turns: Vec<String>,
+    // Older releases require this object when resuming chats after rollback.
+    // Never recover stored identifiers or use past labels for approvals.
+    #[serde(skip_deserializing)]
     labels: Labels,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     attendance: Option<intent::Attendance>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    clarification: Option<String>,
     #[serde(default, skip_serializing_if = "observation::false_value")]
     clarifying: bool,
 }
@@ -129,7 +137,10 @@ impl Context {
             matches(r"^\p{Nd}+$", text.trim())
                 || !matches(r"[\p{Arabic}&&\p{L}]", text) && intent::date_followup(text, today)
         };
-        if neutral_followup(question)
+        let short_clarification_reply = self.clarification.is_some()
+            && question.split_whitespace().count() <= 3
+            && !question.contains(['?', '؟']);
+        if (neutral_followup(question) || short_clarification_reply)
             && let Some(previous) = self.turns.iter().rev().find(|text| {
                 !neutral_followup(text) && matches(r"(?i)[a-z]{3}|[\p{Arabic}&&\p{L}]{3}", text)
             })
@@ -141,16 +152,17 @@ impl Context {
 
     fn sanitize(&mut self) {
         self.turns.retain(|question| {
-            question.encode_utf16().count() <= MAX_QUESTION && !has_private_input(question)
+            valid_question(question)
+                && !has_private_input(question)
+                && !question.contains(['<', '>'])
+                && !question.contains("```")
         });
         self.turns
             .drain(..self.turns.len().saturating_sub(MAX_TURNS));
-        let mut count = 0;
-        self.labels.retain(|id, label| {
-            let valid = count < MAX_LABELS && schema::uuid(id) && tools::safe_label(label);
-            count += usize::from(valid);
-            valid
-        });
+        self.clarification = self
+            .clarification
+            .take()
+            .filter(|text| model::safe_clarification(text));
         if let Some(attendance) = &mut self.attendance {
             attendance.sanitize();
         }
@@ -178,6 +190,10 @@ pub enum Reply {
         telegram: &'static str,
     },
     Answer(String),
+    Widget {
+        text: String,
+        html: String,
+    },
     Approval {
         text: String,
         draft: Draft,
@@ -471,51 +487,7 @@ impl Agent {
         let mut next = context.clone();
         next.sanitize();
         turn.observation.request(question, today, &next);
-        let subject = intent::words(question);
-        if intent::asks_about_html(&subject) && !requests_write(question) {
-            turn.observation.help();
-            let Ok(catalog) = turn.catalog().await else {
-                turn.observation.mark(Signal::Denied);
-                return Ok(Reply::Answer(denied(lang).into()));
-            };
-            if catalog.is_empty() {
-                turn.observation.mark(Signal::Denied);
-                return Ok(Reply::Answer(denied(lang).into()));
-            }
-            let text = if [Name::GetCourseAttendanceView, Name::ListCourses]
-                .iter()
-                .all(|name| catalog.iter().any(|tool| tool.name == *name))
-            {
-                copy::inline_report(lang)
-            } else {
-                turn.observation.mark(Signal::Unsupported);
-                Reply::Answer(copy::no_html(lang).into())
-            };
-            return Ok(text);
-        }
-        if (!intent::is_attendance(&subject) || intent::guidance(&subject))
-            && !matches(
-                r"(?i)\bhow (?:many|much|often)\b|\bcan (?:i|you) see\b|قديش|كم (?:مرة|عدد)",
-                question,
-            )
-            && (!requests_write(question)
-                || matches(r"(?i)\b(how|steps|guide)\b|كيف|شلون", question))
-            && let Some(text) = copy::canned(question, lang)
-        {
-            context.attendance = None;
-            context.clarifying = false;
-            turn.observation.help();
-            return Ok(text);
-        }
-        if matches(
-            r"(?i)\b(password|passcode|sign.in phone|verification code)\b|كلمة (?:السر|المرور)|رقم الدخول|رمز التحقق",
-            question,
-        ) {
-            context.attendance = None;
-            context.clarifying = false;
-            turn.observation.help();
-            return Ok(copy::account(lang));
-        }
+        let previous_clarification = next.clarification.take();
         // Reserve time to recheck the current tool scope after inference.
         let deadline = turn.deadline;
         turn.deadline = deadline - Duration::from_secs(2);
@@ -538,7 +510,7 @@ impl Agent {
                     .iter()
                     .any(|tool| tool.name == Name::PreviewBooleanMatrix)
             {
-                model.answer(question, today, lang, &mut next, &available, turn).await
+                model.answer(question, today, lang, &mut next, None, &available, turn).await
                     .unwrap_or_else(|| Reply::Answer(lang.text(
                         "I couldn't complete the worksheet comparison. Specify the course and dates, or ask for all recorded dates.",
                         "تعذّرت مقارنة ورقة العمل. حدّد الدورة والتواريخ أو اطلب كل التواريخ المسجّلة.",
@@ -552,29 +524,42 @@ impl Agent {
                     .into(),
                 )
             }
-        } else if let Some(reply) = attendance::plan(question, lang, &catalog, turn).await {
-            next.attendance = None;
-            reply
-        } else if attendance::course_listing(&subject)
-            && catalog.iter().any(|tool| tool.name == Name::ListCourses)
+        } else if requests_write(question)
+            && let Some(reply) = attendance::plan(question, lang, &catalog, turn).await
         {
             next.attendance = None;
-            attendance::list_courses(lang, &catalog, turn).await
-        } else if let Some(reply) =
-            attendance::lookup(question, today, lang, &catalog, turn, &mut next.attendance).await
-        {
             reply
         } else {
-            let available = shortlist(question, &catalog);
-            if let Some(model) = &self.model
-                && let Some(reply) = model
-                    .answer(question, today, lang, &mut next, &available, turn)
+            let available: Vec<_> = catalog
+                .iter()
+                .filter(|tool| {
+                    !tool.name.virtual_tool() && tool.name != Name::GetCourseAttendanceMatrix
+                })
+                .collect();
+            let reply = if let Some(model) = &self.model {
+                model
+                    .answer(
+                        question,
+                        today,
+                        lang,
+                        &mut next,
+                        previous_clarification.as_deref(),
+                        &available,
+                        turn,
+                    )
                     .await
-            {
-                reply
             } else {
-                next.attendance = None;
-                attendance::fallback(question, lang, &catalog, turn).await
+                None
+            };
+            match reply {
+                Some(reply) => {
+                    next.attendance = None;
+                    reply
+                }
+                None => {
+                    self.builtin(question, today, lang, &catalog, turn, &mut next.attendance)
+                        .await
+                }
             }
         };
         turn.deadline = deadline;
@@ -584,6 +569,7 @@ impl Agent {
         };
         if turn.recheck(draft).await.is_err() {
             turn.observation.mark(Signal::Denied);
+            *context = Context::default();
             return Ok(Reply::Answer(denied(lang).into()));
         }
         next.clarifying = turn.observation.clarifying();
@@ -594,6 +580,65 @@ impl Agent {
             Reply::Answer(text) => Reply::Answer(bounded(&text, 3500)),
             reply => reply,
         })
+    }
+
+    async fn builtin(
+        &self,
+        question: &str,
+        today: chrono::NaiveDate,
+        lang: Language,
+        catalog: &[Allowed],
+        turn: &mut Turn<'_, impl Backend>,
+        attendance: &mut Option<intent::Attendance>,
+    ) -> Reply {
+        let subject = intent::words(question);
+        if intent::asks_about_html(&subject) && !requests_write(question) {
+            turn.observation.help();
+            let text = if [Name::GetCourseAttendanceView, Name::ListCourses]
+                .iter()
+                .all(|name| catalog.iter().any(|tool| tool.name == *name))
+            {
+                copy::inline_report(lang)
+            } else {
+                turn.observation.mark(Signal::Unsupported);
+                Reply::Answer(copy::no_html(lang).into())
+            };
+            return text;
+        }
+        if (!intent::is_attendance(&subject) || intent::guidance(&subject))
+            && !matches(
+                r"(?i)\bhow (?:many|much|often)\b|\bcan (?:i|you) see\b|قديش|كم (?:مرة|عدد)",
+                question,
+            )
+            && (!requests_write(question)
+                || matches(r"(?i)\b(how|steps|guide)\b|كيف|شلون", question))
+            && let Some(text) = copy::canned(question, lang)
+        {
+            *attendance = None;
+            turn.observation.help();
+            return text;
+        }
+        if matches(
+            r"(?i)\b(password|passcode|sign.in phone|verification code)\b|كلمة (?:السر|المرور)|رقم الدخول|رمز التحقق",
+            question,
+        ) {
+            *attendance = None;
+            turn.observation.help();
+            return copy::account(lang);
+        }
+        if attendance::course_listing(&subject)
+            && catalog.iter().any(|tool| tool.name == Name::ListCourses)
+        {
+            *attendance = None;
+            return attendance::list_courses(lang, catalog, turn).await;
+        }
+        if let Some(reply) =
+            attendance::lookup(question, today, lang, catalog, turn, attendance).await
+        {
+            return reply;
+        }
+        *attendance = None;
+        attendance::fallback(question, lang, catalog, turn).await
     }
 
     /// Dispatch an approval that the caller has already bound and consumed.
@@ -776,72 +821,6 @@ fn outcome(name: Name, args: &Value, result: &Value) -> Option<bool> {
         | Name::SetHandbookReceived => result["saved"].as_bool(),
         _ => None,
     }
-}
-
-fn shortlist<'a>(question: &str, tools: &'a [Allowed]) -> Vec<&'a Allowed> {
-    use Name::*;
-    let standard = tools
-        .iter()
-        .filter(|tool| !tool.name.virtual_tool() && tool.name != GetCourseAttendanceMatrix);
-    // Reads have already been filtered by the current role and live grant. Don't
-    // let a keyword from a previous question hide the tool needed for this one.
-    if !requests_write(question) {
-        return standard.filter(|tool| !tool.name.write()).collect();
-    }
-    let subject = question;
-    let mut names = HashSet::from([
-        ListCourses,
-        FindStudents,
-        GetStudentDetails,
-        GetMyAttendance,
-    ]);
-    let mut matched = false;
-    let mut include = |pattern, tools: &[Name]| {
-        if matches(pattern, subject) {
-            matched = true;
-            names.extend(tools);
-        }
-    };
-    include(
-        r"(?i)attend|atend|absen|present|excused|unmarked|mark|حضور|حضر|غياب|غاب|غايب|غائب|حاضر|معذور",
-        &[GetCourseAttendanceView, SyncAttendance],
-    );
-    include(
-        r"(?i)note|history|correct|ملاحظ|تصحيح",
-        &[GetNotebookHistory, AppendEvents, SyncStudent],
-    );
-    include(
-        r"(?i)course|class|enroll|member|grade|result|handbook|report|export|xlsx|دور|تسجيل|علام|درج|تقرير",
-        &[
-            GetCourseWorkflow,
-            GetCourseAttendanceView,
-            ExportCourseReport,
-            SaveCourse,
-            SetCourseStatus,
-            SetCourseThresholds,
-            SaveEnrollment,
-            SaveGrades,
-            SaveGradeDecision,
-            SetHandbookReceived,
-            CreateStudentInCourse,
-        ],
-    );
-    include(
-        r"(?i)student|roster|contact|phone|whatsapp|طالب|طلاب|رقم|هاتف",
-        &[
-            UpdateStudent,
-            SyncStudent,
-            SaveStudent,
-            CreateStudentInCourse,
-        ],
-    );
-    include(
-        r"(?i)profile|account|ملف|حساب",
-        &[GetAccount, GetProfile, UpdateProfile],
-    );
-    standard
-        .filter(|tool| !matched || names.contains(&tool.name))
-        .collect()
 }
 
 pub fn valid_question(question: &str) -> bool {

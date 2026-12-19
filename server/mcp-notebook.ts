@@ -1,10 +1,13 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
 import { attendanceScopeKey, projectEvents } from '../shared/ledger'
+import { effectiveAttendance } from '../shared/effectiveAttendance'
 import { attendanceChartRows, labelChartRows } from '../shared/attendanceChart'
 import { rankAbsenceSessions } from '../shared/attendanceInsights'
 import { neonSnapshotSchema } from '../shared/neon'
 import type { McpOperation } from './mcp-tools'
+
+const damascusDate = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Damascus' })
 
 export function registerNotebookWorkflows(
   server: McpServer,
@@ -15,16 +18,16 @@ export function registerNotebookWorkflows(
     'get_course_attendance_view',
     {
       description:
-        'Read the session roster and marks for a course and date, including event IDs for sync_attendance. Choose overview for six-session follow-up and all-date totals, or chart for anonymous chart rows and the browser export link. Use none for historical unscoped records.',
+        'Read a course session and its event IDs for sync_attendance. Date defaults to today in Damascus. Overview shows six sessions through that date, all-date totals and presentThroughDate. Chart shows anonymous all-date rows. Use none for historical unscoped records.',
       inputSchema: z.object({
         courseId: z.union([z.uuid(), z.literal('none')]),
-        date: z.iso.date(),
+        date: z.iso.date().optional(),
         view: z.enum(['session', 'overview', 'chart']).default('session'),
         language: z.enum(['en', 'ar']).default('en'),
       }),
       annotations: { readOnlyHint: true },
     },
-    async ({ courseId, date, view, language }) => {
+    async ({ courseId, date = damascusDate.format(new Date()), view, language }) => {
       const response = await call({ path: '/api/notebook', method: 'GET' })
       if (!response.ok)
         return { content: [{ type: 'text', text: await response.text() }], isError: true }
@@ -34,12 +37,17 @@ export function registerNotebookWorkflows(
         return { content: [{ type: 'text', text: 'Course not found' }], isError: true }
       const enrollments = snapshot.enrollments.filter((item) => item.courseId === courseId)
       const enrollmentByStudent = new Map(enrollments.map((item) => [item.studentId, item]))
-      const ids = new Set(enrollments.map((item) => item.id))
       const projection = projectEvents(snapshot.events)
-      const attendance = projection.attendance.filter(({ value }) =>
-        courseId === 'none'
-          ? !value.enrollmentId
-          : !!value.enrollmentId && ids.has(value.enrollmentId),
+      const attendance = effectiveAttendance(
+        projection.attendance.filter(({ value }) =>
+          courseId === 'none'
+            ? !value.enrollmentId
+            : value.enrollmentId === enrollmentByStudent.get(value.studentId)?.id &&
+              !!value.enrollmentId,
+        ),
+        enrollments,
+        snapshot.students,
+        snapshot.peerSessionDates,
       )
       const students = snapshot.students
         .filter((student) =>
@@ -74,20 +82,33 @@ export function registerNotebookWorkflows(
       const records = new Map<string, (typeof attendance)[number]>()
       const counts = new Map<
         string,
-        { present: number; absent: number; excused: number; notes: number }
+        {
+          present: number
+          presentThroughDate: number
+          absent: number
+          excused: number
+          notes: number
+        }
       >()
       const days = new Map<
         string,
         { date: string; present: number; absent: number; excused: number }
       >()
       for (const student of students)
-        counts.set(student.studentId, { present: 0, absent: 0, excused: 0, notes: 0 })
+        counts.set(student.studentId, {
+          present: 0,
+          presentThroughDate: 0,
+          absent: 0,
+          excused: 0,
+          notes: 0,
+        })
       for (const record of attendance) {
         const { studentId, date: day, status } = record.value
         records.set(`${studentId}:${day}`, record)
         const total = counts.get(studentId)
         if (!total) continue
         total[status]++
+        if (status === 'present' && day <= date) total.presentThroughDate++
         const row = days.get(day) ?? { date: day, present: 0, absent: 0, excused: 0 }
         row[status]++
         days.set(day, row)
@@ -108,11 +129,12 @@ export function registerNotebookWorkflows(
           level: enrollment?.level ?? student.group,
           teacherId: enrollment?.teacherId ?? null,
           teacherName: enrollment?.teacherName ?? null,
-          status: record?.value?.status ?? 'unmarked',
+          status: records.get(`${student.studentId}:${date}`)?.value.status ?? 'unmarked',
+          savedStatus: record?.value?.status ?? 'unmarked',
           eventId: record?.event.id ?? null,
         }
       })
-      const marked = session.filter((row) => row.status !== 'unmarked').length
+      const marked = session.filter((row) => row.savedStatus !== 'unmarked').length
       const sessionView = {
         course: course ? { id: course.id, name: course.name, open: course.open } : null,
         date,
@@ -147,6 +169,7 @@ export function registerNotebookWorkflows(
         const enrollment = enrollmentByStudent.get(student.studentId)
         const total = counts.get(student.studentId) ?? {
           present: 0,
+          presentThroughDate: 0,
           absent: 0,
           excused: 0,
           notes: 0,

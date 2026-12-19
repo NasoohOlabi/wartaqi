@@ -2,7 +2,7 @@
 
 Sign in to an active Wartaq account to use the assistant. Open **Messages → Site assistant** on the website or sign in separately in a private Telegram chat. Use English or Arabic. The assistant requires a connection. Keep passwords, sign-in links, phone numbers and private codes out of questions.
 
-Try a question using an exact course or student name. With the synthetic course **Sync Course**, try **Attendance for Sync Course on 2026-11-18**. Students can ask **Show my attendance** or **أرني سجل حضوري**.
+Ask in your own words. For the sample course **Sync Course**, try **Attendance for Sync Course on 2026-11-18**. Students can ask **Show my attendance** or **أرني سجل حضوري**.
 
 On the site, select a suggested question to edit it before sending. Press Enter to send on desktop or Shift+Enter to start a new line. On a phone, use the arrow to send. **Jump to latest** returns to the end of a long reply. **Copy answer** copies the original text, including collapsed rows.
 
@@ -34,6 +34,10 @@ The [quality review](assistant-quality.md) checks fixed diagnostic categories an
 
 ## Attendance questions
 
+With inference enabled, staff can ask **Show me Layla's attendance** or **بدي حضور ليان**. The assistant looks up the student and their courses first. A single enrollment is enough to show history without specifying a course or date. You can also ask for the whole history, a particular course or a date range. If several students match, answer the clarification with a name or course. A short reply refines the earlier question. The assistant reads the records again before answering.
+
+The student report shows Present, Absent and Excused counts and the percentage present across all recorded sessions. An inferred absence means attendance was taken for that course and the active student had no saved mark. A day without a recorded session does not count as an absence. Dates are newest first. The site shows six recent records and can expand to show up to 40. When a list is shortened, the totals still cover the whole requested period.
+
 Ask **Who has never attended?** or **مين يلي ولا مرة إجوا لسا ع الدورة؟** for the names and count of active students with no recorded presence in the course through today. A student with only excused marks has no recorded presence. If there are no recorded sessions, the assistant says so and leaves the roster out. If the roster is incomplete, it reports that it cannot verify the result.
 
 Ask **Who missed the last session?** or **مين غاب آخر جلسة؟** to use the latest recorded day through today in Damascus. For these two kinds of request, naming a course overrides the course selected earlier in the chat. Without a selection the assistant prefers the only open course, or asks you to choose when several match. It checks access and rereads records each time.
@@ -44,9 +48,9 @@ If the assistant asks which course, answer with the name or a unique course numb
 
 You can correct a date conversationally, for example **Sorry, I meant Friday** or **عفواً، قصدي الجمعة**. A weekday alone means its most recent occurrence including today. **قبل مبارح** means two days ago. You can mix languages, for example **ورجيني حضور يوم Nov 18**. Month and day without a year use the current Damascus year. Conflicting dates need clarification. These shortcuts apply to lookups. Changes still need an unambiguous date and your separate confirmation.
 
-Ask for a small inline HTML attendance report to see a formatted session on the site. Wartaq builds the table from attendance records. The assistant cannot run scripts or execute arbitrary HTML.
+Ask for an **inline HTML report** to see a formatted answer on the site. Use **Open full report** for a larger view. The site saves the report with the answer. Reopening it shows that snapshot. Ask again for current data. **Copy answer** and Telegram use the plain-text version. Reports can include tables, progress bars and expandable sections. They cannot run scripts, apply custom styles or load external resources.
 
-Single-session attendance and simple requests like **List courses** use live Wartaq reads without an external model. If the provider reaches a usage limit, the assistant can still answer these requests. A service-limit notice means the provider declined the request. Rephrasing it will not restore capacity.
+With inference enabled, the model can choose how to investigate a question, including a request for a single session. Built-in lookups such as **List courses** and supported session questions remain available when inference is disabled or the provider is unavailable. A service-limit notice means the provider declined the request. Rephrasing it will not restore capacity.
 
 Session attendance replies show up to eight rows at first. A full table counts the records returned in the reply. Asking for a specific status such as **Who was present?** counts every matching student in the session, even when the list is shortened. Expand the list to see the rest of the returned rows. If the reply says more records are available, open **Attendance** for the full session. An unmarked student has no recorded status.
 
