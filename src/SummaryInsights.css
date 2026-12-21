@@ -105,14 +105,9 @@
 
 .summary-plot {
   --summary-plot-height: 7rem;
-  --summary-column-size: 5.25rem;
   display: grid;
   gap: 0.25rem;
   margin-block-start: 0.75rem;
-}
-
-.summary-distribution-card .summary-plot {
-  --summary-column-size: 2.75rem;
 }
 
 .summary-chart-area {
@@ -142,23 +137,59 @@
   font-variant-numeric: tabular-nums;
 }
 
-.summary-chart-scroll {
-  position: relative;
-  min-inline-size: 0;
-  overflow-x: auto;
-}
-
 .summary-chart-columns {
   display: grid;
-  grid-auto-columns: minmax(var(--summary-column-size), 1fr);
+  grid-auto-columns: minmax(0, 1fr);
   grid-auto-flow: column;
-  min-inline-size: 100%;
-  inline-size: max-content;
   padding: 2px;
+}
+
+.summary-chart-columns > li {
+  container-type: inline-size;
+}
+
+@container (width < 5.25rem) {
+  div.summary-chart-column .summary-chart-label {
+    writing-mode: vertical-rl;
+    padding: 0.35rem 0;
+  }
+}
+
+@container (width < 2rem) {
+  .summary-chart-value,
+  .summary-chart-label {
+    font-size: 0.6875rem;
+    line-height: 1.2;
+  }
+}
+
+/* Keep every bar and its accessible name when only spaced ticks fit. */
+@container (width < 1.4rem) {
+  .summary-chart-columns
+    > li:not(:nth-child(4n + 1))
+    :is(.summary-chart-label, .summary-chart-value) {
+    display: none;
+  }
+  .summary-chart-column :is(.summary-chart-label, .summary-chart-value) {
+    justify-self: start;
+  }
+  .summary-chart-columns
+    > li:nth-last-child(-n + 3)
+    :is(.summary-chart-label, .summary-chart-value) {
+    display: none;
+  }
+}
+
+@container (width < 0.5rem) {
+  .summary-chart-columns > li:not(:first-child) :is(.summary-chart-label, .summary-chart-value) {
+    display: none;
+  }
 }
 
 .summary-chart-column {
   display: grid;
+  min-inline-size: 0;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: 1.5rem var(--summary-plot-height) auto;
   justify-items: center;
   inline-size: 100%;

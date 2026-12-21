@@ -98,7 +98,10 @@ export function SummaryTrend({
       )}
       <SummaryPlot bars={bars} label={axisLabel} valueLabel={valueLabel} numbers={numbers}>
         {(bar, maximum, index) => (
-          <div className="summary-chart-column">
+          <div
+            className="summary-chart-column"
+            title={bar.label + ': ' + numbers.format(bar.count)}
+          >
             <span className="sr-only">
               {bar.label} · {valueLabel}: {numbers.format(bar.count)}
               {breakdown &&
@@ -204,7 +207,7 @@ function SummaryPlot({
             <span key={tick}>{numbers.format(tick)}</span>
           ))}
         </div>
-        <div className="summary-chart-scroll" tabIndex={0} role="region" aria-label={label}>
+        <div role="region" aria-label={label}>
           <ul className="summary-chart-columns" role="list">
             {bars.map((bar, index) => (
               <li key={bar.label}>{children(bar, maximum, index)}</li>

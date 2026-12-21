@@ -3680,3 +3680,9 @@ The owner requested a retrospective and durable guidance. Consolidation dropped 
 Seven focused checks passed with one platform skip. A synthetic button with a pencil plus visible Edit text failed the assertion as intended. No runtime change in this follow-up.
 
 2026-12-21 13:17 Asia/Damascus — Resolved the PR #343 work-log conflict with #342, preserving both histories. Seven synthetic course and student icon cases passed with one platform skip. Live edits remain untested.
+
+## 2026-12-21 13:16 Asia/Damascus - Fit attendance charts to their cards
+
+Requested both summary charts fit without horizontal scrolling. Sized bars to share the plot, turned narrow dates vertically and spaced out labels on dense plots. Kept accessible values, bucket filters and PNG exports. Six summary browser cases passed across desktop and phone with English and Arabic width assertions. A separate Chromium layout check found no overflow at 240px with 4 to 120 columns in both directions. Synthetic checks only. CI and Railway verification pending.
+
+Merged main into PR #344 and retained both work logs. npm run verify and the branch history scan passed in a clean clone. The shared checkout history scan flagged an unrelated commit outside this branch.
