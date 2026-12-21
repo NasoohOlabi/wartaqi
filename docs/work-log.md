@@ -3745,6 +3745,10 @@ The pre-push history scan flagged literal PEM parser delimiters in a local T3 ch
 
 After video review, integrated 183bae0 for publication. Preserved both work-log entries and kept the incoming tracked scanner configuration, with the original local file backed up outside the work tree. The feature passed npm run verify and 13 focused browser cases. Classified the two connected gesture tests in the offline coverage inventory. npm run verify:release passed, including the full browser suite and security scans. Deployment pending CI.
 
+### 2026-12-21 Asia/Damascus — Compact course enrollment badge
+
+Moved the enrollment badge beside each mobile student name and kept teacher and level underneath. Reduced swipe icon circles while preserving 44px minimum button targets. Added English and Arabic layout checks. npm run verify:release passed. Recorded synthetic Arabic data in mobile Chromium. No physical device or live checks before merge.
+
 ### 2026-12-21 Asia/Damascus — Notebook efficiency and Rust dependencies
 
 The owner requested the first 26 items from the two-week Ashbal comparison. For ranks 1, 7 and 9, indexed notebook summaries and direct response encoding reduce allocations. Idle pool maintenance preserves serverless behavior. Legacy writes validate referenced IDs and still return the expected full response. Updated locked dependencies for the RustSec gate, including Web Push and SQLite compatibility tests.
