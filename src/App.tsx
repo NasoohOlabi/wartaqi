@@ -66,7 +66,7 @@ function workspaceTitle(query: ReturnType<typeof useQueryState>, ar: boolean) {
     courses: {
       '': ar ? 'الدورات' : 'Courses',
       create: ar ? 'إنشاء دورة' : 'Create course',
-      edit: ar ? 'تعديل الدورة' : 'Edit course',
+      edit: ar ? 'اسم الدورة' : 'Course name',
       students: ar ? 'طلاب الدورة' : 'Course students',
       groups: ar ? 'المجموعات' : 'Groups',
       grades: ar ? 'الدرجات' : 'Grades',

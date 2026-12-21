@@ -18,21 +18,7 @@ import {
   useDragOperation,
 } from '@dnd-kit/react'
 import { useAdminBoardReplica } from './useRoleReplica'
-import {
-  ArrowRightLeft,
-  ClipboardList,
-  Download,
-  GripVertical,
-  History,
-  Lock,
-  LockOpen,
-  Pencil,
-  Plus,
-  Save,
-  Star,
-  UsersRound,
-  UserRoundCog,
-} from 'lucide-react'
+import { ArrowRightLeft, Download, GripVertical, Pencil, Plus, Save } from 'lucide-react'
 import {
   accountProfileLabel,
   enrollmentAssignmentSchema,
@@ -427,6 +413,8 @@ function CourseLevelEditor({
   )
 }
 
+type CourseSection = 'students' | 'groups' | 'grades' | 'history' | 'edit'
+
 function CourseSections({
   courseId,
   ar,
@@ -434,10 +422,10 @@ function CourseSections({
 }: {
   courseId: string
   ar: boolean
-  current: 'students' | 'groups' | 'grades' | 'history'
+  current: CourseSection
 }) {
   const { settingsSection } = useQueryState()
-  const sections = [
+  const sections: { id: CourseSection; label: string; accessible?: string }[] = [
     {
       id: 'students',
       label: ar ? 'الطلاب' : 'Students',
@@ -460,7 +448,8 @@ function CourseSections({
       label: ar ? 'السجل' : 'History',
       accessible: ar ? 'سجل الدورة' : 'Course history',
     },
-  ] as const
+    { id: 'edit', label: ar ? 'اسم الدورة' : 'Course name' },
+  ]
   return (
     <nav aria-label={ar ? 'أقسام الدورة' : 'Course sections'} className="workspace-sections">
       {sections.map(({ id, label, accessible }) => (
@@ -517,7 +506,7 @@ export function CoursePageHeader({
 }: {
   course: Pick<Course, 'id' | 'name'>
   ar: boolean
-  current: 'students' | 'groups' | 'grades' | 'history'
+  current: CourseSection
   actions?: React.ReactNode
 }) {
   const section = {
@@ -529,6 +518,7 @@ export function CoursePageHeader({
       : 'Manage groups',
     grades: ar ? '\u0627\u0644\u062f\u0631\u062c\u0627\u062a' : 'Grades',
     history: ar ? '\u0627\u0644\u0633\u062c\u0644' : 'History',
+    edit: ar ? 'اسم الدورة' : 'Course name',
   }[current]
   const back = courseListBack(ar)
   return (
@@ -867,67 +857,13 @@ export function Courses({
                         {item.open ? (ar ? 'مفتوحة' : 'Open') : ar ? 'مغلقة' : 'Closed'}
                       </td>
                       <td role="cell">
-                        <RowActions
-                          name={item.name}
-                          rowShortcut
-                          ar={ar}
-                          inlineIcons
-                          actions={[
-                            ...(item.id === defaultCourse
-                              ? []
-                              : [
-                                  {
-                                    label: ar ? 'تعيين كافتراضية' : 'Make default',
-                                    icon: Star,
-                                    disabled: !item.open,
-                                    onClick: () => chooseDefault(item.id),
-                                  },
-                                ]),
-                            {
-                              label: ar ? 'إدارة الطلاب' : 'Manage students',
-                              icon: UsersRound,
-                              onClick: () => go('students', item.id),
-                            },
-                            {
-                              label: ar
-                                ? '\u0625\u062f\u0627\u0631\u0629 \u0627\u0644\u0645\u062c\u0645\u0648\u0639\u0627\u062a'
-                                : 'Manage groups',
-                              icon: UserRoundCog,
-                              onClick: () => go('groups', item.id),
-                            },
-                            {
-                              label: ar ? 'الدرجات' : 'Grades',
-                              icon: ClipboardList,
-                              onClick: () => go('grades', item.id),
-                            },
-                            {
-                              label: ar ? 'السجل' : 'History',
-                              icon: History,
-                              onClick: () => go('history', item.id),
-                            },
-                            {
-                              label: ar ? 'تعديل' : 'Edit',
-                              icon: Pencil,
-                              onClick: () => go('edit', item.id),
-                            },
-                            {
-                              label: item.open
-                                ? ar
-                                  ? 'إغلاق الدورة'
-                                  : 'Close course'
-                                : ar
-                                  ? 'إعادة فتح الدورة'
-                                  : 'Reopen course',
-                              icon: item.open ? Lock : LockOpen,
-                              disabled: busy || offline,
-                              onClick: () =>
-                                void submit('/api/admin/courses/status', {
-                                  id: item.id,
-                                  open: !item.open,
-                                }),
-                            },
-                          ]}
-                        />
+                        <button
+                          className="secondary course-list-edit"
+                          type="button"
+                          onClick={() => go('students', item.id)}
+                        >
+                          {ar ? 'تعديل' : 'Edit'}
+                        </button>
                       </td>
                     </tr>
                   ))}
@@ -937,23 +873,13 @@ export function Courses({
           )}
         </>
       )}
-      {(query.courseView === 'create' || (query.courseView === 'edit' && course)) && (
+      {query.courseView === 'create' && (
         <>
           <WorkspacePageHeader
             parent={<WorkspaceBackButton {...back} />}
-            title={
-              query.courseView === 'create'
-                ? ar
-                  ? '\u0625\u0646\u0634\u0627\u0621 \u062f\u0648\u0631\u0629'
-                  : 'Create course'
-                : ar
-                  ? '\u062a\u0639\u062f\u064a\u0644 \u0627\u0644\u062f\u0648\u0631\u0629'
-                  : 'Edit course'
-            }
+            title={ar ? 'إنشاء دورة' : 'Create course'}
           />
           <CourseForm
-            key={query.courseView === 'create' ? 'create' : course?.id}
-            course={query.courseView === 'edit' ? course : undefined}
             ar={ar}
             busy={busy || offline}
             submit={async (id, name) => {
@@ -964,6 +890,48 @@ export function Courses({
               else go('', '')
             }}
           />
+        </>
+      )}
+      {course && query.courseView === 'edit' && (
+        <>
+          <CoursePageHeader course={course} ar={ar} current="edit" />
+          <CourseForm
+            key={course.id}
+            course={course}
+            ar={ar}
+            busy={busy || offline}
+            submit={async (id, name) => {
+              await submit('/api/admin/courses', { id, name })
+            }}
+          />
+          <div className="flex flex-wrap items-center gap-3">
+            {course.id !== defaultCourse && (
+              <button
+                className="secondary min-h-11"
+                type="button"
+                disabled={!course.open}
+                onClick={() => chooseDefault(course.id)}
+              >
+                {ar ? 'تعيين كافتراضية' : 'Make default'}
+              </button>
+            )}
+            <button
+              className="secondary min-h-11"
+              type="button"
+              disabled={busy || offline}
+              onClick={() =>
+                void submit('/api/admin/courses/status', { id: course.id, open: !course.open })
+              }
+            >
+              {course.open
+                ? ar
+                  ? 'إغلاق الدورة'
+                  : 'Close course'
+                : ar
+                  ? 'إعادة فتح الدورة'
+                  : 'Reopen course'}
+            </button>
+          </div>
         </>
       )}
       {query.courseView && query.courseView !== 'create' && !course && (

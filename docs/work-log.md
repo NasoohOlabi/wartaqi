@@ -3620,11 +3620,19 @@ Reproduced SQLSTATE 40001 twice on disposable PostgreSQL 17. A retry also failed
 
 Six stress runs passed during 1,084 concurrent edit transactions. All 186 Rust tests, 15 optimized API checks and the signed-in English and Arabic browser flow passed. `npm run verify` and `npm run verify:release` passed with 200 Vitest passes, 13 quality checks and 502 browser passes (27 Vitest and 10 browser skips). Tests used synthetic data. Live model output, Telegram delivery and Google Sheets writes remain untested. Deployment evidence follows in the delivery PR.
 
-## 2026-12-21 11:47 Asia/Damascus — Course Back arrow
-
-Replaced the course editor and sibling pages' text return button with the shared directional Back control. Preserved localized destination names and navigation. Desktop and mobile Chromium passed the English and Arabic course return tests, including direction and target size. Offline inventory passed. Physical devices and live deployment remain unverified.
-
 ### 2026-12-21 11:51 Asia/Damascus
 
 Replaced the requested Courses list creation label with the shared plus button. Preserved localized names, tooltips and navigation. Four focused Playwright cases passed on desktop and emulated mobile, including Arabic and English target sizes and creation retries. Live deployment and physical devices remain unverified.
 Local Bun 1.4.5 installed two identical copies of @better-auth/core. Deduplicating the local install resolved server type errors without changing the lockfile.
+
+## 2026-12-21 11:47 Asia/Damascus — Course Back arrow
+
+Replaced the course editor and sibling pages' text return button with the shared directional Back control. Preserved localized destination names and navigation. Desktop and mobile Chromium passed the English and Arabic course return tests, including direction and target size. Offline inventory passed. Physical devices and live deployment remain unverified.
+
+## 2026-12-21 11:44 Asia/Damascus — Course editor
+
+The owner requested one Edit action per course and a tab for renaming. Edit and the course link open Students. Course name keeps the existing edit URL and groups the rename form with default and close/reopen controls. Updated the guide, browser checks and coverage inventory.
+
+The verify gate passed with 200 tests and 27 skips after deduplicating identical local copies of Better Auth core. Focused synthetic browser runs passed 68 cases with two platform skips, including English and Arabic rename retry, reload and mobile layout. Physical phones and live course mutations were not tested. Full release and deployment results follow in the PR.
+
+2026-12-21 12:06 Asia/Damascus — Merged the shared directional Back arrow from main into the course editor. Course and Settings browser checks passed 55 cases with one skip on desktop and emulated phones. Live edits remain untested.
