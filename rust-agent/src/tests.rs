@@ -125,7 +125,8 @@ impl Backend for FakeBackend {
                     json!({"present":1,"absent":0,"excused":1,"total":2,"rate":50})
                 };
                 Ok(json!({
-                    "student":{"studentId":STUDENT,"name":"Demo Student","phone":"protected@example.invalid"},
+                    "student":{"studentId":STUDENT,"name":"Demo Student","phone":"protected@example.invalid",
+                        "whatsapp":"+1 202 555 0147"},
                     "courses":[{"courseId":COURSE,"enrollmentId":ENROLLMENT,"name":"Demo Course","active":true,
                         "attendanceSummary":summary}],
                     "attendance":marks,"attendanceSummary":summary,
@@ -326,6 +327,91 @@ async fn scripted_responses(
     let agent = Agent::with_openai_fixture(listener.local_addr()?, "gpt-6.2-sol")?;
     let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
     Ok((agent, requests, server))
+}
+
+#[test]
+fn student_links_are_local_and_only_preserve_the_record_id() {
+    let origin = "https://wartaq.example";
+    let url = format!("{origin}/?page=app&student={STUDENT}&search=private");
+    let question = student_reference(&format!("WhatsApp for {url}"), origin).unwrap();
+    assert_eq!(question, format!("WhatsApp for {STUDENT}"));
+    assert!(!has_private_input(&question));
+    assert!(has_private_input("Demo Student\nWhatsApp: 555 0147"));
+    assert!(has_private_input("My verification code is 123456"));
+    for rejected in [
+        format!("{url}#synthetic"),
+        format!("{url}&student={STUDENT}"),
+        format!("{url} {url}"),
+        url.replace("wartaq.example", "other.example"),
+        url.replace("/?", "/auth/reset?"),
+    ] {
+        assert!(student_reference(&rejected, origin).is_none());
+        assert!(has_private_input(&rejected));
+    }
+}
+
+#[tokio::test]
+async fn requested_whatsapp_comes_from_a_fresh_authorized_profile_without_going_to_inference()
+-> Result<()> {
+    let details = json!({"studentId":STUDENT}).to_string();
+    let (agent, requests, server) = scripted_responses(vec![
+        vec![response_call(
+            "lookup",
+            "find_students",
+            r#"{"query":"Demo Student"}"#,
+        )],
+        vec![response_call("profile", "get_student_details", &details)],
+        vec![response_call("display", "show_student_contact", "{}")],
+    ])
+    .await?;
+    let backend = FakeBackend::new(&["find_students", "get_student_details"]);
+    let answer = agent
+        .turn(
+            &backend,
+            "What is the WhatsApp number for طالب تجريبي?",
+            Language::Ar,
+            &mut Context::default(),
+        )
+        .await?;
+    assert!(matches!(answer.language, Language::En));
+    assert!(
+        matches!(answer.reply, Reply::Answer(ref text) if text == "Demo Student\nWhatsApp: +1 202 555 0147")
+    );
+    assert_eq!(backend.calls(), ["find_students", "get_student_details"]);
+    for request in &*requests.lock().unwrap() {
+        let body = request.to_string();
+        assert!(!body.contains("555 0147"));
+        assert!(!body.contains("protected@example.invalid"));
+    }
+    server.abort();
+    Ok(())
+}
+
+#[tokio::test]
+async fn approval_status_questions_do_not_create_or_dispatch_another_proposal() -> Result<()> {
+    let (agent, requests, server) = scripted_responses(vec![]).await?;
+    let backend = FakeBackend::new(&["sync_attendance"]);
+    for (question, text) in [
+        (
+            "Did you save the attendance change?",
+            "Check the earlier reply",
+        ),
+        ("هل تم حفظ التغيير؟", "راجع الرد السابق"),
+        ("هل تمت الموافقة؟", "راجع الرد السابق"),
+        (
+            "Please merge the duplicate student records.",
+            "Wartaq cannot merge",
+        ),
+    ] {
+        let answer = agent
+            .turn(&backend, question, Language::En, &mut Context::default())
+            .await?;
+        assert!(matches!(answer.reply, Reply::Answer(ref answer) if answer.starts_with(text)));
+    }
+    assert!(backend.calls().is_empty());
+    assert!(requests.lock().unwrap().is_empty());
+    server.abort();
+    Ok(())
 }
 
 #[tokio::test]

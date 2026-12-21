@@ -242,6 +242,22 @@ pub(super) async fn observe(
     rows.first().map(|row| row.get(0))
 }
 
+// One rating per model turn. The decision immediately follows its proposal.
+pub(super) async fn decision_feedback(tx: &mut Transaction<'_>, chat_id: &str) -> Option<String> {
+    optional_query(
+        tx,
+        "SELECT feedback_id::text FROM public.assistant_quality_events q
+        JOIN public.assistant_chats c ON c.id=q.chat_id
+        WHERE c.id=$1::text::uuid AND q.message_index=jsonb_array_length(c.messages)-2
+        AND c.messages->-2->>'kind'='proposal'
+        AND q.observed_at > statement_timestamp() - interval '168 hours'",
+        &[&chat_id],
+    )
+    .await?
+    .first()
+    .map(|row| row.get(0))
+}
+
 pub(super) async fn attach(tx: &mut Transaction<'_>, chat_id: &str, messages: &mut Value) {
     let Some(messages) = messages.as_array_mut() else {
         return;
@@ -258,6 +274,15 @@ pub(super) async fn attach(tx: &mut Transaction<'_>, chat_id: &str, messages: &m
     };
     for row in rows {
         let index = row.get::<_, i32>(0) as usize;
+        let index = if messages.get(index).is_some_and(|m| m["kind"] == "proposal")
+            && messages
+                .get(index + 1)
+                .is_some_and(|m| m["kind"] == "answer")
+        {
+            index + 1
+        } else {
+            index
+        };
         if let Some(message) = messages.get_mut(index).and_then(Value::as_object_mut) {
             message.insert("feedbackId".into(), json!(row.get::<_, String>(1)));
             if let Some(rating) = row.get::<_, Option<String>>(2) {

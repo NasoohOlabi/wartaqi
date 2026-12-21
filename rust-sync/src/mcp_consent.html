@@ -106,8 +106,13 @@
       [hidden] {
         display: none !important;
       }
-      #client {
+      #client-id {
+        display: block;
         overflow-wrap: anywhere;
+      }
+      #permissions {
+        margin-block: 0.5rem;
+        padding-inline-start: 1.25rem;
       }
     </style>
   </head>
@@ -118,10 +123,18 @@
         ><button class="secondary" id="language" type="button" lang="en">English</button>
       </header>
       <h1 data-en="Connect an application" data-ar="ربط تطبيق">ربط تطبيق</h1>
-      <p id="client"></p>
+      <p>
+        <span data-en="Application ID" data-ar="معرّف التطبيق">معرّف التطبيق</span>
+        <bdi id="client-id"></bdi>
+      </p>
       <div id="current" class="account" hidden></div>
       <section id="permission" hidden>
-        <p id="permissions" class="warning"></p>
+        <div class="warning">
+          <strong data-en="Requested permissions" data-ar="الصلاحيات المطلوبة">
+            الصلاحيات المطلوبة
+          </strong>
+          <ul id="permissions"></ul>
+        </div>
         <p
           data-en="Access works only after your account is approved and any required setup is complete."
           data-ar="يعمل الوصول فقط بعد الموافقة على حسابك وإكمال أي إعداد مطلوب."
@@ -228,6 +241,7 @@
         arabic = localStorage.getItem('halaqa-language-preference') !== 'en'
       } catch {}
       let activeId = ''
+      let activeName = ''
       const tr = (en, ar) => (arabic ? ar : en)
       function language() {
         document.documentElement.lang = arabic ? 'ar' : 'en'
@@ -239,11 +253,16 @@
         byId('language').lang = arabic ? 'en' : 'ar'
         byId('language').textContent = arabic ? 'English' : 'العربية'
         showClient()
+        showCurrent()
         showPermissions()
       }
       function showClient() {
         const client = new URLSearchParams(query).get('client_id') || ''
-        byId('client').textContent = tr('Application ID: ', 'معرّف التطبيق: ') + client
+        byId('client-id').textContent = client
+      }
+      function showCurrent() {
+        byId('current').hidden = !activeId
+        byId('current').textContent = tr('Signed in as: ', 'تم تسجيل الدخول باسم: ') + activeName
       }
       function showPermissions() {
         const scopes = new URLSearchParams(query).get('scope')?.split(' ') || []
@@ -251,15 +270,15 @@
         if (scopes.includes('mcp:read'))
           lines.push(
             tr(
-              'Read data available to your account, including sensitive student details, attendance and notes.',
-              'قراءة البيانات المتاحة لحسابك، بما فيها بيانات الطلاب الحساسة والحضور والملاحظات.',
+              'Read records your role can access. Students can share their own attendance. Staff access can include student profiles, contact details, attendance and notes within their scope.',
+              'قراءة السجلات المتاحة لدورك. يمكن للطلاب مشاركة سجل حضورهم الشخصي. وقد يشمل وصول الكادر ملفات الطلاب وبيانات التواصل والحضور والملاحظات ضمن نطاق صلاحياتهم.',
             ),
           )
         if (scopes.includes('mcp:write'))
           lines.push(
             tr(
-              'Change data available to your account. Changes may be permanent.',
-              'تغيير البيانات المتاحة لحسابك. قد تكون التغييرات دائمة.',
+              'Make changes your account is allowed to make, such as recording attendance or adding notes. Changes may be permanent.',
+              'إجراء التغييرات التي يتيحها حسابك، مثل تسجيل الحضور أو إضافة الملاحظات. وقد تكون التغييرات دائمة.',
             ),
           )
         if (scopes.includes('mcp:read') && scopes.includes('mcp:write'))
@@ -272,12 +291,19 @@
         if (scopes.includes('offline_access'))
           lines.push(
             tr(
-              'Maintain access while your session remains active.',
-              'الاحتفاظ بالوصول ما دامت جلستك نشطة.',
+              'Stay connected when you close this tab. The app can renew access while this Wartaq sign-in is active. Signing out of this Wartaq session or letting it expire ends access.',
+              'يظل التطبيق متصلاً بعد إغلاق علامة التبويب. يمكنه تجديد الوصول ما دام تسجيل الدخول الحالي إلى وارتق سارياً. ينتهي الوصول عند تسجيل الخروج من هذه الجلسة أو انتهاء صلاحيتها.',
             ),
           )
-        byId('permissions').textContent =
-          lines.join(' ') || tr('No notebook permissions requested.', 'لم تُطلب صلاحيات للدفتر.')
+        if (!lines.length)
+          lines.push(tr('No notebook permissions requested.', 'لم تُطلب صلاحيات للدفتر.'))
+        byId('permissions').replaceChildren(
+          ...lines.map((text) => {
+            const item = document.createElement('li')
+            item.textContent = text
+            return item
+          }),
+        )
       }
       byId('language').onclick = () => {
         arabic = !arabic
@@ -329,10 +355,9 @@
         const session = await sessionResponse.json()
         const saved = await accountsResponse.json()
         activeId = session?.user?.id || ''
+        activeName = session?.user?.name || ''
+        showCurrent()
         if (activeId) {
-          byId('current').hidden = false
-          byId('current').textContent =
-            tr('Signed in as: ', 'تم تسجيل الدخول باسم: ') + (session.user.name || '')
           byId(isConsent ? 'permission' : 'continue').hidden = false
           const accountResponse = await fetch('/api/me', {
             cache: 'no-store',

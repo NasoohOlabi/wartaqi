@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test'
+import { expectIconOnlyAction } from './recordActions'
 
 test.use({ trace: 'off' })
 
@@ -93,7 +94,21 @@ test('account chooser preserves the current session on failed login and cancel',
   )
   await page.goto('/?page=app&view=profile')
   await page.locator('.profile-trigger').click()
-  await expect(page.getByText('Current account')).toBeVisible()
+  const menu = page.locator('.profile-panel')
+  const switchAction = menu.getByRole('button', { name: 'Switch', exact: true })
+  await expect(menu.getByText('Synthetic Admin', { exact: true })).toHaveCount(1)
+  await expect(menu.locator('.account-list')).toHaveCount(0)
+  await switchAction.focus()
+  await switchAction.press('Enter')
+  const back = menu.getByRole('button', { name: 'Back', exact: true })
+  await expectIconOnlyAction(back, 'Back', 'arrow-left')
+  await expect(back).toBeFocused()
+  await back.click()
+  await expect(switchAction).toBeFocused()
+  await switchAction.click()
+  await expect(
+    menu.getByRole('button', { name: /Synthetic Admin.*Current account/ }),
+  ).toHaveAttribute('aria-current', 'true')
   await expect(page.locator('.account-choices')).not.toContainText('secret-session-token')
   await page.getByRole('button', { name: 'Sign in to another account' }).click()
   await page.getByRole('textbox', { name: 'Phone number', exact: true }).fill(teacher.identifier)
@@ -111,6 +126,8 @@ test('account chooser preserves the current session on failed login and cancel',
   await expect(page.locator('.profile-trigger')).toBeVisible()
   await expect(page).toHaveURL(/\?page=app$/)
   await page.locator('.profile-trigger').click()
+  await expect(menu.getByText('Synthetic Admin')).toHaveCount(0)
+  await switchAction.click()
   await expect(
     page.getByRole('button', { name: /Synthetic Teacher.*Current account/ }),
   ).toBeDisabled()
@@ -120,11 +137,20 @@ test('account chooser preserves the current session on failed login and cancel',
   ])
   const activeAdmin = page.getByRole('button', { name: /Synthetic Admin.*Current account/ })
   await page.locator('.profile-trigger').click()
+  await switchAction.click()
   await expect(activeAdmin).toBeDisabled()
   await page.reload()
   await page.locator('.profile-trigger').click()
+  await switchAction.click()
   await expect(activeAdmin).toBeDisabled()
+  await back.click()
   await page.getByRole('button', { name: 'العربية', exact: true }).click()
+  await menu.getByRole('button', { name: 'تبديل', exact: true }).click()
+  await expectIconOnlyAction(
+    menu.getByRole('button', { name: 'رجوع', exact: true }),
+    'رجوع',
+    'arrow-left',
+  )
   await expect(page.getByRole('button', { name: 'تسجيل الدخول إلى حساب آخر' })).toBeVisible()
   await expect(page.getByRole('button', { name: /Synthetic Admin.*الحساب الحالي/ })).toBeDisabled()
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)

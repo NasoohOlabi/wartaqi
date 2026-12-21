@@ -18,7 +18,7 @@ export function InitialPasswordForm({
       method="post"
       aria-labelledby="temporary-password-title"
       aria-busy={busy}
-      className="space-y-3"
+      className="panel"
       onSubmit={async (event) => {
         event.preventDefault()
         if (busy) return
@@ -118,7 +118,8 @@ export function InvitationProfileForm({
   const [busy, setBusy] = useState(false)
   return (
     <form
-      className="space-y-3"
+      className="panel"
+      method="post"
       aria-labelledby="invitation-personal-details"
       onSubmit={async (event) => {
         event.preventDefault()

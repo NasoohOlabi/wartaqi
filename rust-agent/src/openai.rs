@@ -691,7 +691,7 @@ mod tests {
                 assert_eq!(request["reasoning"], json!({"effort":"low"}));
                 Json(json!({
                     "status":"completed",
-                    "usage":{"input_tokens":10,"output_tokens":5,"total_tokens":15,"output_tokens_details":{"reasoning_tokens":3}},
+                    "usage":{"input_tokens":10,"input_tokens_details":{"cached_tokens":6},"output_tokens":5,"total_tokens":15,"output_tokens_details":{"reasoning_tokens":3}},
                     "output":[
                         {"type":"reasoning","id":"rs_fixture","summary":[],"encrypted_content":"opaque-fixture"},
                         {"type":"function_call","id":"fc_fixture","call_id":"call_fixture","name":"list_courses","arguments":"{}"}
@@ -755,6 +755,8 @@ mod tests {
         assert_eq!(observed.metered_requests, 3);
         assert_eq!(observed.input_tokens, 32);
         assert_eq!(observed.output_tokens, 14);
+        assert_eq!(observed.cached_tokens, 6);
+        assert_eq!(observed.cache_tracked_tokens, 10);
         assert_eq!(observed.reasoning_tokens, 11);
         assert_eq!(observed.tokens, Some(43));
         let wire = serde_json::to_value(observed)?;

@@ -347,6 +347,12 @@ div.chat-notification-feedback {
   --chat-border: var(--dark-border, #d6e5e9);
   --chat-accent: var(--dark-accent, #075e69);
   --chat-muted: var(--dark-muted, #526d76);
+  --chat-input-fill: var(--dark-card, #fff);
+  --chat-input-border: var(--dark-control-border, #b8d3dd);
+  --chat-input-accent: var(--dark-accent, #075e69);
+  --chat-input-muted: var(--chat-muted);
+  --chat-bubble-outgoing: var(--dark-active, #dceff6);
+  --chat-send-text: var(--dark-page, #fff);
 }
 
 .workspace-chat > .workspace-rail {
@@ -608,26 +614,10 @@ div.chat-notification-feedback {
   min-inline-size: 0;
 }
 
-.chat-bubble {
+.chat-messages .chat-bubble {
   display: grid;
-  justify-self: start;
   gap: 0.28rem;
   max-inline-size: min(94%, 31rem);
-  min-inline-size: 0;
-  padding: 0.525rem 0.75rem;
-  border: 1px solid var(--chat-border);
-  border-radius: 1rem;
-  border-start-start-radius: 0.3rem;
-  background: var(--chat-surface);
-  overflow-wrap: anywhere;
-}
-
-.chat-bubble[data-mine='true'] {
-  justify-self: end;
-  border-color: var(--dark-border, #c0e0ec);
-  border-start-start-radius: 1rem;
-  border-start-end-radius: 0.3rem;
-  background: var(--dark-active, #dceff6);
 }
 
 .chat-sender {
@@ -685,25 +675,6 @@ div.chat-notification-feedback {
   border-block-start: 1px solid var(--chat-border);
   background: var(--chat-surface);
   border-radius: 0 0 1rem 1rem;
-}
-
-.chat-composer-row {
-  display: flex;
-  align-items: end;
-  gap: 0.35rem;
-  min-inline-size: 0;
-}
-
-.chat-composer textarea {
-  flex: 1;
-  margin: 0;
-  min-block-size: 44px;
-  max-block-size: 6rem;
-  resize: none;
-  border-color: var(--dark-control-border, #b8d3dd);
-  border-radius: 1rem;
-  field-sizing: content;
-  font-size: 1rem;
 }
 
 .chat-composer > p {

@@ -15,16 +15,20 @@
   --assistant-muted: #526c71;
   --assistant-accent: #006773;
   --assistant-send-fill: #006773;
-  --assistant-send-hover: #005461;
   --assistant-review: #fff5e3;
   --assistant-review-text: #6c460e;
   --assistant-error: #963020;
   --assistant-gutter: clamp(16px, 4vw, 32px);
   --assistant-bottom-inset: env(safe-area-inset-bottom);
+  --chat-input-fill: var(--assistant-raised);
+  --chat-input-border: var(--assistant-input-border);
+  --chat-input-accent: var(--assistant-send-fill);
+  --chat-input-muted: var(--assistant-muted);
+  --chat-bubble-outgoing: var(--assistant-question);
   position: fixed;
-  inset: var(--assistant-keyboard-top, 0px) 0 auto;
+  inset: var(--chat-viewport-top, 0px) 0 auto;
   width: 100%;
-  height: var(--assistant-keyboard-height, 100dvh);
+  height: var(--chat-viewport-height, 100dvh);
   max-width: none;
   max-height: none;
   margin: 0;
@@ -34,6 +38,10 @@
   background: var(--assistant-surface);
   color: var(--assistant-text);
   text-align: start;
+}
+
+.site-assistant-dialog[data-chat-keyboard] {
+  --assistant-bottom-inset: 0px;
 }
 
 .site-assistant-board {
@@ -97,8 +105,7 @@
   outline: none;
 }
 
-.site-assistant-icon,
-.site-assistant-send {
+.site-assistant-icon {
   display: inline-grid;
   flex: none;
   width: 44px;
@@ -421,12 +428,10 @@
 
 .site-assistant-chat-dialog {
   position: fixed;
-  inset: calc(var(--assistant-keyboard-top, 0px) + 12px) 0
-    calc(
-      100dvh - var(--assistant-keyboard-height, 100dvh) - var(--assistant-keyboard-top, 0px) + 12px
-    );
+  inset: calc(var(--chat-viewport-top, 0px) + 12px) 0
+    calc(100dvh - var(--chat-viewport-height, 100dvh) - var(--chat-viewport-top, 0px) + 12px);
   width: min(27rem, calc(100% - 32px));
-  max-height: calc(var(--assistant-keyboard-height, 100dvh) - 24px);
+  max-height: calc(var(--chat-viewport-height, 100dvh) - 24px);
   margin: auto;
   padding: 18px;
   overflow: auto;
@@ -614,16 +619,6 @@
   text-align: start;
 }
 
-.site-assistant-message[data-kind='question'] {
-  align-self: end;
-  width: fit-content;
-  max-width: min(88%, 39rem);
-  padding: 9px 14px;
-  border-radius: 17px;
-  border-end-end-radius: 5px;
-  background: var(--assistant-question);
-}
-
 .site-assistant-message[data-kind='approval'] {
   padding: 14px 16px;
   border-inline-start: 3px solid currentColor;
@@ -721,51 +716,6 @@
   justify-content: end;
 }
 
-.site-assistant-compose {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: end;
-  gap: 4px;
-  padding: 6px;
-  border: 1px solid var(--assistant-input-border);
-  border-radius: 24px;
-  background: var(--assistant-raised);
-  box-shadow: 0 2px 8px #091a240b;
-}
-
-.site-assistant-compose:has(textarea:focus) {
-  border-color: var(--assistant-accent);
-  box-shadow: 0 0 0 1px var(--assistant-accent);
-}
-
-.site-assistant-dialog .site-assistant-compose textarea {
-  max-height: min(10rem, calc(var(--assistant-keyboard-height, 100dvh) * 0.32));
-  padding: 10px;
-  border: 0;
-  outline: none;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  font-size: 1rem;
-  line-height: 1.5;
-  resize: none;
-  field-sizing: content;
-}
-
-.site-assistant-compose textarea::placeholder {
-  color: var(--assistant-muted);
-}
-
-.site-assistant-send {
-  border-radius: 50%;
-  background: var(--assistant-send-fill);
-  color: #fff;
-}
-
-.site-assistant-send:hover:enabled {
-  background: var(--assistant-send-hover);
-}
-
 .site-assistant-dialog button:disabled {
   cursor: default;
 }
@@ -791,7 +741,6 @@
   --assistant-muted: var(--dark-muted);
   --assistant-accent: var(--dark-accent);
   --assistant-send-fill: #326f9e;
-  --assistant-send-hover: #386e95;
   --assistant-review: #3a3020;
   --assistant-review-text: var(--dark-excused);
   --assistant-error: var(--dark-absent);

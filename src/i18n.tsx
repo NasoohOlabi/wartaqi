@@ -63,16 +63,21 @@ export function ThemeChoices() {
     { value: 'dark', label: language === 'ar' ? 'داكن' : 'Dark', Icon: Moon },
   ] as const
   return (
-    <div className="preference-choices">
+    <div
+      className="preference-choices"
+      role="group"
+      aria-label={language === 'ar' ? 'المظهر' : 'Theme'}
+    >
       {choices.map(({ value, label, Icon }) => (
         <button
           key={value}
           type="button"
+          aria-label={label}
+          title={label}
           aria-pressed={theme === value}
           onClick={() => setTheme(value)}
         >
           <Icon size={17} aria-hidden="true" />
-          <span>{label}</span>
         </button>
       ))}
     </div>

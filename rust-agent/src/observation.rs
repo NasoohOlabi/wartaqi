@@ -27,6 +27,10 @@ pub struct Observation {
     #[serde(skip)]
     pub output_tokens: u64,
     #[serde(skip)]
+    pub cached_tokens: u64,
+    #[serde(skip)]
+    pub cache_tracked_tokens: u64,
+    #[serde(skip)]
     pub reasoning_tokens: u64,
 }
 
@@ -91,6 +95,8 @@ struct OpenAiUsage {
     metered_requests: u32,
     input_tokens: u64,
     output_tokens: u64,
+    cached_tokens: u64,
+    cache_tracked_tokens: u64,
     reasoning_tokens: u64,
 }
 
@@ -304,6 +310,13 @@ impl Recorder {
             .filter(|&tokens| tokens <= output)
             .unwrap_or_default();
         let totals = &mut self.openai_usage;
+        if let Some(cached) = usage["input_tokens_details"]["cached_tokens"]
+            .as_u64()
+            .filter(|&n| n <= input)
+        {
+            totals.cached_tokens = totals.cached_tokens.saturating_add(cached);
+            totals.cache_tracked_tokens = totals.cache_tracked_tokens.saturating_add(input);
+        }
         totals.metered_requests += 1;
         totals.input_tokens = totals.input_tokens.saturating_add(input);
         totals.output_tokens = totals.output_tokens.saturating_add(output);
@@ -357,6 +370,8 @@ impl Recorder {
             metered_requests: self.openai_usage.metered_requests,
             input_tokens: self.openai_usage.input_tokens,
             output_tokens: self.openai_usage.output_tokens,
+            cached_tokens: self.openai_usage.cached_tokens,
+            cache_tracked_tokens: self.openai_usage.cache_tracked_tokens,
             reasoning_tokens: self.openai_usage.reasoning_tokens,
         }
     }

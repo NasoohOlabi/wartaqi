@@ -1,6 +1,5 @@
 import {
   ArrowDown,
-  ArrowUp,
   ChartNoAxesColumnIncreasing,
   Check,
   Copy,
@@ -39,6 +38,8 @@ import {
   type AssistantHistoryError,
 } from './siteAssistantHistoryModel'
 import { useLanguage } from './useLanguage'
+import { ChatInput } from './messaging/ChatInput'
+import { useChatViewport } from './messaging/useChatViewport'
 import './siteAssistant.css'
 
 const copy = {
@@ -325,31 +326,14 @@ export function AssistantDialog({
       read.current?.abort()
       edit.current?.abort()
     }
-    const viewport = window.visualViewport
-    const viewportChanged = () => {
-      if (!viewport) return
-      const keyboard = viewport.scale === 1 && window.innerHeight - viewport.height > 100
-      if (keyboard) {
-        element.style.setProperty('--assistant-keyboard-height', `${viewport.height}px`)
-        element.style.setProperty('--assistant-keyboard-top', `${viewport.offsetTop}px`)
-        element.style.setProperty('--assistant-bottom-inset', '0px')
-      } else {
-        element.style.removeProperty('--assistant-keyboard-height')
-        element.style.removeProperty('--assistant-keyboard-top')
-        element.style.removeProperty('--assistant-bottom-inset')
-      }
-    }
-    viewport?.addEventListener('resize', viewportChanged)
-    viewport?.addEventListener('scroll', viewportChanged)
-    viewportChanged()
     window.addEventListener('pagehide', abort)
     return () => {
       abort()
-      viewport?.removeEventListener('resize', viewportChanged)
-      viewport?.removeEventListener('scroll', viewportChanged)
       window.removeEventListener('pagehide', abort)
     }
   }, [])
+
+  useChatViewport(dialog)
 
   useLayoutEffect(() => {
     if (connected) return
@@ -461,15 +445,7 @@ export function AssistantDialog({
       input.focus({ preventScroll: true })
       returnToComposer.current = false
     }
-    if (CSS.supports('field-sizing', 'content')) return
-    const fit = () => {
-      input.style.height = '0px'
-      input.style.height = `${input.scrollHeight}px`
-    }
-    fit()
-    window.addEventListener('resize', fit)
-    return () => window.removeEventListener('resize', fit)
-  }, [canCompose, draft, pending])
+  }, [canCompose, pending])
 
   async function send(action: AssistantAction) {
     if (
@@ -866,7 +842,8 @@ export function AssistantDialog({
                 {messages.map((message, index) => (
                   <div
                     key={`${chat?.id ?? 'draft'}:${index}`}
-                    className="site-assistant-message"
+                    className={`site-assistant-message${message.kind === 'question' || (message.kind === 'answer' && !message.html) ? ' chat-bubble' : ''}`}
+                    data-outgoing={message.kind === 'question' || undefined}
                     data-kind={message.kind}
                     ref={index === messages.length - 1 ? latestMessage : undefined}
                     tabIndex={reviewing && index === messages.length - 1 ? -1 : undefined}
@@ -944,13 +921,9 @@ export function AssistantDialog({
                     </button>
                   </div>
                 )}
-                {pending && (
+                {pending && pending !== 'ask' && (
                   <p className="site-assistant-status" role="status">
-                    {pending === 'ask'
-                      ? labels.asking
-                      : pending === 'confirm'
-                        ? labels.confirming
-                        : labels.cancelling}
+                    {pending === 'confirm' ? labels.confirming : labels.cancelling}
                   </p>
                 )}
                 {issue && (
@@ -1025,44 +998,33 @@ export function AssistantDialog({
                   void send({ action: 'ask', question })
               }}
             >
-              <div className="site-assistant-compose">
-                <textarea
-                  ref={questionInput}
-                  aria-label={labels.question}
-                  placeholder={labels.placeholder}
-                  rows={1}
-                  dir={draft.trim() ? 'auto' : language === 'ar' ? 'rtl' : 'ltr'}
-                  value={draft}
-                  onChange={(event) => setDraft(event.target.value)}
-                  onKeyDown={(event) => {
-                    if (
-                      event.key !== 'Enter' ||
-                      event.shiftKey ||
-                      event.ctrlKey ||
-                      event.altKey ||
-                      event.metaKey ||
-                      event.nativeEvent.isComposing ||
-                      event.nativeEvent.keyCode === 229 ||
-                      !desktopInput()
-                    )
-                      return
-                    event.preventDefault()
-                    if (pending === null) event.currentTarget.form?.requestSubmit()
-                  }}
-                  maxLength={ASSISTANT_QUESTION_LIMIT}
-                  readOnly={pending !== null}
-                  autoComplete="off"
-                />
-                <button
-                  type="submit"
-                  className="site-assistant-send"
-                  aria-label={labels.send}
-                  title={labels.send}
-                  disabled={pending !== null || !draft.trim()}
-                >
-                  <ArrowUp size={21} aria-hidden="true" />
-                </button>
-              </div>
+              <ChatInput
+                status={pending === 'ask' ? labels.asking : undefined}
+                inputRef={questionInput}
+                label={labels.question}
+                placeholder={labels.placeholder}
+                value={draft}
+                onChange={setDraft}
+                sendLabel={labels.send}
+                sendDisabled={pending !== null || !draft.trim()}
+                onKeyDown={(event) => {
+                  if (
+                    event.key !== 'Enter' ||
+                    event.shiftKey ||
+                    event.ctrlKey ||
+                    event.altKey ||
+                    event.metaKey ||
+                    event.nativeEvent.isComposing ||
+                    event.nativeEvent.keyCode === 229 ||
+                    !desktopInput()
+                  )
+                    return
+                  event.preventDefault()
+                  if (pending === null) event.currentTarget.form?.requestSubmit()
+                }}
+                maxLength={ASSISTANT_QUESTION_LIMIT}
+                readOnly={pending !== null}
+              />
               <p className="site-assistant-compose-privacy">{historyLabels.privacy}</p>
             </form>
           )}

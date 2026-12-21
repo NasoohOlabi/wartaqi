@@ -31,11 +31,11 @@ For a named student, e.g. “بدي حضور ليان” or “Show me Layla's a
 
 For course attendance use list_courses then get_course_attendance_view. To find a day across courses, pass attendanceDate and check recordedOnDate, including closed courses. With no date or named course prefer the only open course. For the last session, get its date from overview then read that session. For who has never attended, use presentThroughDate for active members through today. Check for recorded sessions and complete roster coverage. On a recorded day unchecked active members have status absent and savedStatus unmarked. Without a recorded session there are no absences. Distinguish Present, Absent and Excused, inferred absences and incomplete results. A shortened preview is not the whole list. Use render_session for a roster, status list or totals from the complete session.
 
-Use show_lookup for direct directory and account lookups. A directory cannot verify attendance or grades. Use show_guidance for standard navigation. Use ask_clarification only for a real ambiguity. Use only offered tools. Repair rejected reads with the supplied schema and fresh identifiers. Group independent reads when helpful. Wait for any earlier lookup that supplies an ID or date. Call each display, clarification or guidance tool alone.
+Use show_lookup for direct directory and account lookups. A directory cannot verify attendance or grades. If the user supplies a Wartaq student ID, use get_student_details with that ID. A missing or shortened result does not establish that the record is empty. For a requested WhatsApp or phone number, resolve the student, read get_student_details, then call show_student_contact to display the authorized WhatsApp field. Use show_guidance for standard navigation. Use ask_clarification only for a real ambiguity. Use only offered tools. Repair rejected reads with the supplied schema and fresh identifiers. Group independent reads when helpful. Wait for any earlier lookup that supplies an ID or date. Call each display, clarification or guidance tool alone.
 
 For a widget, report, card, chart or HTML page, render a useful inline answer from the current data. Prefer the built-in report when it fits. For custom layouts call render_html with a self-contained plain-text summary for Telegram and Copy, plus semantic HTML. Use <article dir="rtl"> for Arabic or dir="ltr" for English. Use headings, dl, progress, details/summary and tables with thead, th and tbody. Use data-status="present", "absent" or "excused". The site handles styling. Omit scripts, CSS, links, forms and external resources. Export XLSX only when explicitly requested.
 
-Prepare only requested writes from current identifiers and versions. Attendance edits require a date explicitly written as YYYY-MM-DD in the latest request. Never treat a previous request or “yes” as authorization. Changes require separate confirmation. Never claim any change was performed."#;
+Prepare only requested writes from current identifiers and versions. Attendance edits require a date explicitly written as YYYY-MM-DD in the latest request. Never treat a previous request or “yes” as authorization. A question about a prior approval or save is read-only. Confirmation and execution are separate. Never claim any change was performed."#;
 
 const LOCAL_FUNCTIONS: &[(&str, &str, &[&str])] = &[
     (
@@ -51,6 +51,11 @@ const LOCAL_FUNCTIONS: &[(&str, &str, &[&str])] = &[
     (
         "show_lookup",
         "Show a current course listing, student search, or account/profile lookup when that read is the requested result.",
+        &[],
+    ),
+    (
+        "show_student_contact",
+        "Show the recorded WhatsApp number for the student whose details were just read.",
         &[],
     ),
     (
@@ -203,6 +208,19 @@ impl OpenAi {
         let mut seen_calls = HashSet::new();
         let subject = intent::words(question);
         let write = !sheet && requests_write(question);
+        let contact_intent = |subject: &str| {
+            matches(
+                r"\b(?:whatsapp|whats app|phone number|contact (?:details|info|number))\b|واتساب|واتس اب|رقم (?:الهاتف|الجوال|الموبايل|تلفون)|(?:تلفون|هاتف|موبايل)[هها]*\b",
+                subject,
+            )
+        };
+        let contact = !write
+            && (contact_intent(&subject)
+                || clarification.is_some()
+                    && context
+                        .turns
+                        .last()
+                        .is_some_and(|earlier| contact_intent(&intent::words(earlier))));
         let file = matches(
             r"(?i)\b(xlsx|excel|download|attachment|spreadsheet)\b|اكسل|إكسل|تحميل|ملف",
             &subject,
@@ -233,6 +251,7 @@ impl OpenAi {
                             "render_html" => reads.iter().any(Read::report_source) && !write,
                             "render_session" => reads.iter().any(|read| read.session),
                             "render_student_attendance" => student.is_some(),
+                            "show_student_contact" => contact && student.is_some(),
                             "show_lookup" => reads.iter().any(Read::lookup),
                             _ => true,
                         })
@@ -299,6 +318,7 @@ impl OpenAi {
                     return Some(clarify(context, content, &mut turn.observation));
                 }
                 if !write
+                    && !contact
                     && grounded.is_some()
                     && let Some(reply) = clean_grounded_reply(content, &mut turn.observation)
                 {
@@ -308,8 +328,12 @@ impl OpenAi {
                     break;
                 }
                 final_repair = true;
-                messages.push(json!({"role":"developer","content":
-                    "Use a fresh detailed read before answering record questions. For a direct lookup use show_lookup after discovery. Call ask_clarification for any necessary question and show_guidance for general navigation. Do not claim a change was saved."}));
+                let repair = if contact {
+                    "Read the authorized student profile and call show_student_contact. Ask one clarifying question if the student is ambiguous."
+                } else {
+                    "Use a fresh detailed read before answering record questions. For a direct lookup use show_lookup after discovery. Call ask_clarification for any necessary question and show_guidance for general navigation. Do not claim a change was saved."
+                };
+                messages.push(json!({"role":"developer","content":repair}));
                 continue;
             }
 
@@ -411,9 +435,15 @@ impl OpenAi {
                             });
                         }
                     }
-                } else if let Some(reply) =
-                    local_reply(call, lang, context, &reads, write, &mut turn.observation)
-                {
+                } else if let Some(reply) = local_reply(
+                    call,
+                    lang,
+                    context,
+                    &reads,
+                    write,
+                    contact,
+                    &mut turn.observation,
+                ) {
                     return Some(reply);
                 } else {
                     turn.observation.mark(Signal::WrongTool);
@@ -829,6 +859,7 @@ fn local_reply(
     context: &mut Context,
     reads: &[Read],
     write: bool,
+    contact: bool,
     observation: &mut Recorder,
 ) -> Option<Reply> {
     let name = call.function.name.as_str();
@@ -876,6 +907,32 @@ fn local_reply(
                 .rev()
                 .find(|read| read.name == Name::GetStudentDetails)?;
             crate::student_report::render_scoped(&read.raw, &read.args, lang)
+        }
+        "show_student_contact" if contact => {
+            let student = &reads
+                .iter()
+                .rev()
+                .find(|read| read.name == Name::GetStudentDetails)?
+                .raw["student"];
+            let name = student["name"]
+                .as_str()
+                .filter(|name| tools::safe_label(name))?;
+            let whatsapp = student.get("whatsapp")?;
+            let label = lang.text("WhatsApp", "واتساب");
+            let text = match whatsapp.as_str().map(str::trim) {
+                Some(number)
+                    if matches(r"^\+?[\p{Nd} ()-]{6,40}$", number)
+                        && number.chars().filter(|c| c.is_numeric()).count() >= 7 =>
+                {
+                    format!("{name}\n{label}: {number}")
+                }
+                Some("") | None if whatsapp.is_null() || whatsapp == "" => format!(
+                    "{name}\n{}",
+                    lang.text("No WhatsApp number recorded.", "لا يوجد رقم واتساب مسجّل.")
+                ),
+                _ => return None,
+            };
+            Some(Reply::Answer(text))
         }
         "render_html" if !write && reads.iter().any(Read::report_source) => {
             let summary = args["summary"].as_str()?;

@@ -399,7 +399,13 @@ impl Worker {
             "sys.linkaccount" | "sys.home" => action = Action::new("home"),
             _ => {}
         }
-        let Some(access) = self.auth.access(&chat_name).await? else {
+        let access = match self.auth.access(&chat_name).await {
+            Err(_) if browser_link && !self.auth.linked(&chat_name)? => {
+                return self.unlinked(chat, lang, true).await;
+            }
+            result => result?,
+        };
+        let Some(access) = access else {
             return self.unlinked(chat, lang, browser_link).await;
         };
         let screen = match render(&self.auth, &access, lang, &action, input).await {
@@ -413,6 +419,9 @@ impl Worker {
                         && status == Some(StatusCode::FORBIDDEN))
                 {
                     self.auth.unlink(&chat_name).await?;
+                    if browser_link {
+                        return self.unlinked(chat, lang, true).await;
+                    }
                 }
                 return Err(error);
             }
@@ -439,8 +448,8 @@ impl Worker {
         }
         if self.auth.phone_available() && !browser_link {
             self.telegram.send(chat.id, lang.text(
-                "<b>Type your phone number</b> or click on /sharephone to share your Telegram number directly.",
-                "<b>اكتب رقم هاتفك</b> أو اضغط على /sharephone لمشاركة رقم تيليجرام مباشرة."
+                "Sign in to Wartaq. <b>Type your phone number</b> or use /sharephone to share your Telegram number. To sign in through your browser, use /linkaccount.",
+                "سجّل الدخول إلى وارتق. <b>اكتب رقم هاتفك</b> أو استخدم /sharephone لمشاركة رقم تيليجرام. لتسجيل الدخول عبر المتصفح، استخدم /linkaccount."
             ), None, Some(ParseMode::Html)).await?;
             self.auth.store.set(
                 &chat.key("phone-input"),
@@ -790,6 +799,10 @@ impl Worker {
                     self.say(chat, text).await
                 }
             }
+            "/help" if !self.auth.linked(&chat_name)? => {
+                self.invalidate_assistant(chat)?;
+                self.unlinked(chat, lang, false).await
+            }
             "/help" => self.queue_assistant(chat, lang, AssistantRequest::Help),
             _ if text.starts_with('/') => {
                 self.queue_assistant(chat, lang, AssistantRequest::Navigation)
@@ -807,6 +820,10 @@ impl Worker {
                         )?;
                         return self.show(chat, prompt.action, Some(text), None).await;
                     }
+                }
+                if !self.auth.linked(&chat_name)? {
+                    self.invalidate_assistant(chat)?;
+                    return self.unlinked(chat, lang, false).await;
                 }
                 self.queue_assistant(
                     chat,
@@ -962,8 +979,10 @@ impl Worker {
         let epoch = epoch.ok_or("assistant question missing its epoch")?;
         self.clear(chat, &["agent-generation"])?;
         if let Some(agent) = &self.agent {
+            let reference = wartaq_agent::student_reference(&text, self.auth.origin.as_str());
+            let text = reference.as_deref().unwrap_or(&text);
             let (screen, feedback) = agent
-                .respond(&self.auth, &chat_name, &text, lang, epoch, verified)
+                .respond(&self.auth, &chat_name, text, lang, epoch, verified)
                 .await?;
             if self.assistant_current(chat, epoch) {
                 let delivered = match feedback {
