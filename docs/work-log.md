@@ -3654,3 +3654,7 @@ The verify gate passed with 200 tests and 27 skips after deduplicating identical
 ## 2026-12-21 12:20 Asia/Damascus - Merge the course editor into PR 339
 
 Resolved the course verification guide and work log conflicts. Kept the Edit and Groups path and the legacy enrollment regression case. Updated course navigation instructions. Offline coverage passed. The merged course, export and Settings browser tests passed 67 cases with one skip using synthetic data on desktop and phone. No live provider changes were made.
+
+## 2026-12-21 13:16 Asia/Damascus - Fit attendance charts to their cards
+
+Requested both summary charts fit without horizontal scrolling. Sized bars to share the plot, turned narrow dates vertically and spaced out labels on dense plots. Kept accessible values, bucket filters and PNG exports. Six summary browser cases passed across desktop and phone with English and Arabic width assertions. A separate Chromium layout check found no overflow at 240px with 4 to 120 columns in both directions. Synthetic checks only. CI and Railway verification pending.
