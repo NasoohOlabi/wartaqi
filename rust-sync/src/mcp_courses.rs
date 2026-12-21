@@ -62,7 +62,6 @@ const GRADE: &[&str] = &[
 ];
 const STUDENT: &[&str] = &[
     "rosterLevel",
-    "studentActive",
     "teacher",
     "handbook",
     "whatsapp",
@@ -119,19 +118,27 @@ pub(crate) fn export_filter(args: &Value) -> Result<Value, ()> {
     }
     let cols = if let Some(list) = args.get("columns") {
         let allowed = columns(report, false);
-        let list = list
-            .as_array()
-            .filter(|list| !list.is_empty() && list.len() <= allowed.len())
-            .ok_or(())?;
+        let list = list.as_array().ok_or(())?;
         let mut used = HashSet::new();
-        list.iter()
-            .map(|column| {
-                column
-                    .as_str()
-                    .filter(|name| allowed.contains(name) && used.insert(*name))
-                    .ok_or(())
-            })
-            .collect::<Result<Vec<_>, _>>()?
+        let mut selected = Vec::new();
+        for column in list {
+            let name = column.as_str().ok_or(())?;
+            if !used.insert(name) {
+                return Err(());
+            }
+            // Accept the retired column in legacy requests and omit it from the download.
+            if name == "studentActive" {
+                continue;
+            }
+            if !allowed.contains(&name) {
+                return Err(());
+            }
+            selected.push(name);
+        }
+        if selected.is_empty() {
+            return Err(());
+        }
+        selected
     } else {
         columns(report, true)
     };
@@ -260,8 +267,6 @@ pub(crate) fn workflow(data: &Value, filter: &Value) -> Result<Value, &'static s
         .iter()
         .map(|account| (string(account, "authUserId"), account))
         .collect();
-    let active =
-        |student: &Value, entry: &Value| student["active"] == true && entry["active"] == true;
     let matching = rank_students(
         students.iter().filter(|student| {
             if view == "membership" {
@@ -271,7 +276,7 @@ pub(crate) fn workflow(data: &Value, filter: &Value) -> Result<Value, &'static s
                 .get(string(student, "studentId"))
                 .is_some_and(|entry| {
                     if view == "readiness" {
-                        active(student, entry)
+                        entry["active"] == true
                     } else {
                         filter["missingScores"] != true || absent_scores(entry)
                     }
@@ -291,7 +296,7 @@ pub(crate) fn workflow(data: &Value, filter: &Value) -> Result<Value, &'static s
     let mut rows = Vec::new();
     for student in matching.into_iter().skip(offset).take(limit) {
         let id = string(student, "studentId");
-        let identity = json!({"studentId":id,"name":student["name"],"firstName":student["firstName"],"lastName":student["lastName"],"active":student["active"],"rosterLevel":student["group"]});
+        let identity = json!({"studentId":id,"name":student["name"],"firstName":student["firstName"],"lastName":student["lastName"],"active":true,"rosterLevel":student["group"]});
         let entry = entries.get(id).copied();
         let row = if view == "membership" {
             let enrollment = entry.map(|entry| json!({"id":entry["id"],"courseId":entry["courseId"],"studentId":entry["studentId"],"level":entry["level"],"active":entry["active"],"teacherId":entry["teacherId"],"handbookReceived":entry["handbookReceived"]}));
@@ -336,7 +341,7 @@ pub(crate) fn workflow(data: &Value, filter: &Value) -> Result<Value, &'static s
             let mut counts = [0; 5];
             for student in students {
                 if let Some(entry) = entries.get(string(student, "studentId"))
-                    && active(student, entry)
+                    && entry["active"] == true
                 {
                     total += 1;
                     for (count, missing) in
@@ -380,7 +385,6 @@ fn label(key: &str, ar: bool) -> &'static str {
         "date" => ["Date", "التاريخ"],
         "mark" => ["Attendance", "الحضور"],
         "rosterLevel" => ["Roster level", "مستوى السجل"],
-        "studentActive" => ["Student active", "الطالب نشط"],
         "whatsapp" => ["WhatsApp", "واتساب"],
         "location" => ["Location", "الموقع"],
         "birthYear" => ["Birth year", "سنة الميلاد"],
@@ -468,11 +472,6 @@ pub(crate) fn export(data: &Value, filter: &Value) -> Result<Value, &'static str
                     "date" => json!(mark.map_or("", |mark| mark.date)),
                     "mark" => json!(label(mark.map_or("", |mark| mark.status), ar)),
                     "rosterLevel" => json!(string(student, "group")),
-                    "studentActive" => json!(if student.is_null() {
-                        ""
-                    } else {
-                        on(student["active"] == true)
-                    }),
                     "whatsapp" => json!(string(student, "whatsapp")),
                     "location" => json!(string(student, "location")),
                     "birthYear" => student["birthYear"].clone(),
@@ -591,6 +590,12 @@ mod tests {
         let readiness = workflow(&data, &filter).unwrap();
         assert_eq!(readiness["readiness"]["missingAttendance"], 0);
         assert_eq!(readiness["readiness"]["total"], 2);
+
+        let legacy_columns = export_filter(&json!({
+            "courseId":course,"columns":["firstName","studentActive"]
+        }))
+        .unwrap();
+        assert_eq!(legacy_columns["columns"], json!(["firstName"]));
 
         let filter = export_filter(&json!({
             "courseId":course,"report":"attendance","mark":"absent","from":"2030-01-01","columns":["firstName","date","mark"]

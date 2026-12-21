@@ -803,7 +803,7 @@ export async function cacheOfflineRoster(
   sinceGeneration: number,
   key = snapshotKey(userId),
 ) {
-  const students = input.students.filter((student) => student.active)
+  const { students } = input
   const studentIds = new Set(students.map((student) => student.studentId))
   const levels = new Map<string, string>()
   const courseEnrollments = new Map<string, OfflineSnapshot['courses'][number]['enrollments']>()
@@ -908,9 +908,7 @@ export async function revalidateOfflineQueue(
   )
     return false
 
-  const students = new Set(
-    snapshot.students.filter((student) => student.active).map(({ studentId }) => studentId),
-  )
+  const students = new Set(snapshot.students.map(({ studentId }) => studentId))
   const courses = new Set(snapshot.courses.filter((course) => course.open).map(({ id }) => id))
   const enrollments = new Map(
     snapshot.enrollments

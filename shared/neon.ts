@@ -218,7 +218,8 @@ const studentFields = {
   studentId: z.uuid(),
   teacherId: z.uuid().nullable(),
   group: z.string().trim().max(100),
-  active: z.boolean(),
+  // Accepted from older clients. Student writes ignore this field.
+  active: z.boolean().optional(),
   whatsapp: z.string().trim().max(40).nullable().optional(),
   location: z.string().trim().max(200).nullable().optional(),
   birthYear: studentBirthYearSchema,

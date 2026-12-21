@@ -409,9 +409,9 @@ test('administrator copies a one-time sign-in link and the recipient can set a p
       lastName: 'Student',
       whatsapp: '+12025550123',
       group: '',
-      active: true,
       teacherId: null,
     })
+    expect(body).not.toHaveProperty('active')
     if (!studentId) {
       studentId = body.studentId
       return route.abort()

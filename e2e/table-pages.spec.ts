@@ -332,7 +332,7 @@ test('every staff table column sorts and filters without writes', async ({ page 
     ['view=courses', 2, true],
     [`view=courses&course=${courseId}&courseView=students`, 6, false],
     [`view=courses&course=${courseId}&courseView=grades`, 8, true],
-    ['tab=roster', 8, true],
+    ['tab=roster', 7, true],
     [`view=student&student=${studentIds[0]}`, 3, false],
     [`tab=attendance&course=${courseId}&tables=${unsortedAttendance}`, 4, false],
     [`tab=attendance&course=${courseId}&q=Alpha&tables=${unsortedAttendance}`, 4, false],
@@ -367,16 +367,27 @@ test('every staff table column sorts and filters without writes', async ({ page 
     .getByRole('link', { name: 'Students', exact: true })
     .click()
   const table = page.locator('table')
-  await everyColumn(table, 8, true)
+  await everyColumn(table, 7, true)
+  const legacyFilters = encodeURIComponent(
+    JSON.stringify({
+      'admin-students': {
+        sorting: [{ id: 'active', desc: true }],
+        filters: [{ id: 'active', value: '1' }],
+      },
+    }),
+  )
+  await page.goto(`/?page=app&view=settings&settingsSection=students&tables=${legacyFilters}`)
+  await expect(table.locator('tbody tr')).toHaveCount(6)
   await page.getByRole('button', { name: 'Filter options' }).click()
   await expect(page.getByRole('dialog', { name: 'Filter options' })).toBeVisible()
-  await page.getByLabel('Add filter').selectOption({ label: 'Active' })
-  await page.getByLabel('Filter Active', { exact: true }).selectOption({ label: 'Active' })
+  await expect(page.getByRole('option', { name: 'Active', exact: true })).toHaveCount(0)
+  await page.getByLabel('Add filter').selectOption({ label: 'Location' })
+  await page.getByLabel('Filter Location', { exact: true }).fill('Synthetic')
   await expect(table.locator('tbody tr')).toHaveCount(5)
   await clickAccountAction(page, 'العربية')
   await expect(table.locator('tbody tr')).toHaveCount(5)
   await page.getByRole('button', { name: 'خيارات التصفية' }).click()
-  await expect(page.getByLabel('تصفية الحالة', { exact: true })).toHaveValue('1')
+  await expect(page.getByLabel('تصفية المنطقة', { exact: true })).toHaveValue('Synthetic')
   await mkdir('.artifacts/verification', { recursive: true })
   await page.screenshot({
     path: `.artifacts/verification/filter-popup-ar-${testInfo.project.name}.png`,
@@ -818,7 +829,7 @@ test('compact roster opens by student name and sorts from its toolbar', async ({
     await expect(open).toBeFocused()
     await sort.click()
     const columns = page.getByLabel(ar ? 'إضافة عمود' : 'Add column', { exact: true })
-    await expect(columns.locator('option:not([disabled])')).toHaveCount(8)
+    await expect(columns.locator('option:not([disabled])')).toHaveCount(7)
     await columns.selectOption('first')
     await page.keyboard.press('Escape')
     await expect(rows.first().locator('.roster-mobile-open')).toHaveText('Alpha Family')
@@ -826,7 +837,7 @@ test('compact roster opens by student name and sorts from its toolbar', async ({
     await expect(rows.first().locator('.roster-mobile-open')).toHaveText('Alpha Family')
     await filter.click()
     const filters = page.getByLabel(ar ? 'إضافة تصفية' : 'Add filter', { exact: true })
-    await expect(filters.locator('option:not([disabled])')).toHaveCount(8)
+    await expect(filters.locator('option:not([disabled])')).toHaveCount(7)
     await filters.selectOption('first')
     await page
       .getByRole('searchbox', { name: ar ? 'تصفية الاسم الأول' : 'Filter First name' })

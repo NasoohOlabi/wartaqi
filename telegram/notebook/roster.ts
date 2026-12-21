@@ -89,7 +89,6 @@ export async function rosterWorkflow(ctx: BotContext, snapshot: NeonSnapshot): P
       name: route === 'nb.add.level' ? args.name : ctx.input,
       teacherId: null,
       group: '',
-      active: true,
     })
     if (!parsed.success)
       return prompt(
@@ -148,7 +147,7 @@ export async function rosterWorkflow(ctx: BotContext, snapshot: NeonSnapshot): P
       [back(ctx, 'nb.students'), home(ctx)],
     )
     return {
-      text: `${short(student.name)}\n${L('Level', 'المستوى')}: ${short(student.group) || '—'}\n${L('Phone', 'الهاتف')}: ${short(student.whatsapp ?? '') || '—'}\n${student.active ? L('Active', 'نشط') : L('Inactive', 'غير نشط')}`,
+      text: `${short(student.name)}\n${L('Level', 'المستوى')}: ${short(student.group) || '—'}\n${L('Phone', 'الهاتف')}: ${short(student.whatsapp ?? '') || '—'}`,
       rows,
     }
   }

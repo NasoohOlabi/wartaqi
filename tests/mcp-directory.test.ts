@@ -24,7 +24,7 @@ test('directory matches Arabic names and limits details to scoped records', asyn
         studentId,
         name: 'إبراهيم',
         group: 'Roster',
-        active: true,
+        active: false,
         whatsapp: '1234567',
       },
     ],
@@ -77,6 +77,11 @@ test('directory matches Arabic names and limits details to scoped records', asyn
     offset: 0,
     students: [{ studentId, name: 'إبراهيم', active: true, level: '', courses: [selectedCourse] }],
   })
+  const legacyFind = await client.callTool({
+    name: 'find_students',
+    arguments: { query: 'ابرا', courseId, status: 'inactive' },
+  })
+  expect(resultJson(legacyFind)).toEqual(resultJson(find))
   expect(resultJson(await client.callTool({ name: 'find_students', arguments: {} }))).toEqual({
     total: 1,
     offset: 0,
@@ -274,7 +279,12 @@ test('student details summarize inclusive effective rows, preserving course and 
     expect(resultJson(await details({ through: '2024-01-01' })).attendance).toMatchObject([
       { date: '2024-01-01', courseId: otherId, status: 'present', inferred: false },
     ])
-    expect(resultJson(await details({ studentId: inactiveId, courseId })).attendance).toEqual([])
+    expect(resultJson(await details({ studentId: inactiveId, courseId })).attendance).toMatchObject(
+      [
+        { date: visibleDay, enrollmentId: inactiveEntryId, status: 'absent', inferred: true },
+        { date: day, enrollmentId: inactiveEntryId, status: 'absent', inferred: true },
+      ],
+    )
     expect((await details({ courseId: crypto.randomUUID() })).isError).toBe(true)
     for (const range of [
       { from: peerDay, through: day },
@@ -299,6 +309,7 @@ test('list_courses optionally reports projected attendance within its notebook s
     { id: crypto.randomUUID(), name: 'Peer', open: true },
     { id: crypto.randomUUID(), name: 'Cleared', open: true },
     { id: crypto.randomUUID(), name: 'Reversed', open: true },
+    { id: crypto.randomUUID(), name: 'Legacy peer', open: true },
   ]
   const enrollment = (courseId: string, studentId: string, active: boolean) => ({
     id: crypto.randomUUID(),
@@ -313,7 +324,7 @@ test('list_courses optionally reports projected attendance within its notebook s
   const peer = enrollment(courses[1].id, activeId, true)
   const cleared = enrollment(courses[2].id, activeId, false)
   const reversed = enrollment(courses[3].id, activeId, true)
-  const inactive = enrollment(courses[3].id, inactiveId, true)
+  const legacyPeer = enrollment(courses[4].id, inactiveId, true)
   const mark = (
     studentId: string,
     enrollmentId: string | undefined,
@@ -333,7 +344,7 @@ test('list_courses optionally reports projected attendance within its notebook s
       { kind: 'student', studentId: inactiveId, name: 'Inactive', group: '', active: false },
     ],
     courses,
-    enrollments: [historical, peer, cleared, reversed, inactive],
+    enrollments: [historical, peer, cleared, reversed, legacyPeer],
     events: [
       mark(inactiveId, historical.id, 'late'),
       mark(activeId, cleared.id, 'present'),
@@ -346,7 +357,7 @@ test('list_courses optionally reports projected attendance within its notebook s
     peerSessionDates: {
       [peer.id]: [date],
       [cleared.id]: [date, otherDate],
-      [inactive.id]: [date, otherDate],
+      [legacyPeer.id]: [date, otherDate],
       [crypto.randomUUID()]: [date, otherDate],
     },
   }
@@ -362,7 +373,7 @@ test('list_courses optionally reports projected attendance within its notebook s
     for (const attendanceDate of [date, otherDate]) {
       const expected = courses.map((course, index) => ({
         ...course,
-        recordedOnDate: attendanceDate === date && index < 2,
+        recordedOnDate: index === 4 || (attendanceDate === date && index < 2),
       }))
       expect((await list({ attendanceDate })).content).toEqual([
         { type: 'text', text: JSON.stringify(expected) },

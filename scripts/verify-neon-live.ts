@@ -128,7 +128,6 @@ try {
           teacherId,
           name: `Verification student ${suffix}`,
           group: 'Synthetic verification',
-          active: true,
         },
       ]),
     )
@@ -343,7 +342,6 @@ try {
         teacherId: b.teacherId,
         name: 'Synthetic',
         group: '',
-        active: true,
       },
     ],
   ] satisfies [string, unknown][])
@@ -420,7 +418,6 @@ try {
         teacherId: b.teacherId,
         name: 'Verification student A',
         group: 'Synthetic verification',
-        active: true,
       })
     ).status,
     200,

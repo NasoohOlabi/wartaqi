@@ -1394,7 +1394,7 @@ integration(
       )
       expect(
         promotionStudents.map((id) => promoted.rows.find((row) => row.id === id)?.group_name),
-      ).toEqual(['2', '2', '1', '3', '5', 'Custom', '1', '1', '1', '1', '1'])
+      ).toEqual(['2', '2', '1', '3', '5', 'Custom', '1', '2', '1', '1', '1'])
       expect(
         (await pool.query('SELECT level FROM course_enrollments WHERE id = $1', [previousEntry]))
           .rows[0].level,

@@ -121,6 +121,7 @@ const modelFields = new Set([
   'lastName',
   'level',
   'active',
+  'membershipActive',
   'open',
   'status',
   'date',
@@ -194,7 +195,11 @@ function sanitize(value: unknown, depth = 0, key = ''): unknown {
   if (value && typeof value === 'object')
     return Object.fromEntries(
       Object.entries(value)
-        .filter(([key]) => modelFields.has(key))
+        .filter(
+          ([field]) =>
+            modelFields.has(field) &&
+            (field !== 'active' || ['courses', 'enrollment', 'account'].includes(key)),
+        )
         .map(([key, item]) => [key, sanitize(item, depth + 1, key)]),
     )
   if (typeof value === 'string') return value.slice(0, 200)
@@ -222,6 +227,7 @@ const fieldNames: Record<string, [string, string]> = {
   level: ['Level', 'المستوى'],
   group: ['Level', 'المستوى'],
   active: ['Active', 'نشط'],
+  membershipActive: ['Enrolled', 'مسجل'],
   open: ['Open', 'مفتوحة'],
   date: ['Date', 'التاريخ'],
   status: ['Status', 'الحالة'],
@@ -313,6 +319,9 @@ export function previewAgentWrite(
   function visit(value: unknown, key: string, parent: string): void {
     if (
       key === 'expected' ||
+      (key === 'active' &&
+        (tool.name === 'save_student' ||
+          (tool.name === 'create_student_in_course' && parent === 'student'))) ||
       key === 'expectedEventId' ||
       key === 'expectedRevision' ||
       key === 'clientTime' ||

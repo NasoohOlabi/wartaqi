@@ -723,7 +723,7 @@ fn overview(raw: &Value) -> Result<Value> {
     let mut remaining = 8_000usize.saturating_sub(result.to_string().len());
     let mut names_budget = 3_000usize;
     for row in raw["totals"].as_array().ok_or("missing totals")? {
-        if row["active"] != true || row["membershipActive"] != true {
+        if row["membershipActive"] != true {
             continue;
         }
         enrolled += 1;
@@ -756,7 +756,7 @@ fn overview(raw: &Value) -> Result<Value> {
             }
         }
     }
-    result["activeStudents"] = json!(enrolled);
+    result["enrolledStudents"] = json!(enrolled);
     result["noRecordedPresence"] = json!({"count":never,"names":never_names,"unknown":unknown});
     result["omittedStudents"] = json!(enrolled - rows.len());
     result["totals"] = Value::Array(rows);
@@ -958,7 +958,7 @@ mod tests {
         let raw = json!({"date":"2026-03-11","recentDates":["2026-03-10","2026-03-11"],
             "totals":totals, "followUp":[{"studentId":"internal","marks":["absent","present"]}]});
         let answer = overview(&raw).unwrap();
-        assert_eq!(answer["activeStudents"], 180);
+        assert_eq!(answer["enrolledStudents"], 180);
         assert!(answer["omittedStudents"].as_u64().unwrap() > 0);
         assert_eq!(answer["totals"][0]["presentThroughDate"], 1);
         assert_eq!(

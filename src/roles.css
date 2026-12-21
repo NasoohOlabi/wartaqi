@@ -588,7 +588,6 @@
 }
 
 .roster-students-table .roster-mobile-open,
-.roster-mobile-status,
 .roster-mobile-detail-icon {
   display: none;
 }
@@ -719,9 +718,6 @@
   .role-students-table td:nth-child(7) {
     order: 6;
   }
-  .role-students-table td:nth-child(8) {
-    order: 7;
-  }
   .role-students-table td:nth-child(5) {
     order: 8;
   }
@@ -746,7 +742,6 @@
     display: none;
   }
   .role-table.roster-students-table tbody .roster-last-name,
-  .role-table.roster-students-table tbody .roster-student-status,
   .role-table.roster-students-table tbody .roster-desktop-action,
   .role-table.roster-students-table tbody td[data-empty],
   .mobile-record-table .roster-student-name::before,
@@ -784,14 +779,6 @@
     flex: 1 1 0;
     align-items: center;
     gap: 0.25rem;
-  }
-  .roster-mobile-status {
-    display: inline-flex;
-    flex: none;
-  }
-  .roster-mobile-status svg {
-    width: 1.125rem;
-    height: 1.125rem;
   }
   .roster-students-table .roster-student-phone {
     max-width: 58%;

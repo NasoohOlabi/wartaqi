@@ -3,7 +3,7 @@ import { z } from 'zod'
 import { attendanceEnrollmentSchema } from '../shared/attendanceEnrollment'
 import type { NeonTeacher } from '../shared/neon'
 
-const rosterRow = z.object({ active: z.boolean(), group_name: z.string() })
+const rosterRow = z.object({ group_name: z.string() })
 const membershipRow = z.object({ id: z.uuid(), active: z.boolean() })
 const enrollmentRow = membershipRow.pick({ id: true })
 
@@ -31,8 +31,7 @@ export async function saveAttendanceEnrollment(
   const roster = rosterRow
     .optional()
     .parse(
-      (await db.query('SELECT active, group_name FROM students WHERE id=$1 FOR UPDATE', [student]))
-        .rows[0],
+      (await db.query('SELECT group_name FROM students WHERE id=$1 FOR UPDATE', [student])).rows[0],
     )
   if (!roster) return false
 
@@ -57,7 +56,7 @@ export async function saveAttendanceEnrollment(
     )
     return !!same.rowCount
   }
-  if (!roster.active || membership?.active) return false
+  if (membership?.active) return false
   const open = await db.query('SELECT id FROM courses WHERE id=$1 AND open FOR SHARE', [course])
   if (!open.rowCount) return false
   await db.query(

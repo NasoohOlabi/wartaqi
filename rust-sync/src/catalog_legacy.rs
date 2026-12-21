@@ -249,7 +249,7 @@ async fn close(tx: &Transaction<'_>, id: &str) -> Result<(), Error> {
         &[&id],
     )
     .await?;
-    let students = tx.query("SELECT s.id::text, s.name, s.group_name, s.active FROM students s JOIN course_enrollments ce ON ce.student_id = s.id WHERE ce.course_id = $1::text::uuid ORDER BY s.name, s.id FOR UPDATE OF s", &[&id]).await?;
+    let students = tx.query("SELECT s.id::text, s.group_name FROM students s JOIN course_enrollments ce ON ce.student_id = s.id WHERE ce.course_id = $1::text::uuid ORDER BY s.name, s.id FOR UPDATE OF s", &[&id]).await?;
     let entries = tx.query("SELECT id::text, student_id::text, level, practical::float8, theory::float8, active, grade_decisions FROM course_enrollments WHERE course_id = $1::text::uuid ORDER BY id FOR SHARE", &[&id]).await?;
     for entry in &entries {
         let level: &str = entry.get(2);
@@ -340,14 +340,11 @@ async fn close(tx: &Transaction<'_>, id: &str) -> Result<(), Error> {
         if !passed {
             continue;
         }
-        let Some(student) = students
-            .iter()
-            .find(|s| s.get::<_, &str>(0) == student_id && s.get::<_, bool>(3))
-        else {
+        let Some(student) = students.iter().find(|s| s.get::<_, &str>(0) == student_id) else {
             continue;
         };
         let level: &str = entry.get(2);
-        let roster: &str = student.get(2);
+        let roster: &str = student.get(1);
         let Some((whole, false)) = numeric_level(level) else {
             continue;
         };

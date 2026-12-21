@@ -50,9 +50,7 @@ export function registerNotebookWorkflows(
         snapshot.peerSessionDates,
       )
       const students = snapshot.students
-        .filter((student) =>
-          courseId === 'none' ? student.active : enrollmentByStudent.has(student.studentId),
-        )
+        .filter((student) => courseId === 'none' || enrollmentByStudent.has(student.studentId))
         .sort(
           (a, b) =>
             a.name.localeCompare(b.name, language) || a.studentId.localeCompare(b.studentId),
@@ -74,10 +72,8 @@ export function registerNotebookWorkflows(
           content: [{ type: 'text', text: JSON.stringify({ summaryUrl: url.href, chart }) }],
         }
       }
-      const active = students.filter(
-        (student) =>
-          student.active &&
-          (courseId === 'none' || enrollmentByStudent.get(student.studentId)?.active),
+      const sessionStudents = students.filter(
+        (student) => courseId === 'none' || enrollmentByStudent.get(student.studentId)?.active,
       )
       const records = new Map<string, (typeof attendance)[number]>()
       const counts = new Map<
@@ -117,7 +113,7 @@ export function registerNotebookWorkflows(
         const total = counts.get(value.studentId)
         if (total) total.notes++
       }
-      const session = active.map((student) => {
+      const session = sessionStudents.map((student) => {
         const enrollment = enrollmentByStudent.get(student.studentId)
         const record = projection.attendanceVersions.get(
           attendanceScopeKey({ studentId: student.studentId, enrollmentId: enrollment?.id, date }),
@@ -150,7 +146,7 @@ export function registerNotebookWorkflows(
       ]
         .sort()
         .slice(-6)
-      const followUp = active
+      const followUp = sessionStudents
         .map((student) => {
           const marks = dates.map(
             (day) => records.get(`${student.studentId}:${day}`)?.value.status ?? 'unmarked',
@@ -179,7 +175,7 @@ export function registerNotebookWorkflows(
           studentId: student.studentId,
           name: student.name,
           enrollmentId: enrollment?.id ?? null,
-          active: student.active,
+          active: true,
           membershipActive: enrollment?.active ?? null,
           ...total,
           rate: recorded ? total.present / recorded : null,

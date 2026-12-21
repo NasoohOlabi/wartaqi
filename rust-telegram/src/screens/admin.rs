@@ -438,7 +438,7 @@ pub(super) async fn add_student(
     if !id_shape(action.value("studentId")) {
         return Ok(unavailable(lang));
     }
-    let student = json!({"studentId": action.value("studentId"), "name": name, "teacherId": null, "group": level, "active": true});
+    let student = json!({"studentId": action.value("studentId"), "name": name, "teacherId": null, "group": level});
     let input = if course.is_empty() {
         student
     } else if id_shape(action.value("enrollmentId")) {
@@ -478,7 +478,7 @@ pub(super) async fn edit_student(
     let Some(student) = notebook
         .students
         .iter()
-        .find(|student| student.student_id == action.value("studentId") && student.active)
+        .find(|student| student.student_id == action.value("studentId"))
     else {
         return Ok(unavailable(lang));
     };

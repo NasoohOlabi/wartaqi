@@ -22,7 +22,7 @@ WITH event_counts AS (
 )
 SELECT jsonb_pretty(jsonb_build_object(
     'students', (SELECT count(*) FROM students),
-    'activeStudents', (SELECT count(*) FROM students WHERE active),
+    'assignedStudents', (SELECT count(*) FROM students WHERE teacher_id IS NOT NULL),
     'teachers', (SELECT count(*) FROM teachers),
     'courses', (SELECT count(*) FROM courses),
     'openCourses', (SELECT count(*) FROM courses WHERE open),
@@ -37,7 +37,7 @@ SELECT jsonb_pretty(jsonb_build_object(
     ) AS roles),
     'eventsPerStudentP95', (SELECT percentile_disc(0.95) WITHIN GROUP (ORDER BY coalesce(event_counts.events, 0))
         FROM students LEFT JOIN event_counts ON event_counts.student_id = students.id),
-    'activeStudentsPerCourseP95', (SELECT percentile_disc(0.95) WITHIN GROUP (ORDER BY students) FROM course_sizes)
+    'enrolledStudentsPerCourseP95', (SELECT percentile_disc(0.95) WITHIN GROUP (ORDER BY students) FROM course_sizes)
 ));
 COMMIT;
 '@

@@ -9,7 +9,7 @@ type Student = Pick<
   Partial<
     Pick<
       ReturnType<typeof neonAdminBoardSchema.parse>['students'][number],
-      'group' | 'active' | 'whatsapp' | 'location' | 'birthYear'
+      'group' | 'whatsapp' | 'location' | 'birthYear'
     >
   >
 type AttendanceRows = { value: Attendance }[]
@@ -30,7 +30,6 @@ export type CourseExportColumn =
   | 'date'
   | 'mark'
   | 'rosterLevel'
-  | 'studentActive'
   | 'whatsapp'
   | 'location'
   | 'birthYear'
@@ -74,7 +73,6 @@ export const courseExportColumnLabels: Record<CourseExportColumn, [string, strin
   date: ['Date', 'التاريخ'],
   mark: ['Attendance', 'الحضور'],
   rosterLevel: ['Roster level', 'مستوى السجل'],
-  studentActive: ['Student active', 'الطالب نشط'],
   whatsapp: ['WhatsApp', 'واتساب'],
   location: ['Location', 'الموقع'],
   birthYear: ['Birth year', 'سنة الميلاد'],
@@ -96,7 +94,6 @@ const gradeColumns: CourseExportColumn[] = [
 const studentColumns: CourseExportColumn[] = [
   ...identity,
   'rosterLevel',
-  'studentActive',
   'teacher',
   'handbook',
   'whatsapp',
@@ -208,7 +205,6 @@ export function courseExportRows(input: CourseExportInput): Record<CourseExportC
         date: '',
         mark: '',
         rosterLevel: student?.group ?? '',
-        studentActive: student ? yesNo(student.active ?? false) : '',
         whatsapp: student?.whatsapp ?? '',
         location: student?.location ?? '',
         birthYear: student?.birthYear ?? null,

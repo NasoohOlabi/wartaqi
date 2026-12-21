@@ -1,8 +1,20 @@
 import { expect, test } from 'vitest-runner'
 import { unzipSync, strFromU8 } from 'fflate'
-import { courseWorkbook, courseExportRows, type CourseExportOptions } from '../src/courseExport'
+import {
+  courseWorkbook,
+  courseExportColumns,
+  courseExportRows,
+  type CourseExportOptions,
+} from '../shared/courseExport'
 import { courseSchema, enrollmentSchema } from '../shared/neon'
 import { makeEvent, projectEvents } from '../shared/ledger'
+
+test('student details exports offer an enrollment column without a global student status', () => {
+  for (const report of ['students', 'full'] as const) {
+    expect(courseExportColumns(report)).toContain('enrolled')
+    expect(courseExportColumns(report)).not.toContain('studentActive')
+  }
+})
 
 test('workbook contains projected course data and literal strings', async () => {
   const course = courseSchema.parse({ id: crypto.randomUUID(), name: '=دورة', open: false })

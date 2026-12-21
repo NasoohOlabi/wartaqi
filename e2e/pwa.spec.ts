@@ -438,7 +438,8 @@ test('recognized view keys open the cached shell offline and private navigation 
       const expected = new URL(link)
       expected.hash = ''
       if (search === joint) {
-        // The notebook strips Settings-only filters after the cached shell opens.
+        // Old links still open offline, then drop the retired student filter.
+        expected.searchParams.delete('all')
         expected.searchParams.delete('settingsSection')
         expected.searchParams.delete('settingsSearch')
       }

@@ -498,15 +498,17 @@ async fn verify_phone(
             .map(|_| ())
             .ok_or(Error::Conflict);
     }
-    let changed = tx.execute(
-        "UPDATE app_accounts a SET verified_phone = $2
+    let changed = tx
+        .execute(
+            "UPDATE app_accounts a SET verified_phone = $2
          WHERE auth_user_id = $1 AND active AND (expires_at IS NULL OR expires_at > now())
-         AND ((role = 'student' AND EXISTS (SELECT 1 FROM students s WHERE s.id = a.student_id AND s.active))
+         AND ((role = 'student' AND EXISTS (SELECT 1 FROM students s WHERE s.id = a.student_id))
            OR (role IN ('teacher', 'administrator') AND EXISTS (
                SELECT 1 FROM teachers t WHERE t.id = a.teacher_id AND t.active
                AND (t.expires_at IS NULL OR t.expires_at > now()))))",
-        &[&target, &phone],
-    ).await?;
+            &[&target, &phone],
+        )
+        .await?;
     if changed == 0 {
         return Err(Error::Invalid);
     }

@@ -249,6 +249,7 @@ test('follow-up uses recorded absences through the selected date', async ({ page
   await expect(bilal.getByRole('button')).toHaveText(['Bilal', 'Dana'])
   await expect(bilal).toContainText('5 absences')
   await expect(hala).toContainText('5 absences')
+  await expect(hala.getByRole('button', { name: 'Legacy student' })).toBeVisible()
   expect(await values(bilal.locator('time'))).toEqual(missedDates.slice(1))
   expect(await values(hala.locator('time'))).toEqual(missedDates.filter((_, index) => index !== 1))
 
@@ -267,7 +268,6 @@ test('follow-up uses recorded absences through the selected date', async ({ page
     'Ahmad',
     'Earlier absence',
     'Future absence',
-    'Inactive student',
     'Withdrawn member',
     'Other course only',
   ]) {

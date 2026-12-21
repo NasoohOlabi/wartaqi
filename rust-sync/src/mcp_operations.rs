@@ -104,7 +104,7 @@ impl BrowserSession {
         let assignments = if role == Role::Teacher {
             tx.query_one(
                 "SELECT coalesce(array_agg(id::text ORDER BY id), '{}'::text[])
-                 FROM students WHERE active AND teacher_id = $1::text::uuid",
+                 FROM students WHERE teacher_id = $1::text::uuid",
                 &[&grant.id()],
             )
             .await?

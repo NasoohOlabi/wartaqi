@@ -40,9 +40,9 @@ pub(crate) async fn notebook(
 pub(crate) async fn snapshot(
     tx: &Transaction<'_>,
     grant: &Grant,
-    include_inactive: bool,
+    include_peer_dates: bool,
 ) -> Result<Value, Error> {
-    collect_snapshot(tx, grant, include_inactive, SnapshotUse::Write).await
+    collect_snapshot(tx, grant, include_peer_dates, SnapshotUse::Write).await
 }
 
 // MCP read transactions use REPEATABLE READ. Locking every course and
@@ -61,7 +61,7 @@ enum SnapshotUse {
 async fn collect_snapshot(
     tx: &Transaction<'_>,
     grant: &Grant,
-    include_inactive: bool,
+    include_peer_dates: bool,
     usage: SnapshotUse,
 ) -> Result<Value, Error> {
     let mut snapshot = json!({"teacher":grant.view()});
@@ -71,7 +71,7 @@ async fn collect_snapshot(
     } else {
         &[&teacher_id]
     };
-    for (name, shape, sql) in snapshot_queries(grant, include_inactive, usage) {
+    for (name, shape, sql) in snapshot_queries(grant, usage) {
         let mut values = Vec::new();
         read_rows(tx, &sql, params, |row| {
             values.push(snapshot_value(row, shape)?);
@@ -80,8 +80,8 @@ async fn collect_snapshot(
         .await?;
         snapshot[name] = Value::Array(values);
     }
-    // The active-only snapshot is used internally to validate writes.
-    if include_inactive {
+    // Internal write validation does not require session dates from outside the roster.
+    if include_peer_dates {
         let dates = crate::notebook_student::outside_roster_session_dates(tx, grant).await?;
         if !dates.is_empty() {
             snapshot["peerSessionDates"] = json!(dates);
@@ -140,7 +140,7 @@ async fn encode_snapshot(
     } else {
         &[&teacher_id]
     };
-    for (name, shape, sql) in snapshot_queries(grant, true, SnapshotUse::Stream) {
+    for (name, shape, sql) in snapshot_queries(grant, SnapshotUse::Stream) {
         write!(out, ",\"{name}\":[")?;
         if let (Shape::Event, Some(slice)) = (shape, &slice) {
             for (index, event) in slice.events.iter().enumerate() {
@@ -181,22 +181,18 @@ async fn encode_snapshot(
     Ok(())
 }
 
-fn snapshot_queries(
-    grant: &Grant,
-    include_inactive: bool,
-    usage: SnapshotUse,
-) -> [(&'static str, Shape, String); 4] {
+fn snapshot_queries(grant: &Grant, usage: SnapshotUse) -> [(&'static str, Shape, String); 4] {
     let admin = grant.is_admin();
     let lock = usage == SnapshotUse::Write;
-    // Teacher access depends on the active assignment on each student row.
+    // Teacher access depends on the current assignment on each student row.
     let lock_students = lock || (usage == SnapshotUse::Tool && !admin);
     let scope = if admin {
-        if include_inactive { "true" } else { "s.active" }
+        "true"
     } else {
-        "s.teacher_id = $1::text::uuid AND s.active"
+        "s.teacher_id = $1::text::uuid"
     };
     let students = format!(
-        "SELECT jsonb_build_object('kind','student','studentId',s.id::text,'name',s.name,'group',s.group_name,'active',s.active,'firstName',COALESCE(s.first_name,s.name),'lastName',COALESCE(s.last_name,''),'whatsapp',s.whatsapp,'location',s.location,'birthYear',s.birth_year,'fatherName',s.father_name) FROM students s WHERE {scope} ORDER BY s.name,s.id{}",
+        "SELECT jsonb_build_object('kind','student','studentId',s.id::text,'name',s.name,'group',s.group_name,'active',true,'firstName',COALESCE(s.first_name,s.name),'lastName',COALESCE(s.last_name,''),'whatsapp',s.whatsapp,'location',s.location,'birthYear',s.birth_year,'fatherName',s.father_name) FROM students s WHERE {scope} ORDER BY s.name,s.id{}",
         if lock_students { " FOR SHARE" } else { "" }
     );
     let canonical_payload =
@@ -238,7 +234,7 @@ fn snapshot_queries(
     let course_sql = if admin {
         "SELECT jsonb_build_object('id',id::text,'name',name,'open',open,'attendanceMinimum',attendance_minimum::float8,'practicalMinimum',practical_minimum::float8,'theoryMinimum',theory_minimum::float8) FROM courses ORDER BY btrim(name) COLLATE \"en-US-x-icu\", id FOR SHARE"
     } else {
-        "SELECT jsonb_build_object('id',c.id::text,'name',c.name,'open',c.open,'attendanceMinimum',70,'practicalMinimum',80,'theoryMinimum',80) FROM courses c WHERE EXISTS (SELECT 1 FROM course_enrollments ce JOIN students s ON s.id=ce.student_id WHERE ce.course_id=c.id AND s.teacher_id=$1::text::uuid AND s.active) ORDER BY btrim(c.name) COLLATE \"en-US-x-icu\", c.id FOR SHARE OF c"
+        "SELECT jsonb_build_object('id',c.id::text,'name',c.name,'open',c.open,'attendanceMinimum',70,'practicalMinimum',80,'theoryMinimum',80) FROM courses c WHERE EXISTS (SELECT 1 FROM course_enrollments ce JOIN students s ON s.id=ce.student_id WHERE ce.course_id=c.id AND s.teacher_id=$1::text::uuid) ORDER BY btrim(c.name) COLLATE \"en-US-x-icu\", c.id FOR SHARE OF c"
     };
     let course_sql = if lock {
         course_sql.to_owned()
@@ -258,7 +254,7 @@ fn snapshot_queries(
 pub(crate) async fn admin_board(tx: &Transaction<'_>) -> Result<Value, Error> {
     let mut accounts = tx.query("SELECT jsonb_build_object('authUserId',u.id::text,'profileName',u.name,'name',COALESCE(t.name,s.name,u.name,''),'verifiedPhone',a.verified_phone,'role',a.role,'active',COALESCE(a.active,false),'expiresAt',CASE WHEN a.expires_at IS NULL THEN NULL ELSE to_char(a.expires_at AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') END,'teacherId',a.teacher_id::text,'studentId',a.student_id::text) FROM neon_auth.\"user\" u LEFT JOIN app_accounts a ON a.auth_user_id=u.id::text LEFT JOIN teachers t ON t.id=a.teacher_id LEFT JOIN students s ON s.id=a.student_id ORDER BY u.id", &[]).await?.iter().map(object).collect::<Vec<_>>();
     let mut teachers = tx.query("SELECT jsonb_build_object('teacherId',t.id::text,'name',t.name,'active',COALESCE((t.active AND a.role='teacher' AND a.active AND (t.expires_at IS NULL OR t.expires_at>now()) AND (a.expires_at IS NULL OR a.expires_at>now())),false)) FROM teachers t LEFT JOIN app_accounts a ON a.teacher_id=t.id WHERE a.role='teacher' OR EXISTS (SELECT 1 FROM students s WHERE s.teacher_id=t.id) ORDER BY t.name,t.id", &[]).await?.iter().map(object).collect::<Vec<_>>();
-    let mut students = tx.query("SELECT jsonb_build_object('studentId',id::text,'name',name,'firstName',COALESCE(first_name,name),'lastName',COALESCE(last_name,''),'group',group_name,'active',active,'teacherId',teacher_id::text,'whatsapp',whatsapp,'location',location,'birthYear',birth_year,'fatherName',father_name) FROM students ORDER BY name,id", &[]).await?.iter().map(object).collect::<Vec<_>>();
+    let mut students = tx.query("SELECT jsonb_build_object('studentId',id::text,'name',name,'firstName',COALESCE(first_name,name),'lastName',COALESCE(last_name,''),'group',group_name,'active',true,'teacherId',teacher_id::text,'whatsapp',whatsapp,'location',location,'birthYear',birth_year,'fatherName',father_name) FROM students ORDER BY name,id", &[]).await?.iter().map(object).collect::<Vec<_>>();
     let pending_teachers = tx
         .query(
             "SELECT jsonb_build_object('id',t.id::text,'name',t.name,'phone',t.roster_phone)

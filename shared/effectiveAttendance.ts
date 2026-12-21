@@ -6,12 +6,10 @@ export type AttendanceRecord = { value: Attendance; inferred?: true }
 export function effectiveAttendance(
   records: readonly AttendanceRecord[],
   enrollments: readonly Pick<Enrollment, 'id' | 'courseId' | 'studentId' | 'active'>[],
-  students: readonly Pick<NeonRosterStudent, 'studentId' | 'active'>[],
+  students: readonly Pick<NeonRosterStudent, 'studentId'>[],
   peerDates?: Record<string, string[]>,
 ) {
-  const active = new Set(
-    students.filter((student) => student.active).map(({ studentId }) => studentId),
-  )
+  const visibleStudents = new Set(students.map(({ studentId }) => studentId))
   const byId = new Map(enrollments.map((entry) => [entry.id, entry]))
   const sessions = new Map<string, Set<string>>()
   const marked = new Map<string, Set<string>>()
@@ -31,7 +29,7 @@ export function effectiveAttendance(
     marked.set(enrollmentId, own)
   }
   for (const { id, courseId, studentId, active: enrolled } of enrollments) {
-    if (!enrolled || !active.has(studentId)) continue
+    if (!enrolled || !visibleStudents.has(studentId)) continue
     // Peer dates omit scoped marks so a local clear can remove its last session.
     const scopedDates = sessions.get(courseId)
     const peers = peerDates?.[id]

@@ -540,7 +540,7 @@ for (const language of ['en', 'ar']) {
     const trigger = page.getByRole('button', { name: info, exact: true })
     const dialog = page.getByRole('dialog', { name: info })
     const members = dialog.getByRole('list', {
-      name: ar ? 'الطلاب النشطون المسجّلون' : 'Active enrolled students',
+      name: ar ? 'الطلاب المسجّلون' : 'Enrolled students',
     })
     const draft = page.getByRole('textbox', { name: ar ? 'الرسالة' : 'Message', exact: true })
     await draft.fill('Draft before opening group info')
@@ -600,7 +600,7 @@ for (const language of ['en', 'ar']) {
     await expect(dialog.getByText(ar ? 'مغلقة' : 'Closed', { exact: true })).toBeVisible()
     await expect(dialog.getByText(new Intl.NumberFormat(language).format(0))).toBeVisible()
     await expect(
-      dialog.getByText(ar ? 'لا يوجد طلاب نشطون مسجّلون.' : 'No active enrolled students.'),
+      dialog.getByText(ar ? 'لا يوجد طلاب مسجّلون.' : 'No enrolled students.'),
     ).toBeVisible()
     await expect(members).toHaveCount(0)
     expect(fixture.memberRequests.at(-1)?.toString()).toBe(

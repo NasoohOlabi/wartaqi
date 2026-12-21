@@ -212,12 +212,6 @@ export function AdminConsole({
         board?.teachers.find((teacher) => teacher.teacherId === s.teacherId)?.name ??
         (ar ? 'غير معين' : 'Unassigned'),
     },
-    {
-      id: 'active',
-      choices: ar ? ['نشط', 'غير نشط'] : ['Active', 'Inactive'],
-      label: ar ? 'الحالة' : 'Active',
-      value: (s) => (s.active ? (ar ? 'نشط' : 'Active') : ar ? 'غير نشط' : 'Inactive'),
-    },
     ...(showFatherColumn
       ? [
           {
@@ -609,18 +603,6 @@ export function AdminConsole({
                                     (teacher) => teacher.teacherId === student.teacherId,
                                   )?.name ?? (ar ? 'غير معين' : 'Unassigned')}
                                 </bdi>
-                              </td>
-                              <td
-                                className="role-student-meta"
-                                data-label={ar ? 'الحالة' : 'Active'}
-                              >
-                                {student.active
-                                  ? ar
-                                    ? 'نشط'
-                                    : 'Active'
-                                  : ar
-                                    ? 'غير نشط'
-                                    : 'Inactive'}
                               </td>
                               {showFatherColumn && (
                                 <td
@@ -1171,7 +1153,6 @@ function StudentForm({
   const [location, setLocation] = useState(student?.location ?? '')
   const identity = useStudentIdentity(student)
   const [teacherId, setTeacherId] = useState(student?.teacherId ?? '')
-  const [active, setActive] = useState(student?.active ?? true)
   const [selectedCourses, setSelectedCourses] = useState<
     Record<string, { id: string; teacherId: string; selected: boolean }>
   >(() =>
@@ -1215,7 +1196,6 @@ function StudentForm({
           whatsapp: whatsapp || null,
           location: location || null,
           teacherId: student ? teacherId || null : null,
-          active,
         })
         if (value.success)
           void save(
@@ -1309,10 +1289,6 @@ function StudentForm({
             </select>
           </label>
         )}
-        <label className="min-h-11 flex-row items-center self-end">
-          <input type="checkbox" checked={active} onChange={(e) => setActive(e.target.checked)} />{' '}
-          {ar ? 'نشط' : 'Active'}
-        </label>
       </div>
       {!student && (
         <fieldset className="mt-4 min-w-0">
