@@ -1,5 +1,15 @@
 import { expect, type Locator } from '@playwright/test'
 
+export async function expectIconOnlyAction(button: Locator, name: string, icon: string) {
+  await expect(button).toHaveAccessibleName(name)
+  await expect(button).toHaveAttribute('title', name)
+  await expect(button).toHaveText('')
+  await expect(button.locator(`svg.lucide-${icon}`)).toBeVisible()
+  const box = await button.boundingBox()
+  expect(box?.width).toBeGreaterThanOrEqual(44)
+  expect(box?.height).toBeGreaterThanOrEqual(44)
+}
+
 export function recordActions(record: Locator) {
   return record.getByRole('button', { name: /^(Actions for |إجراءات )/ })
 }

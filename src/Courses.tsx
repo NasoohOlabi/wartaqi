@@ -562,6 +562,7 @@ export function Courses({
   const { language } = useLanguage()
   const ar = language === 'ar'
   const createCourseLabel = ar ? 'إنشاء دورة' : 'Create course'
+  const editCourseLabel = ar ? 'تعديل' : 'Edit'
   const addStudentLabel = ar ? 'إضافة طالب جديد إلى هذه الدورة' : 'Add new student to this course'
   const query = useQueryState()
   const course = courses.find((item) => item.id === query.course)
@@ -858,11 +859,13 @@ export function Courses({
                       </td>
                       <td role="cell">
                         <button
-                          className="secondary course-list-edit"
+                          className="icon-button"
                           type="button"
+                          aria-label={editCourseLabel}
+                          title={editCourseLabel}
                           onClick={() => go('students', item.id)}
                         >
-                          {ar ? 'تعديل' : 'Edit'}
+                          <Pencil size={20} aria-hidden="true" />
                         </button>
                       </td>
                     </tr>

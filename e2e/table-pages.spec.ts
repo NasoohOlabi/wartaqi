@@ -1,3 +1,4 @@
+import { expectIconOnlyAction } from './recordActions'
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import { mkdir } from 'node:fs/promises'
 import { makeEvent } from '../shared/ledger'
@@ -726,8 +727,7 @@ test('compact roster opens by student name and sorts from its toolbar', async ({
     const course = profile.getByRole('link', { name: courseName })
     const edit = details.getByRole('button', { name: ar ? 'تعديل الطالب' : 'Edit student' })
     const refresh = details.getByRole('button', { name: ar ? 'تحديث' : 'Refresh' })
-    await expect(edit).toHaveText('')
-    await expect(edit).toHaveAttribute('title', ar ? 'تعديل الطالب' : 'Edit student')
+    await expectIconOnlyAction(edit, ar ? 'تعديل الطالب' : 'Edit student', 'pencil')
     const backName = ar ? 'العودة إلى الطلاب' : 'Back to students'
     const back = page.getByRole('button', { name: backName, exact: true })
     const appBar = page.locator('.workspace-brand')

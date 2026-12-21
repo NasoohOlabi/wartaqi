@@ -3672,3 +3672,21 @@ Owner requested push and deployment. Integrated main through 0494e81, retained b
 The owner requested named attendance images, editable groups, and a visible bulk download without progress bars. Charts now opens on one named register. Staff can group by teacher or level, move selections, edit titles, hide names per group, share a PNG or download all populated groups together. Group edits last while this chart workspace is open and do not change course data.
 
 Verification passed locally with npm run verify and six focused desktop and phone browser cases, including Arabic at 320px, course scope, teacher and level groups, privacy, bulk moves, matching PNG and ZIP bytes and simulated sharing. Shortened English column headings after the visual check. The release suite runs in a clean clone because an unrelated local checkpoint contains PEM delimiter strings flagged by the history scanner. No physical share target, live data or deployment verified at commit time.
+
+## 2026-12-21 12:55 Asia/Damascus — Icon-only course editing
+
+The owner requested a pencil without visible Edit text. Course rows now use the shared icon button with a localized tooltip and accessible name. Clarified the familiar-action rule and added a regression check for the pencil and empty button text.
+
+All four synthetic English and Arabic editor cases passed on desktop and emulated phones, including 320, 390 and 430px widths. Inspected the Arabic phone screenshot. Physical devices and live edits were not tested.
+
+## 2026-12-21 13:00 Asia/Damascus — Prevent text-button regressions
+
+The owner requested a retrospective and durable guidance. Consolidation dropped the existing pencil. The briefs omitted its appearance and the role/name test accepted visible text. The action rule now covers delegation and review. Course Add, course Edit and student Edit share an icon-only browser assertion.
+
+Seven focused checks passed with one platform skip. A synthetic button with a pencil plus visible Edit text failed the assertion as intended. No runtime change in this follow-up.
+
+2026-12-21 13:17 Asia/Damascus — Resolved the PR #343 work-log conflict with #342, preserving both histories. Seven synthetic course and student icon cases passed with one platform skip. Live edits remain untested.
+
+## 2026-12-21 (Asia/Damascus) — Chart release checks
+
+Release verification passed for 22623f9 with 513 browser cases passing and nine skipped. Integrated the course pencil change and preserved both log entries for PR #345. Railway verification remains pending.

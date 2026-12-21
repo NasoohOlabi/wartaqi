@@ -82,7 +82,7 @@ Apply `npm run db:migrate` through `neon/006-closed-courses.sql` before deployme
 
 Manage students records **Handbook received** independently for each existing enrollment. It defaults to false and survives withdrawal, re-enrollment, level and grade changes.
 
-Choose **Edit** or the course name to open **Students**. Switch tabs to manage **Groups**, **Grades** or **History**. In **Course name**, enter a new name and choose **Save course**. This tab also lets you make an open course the default, close a course or reopen it.
+Choose the pencil icon or the course name to open **Students**. Switch tabs to manage **Groups**, **Grades** or **History**. In **Course name**, enter a new name and choose **Save course**. This tab also lets you make an open course the default, close a course or reopen it.
 
 On Grades, each course has independent minimum attendance (default 70%), practical passing grade (default 80), and theory passing grade (default 80). Both saved scores must meet their own threshold and attendance must meet its threshold. Attendance is Present divided by Present + Absent + Excused. Dates with no surviving course marks are excluded. Without records, attendance is unavailable and results are pending. Corrections and legacy early/late marks follow the normal event projection. Save thresholds and each row separately. The Grades page enables Close course only after every active enrollment has both grades saved and all grade and threshold drafts are saved. Inactive memberships remain visible and do not prevent closure. Manual closure and reopening on the **Course name** tab remain independent of grading.
 
