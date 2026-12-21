@@ -1088,8 +1088,8 @@ export function Courses({
                     {levelEditor}
                   </div>
                 </div>
-                <label className="course-mobile-teacher">
-                  {teacherLabel}
+                <label className="course-mobile-field">
+                  <span>{teacherLabel}</span>
                   {teacherSelect}
                 </label>
                 <label className="course-mobile-field">

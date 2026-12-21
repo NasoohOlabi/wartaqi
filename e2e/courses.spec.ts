@@ -1599,6 +1599,17 @@ test('mobile course roster demonstrates and handles physical swipes', async ({
   await newStudent.tap()
   await expect(newStudent).toHaveAttribute('aria-expanded', 'true')
   const detailsId = await newStudent.getAttribute('aria-controls')
+  const teacherField = roster
+    .locator('.course-mobile-field')
+    .filter({ has: page.locator('select') })
+  const labelBox = await teacherField.locator('span').boundingBox()
+  const selectBox = await teacherField.locator('select').boundingBox()
+  if (!labelBox || !selectBox) throw new Error('Expected the teacher field to be visible')
+  expect(selectBox.height).toBeGreaterThanOrEqual(44)
+  expect(selectBox.x + selectBox.width).toBeLessThan(labelBox.x)
+  expect(
+    Math.abs(selectBox.y + selectBox.height / 2 - labelBox.y - labelBox.height / 2),
+  ).toBeLessThan(1)
   await expect(roster.locator(`[id="${detailsId}"]`).getByRole('switch')).not.toBeChecked()
   await currentStudent.tap()
   await expect(newStudent).toHaveAttribute('aria-expanded', 'false')

@@ -3724,3 +3724,7 @@ Implemented the requested chevron accordion, physical right swipe to enroll, sel
 ### 2026-12-21 Asia/Damascus — Continuous mobile roster
 
 Removed the requested spacing between student rows. The list shares one outline with a single divider between students. Added an edge alignment assertion. Nine focused browser tests passed, with the mobile gesture case skipped on desktop. Recorded the Arabic layout with synthetic data on an emulated phone. No live checks or PR.
+
+### 2026-12-21 Asia/Damascus — Inline teacher selector
+
+Moved the mobile course teacher dropdown beside its label and bounded its width. Added a 320px alignment and touch-height check. Eleven focused browser checks passed, with the mobile gesture case skipped on desktop. Recorded the Arabic flow in emulated Chromium with synthetic data. No live or physical-device checks. PR held for video review.

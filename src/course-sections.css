@@ -184,10 +184,12 @@
   flex: none;
 }
 
-.course-mobile-teacher select {
-  width: 100%;
-  min-width: 0;
+.course-mobile-field select {
+  width: auto;
+  max-width: 68%;
+  min-width: 44px;
   min-height: 44px;
+  text-overflow: ellipsis;
 }
 
 @media (max-width: 480px) {
