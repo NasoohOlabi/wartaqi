@@ -354,6 +354,8 @@
         "courses.spec.ts :: course groups accept a student drag onto a collapsed group",
         "courses.spec.ts :: course management updates an enrollment despite a legacy student status",
         "courses.spec.ts :: course roster modes focus the table and save a group across searches",
+        "courses.spec.ts :: course row Edit opens the course sections and saves a rename in Arabic",
+        "courses.spec.ts :: course row Edit opens the course sections and saves a rename in English",
         "courses.spec.ts :: course sections and Settings keep their place in the workspace",
         "courses.spec.ts :: earlier grade edits require the same authorized administrator and an explicit retry",
         "courses.spec.ts :: grade drafts can be saved together or discarded",

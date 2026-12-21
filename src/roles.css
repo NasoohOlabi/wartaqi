@@ -435,9 +435,6 @@
   }
 }
 
-.course-list-scroll {
-  container: course-list / inline-size;
-}
 .course-list-table th:nth-child(2) {
   width: 20%;
 }
@@ -448,27 +445,16 @@
 .course-list-table td:nth-child(3) {
   text-align: end;
 }
-.course-actions-inline {
-  display: none;
-}
-@container course-list (min-width: 48rem) {
-  .course-list-table th.table-actions-header {
-    width: 22rem;
-  }
-  .course-actions-inline {
-    display: flex;
-    justify-content: flex-end;
-    gap: 0.25rem;
-  }
-  .course-actions-overflow {
-    display: none;
-  }
+.course-list-edit {
+  min-width: 44px;
+  min-height: 44px;
+  padding-inline: 0.5rem;
 }
 
 @media (max-width: 40rem) {
   .course-list-table tr {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(4rem, 25%) 3.25rem;
+    grid-template-columns: minmax(0, 1fr) minmax(4rem, 25%) 4.25rem;
   }
   .course-list-table th,
   .course-list-table td {

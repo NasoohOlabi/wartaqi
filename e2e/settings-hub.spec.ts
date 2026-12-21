@@ -130,8 +130,18 @@ for (const language of ['en', 'ar'] as const) {
           url.searchParams.get('courseView') === view &&
           url.searchParams.get('course') === eveningId,
       )
-      if (view === 'edit') await expect(main.getByLabel(courseName)).toHaveValue(evening)
-      else await expect(main.getByRole('heading', { name: evening + ' — ' + label })).toBeVisible()
+      if (view === 'edit') {
+        await expect(main.getByRole('textbox', { name: courseName, exact: true })).toHaveValue(
+          evening,
+        )
+        await expect(
+          main
+            .getByRole('navigation', { name: t('Course sections', 'أقسام الدورة') })
+            .getByRole('link', { name: courseName, exact: true }),
+        ).toHaveAttribute('aria-current', 'page')
+      } else {
+        await expect(main.getByRole('heading', { name: evening + ' — ' + label })).toBeVisible()
+      }
       await activate(back)
       await expect(course).toHaveValue(eveningId)
     }

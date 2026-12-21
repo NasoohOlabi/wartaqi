@@ -3637,3 +3637,15 @@ During verification of the enrollment change, restored the student join needed t
 ## 2026-12-21 12:04 Asia/Damascus - Resolve the PR 339 merge conflict
 
 Merged the course Back arrow change from main and retained both work-log entries. The offline inventory and six synthetic desktop and phone cases passed on the merged build, covering directional navigation, enrollment changes and attendance with legacy roster data. No live data was used.
+
+## 2026-12-21 11:44 Asia/Damascus — Course editor
+
+The owner requested one Edit action per course and a tab for renaming. Edit and the course link open Students. Course name keeps the existing edit URL and groups the rename form with default and close/reopen controls. Updated the guide, browser checks and coverage inventory.
+
+The verify gate passed with 200 tests and 27 skips after deduplicating identical local copies of Better Auth core. Focused synthetic browser runs passed 68 cases with two platform skips, including English and Arabic rename retry, reload and mobile layout. Physical phones and live course mutations were not tested. Full release and deployment results follow in the PR.
+
+2026-12-21 12:06 Asia/Damascus — Merged the shared directional Back arrow from main into the course editor. Course and Settings browser checks passed 55 cases with one skip on desktop and emulated phones. Live edits remain untested.
+
+## 2026-12-21 12:20 Asia/Damascus - Merge the course editor into PR 339
+
+Resolved the course verification guide and work log conflicts. Kept the Edit and Groups path and the legacy enrollment regression case. Updated course navigation instructions. Offline coverage passed. The merged course, export and Settings browser tests passed 67 cases with one skip using synthetic data on desktop and phone. No live provider changes were made.
