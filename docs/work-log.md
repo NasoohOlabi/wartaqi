@@ -3619,3 +3619,7 @@ The assistant rollout in #336 passed all ten PR checks and merged as `d521131`. 
 Reproduced SQLSTATE 40001 twice on disposable PostgreSQL 17. A retry also failed under concurrent edits. Read-only notebook tools now use their repeatable snapshot without locking every course and enrollment. Write locks, authorization and teacher assignment locks stay in place. The regression test blocked before the fix. It now exports a workbook during an open edit, sees the previous level until commit, then sees the new level with unchanged attendance. A second test denies a teacher's report when the assignment is withdrawn during the read.
 
 Six stress runs passed during 1,084 concurrent edit transactions. All 186 Rust tests, 15 optimized API checks and the signed-in English and Arabic browser flow passed. `npm run verify` and `npm run verify:release` passed with 200 Vitest passes, 13 quality checks and 502 browser passes (27 Vitest and 10 browser skips). Tests used synthetic data. Live model output, Telegram delivery and Google Sheets writes remain untested. Deployment evidence follows in the delivery PR.
+
+## 2026-12-21 11:47 Asia/Damascus — Course Back arrow
+
+Replaced the course editor and sibling pages' text return button with the shared directional Back control. Preserved localized destination names and navigation. Desktop and mobile Chromium passed the English and Arabic course return tests, including direction and target size. Offline inventory passed. Physical devices and live deployment remain unverified.
