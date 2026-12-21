@@ -1,12 +1,22 @@
-import { useEffect, useId, useRef, useState } from 'react'
-import { Globe, ListChecks, LogOut, Settings, UserRound } from 'lucide-react'
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import {
+  ArrowLeft,
+  ChevronRight,
+  Globe,
+  ListChecks,
+  LogOut,
+  Settings,
+  UserRound,
+} from 'lucide-react'
 import type { z } from 'zod'
 import type { invitationProfileInputSchema } from '../shared/invitations'
 import { ThemeChoices } from './i18n'
 import { useLanguage } from './useLanguage'
 import { openChildView, setQuery, settingsDestination } from './queryState'
 import type { InvitationProfile } from './neon'
-import { AccountChoices } from './AccountChoices'
+import { AccountInitials, AccountList } from './AccountChoices'
+import { useDeviceAccounts } from './useDeviceAccounts'
+import './profileMenu.css'
 
 export type Profile = {
   name: string
@@ -38,6 +48,8 @@ export function ProfileMenu({
   disabled?: boolean
 }) {
   const { language, setLanguage, t } = useLanguage()
+  const ar = language === 'ar'
+  const profileLabel = ar ? 'الملف الشخصي' : 'Profile'
   const [open, setOpen] = useState(false)
   const [failedImage, setFailedImage] = useState<string | null>(null)
   const panelId = useId()
@@ -61,6 +73,10 @@ export function ProfileMenu({
       document.removeEventListener('keydown', escape)
     }
   }, [open])
+  const photo =
+    profile?.image && profile.image !== failedImage ? (
+      <img src={profile.image} alt="" onError={() => setFailedImage(profile.image)} />
+    ) : null
   return (
     <div
       className="profile-menu"
@@ -73,98 +89,158 @@ export function ProfileMenu({
         ref={trigger}
         type="button"
         className="profile-trigger"
-        aria-label={
-          language === 'ar'
-            ? '\u0627\u0644\u0645\u0644\u0641 \u0627\u0644\u0634\u062e\u0635\u064a'
-            : 'Profile'
-        }
+        aria-label={profileLabel}
+        title={profileLabel}
         aria-expanded={open}
         aria-controls={panelId}
         onClick={() => setOpen(!open)}
       >
-        {profile?.image && profile.image !== failedImage ? (
-          <img src={profile.image} alt="" onError={() => setFailedImage(profile.image)} />
-        ) : (
-          <UserRound size={21} aria-hidden="true" />
-        )}
+        {photo ?? <UserRound size={21} aria-hidden="true" />}
       </button>
       {open && (
         <div className="profile-panel" id={panelId}>
-          {profile?.name && <strong dir="auto">{profile.name}</strong>}
-          {!offline && profile?.accounts && (
-            <AccountChoices {...profile.accounts} disabled={disabled} />
-          )}
-          {profile && (
-            <button
-              type="button"
-              disabled={offline}
-              onClick={() => {
-                setOpen(false)
-                openChildView({ view: 'profile' })
-              }}
-            >
-              <UserRound size={18} aria-hidden="true" />{' '}
-              {language === 'ar' ? 'إعدادات الملف الشخصي' : 'Profile settings'}
-            </button>
-          )}
-          {profile?.openChanges && (
-            <button
-              type="button"
-              disabled={disabled}
-              onClick={() => {
-                setOpen(false)
-                profile.openChanges?.()
-              }}
-            >
-              <ListChecks size={18} aria-hidden="true" />{' '}
-              {language === 'ar' ? 'تغييراتي' : 'My changes'}
-            </button>
-          )}
-          <div className="preference-group">
-            <span>{language === 'ar' ? 'المظهر' : 'Theme'}</span>
-            <ThemeChoices />
-          </div>
-          <div className="preference-group">
-            <span>
-              <Globe size={16} aria-hidden="true" /> {language === 'ar' ? 'اللغة' : 'Language'}
-            </span>
-            <div className="preference-choices languages">
+          <ProfileAccounts
+            key={offline ? 'offline' : profile?.accounts?.currentUserId}
+            name={profile?.name}
+            photo={photo}
+            accounts={offline ? undefined : profile?.accounts}
+            disabled={disabled}
+          >
+            {profile && (
               <button
                 type="button"
-                lang="en"
-                aria-pressed={language === 'en'}
-                onClick={() => setLanguage('en')}
+                disabled={offline}
+                onClick={() => {
+                  setOpen(false)
+                  openChildView({ view: 'profile' })
+                }}
               >
-                English
+                <UserRound size={18} aria-hidden="true" />{' '}
+                {language === 'ar' ? 'إعدادات الملف الشخصي' : 'Profile settings'}
               </button>
+            )}
+            {profile?.openChanges && (
               <button
                 type="button"
-                lang="ar"
-                aria-pressed={language === 'ar'}
-                onClick={() => setLanguage('ar')}
+                disabled={disabled}
+                onClick={() => {
+                  setOpen(false)
+                  profile.openChanges?.()
+                }}
               >
-                العربية
+                <ListChecks size={18} aria-hidden="true" />{' '}
+                {language === 'ar' ? 'تغييراتي' : 'My changes'}
+              </button>
+            )}
+            <div className="profile-preferences">
+              <ThemeChoices />
+              <button
+                type="button"
+                lang={ar ? 'en' : 'ar'}
+                onClick={() => setLanguage(ar ? 'en' : 'ar')}
+              >
+                <Globe size={16} aria-hidden="true" />
+                {ar ? 'English' : 'العربية'}
               </button>
             </div>
-          </div>
-          {administrator && (
-            <button
-              type="button"
-              disabled={offline}
-              onClick={() => {
-                setOpen(false)
-                setQuery(settingsDestination('hub'), true)
-              }}
-            >
-              <Settings size={18} aria-hidden="true" />{' '}
-              {language === 'ar' ? 'الإعدادات' : 'Settings'}
+            {administrator && (
+              <button
+                type="button"
+                disabled={offline}
+                onClick={() => {
+                  setOpen(false)
+                  setQuery(settingsDestination('hub'), true)
+                }}
+              >
+                <Settings size={18} aria-hidden="true" />{' '}
+                {language === 'ar' ? 'الإعدادات' : 'Settings'}
+              </button>
+            )}
+            <button type="button" disabled={disabled} onClick={leave}>
+              <LogOut size={18} aria-hidden="true" /> {t('Sign out')}
             </button>
-          )}
-          <button type="button" disabled={disabled} onClick={leave}>
-            <LogOut size={18} aria-hidden="true" /> {t('Sign out')}
-          </button>
+          </ProfileAccounts>
         </div>
       )}
     </div>
+  )
+}
+
+function ProfileAccounts({
+  name,
+  photo,
+  accounts,
+  disabled,
+  children,
+}: {
+  name?: string
+  photo: ReactNode
+  accounts?: Profile['accounts']
+  disabled: boolean
+  children: ReactNode
+}) {
+  const { language } = useLanguage()
+  const ar = language === 'ar'
+  const [switching, setSwitching] = useState(false)
+  const device = useDeviceAccounts(accounts?.currentUserId, Boolean(accounts))
+  const current = device.accounts.find(({ userId }) => userId === accounts?.currentUserId)
+  const identity = name || current?.name || ''
+  const back = ar ? 'رجوع' : 'Back'
+  const switchTitle = ar ? 'تبديل الحساب' : 'Switch account'
+
+  return (
+    <>
+      {(identity || accounts) && (
+        <div className="profile-heading" data-switching={switching || undefined}>
+          {accounts && (
+            <button
+              type="button"
+              className="profile-switch"
+              aria-label={switching ? back : undefined}
+              title={switching ? back : switchTitle}
+              aria-disabled={disabled || device.busy || undefined}
+              onClick={() => {
+                if (!disabled && !device.busy) setSwitching(!switching)
+              }}
+            >
+              {switching ? (
+                <ArrowLeft className="icon-directional" size={19} aria-hidden="true" />
+              ) : (
+                <>
+                  {ar ? 'تبديل' : 'Switch'}
+                  <ChevronRight className="icon-directional" size={15} aria-hidden="true" />
+                </>
+              )}
+            </button>
+          )}
+          {switching ? (
+            <strong>{switchTitle}</strong>
+          ) : (
+            <>
+              {photo ? (
+                <span className="account-avatar">{photo}</span>
+              ) : (
+                <AccountInitials name={identity} />
+              )}
+              <span className="account-identity">
+                <strong>
+                  <bdi>{identity}</bdi>
+                </strong>
+                {current?.identifier && (
+                  <small>
+                    <bdi>{current.identifier}</bdi>
+                  </small>
+                )}
+              </span>
+            </>
+          )}
+        </div>
+      )}
+      {switching && accounts ? (
+        <AccountList {...accounts} disabled={disabled} device={device} inPanel />
+      ) : (
+        children
+      )}
+    </>
   )
 }

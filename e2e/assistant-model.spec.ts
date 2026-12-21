@@ -33,6 +33,8 @@ function fixture(): AssistantSettings {
         requests: 2,
         meteredRequests: 1,
         inputTokens: 400,
+        cachedTokens: 0,
+        cacheTrackedTokens: 0,
         outputTokens: 300,
         reasoningTokens: 180,
       },
@@ -43,6 +45,8 @@ function fixture(): AssistantSettings {
         requests: 3,
         meteredRequests: 2,
         inputTokens: 2100,
+        cachedTokens: 1050,
+        cacheTrackedTokens: 2100,
         outputTokens: 600,
         reasoningTokens: 120,
       },
@@ -211,6 +215,10 @@ for (const language of ['en', 'ar'] as const) {
     })
 
     const usage = page.getByRole('region', { name: t('OpenAI token usage', 'استخدام رموز OpenAI') })
+    await expect(usage.getByRole('table')).toHaveCount(0)
+    await usage.screenshot({ path: info.outputPath(`metrics-${language}.png`), scale: 'css' })
+    expect(await usage.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
+    await usage.locator('summary').first().click()
     const table = usage.getByRole('table', {
       name: t('Daily token counts', 'أعداد الرموز اليومية'),
     })
@@ -233,6 +241,10 @@ for (const language of ['en', 'ar'] as const) {
     ])
     await expect(table.locator('tfoot td')).toHaveText([number.format(2500), number.format(900)])
     await expect(usage.locator('dl').first().locator('dd')).toHaveText([
+      '$0.0084',
+      new Intl.NumberFormat(language, { style: 'percent' }).format(0.5),
+      `${number.format(1050)} / ${number.format(2100)}`,
+      number.format(1133),
       number.format(3400),
       number.format(300),
       `${number.format(3)} / ${number.format(5)}`,

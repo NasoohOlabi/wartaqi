@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ChangeEvent } from 'react'
-import { UserRound } from 'lucide-react'
+import { Pencil, Trash2, UserRound } from 'lucide-react'
 import { useLanguage } from './useLanguage'
 import { returnToParent } from './queryState'
 import type { Profile } from './ProfileMenu'
@@ -13,6 +13,7 @@ import {
   decodeProfilePhotoFile,
   profilePhotoTypes,
 } from './profilePhotoCrop'
+import './profileSettings.css'
 
 export function ProfileSettings({
   profile,
@@ -93,8 +94,9 @@ export function ProfileSettings({
     if (file && !busy && !editor) void openEditor(file, currentTarget)
   }
   const editLabel = ar ? 'تعديل الصورة' : 'Edit photo'
+  const removeLabel = ar ? 'إزالة الصورة' : 'Remove photo'
   const form = (
-    <section className="profile-settings panel">
+    <div className="profile-settings">
       {setInitialPassword && (
         <InitialPasswordForm
           phone={temporaryPasswordLogin?.phone ?? profile.invitation?.verifiedPhone ?? null}
@@ -107,6 +109,8 @@ export function ProfileSettings({
       )}
       {passwordChanged && <p role="status">{ar ? 'تم تغيير كلمة المرور.' : 'Password changed.'}</p>}
       <form
+        className="panel"
+        aria-labelledby="profile-appearance-title"
         onSubmit={async (event) => {
           event.preventDefault()
           if (busy || preparing || editor) return
@@ -127,6 +131,7 @@ export function ProfileSettings({
           }
         }}
       >
+        <h2 id="profile-appearance-title">{ar ? 'الاسم والصورة' : 'Name and photo'}</h2>
         <div className="profile-photo-row">
           <div className="profile-photo">
             {image && image !== failedImage ? (
@@ -158,18 +163,22 @@ export function ProfileSettings({
             {image && (
               <button
                 type="button"
-                className="secondary"
+                className="secondary profile-photo-action"
                 disabled={busy}
+                aria-label={editLabel}
+                title={editLabel}
                 onClick={(event) => void openEditor(image, event.currentTarget)}
               >
-                {editLabel}
+                <Pencil size={18} aria-hidden="true" />
               </button>
             )}
             {(image || preparing) && (
               <button
                 type="button"
-                className="secondary"
+                className="secondary profile-photo-action"
                 disabled={busy}
+                aria-label={removeLabel}
+                title={removeLabel}
                 onClick={() => {
                   photoRequest.current?.abort()
                   photoRequest.current = null
@@ -179,7 +188,7 @@ export function ProfileSettings({
                   setSaved(false)
                 }}
               >
-                {ar ? 'إزالة الصورة' : 'Remove photo'}
+                <Trash2 size={18} aria-hidden="true" />
               </button>
             )}
           </div>
@@ -216,7 +225,7 @@ export function ProfileSettings({
           canChangePassword={!temporaryPasswordLogin}
         />
       )}
-    </section>
+    </div>
   )
   const back = {
     label:

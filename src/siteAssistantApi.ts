@@ -100,6 +100,8 @@ const assistantUsageSchema = z.object({
   meteredRequests: z.number().int().nonnegative(),
   inputTokens: z.number().int().nonnegative(),
   outputTokens: z.number().int().nonnegative(),
+  cachedTokens: z.number().int().nonnegative().default(0),
+  cacheTrackedTokens: z.number().int().nonnegative().default(0),
   reasoningTokens: z.number().int().nonnegative(),
 })
 const assistantSettingsSchema = z.object({

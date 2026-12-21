@@ -152,7 +152,13 @@ async function checkTemporaryPassword(
   const setupForm = page.getByRole('form', { name: 'Choose a new password' })
   const newPassword = setupForm.getByLabel('New password')
   const personalDetails = page.getByRole('form', { name: 'Personal details' })
+  const appearance = page.getByRole('form', { name: 'Name and photo' })
+  await expect(appearance).toHaveClass('panel')
+  await expect(setupForm).toHaveClass('panel')
+  await expect(appearance.getByLabel('Name', { exact: true })).toBeVisible()
+  await appearance.getByLabel('Name', { exact: true }).fill('Unsaved name')
   if (invited) {
+    await expect(personalDetails).toHaveClass('panel')
     await personalDetails.getByLabel('Phone', { exact: true }).fill('987654321')
     await personalDetails.getByLabel('Current password').fill('temporary-password')
     await personalDetails.getByRole('button', { name: 'Save details' }).click()
@@ -179,6 +185,7 @@ async function checkTemporaryPassword(
   await expect.poll(() => submittedSetup).toEqual({ newPassword: 'personal-password' })
   await expect(page.getByRole('status').filter({ hasText: 'Password changed.' })).toBeVisible()
   await expect(setupForm).toHaveCount(0)
+  await expect(appearance.getByLabel('Name', { exact: true })).toHaveValue('Unsaved name')
   if (invited) {
     await expect(page.getByRole('heading', { name: 'Personal details' })).toBeVisible()
     await expect(personalDetails.getByLabel('Phone', { exact: true })).toHaveValue('987654321')

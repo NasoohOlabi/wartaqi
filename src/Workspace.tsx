@@ -12,7 +12,6 @@ import { useDataTable, type TableColumn } from './useDataTable'
 import { createStaffStudentSearch, createTextFilter } from './studentSearch'
 import { useStudentSearchChoices } from './useStudentSearchChoices'
 import {
-  ArrowLeft,
   BookOpen,
   Cake,
   ChevronRight,
@@ -53,6 +52,7 @@ import {
   courseListBack,
   isAttendanceTab,
   navigateNotebook,
+  navigateWorkspaceTab,
   openChildView,
   returnToParent,
   setQuery,
@@ -98,6 +98,7 @@ import { TelegramConversationsPage } from './TelegramConversationsPage'
 import { StudentMessageButton } from './messaging/StudentMessageButton'
 import { studentDisplayNames } from './studentDisplayName'
 import { useAttendanceDateConfirmation } from './useAttendanceDateConfirmation'
+import { isTransientRequestError } from './useTransientRequestToast'
 
 const MessagesPage = lazy(() => import('./messaging/MessagesPage'))
 
@@ -133,59 +134,60 @@ export default function Workspace({ goHome }: { goHome: () => void }) {
     <NeonAuth onSignOut={goHome} phoneSignIn={query.phoneSignIn}>
       {(userId, account, signOut, profile, cached) => {
         const administrator = account.role === 'administrator'
-        if (query.view === 'messages') {
-          return (
-            <Suspense fallback={<WorkspaceLoading message={t('Loading records…')} />}>
-              <MessagesPage
-                key={`${userId}:${account.role}:${account.id}`}
-                userId={userId}
-                role={account.role}
-                canWrite={account.canWrite}
-                profile={profile}
-                signOut={signOut}
-                cached={cached}
-              />
-            </Suspense>
-          )
-        }
+        const messages = query.view === 'messages'
+        const messageContent = messages ? (
+          <Suspense fallback={<WorkspaceLoading message={t('Loading records…')} />}>
+            <MessagesPage
+              key={`${userId}:${account.role}:${account.id}`}
+              userId={userId}
+              role={account.role}
+              canWrite={account.canWrite}
+              profile={profile}
+              signOut={signOut}
+              cached={cached}
+            />
+          </Suspense>
+        ) : null
         const liveOnly =
           query.view === 'profile' ||
           (administrator && ['invitation-message', 'telegram'].includes(query.view))
-        if (cached && liveOnly) {
-          if (!cached.offline) return <WorkspaceLoading message={t('Checking your access…')} />
-          return (
-            <div className="workspace">
-              <WorkspaceNavigation
-                administrator={administrator}
-                student={account.role === 'student'}
-                offline
-                profile={profile}
-                leave={signOut}
-                back={query.view === 'telegram' ? backToSettings(language === 'ar') : undefined}
-              />
-              <main id="main-content" tabIndex={-1} className="workspace-main">
-                {query.view === 'telegram' && (
-                  <WorkspaceBackButton {...backToSettings(language === 'ar')} />
-                )}
-                <p role="status">
-                  {language === 'ar'
-                    ? 'اتصل بوارتق لفتح هذه الصفحة.'
-                    : 'Connect to Wartaq to open this page.'}
-                </p>
-                <button className="secondary" onClick={cached.reconnect}>
-                  {t('Try again')}
-                </button>
-              </main>
-            </div>
-          )
-        }
+        const cachedLiveContent =
+          cached && liveOnly ? (
+            !cached.offline ? (
+              <WorkspaceLoading message={t('Checking your access…')} />
+            ) : (
+              <div className="workspace">
+                <WorkspaceNavigation
+                  administrator={administrator}
+                  student={account.role === 'student'}
+                  offline
+                  profile={profile}
+                  leave={signOut}
+                  back={query.view === 'telegram' ? backToSettings(language === 'ar') : undefined}
+                />
+                <main id="main-content" tabIndex={-1} className="workspace-main">
+                  {query.view === 'telegram' && (
+                    <WorkspaceBackButton {...backToSettings(language === 'ar')} />
+                  )}
+                  <p role="status">
+                    {language === 'ar'
+                      ? 'اتصل بوارتق لفتح هذه الصفحة.'
+                      : 'Connect to Wartaq to open this page.'}
+                  </p>
+                  <button className="secondary" onClick={cached.reconnect}>
+                    {t('Try again')}
+                  </button>
+                </main>
+              </div>
+            )
+          ) : null
         const administratorSettings =
           administrator &&
           ['settings', 'administration', 'add-student', 'edit-student'].includes(query.view)
         const settingsHub = administrator && query.settingsHub
         const newStudentCourse =
           query.view === 'add-student' && query.courseView === 'students' ? query.course : ''
-        const content = (
+        const content = messageContent ?? cachedLiveContent ?? (
           <>
             <CopyViewLink attendanceAccountId={account.role === 'student' ? undefined : userId} />
             {!cached && query.view === 'telegram' && account.role === 'administrator' ? (
@@ -251,17 +253,20 @@ export default function Workspace({ goHome }: { goHome: () => void }) {
             )}
           </>
         )
-        if (liveOnly || account.role === 'student') return content
+        if (account.role === 'student') return content
         const staff = (
           <StaffReplicaProvider
             key={`${userId}:${account.role}:${account.id}`}
             neon={{ userId, teacher: account }}
             cached={cached}
+            catalogOnly={settingsHub}
             notebookView={
-              !administratorSettings ||
-              settingsHub ||
-              Boolean(newStudentCourse) ||
-              (query.view === 'add-student' && query.settingsSection === 'hub')
+              !messages &&
+              !liveOnly &&
+              (!administratorSettings ||
+                settingsHub ||
+                Boolean(newStudentCourse) ||
+                (query.view === 'add-student' && query.settingsSection === 'hub'))
             }
             focus={administrator ? administratorNotebookFocus(query) : undefined}
           >
@@ -272,7 +277,7 @@ export default function Workspace({ goHome }: { goHome: () => void }) {
           <AdminReplicaProvider
             key={`${userId}:${account.id}`}
             userId={userId}
-            enabled={!settingsHub}
+            enabled={!settingsHub && !messages && !liveOnly}
           >
             <GradeSyncNotice userId={userId} confirmed={!cached} />
             {staff}
@@ -316,6 +321,7 @@ function AdministratorSettingsHub({
         administrator
         defaultCourse={preference.defaultCourse}
         offline={offline}
+        deferUpdate={Boolean(cached)}
         profile={
           ledger.offlinePendingCount > 0 ? { ...profile, openChanges: openStaffChanges } : profile
         }
@@ -331,18 +337,23 @@ function AdministratorSettingsHub({
           canWrite={canWrite && !offline}
           coursesLoaded={coursesLoaded}
         />
-        {ledger.error && (
-          <div className="space-y-2">
-            <p role="alert">{errorMessage(ledger.error)}</p>
-            <button
-              className="secondary"
-              disabled={ledger.busy}
-              onClick={() => void ledger.refresh()}
-            >
-              {t('Try again')}
-            </button>
-          </div>
-        )}
+        {ledger.error &&
+          (!coursesLoaded ||
+            !isTransientRequestError(ledger.error) ||
+            ledger.invalidSnapshot ||
+            ledger.offlinePendingCount > 0 ||
+            ledger.pending.length > 0) && (
+            <div className="space-y-2">
+              <p role="alert">{errorMessage(ledger.error)}</p>
+              <button
+                className="secondary"
+                disabled={ledger.busy}
+                onClick={() => void ledger.refresh()}
+              >
+                {t('Try again')}
+              </button>
+            </div>
+          )}
       </main>
     </div>
   )
@@ -705,7 +716,9 @@ function Notebook({
     )
     return save
   }
-  if (!ledger.loaded || !preference.ready)
+  const switchingSection =
+    ledger.changingFocus && query.view === 'notebook' && !ledger.offlineExpired && !ledger.error
+  if (!switchingSection && (!ledger.loaded || !preference.ready))
     return ledger.offlineExpired || ledger.error ? (
       <main id="main-content" tabIndex={-1} className="workspace-auth panel space-y-3">
         <p role="alert">
@@ -776,8 +789,20 @@ function Notebook({
       }
       leave={leave}
       disabled={ledger.busy}
+      deferUpdate={
+        Boolean(cached) || Object.values(sessionMarks).some((marks) => Object.keys(marks).length)
+      }
     />
   )
+  if (switchingSection)
+    return (
+      <div className="workspace">
+        {navigation}
+        <main id="main-content" tabIndex={-1} className="workspace-main">
+          <p role="status">{t('Loading records…')}</p>
+        </main>
+      </div>
+    )
   const needsConnection = ['profile', 'invitation-message', 'telegram'].includes(query.view)
   const offlineNotice = ledger.offline && (
     <div
@@ -1085,7 +1110,7 @@ function Notebook({
                         ? ledger.focus.recordedEnrollmentIds
                         : undefined
                     }
-                    onGrades={() => setQuery({ view: 'courses', courseView: 'grades' }, true)}
+                    onGrades={() => navigateWorkspaceTab({ view: 'courses', courseView: 'grades' })}
                   />
                 )}
               </NotebookDashboard>
@@ -1102,7 +1127,9 @@ function Notebook({
                 <button
                   type="button"
                   aria-current={tab === 'attendance' ? 'page' : undefined}
-                  onClick={() => setQuery({ tab: 'attendance' }, true)}
+                  onClick={() => {
+                    if (tab !== 'attendance') returnToParent({ tab: 'attendance' })
+                  }}
                 >
                   {language === 'ar' ? '\u0627\u0644\u062c\u0644\u0633\u0629' : 'Session'}
                 </button>
@@ -1110,7 +1137,10 @@ function Notebook({
                   type="button"
                   aria-label={t('Summary')}
                   aria-current={tab === 'summary' ? 'page' : undefined}
-                  onClick={() => setQuery({ tab: 'summary' }, true)}
+                  onClick={() => {
+                    if (tab === 'attendance') openChildView({ tab: 'summary' })
+                    else if (tab !== 'summary') setQuery({ tab: 'summary' })
+                  }}
                 >
                   {language === 'ar'
                     ? '\u0645\u0644\u062e\u0635 \u0627\u0644\u062f\u0648\u0631\u0629'
@@ -1119,7 +1149,10 @@ function Notebook({
                 <button
                   type="button"
                   aria-current={tab === 'charts' ? 'page' : undefined}
-                  onClick={() => setQuery({ tab: 'charts' }, true)}
+                  onClick={() => {
+                    if (tab === 'attendance') openChildView({ tab: 'charts' })
+                    else if (tab !== 'charts') setQuery({ tab: 'charts' })
+                  }}
                 >
                   {t('Charts')}
                 </button>
@@ -1137,7 +1170,7 @@ function Notebook({
                   className="primary mt-4"
                   onClick={() =>
                     neon.teacher.role === 'administrator' && !ledger.offline
-                      ? setQuery({ view: 'courses', courseView: '', q: '' }, true)
+                      ? navigateWorkspaceTab({ view: 'courses', courseView: '', q: '', tab: '' })
                       : navigateNotebook('dashboard', preference.defaultCourse)
                   }
                 >
@@ -1358,9 +1391,7 @@ function StudentDetails({
     return (
       <section className="panel">
         <p>{ar ? 'الطالب غير متاح' : 'Student unavailable'}</p>
-        <button className="secondary workspace-page-back" onClick={onBack}>
-          {backLabel}
-        </button>
+        <WorkspaceBackButton label={backLabel} onClick={onBack} />
       </section>
     )
   const counts = { present: 0, absent: 0, excused: 0 }
@@ -1470,15 +1501,7 @@ function StudentDetails({
     <div className="student-details">
       <section className="panel student-details-overview" aria-labelledby="student-details-title">
         <WorkspacePageHeader
-          parent={
-            <button
-              className="secondary workspace-page-back inline-flex min-h-11 items-center gap-2"
-              onClick={onBack}
-            >
-              <ArrowLeft className="icon-directional shrink-0" size={18} aria-hidden="true" />
-              {backLabel}
-            </button>
-          }
+          parent={<WorkspaceBackButton label={backLabel} onClick={onBack} />}
           title={
             <span id="student-details-title">
               {ar

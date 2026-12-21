@@ -46,6 +46,7 @@ RUN sh /tmp/package-web-runtime.sh /tmp/wartaq-web /runtime
 FROM gcr.io/distroless/static-debian12:nonroot
 WORKDIR /app
 ENV NODE_ENV=production ASSET_DIR=/app/dist PORT=3000
+ENV MALLOC_MMAP_THRESHOLD_=131072 MALLOC_ARENA_MAX=4
 COPY dist ./dist
 COPY --from=package /runtime/ /
 USER 65532:65532

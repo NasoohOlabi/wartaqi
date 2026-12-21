@@ -2,7 +2,7 @@ import { mockSyntheticNotebook } from './syntheticNotebook'
 import { clickAccountAction } from './profileActions'
 import { expect, test } from '@playwright/test'
 import { expectMobileBack } from './headerLayout'
-import { mkdir } from 'node:fs/promises'
+import { expectIconOnlyAction } from './recordActions'
 
 test('profile menu preserves the attendance mark and dismisses', async ({ page }) => {
   await mockSyntheticNotebook(page)
@@ -34,7 +34,7 @@ test('profile menu preserves the attendance mark and dismisses', async ({ page }
 })
 
 for (const role of ['administrator', 'teacher', 'student']) {
-  test(`${role} can update their own profile and preferences`, async ({ page }) => {
+  test(`${role} can update their own profile and preferences`, async ({ page }, testInfo) => {
     await page.setViewportSize({ width: 320, height: 800 })
     let name = 'Synthetic User'
     let image: string | null = null
@@ -88,6 +88,28 @@ for (const role of ['administrator', 'teacher', 'student']) {
         },
       }),
     )
+    await page.route('**/api/notebook**', (route) =>
+      route.fulfill({
+        json: {
+          teacher: {
+            role,
+            id: userId,
+            name,
+            canRead: true,
+            canWrite: role !== 'student',
+            expiresAt: null,
+          },
+          students: [],
+          events: [],
+          courses: [],
+          enrollments: [],
+        },
+      }),
+    )
+    await page.route('**/api/admin**', (route) =>
+      route.fulfill({ json: { accounts: [], teachers: [], students: [] } }),
+    )
+    await page.route('**/api/device-accounts', (route) => route.fulfill({ json: { accounts: [] } }))
     await page.goto('/?page=app&view=profile')
     await expect(page.getByRole('heading', { name: 'Profile settings' })).toBeVisible()
     await expectMobileBack(page, role === 'student' ? 'Back to my attendance' : 'Back to workspace')
@@ -122,6 +144,16 @@ for (const role of ['administrator', 'teacher', 'student']) {
     await page.reload()
     await expect(page.getByLabel('Name', { exact: true })).toHaveValue('Updated User')
     await expect(page.locator('.profile-photo img')).toBeVisible()
+    await expectIconOnlyAction(
+      page.getByRole('button', { name: 'Edit photo' }),
+      'Edit photo',
+      'pencil',
+    )
+    await expectIconOnlyAction(
+      page.getByRole('button', { name: 'Remove photo' }),
+      'Remove photo',
+      'trash-2',
+    )
     await page.getByRole('button', { name: 'Remove photo' }).click()
     failNext = true
     await page.getByRole('button', { name: 'Save changes' }).click()
@@ -132,23 +164,21 @@ for (const role of ['administrator', 'teacher', 'student']) {
     expect(image).toBeNull()
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
     if (role === 'administrator') {
-      await mkdir('.artifacts/verification', { recursive: true })
       await page.setViewportSize({ width: 1280, height: 900 })
-      await page.screenshot({ path: '.artifacts/verification/profile-settings-desktop.png' })
+      await page.screenshot({ path: testInfo.outputPath('profile-settings-desktop.png') })
       await page.getByRole('button', { name: 'Profile', exact: true }).click()
-      await page.screenshot({ path: '.artifacts/verification/profile-menu-desktop.png' })
+      await page.screenshot({ path: testInfo.outputPath('profile-menu-desktop.png') })
       await page.getByRole('button', { name: 'العربية', exact: true }).click()
-      await expect(page.getByRole('button', { name: 'العربية', exact: true })).toHaveAttribute(
-        'aria-pressed',
-        'true',
-      )
-      await page.getByRole('button', { name: 'داكن', exact: true }).click()
+      await expect(page.getByRole('button', { name: 'English', exact: true })).toBeVisible()
+      const dark = page.getByRole('button', { name: 'داكن', exact: true })
+      await expectIconOnlyAction(dark, 'داكن', 'moon')
+      await dark.click()
       await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
       await page.setViewportSize({ width: 320, height: 800 })
-      await page.screenshot({ path: '.artifacts/verification/profile-menu-arabic-dark-phone.png' })
+      await page.screenshot({ path: testInfo.outputPath('profile-menu-arabic-dark-phone.png') })
       await page.keyboard.press('Escape')
       await page.screenshot({
-        path: '.artifacts/verification/profile-settings-arabic-dark-phone.png',
+        path: testInfo.outputPath('profile-settings-arabic-dark-phone.png'),
       })
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
         true,

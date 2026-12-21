@@ -1,16 +1,7 @@
-import {
-  ChartNoAxesColumn,
-  Image,
-  Mic,
-  Paperclip,
-  Plus,
-  Send,
-  Square,
-  Video,
-  X,
-} from 'lucide-react'
+import { ChartNoAxesColumn, Image, Mic, Paperclip, Plus, Square, Video, X } from 'lucide-react'
 import { useEffect, useId, useRef, useState, type Dispatch, type SetStateAction } from 'react'
 import type { Language } from '../useLanguage'
+import { ChatInput } from './ChatInput'
 import { AttachmentPreview } from './ChatAttachment'
 import { chatMedia, formatVoiceTime, prepareAttachment, useVoiceRecording } from './chatMedia'
 import { maximumMessageLength, type AttachmentKind } from './contracts'
@@ -316,122 +307,119 @@ export function ChatComposer({
               </button>
             </div>
           ) : (
-            <div className="chat-composer-row">
-              {allowExtras && !details && (
-                <details
-                  className="chat-attachments"
-                  ref={attachments}
-                  onBlur={(event) => {
-                    if (
-                      event.relatedTarget instanceof Node &&
-                      !event.currentTarget.contains(event.relatedTarget)
-                    )
-                      event.currentTarget.open = false
-                  }}
-                  onKeyDown={(event) => {
-                    if (event.key === 'Escape' && event.currentTarget.open) {
-                      event.currentTarget.open = false
-                      event.currentTarget.querySelector('summary')?.focus()
-                    }
-                  }}
-                >
-                  <summary className="chat-icon" aria-label={attachLabel} title={attachLabel}>
-                    <Paperclip size={22} aria-hidden="true" />
-                  </summary>
-                  <div className="chat-attachment-menu">
-                    {(
-                      [
-                        { kind: 'image', Icon: Image, input: photoFile },
-                        { kind: 'video', Icon: Video, input: videoFile },
-                        { kind: 'voice', Icon: Mic, input: voiceFile },
-                      ] satisfies {
-                        kind: AttachmentKind
-                        Icon: typeof Image
-                        input: typeof photoFile
-                      }[]
-                    ).map(({ kind, Icon, input }) => (
+            <ChatInput
+              id={composerId}
+              label={messageLabel}
+              placeholder={
+                details
+                  ? ar
+                    ? 'أضف تعليقاً'
+                    : 'Add a caption'
+                  : ar
+                    ? 'اكتب رسالة'
+                    : 'Write a message'
+              }
+              maxLength={maximumMessageLength * 2}
+              value={text}
+              readOnly={sending}
+              aria-invalid={Boolean(validation) || undefined}
+              aria-describedby={validation ? `${composerId}-validation` : undefined}
+              onChange={updateText}
+              sendLabel={sendLabel}
+              sendDisabled={
+                sending || (!text.trim() && !details) || Boolean(validation) || connectionLost
+              }
+              beforeInput={
+                allowExtras &&
+                !details && (
+                  <details
+                    className="chat-attachments"
+                    ref={attachments}
+                    onBlur={(event) => {
+                      if (
+                        event.relatedTarget instanceof Node &&
+                        !event.currentTarget.contains(event.relatedTarget)
+                      )
+                        event.currentTarget.open = false
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Escape' && event.currentTarget.open) {
+                        event.currentTarget.open = false
+                        event.currentTarget.querySelector('summary')?.focus()
+                      }
+                    }}
+                  >
+                    <summary className="chat-icon" aria-label={attachLabel} title={attachLabel}>
+                      <Paperclip size={22} aria-hidden="true" />
+                    </summary>
+                    <div className="chat-attachment-menu">
+                      {(
+                        [
+                          { kind: 'image', Icon: Image, input: photoFile },
+                          { kind: 'video', Icon: Video, input: videoFile },
+                          { kind: 'voice', Icon: Mic, input: voiceFile },
+                        ] satisfies {
+                          kind: AttachmentKind
+                          Icon: typeof Image
+                          input: typeof photoFile
+                        }[]
+                      ).map(({ kind, Icon, input }) => (
+                        <button
+                          key={kind}
+                          type="button"
+                          disabled={sending || connectionLost}
+                          onClick={() => {
+                            attachments.current?.removeAttribute('open')
+                            input.current?.click()
+                          }}
+                        >
+                          <Icon size={19} aria-hidden="true" />
+                          {attachmentName(kind, language)}
+                        </button>
+                      ))}
                       <button
-                        key={kind}
                         type="button"
                         disabled={sending || connectionLost}
                         onClick={() => {
-                          attachments.current?.removeAttribute('open')
-                          input.current?.click()
+                          setFileError('')
+                          setPollChecked(false)
+                          setDraft({
+                            text,
+                            details: {
+                              kind: 'poll',
+                              options: [option(), option()],
+                              multiple: false,
+                            },
+                          })
                         }}
                       >
-                        <Icon size={19} aria-hidden="true" />
-                        {attachmentName(kind, language)}
+                        <ChartNoAxesColumn size={19} aria-hidden="true" />
+                        {ar ? 'إنشاء استطلاع' : 'Create poll'}
                       </button>
-                    ))}
-                    <button
-                      type="button"
-                      disabled={sending || connectionLost}
-                      onClick={() => {
-                        setFileError('')
-                        setPollChecked(false)
-                        setDraft({
-                          text,
-                          details: { kind: 'poll', options: [option(), option()], multiple: false },
-                        })
-                      }}
-                    >
-                      <ChartNoAxesColumn size={19} aria-hidden="true" />
-                      {ar ? 'إنشاء استطلاع' : 'Create poll'}
-                    </button>
-                  </div>
-                </details>
-              )}
-              <label htmlFor={composerId} className="sr-only">
-                {messageLabel}
-              </label>
-              <textarea
-                id={composerId}
-                rows={1}
-                dir="auto"
-                placeholder={
-                  details
-                    ? ar
-                      ? 'أضف تعليقاً'
-                      : 'Add a caption'
-                    : ar
-                      ? 'اكتب رسالة'
-                      : 'Write a message'
-                }
-                maxLength={maximumMessageLength * 2}
-                value={text}
-                readOnly={sending}
-                aria-invalid={Boolean(validation) || undefined}
-                aria-describedby={validation ? `${composerId}-validation` : undefined}
-                onChange={(event) => updateText(event.target.value)}
-              />
-              {allowExtras && !details && (
-                <button
-                  className="chat-icon"
-                  type="button"
-                  aria-label={recordLabel}
-                  title={recordLabel}
-                  disabled={sending || connectionLost}
-                  onClick={() => {
-                    setFileError('')
-                    recordedCaption.current = text
-                    void voice.start()
-                  }}
-                >
-                  <Mic size={22} aria-hidden="true" />
-                </button>
-              )}
-              <button
-                type="submit"
-                className="chat-icon chat-icon-accent"
-                aria-label={sendLabel}
-                title={sendLabel}
-                disabled={
-                  sending || (!text.trim() && !details) || Boolean(validation) || connectionLost
-                }
-              >
-                <Send size={20} aria-hidden="true" />
-              </button>
-            </div>
+                    </div>
+                  </details>
+                )
+              }
+              afterInput={
+                allowExtras &&
+                !details && (
+                  <button
+                    className="chat-icon"
+                    type="button"
+                    aria-label={recordLabel}
+                    title={recordLabel}
+                    disabled={sending || connectionLost}
+                    onClick={() => {
+                      setFileError('')
+                      recordedCaption.current = text
+                      void voice.start()
+                    }}
+                  >
+                    <Mic size={22} aria-hidden="true" />
+                  </button>
+                )
+              }
+            />
           )}
           {allowExtras && (
             <>

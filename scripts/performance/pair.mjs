@@ -293,9 +293,11 @@ try {
     200,
   )
   await request('/api/admin/courses/status', { id: courseId, open: false }, 200)
-  const closed = await request('/api/notebook', undefined, 200, ({ courses }) =>
-    courses.find(({ id }) => id === courseId),
-  )
+  const closed = await request('/api/notebook', undefined, 200, ({ courses }) => {
+    const saved = courses.find(({ id }) => id === courseId)
+    ok(saved, 'Closed fixture course is still visible')
+    return saved
+  })
   equal(closed.open, false)
   const invitation = {
     requestId: randomUUID(),
@@ -309,12 +311,25 @@ try {
       },
     ],
   }
-  await request('/api/admin/accounts/invite', invitation, 200, ({ invitations }) =>
-    invitations.map(({ temporaryPassword, ...person }) => {
-      ok(temporaryPassword.length >= 8)
-      return person
-    }),
-  )
+  await request('/api/admin/accounts/invite', invitation, 200, ({ invitations }) => {
+    equal(invitations.length, 1, 'Expected one fixture invitation')
+    const [{ temporaryPassword, ...person }] = invitations
+    // Validate the generated credential before comparing the recipient.
+    ok(
+      typeof temporaryPassword === 'string' && /^[A-Za-z0-9_-]{16}$/.test(temporaryPassword),
+      'Invalid fixture starter password',
+    )
+    const { firstName, lastName, role, phone } = invitation.people[0]
+    ok(
+      Object.keys(person).length === 4 &&
+        person.firstName === firstName &&
+        person.lastName === lastName &&
+        person.role === role &&
+        person.phone === phone,
+      'Fixture invitation recipient differs',
+    )
+    return person
+  })
   await request('/api/admin/accounts/invite', invitation, 409)
   const state = randomUUID()
   const verifier = randomBytes(32).toString('base64url')

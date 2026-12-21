@@ -3748,3 +3748,41 @@ After video review, integrated 183bae0 for publication. Preserved both work-log 
 ### 2026-12-21 Asia/Damascus — Compact course enrollment badge
 
 Moved the enrollment badge beside each mobile student name and kept teacher and level underneath. Reduced swipe icon circles while preserving 44px minimum button targets. Added English and Arabic layout checks. npm run verify:release passed. Recorded synthetic Arabic data in mobile Chromium. No physical device or live checks before merge.
+
+### 2026-12-21 Asia/Damascus — Notebook efficiency and Rust dependencies
+
+The owner requested the first 26 items from the two-week Ashbal comparison. For ranks 1, 7 and 9, indexed notebook summaries and direct response encoding reduce allocations. Idle pool maintenance preserves serverless behavior. Legacy writes validate referenced IDs and still return the expected full response. Updated locked dependencies for the RustSec gate, including Web Push and SQLite compatibility tests.
+
+All 89 web tests passed against synthetic PostgreSQL 17. Agent and Telegram suites passed 70 and 35 cases respectively. All three audits passed with an unmaintained chrono warning. A cached-runtime control pair matched, then all 24 reads matched between 56cd8f9 and the candidate. At one CPU after 20 seconds idle, RSS measured 56,364 and 13,964 KiB respectively in one local pair. This is not a production estimate. The regular Docker build hit registry errors. The comparison used the repository's cached runtime and matching base digest. Local idle connections closed and reopened. Socket transport checks timed out on both reference and candidate backends in a separate Windows fixture. Live sleep remains unverified.
+
+### 2026-12-21 Asia/Damascus — Assistant usage, approvals, chat and profile access
+
+For ranks 11, 15–20 and 25, added cached-input totals and estimated spend, localized proposal decisions and feedback, Telegram sign-in and scoped contact handling, consent copy, a shared chat composer, compact account switching and separate profile save forms. Migration 040 is additive and must precede deployment. Prices are estimates for metered requests.
+
+The isolated assistant and consent run passed 28 browser cases and the chat and profile run passed 105 with four skips. One expired-session assertion passed on rerun. The combined build passed npm run verify. A disposable migration replay and Rust suites passed. No live Telegram or inference requests were sent.
+
+### 2026-12-21 Asia/Damascus — Retain workspace state and recover queued edits
+
+For ranks 3, 6, 8, 12–14 and 21–24, retain the loaded notebook across Messages, follow parent pages, protect edits during updates and restore public assets after cache eviction. Require a saved snapshot for supported offline edits, retain observations through retries and keep conflicts visible. Account and course administration still require a connection. Localize interactive weekday details, check distinct single-axis chart downloads, wrap course badges and style transient save notices.
+
+All 30 production-image outage cases passed on synthetic Chromium phone fixtures after checking snapshot readiness and observing delivery before readback. The 38 focused navigation cases and 12 chart cases passed. The first combined browser run found navigation regressions. Focused reruns covered those fixes. A follow-up restored single-line desktop phone links and six more desktop and mobile cases passed. Physical device behavior remains unverified.
+
+### 2026-12-21 Asia/Damascus — Benchmark coverage and release checks
+
+For ranks 1–5, 7, 10 and 26, added matched memory and staff-tab workloads, parallel outage checks with isolated cases, report validation and worker cleanup. Added Rust advisory checks, accessible-name lint, a live asset verifier, incremental TypeScript caches and Windows verification instructions.
+
+Both the three-worker audit and its independent validator passed 30 of 30 phone cases. The navigation workload completed in English and Arabic on desktop, portrait and landscape. All 25 Node checks passed. Warm TypeScript checks fell from 1.48 to 0.14 seconds in five isolated runs. The Docker lab was stopped and volumes preserved. CI and production behavior remain to be checked.
+
+### 2026-12-21 Asia/Damascus — Integrated verification of the first 26 ports
+
+Merged the updated mobile badge layout from main, preserving both histories. All 48 available offline browser cases passed, with two database-backed browser checks skipped. The asset verifier passed against the pre-deployment site. One full run switched sections before the update appeared. The test now explicitly waits for activation and an enabled roster refresh control. Twelve desktop and mobile reruns passed with those preconditions.
+
+Across three paired synthetic runs per CPU quota, median idle web RSS fell from 56,364 to 14,148 KiB at one CPU and from 116,556 to 15,416 KiB at eight CPUs. All 144 comparisons matched. The lab containers were removed without deleting volumes. The benchmarks use cached builds and do not establish Railway memory use or provider delivery.
+
+### 2026-12-21 Asia/Damascus — Check icon targets after cached views refresh
+
+The desktop Arabic navigation test observed a detached Back control while the cached view refreshed. The shared helper now polls for a measurable control with both dimensions at least 44 pixels, retaining the existing accessible-name, title, icon and empty-text requirements. All 20 focused repetitions passed across desktop, mobile, English and Arabic.
+
+### 2026-12-21 Asia/Damascus — Release verification for the first 26 Ashbal changes
+
+After integrating main through 3bd0a412, npm run verify:release passed at c077927b with 214 unit tests, 25 Node checks, 536 browser cases and clean history and dependency checks. Optional fixtures and viewport exclusions accounted for 27 unit and 10 browser skips. No benchmark containers or task preview listeners remained. CI, private migration 040, deployment and live verification of the new images are pending.

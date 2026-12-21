@@ -80,6 +80,11 @@ async fn settings_routes_reject_invalid_transport_and_payloads() {
     unknown_model["model"] = json!("synthetic-content");
     let mut extra = usage(1, 0, 0, 0, 0);
     extra["prompt"] = json!("synthetic-content");
+    let mut impossible_cache = usage(1, 1, 8, 2, 0);
+    impossible_cache["cachedTokens"] = json!(9);
+    impossible_cache["cacheTrackedTokens"] = json!(8);
+    let mut impossible_tracking = usage(1, 1, 8, 2, 0);
+    impossible_tracking["cacheTrackedTokens"] = json!(9);
     for body in [
         json!({"action":"save","revision":0,"selection":null}),
         usage(0, 0, 0, 0, 0),
@@ -88,6 +93,8 @@ async fn settings_routes_reject_invalid_transport_and_payloads() {
         usage(1, 0, 1, 1, 0),
         usage(1, 1, 1_000_000_001, 1, 0),
         usage(1, 1, 1, 1, 2),
+        impossible_cache,
+        impossible_tracking,
         unknown_model,
         extra,
     ] {
@@ -189,7 +196,10 @@ async fn migrated_settings_enforce_admin_revision_usage_and_damascus_retention()
         .await,
         json!({"selection": disabled["selection"]})
     );
-    for payload in [usage(1, 0, 0, 0, 0), usage(2, 1, 37, 19, 8)] {
+    let mut metered = usage(2, 1, 37, 19, 8);
+    metered["cachedTokens"] = json!(9);
+    metered["cacheTrackedTokens"] = json!(37);
+    for payload in [usage(1, 0, 0, 0, 0), metered] {
         assert_eq!(
             send(
                 &telegram,
@@ -217,6 +227,8 @@ async fn migrated_settings_enforce_admin_revision_usage_and_damascus_retention()
             metered_requests: 1,
             input_tokens: 17,
             output_tokens: 14,
+            cached_tokens: 8,
+            cache_tracked_tokens: 17,
             reasoning_tokens: 5,
         },
     )
@@ -282,9 +294,12 @@ async fn migrated_settings_enforce_admin_revision_usage_and_damascus_retention()
             .find(|row| row["model"] == MODEL && row["channel"] == channel && row["date"] == today)
             .unwrap()
     };
-    for (channel, increments) in [("telegram", [3, 1, 37, 19, 8]), ("site", [1, 1, 17, 14, 5])] {
+    for (channel, increments) in [
+        ("telegram", [3, 1, 37, 19, 8, 9, 37]),
+        ("site", [1, 1, 17, 14, 5, 8, 17]),
+    ] {
         let row = row_for(channel);
-        assert_eq!(row.as_object().unwrap().len(), 8);
+        assert_eq!(row.as_object().unwrap().len(), 10);
         let prior =
             disabled["usage"].as_array().unwrap().iter().find(|row| {
                 row["model"] == MODEL && row["channel"] == channel && row["date"] == today
@@ -295,6 +310,8 @@ async fn migrated_settings_enforce_admin_revision_usage_and_damascus_retention()
             "inputTokens",
             "outputTokens",
             "reasoningTokens",
+            "cachedTokens",
+            "cacheTrackedTokens",
         ]
         .into_iter()
         .zip(increments)

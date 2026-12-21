@@ -49,8 +49,8 @@ import {
   listPendingStudent,
   snapshotGenerationNow,
   queueNotebookOperations,
-  queueStudentOperation,
   subscribeOfflineQueue,
+  UnpreparedOfflineNotebook,
   snapshotKey,
   revalidateOfflineQueue,
   type PendingAttendance,
@@ -65,6 +65,7 @@ import {
   profileFields,
 } from '../shared/offlineStudent'
 import { subscribeWorkspaceChanges } from './syncStream'
+import { deferPwaReload } from './pwa'
 import type {
   Course,
   Enrollment,
@@ -163,6 +164,7 @@ export function useLedger(
     !navigator.locks ? locksUnavailableMessage : '',
   )
   const [loaded, setLoaded] = useState(false)
+  useEffect(() => (loaded ? deferPwaReload() : undefined), [loaded])
   const [busy, setBusy] = useState(false)
   const locked = useRef(false)
   const [error, setError] = useState('')
@@ -200,7 +202,14 @@ export function useLedger(
   const syncWriting = useRef(false)
   const active = useRef<object | null>(null)
   const connected = useRef(false)
-  const readInFlight = useRef<Promise<boolean> | null>(null)
+  const readInFlight = useRef<{
+    result: Promise<boolean>
+    controller: AbortController
+    key: string
+    scope: string
+    complete: boolean
+  } | null>(null)
+  const manualRetry = useRef<Promise<boolean> | null>(null)
   const syncInFlight = useRef<Promise<boolean> | null>(null)
   const activeRun = useRef<DrainRun | null>(null)
   const syncSettled = useRef<Promise<void>>(Promise.resolve())
@@ -459,15 +468,25 @@ export function useLedger(
     return publishable() ? 'accepted' : 'stale'
   }
 
-  function readNotebook(recheckOnConflict = true): Promise<boolean> {
-    if (readInFlight.current) return readInFlight.current
+  function readNotebook(recheckOnConflict = true, forceComplete = false): Promise<boolean> {
     const session = active.current
     if (!session) return Promise.resolve(false)
     const cacheKey = snapshotKey(neonUserId)
     const epoch = readEpoch.current
     const startedDuringDelivery = syncWriting.current
     const view = requestedFocus.current
-    const isCurrent = () => active.current === session && snapshotKey(neonUserId) === cacheKey
+    const focus =
+      forceComplete || (confirmed.current && !confirmed.current.focus) ? undefined : view.value
+    const key = JSON.stringify([cacheKey, focus])
+    const previous = readInFlight.current
+    if (previous?.scope === cacheKey && (previous.key === key || previous.complete))
+      return previous.result
+    previous?.controller.abort()
+    const controller = new AbortController()
+    const isCurrent = () =>
+      !controller.signal.aborted &&
+      active.current === session &&
+      snapshotKey(neonUserId) === cacheKey
     const recheck = () => {
       if (recheckOnConflict && isCurrent() && !locked.current && !syncWriting.current)
         void readNotebook(false)
@@ -476,11 +495,11 @@ export function useLedger(
     stopCompleteRead()
     const task = (async () => {
       try {
-        const focus = confirmed.current && !confirmed.current.focus ? undefined : view.value
         const sinceGeneration = confirmedGeneration.current
         const observed = await observeSnapshotRevision(cacheKey).catch(() => null)
+        if (!isCurrent()) return false
         const started = performance.now()
-        const snapshot = await getNotebookView(neonUserId, focus)
+        const snapshot = await getNotebookView(neonUserId, focus, controller.signal)
         const rapid = performance.now() - started < 450
         if (
           !isCurrent() ||
@@ -558,7 +577,7 @@ export function useLedger(
       } catch (cause) {
         if (
           !isCurrent() ||
-          requestedFocus.current.key !== view.key ||
+          (focus && requestedFocus.current.key !== view.key) ||
           startedDuringDelivery ||
           epoch !== readEpoch.current
         )
@@ -584,10 +603,10 @@ export function useLedger(
         return false
       }
     })()
-    readInFlight.current = task
+    readInFlight.current = { result: task, controller, key, scope: cacheKey, complete: !focus }
     void task
       .finally(() => {
-        if (readInFlight.current === task) {
+        if (readInFlight.current?.result === task) {
           readInFlight.current = null
           if (recheckNeeded) recheck()
         }
@@ -659,7 +678,7 @@ export function useLedger(
         return true
       const refreshSnapshot = async () => {
         // A concurrent GET may have started before the commit. Follow it with a fresh read.
-        const reading = readInFlight.current
+        const reading = readInFlight.current?.result
         if (reading) await reading
         if (!isCurrent()) return false
         return readNotebook()
@@ -747,19 +766,47 @@ export function useLedger(
 
   async function requestRefresh(retryBlocked = false) {
     if (!enabled) return false
-    if (retryBlocked && syncInFlight.current) await syncInFlight.current
+    if (manualRetry.current) {
+      if (retryBlocked) return manualRetry.current
+      await manualRetry.current
+      return readNotebook()
+    }
+    if (retryBlocked) {
+      const session = active.current
+      const key = snapshotKey(neonUserId)
+      const current = () => active.current === session && snapshotKey(neonUserId) === key
+      const task = (async () => {
+        // A joined automatic drain cannot retry blocked operations.
+        await syncSettled.current
+        if (!current()) return false
+        const epoch = readEpoch.current
+        const view = requestedFocus.current.key
+        if (!(await readNotebook())) {
+          if (!current() || (epoch === readEpoch.current && requestedFocus.current.key === view))
+            return false
+          await syncSettled.current
+          if (!current() || !(await readNotebook())) return false
+        }
+        if (!current()) return false
+        return drain(true)
+      })()
+      manualRetry.current = task
+      try {
+        return await task
+      } finally {
+        if (manualRetry.current === task) manualRetry.current = null
+      }
+    }
     const epochBefore = readEpoch.current
     const session = active.current
     const cacheKey = snapshotKey(neonUserId)
     const early = canAttemptDelivery(
       () => active.current === session && snapshotKey(neonUserId) === cacheKey,
     )
-    const started = openDrain(retryBlocked)
+    const started = openDrain()
     const readOk = await readNotebook()
-    const run = early ? started : openDrain(retryBlocked)
-    const synced = await run.result
+    const run = early ? started : openDrain()
     await run.settled
-    if (retryBlocked) return synced
     if (readEpoch.current === epochBefore && readOk) return true
     if (readEpoch.current === epochBefore) return false
     if (run.box.readAfter) return run.box.readAfter
@@ -778,13 +825,7 @@ export function useLedger(
     if (previousFocus.current === focusKey) return
     previousFocus.current = focusKey
     if (!enabled || (confirmed.current && !confirmed.current.focus)) return
-    let cancelled = false
-    void Promise.resolve(readInFlight.current).then(() => {
-      if (!cancelled && (!confirmed.current || confirmed.current.focus)) void refresh()
-    })
-    return () => {
-      cancelled = true
-    }
+    void refresh()
   }, [enabled, focusKey, refresh])
   useEffect(() => {
     const visibility = () => {
@@ -800,7 +841,7 @@ export function useLedger(
     const session = active.current
     const cacheKey = snapshotKey(neonUserId)
     // The in-flight snapshot may have started before the write committed.
-    await readInFlight.current
+    await readInFlight.current?.result
     if (active.current !== session || snapshotKey(neonUserId) !== cacheKey) return false
     return refresh()
   }, [neonUserId, refresh])
@@ -858,7 +899,9 @@ export function useLedger(
       active.current = null
       noteConfirmed(undefined)
       visibleScope.current = null
+      readInFlight.current?.controller.abort()
       readInFlight.current = null
+      manualRetry.current = null
       persisted.current = undefined
       connected.current = false
       syncAgain.current = false
@@ -1047,23 +1090,19 @@ export function useLedger(
         }
       }
       setError('')
+      await prepareForEdit(cacheKey, isCurrent)
       await withPendingLock(key, async () => {
         if (!isCurrent() || (!localGrant(neonUserId) && offlineAccess()?.userId !== neonUserId))
           throw new Error('Offline access has expired or been withdrawn.')
         if (localStorage.getItem(key))
           throw new Error('Resolve the pending online batch before saving offline.')
         try {
-          await queueNotebookOperations(
-            neonUserId,
-            marks,
-            notes,
-            observedMark === undefined && !confirmed.current?.focus ? cacheKey : undefined,
-            cacheKey,
+          await queueWithSnapshot(cacheKey, isCurrent, () =>
+            queueNotebookOperations(neonUserId, marks, notes, observedMark === undefined, cacheKey),
           )
         } catch {
-          throw new Error(
-            'Could not save these changes on this device. Restore browser storage and try again.',
-          )
+          void loadOffline().catch(() => setOfflinePrepared(false))
+          throw new Error(offlineStorageError)
         }
       })
       if (!isCurrent()) return true
@@ -1075,6 +1114,36 @@ export function useLedger(
     } catch (cause) {
       if (isCurrent()) setError(errorText(cause))
       return false
+    }
+  }
+
+  async function prepareForEdit(cacheKey: string, isCurrent: () => boolean) {
+    if (offlinePrepared && isCurrent()) return
+    if (!offlineRef.current && isCurrent()) await readNotebook(true, true)
+    const snapshot =
+      isCurrent() && (await getOfflineSnapshot(neonUserId, cacheKey).catch(() => null))
+    if (!snapshot) throw new Error(offlineStorageError)
+  }
+
+  async function queueWithSnapshot(
+    cacheKey: string,
+    isCurrent: () => boolean,
+    queue: () => Promise<void>,
+  ) {
+    try {
+      await queue()
+    } catch (cause) {
+      const base = confirmed.current
+      if (!(cause instanceof UnpreparedOfflineNotebook) || !isCurrent() || !base || base.focus)
+        throw cause
+      const generation = confirmedGeneration.current
+      const observed = await observeSnapshotRevision(cacheKey)
+      if (!isCurrent() || confirmed.current !== base) throw cause
+      // Re-create an evicted copy from the current authorized full view. The
+      // operation itself retains the observations from the original form.
+      if (observed.revision === 0)
+        await cacheOfflineRoster(neonUserId, base, observed, generation, cacheKey)
+      await queue()
     }
   }
   async function discard() {
@@ -1131,20 +1200,20 @@ export function useLedger(
       changes: Object.fromEntries(changed.map((field) => [field, input[field]])),
     })
     try {
-      if (
-        offline &&
-        changed.some((field) => field !== 'whatsapp') &&
-        !(await getOfflineSnapshot(neonUserId, cacheKey))?.notebook
-      )
-        throw new Error(
-          'Connect to Wartaq once to prepare this student profile for offline editing.',
-        )
+      await prepareForEdit(cacheKey, isCurrent)
       await withPendingLock(key, async () => {
         if (!isCurrent() || (!localGrant(neonUserId) && offlineAccess()?.userId !== neonUserId))
           throw new Error('Offline access has expired or been withdrawn.')
         if (localStorage.getItem(key))
           throw new Error('Resolve the pending online batch before saving offline.')
-        await queueStudentOperation(neonUserId, operation, cacheKey)
+        try {
+          await queueWithSnapshot(cacheKey, isCurrent, () =>
+            queueNotebookOperations(neonUserId, [], [operation], false, cacheKey),
+          )
+        } catch {
+          void loadOffline().catch(() => setOfflinePrepared(false))
+          throw new Error(offlineStorageError)
+        }
       })
       if (!isCurrent()) return true
       writeEpoch.current += 1
@@ -1174,6 +1243,7 @@ export function useLedger(
     pending,
     storageBlocked,
     loaded: loaded && (!focused || focused.key === focusKey),
+    changingFocus: loaded && !!focused && focused.key !== focusKey,
     focus: focused?.key === focusKey ? focused?.value : undefined,
     busy,
     error: readError || error,
@@ -1193,6 +1263,9 @@ export function useLedger(
     discard,
   }
 }
+const offlineStorageError =
+  'Could not save these changes on this device. Restore browser storage and try again.'
+
 function errorText(cause: unknown) {
   return cause instanceof Error ? cause.message : 'The request failed.'
 }

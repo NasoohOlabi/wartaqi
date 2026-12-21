@@ -340,7 +340,20 @@
   grid-column: 1 / -1;
 }
 
+.assistant-token-totals > :first-child {
+  background: var(--assistant-accent);
+  color: var(--assistant-raised);
+}
+.assistant-token-totals > :first-child dt {
+  color: inherit;
+}
+.assistant-token-totals progress {
+  inline-size: 100%;
+  block-size: 0.5rem;
+  accent-color: var(--assistant-accent);
+}
 .assistant-token-totals dd {
+  overflow-wrap: anywhere;
   font-size: 1.25rem;
   font-weight: 700;
   line-height: 1.25;
@@ -488,7 +501,10 @@
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 
+  .assistant-token-totals > :first-child {
+    grid-column: span 2;
+  }
   .assistant-token-totals > :last-child {
-    grid-column: auto;
+    grid-column: span 2;
   }
 }

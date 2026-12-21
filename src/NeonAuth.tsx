@@ -51,21 +51,15 @@ function AuthHeader() {
   )
 }
 
-function cachedAccount(): { userId: string; value: NeonAccount } | null {
+function cachedAccount(): { userId: string; value: NeonAccount; scope: string } | null {
   const grant = localGrant()
-  if (grant) return { userId: grant.userId, value: grant.account }
+  if (grant) return { userId: grant.userId, value: grant.account, scope: grant.generation }
   const legacy = offlineAccess()
-  if (!legacy) return null
+  if (!legacy?.teacher?.canRead) return null
   return {
     userId: legacy.userId,
-    value: legacy.teacher ?? {
-      role: 'teacher',
-      id: '00000000-0000-0000-0000-000000000000',
-      name: legacy.actor,
-      canRead: true,
-      canWrite: true,
-      expiresAt: legacy.expires === null ? null : new Date(legacy.expires).toISOString(),
-    },
+    value: legacy.teacher,
+    scope: legacy.generation ?? JSON.stringify(legacy),
   }
 }
 
@@ -118,6 +112,7 @@ export function NeonAuth({
     return () => window.removeEventListener('offline', disconnect)
   }, [userId])
   const [logout, setLogout] = useState<'idle' | 'pending' | 'failed'>('idle')
+  const [signOutUser, setSignOutUser] = useState<string>()
   const [accountAttempt, setAccountAttempt] = useState(0)
   const [addingAccount, setAddingAccount] = useState(false)
   const switchingAccount = addingAccount || (phoneSignIn && Boolean(userId))
@@ -138,9 +133,13 @@ export function NeonAuth({
     }
     const changed = (event: StorageEvent) => {
       if (event.key === sessionChangeEvent) refreshWorkspace()
-      if (event.key === grantStorageKey && event.oldValue && !event.newValue) {
+      if (
+        event.key === null ||
+        (event.key === grantStorageKey && event.oldValue !== event.newValue)
+      ) {
         validation.current += 1
-        setOfflineSession(null)
+        const next = cachedAccount()
+        setOfflineSession((previous) => (previous?.userId === next?.userId ? next : null))
         setAccount(null)
         setAccountAttempt((value) => value + 1)
       }
@@ -170,6 +169,7 @@ export function NeonAuth({
   const [stalled, setStalled] = useState(false)
   const [attempt, setAttempt] = useState(0)
   const [retrying, setRetrying] = useState(false)
+  const [editingSignIn, setEditingSignIn] = useState(false)
   const retryGeneration = useRef(0)
   const [reconnectRequested, setReconnectRequested] = useState(false)
   const offline =
@@ -178,15 +178,17 @@ export function NeonAuth({
     () => ({ offline, reconnect: () => setReconnectRequested(true) }),
     [offline],
   )
-  const refreshSession = useEffectEvent(() =>
-    session
+  const refreshSession = useEffectEvent(() => {
+    const generation = ++retryGeneration.current
+    return session
       .refetch()
       .catch(() => {})
       .finally(() => {
+        if (retryGeneration.current !== generation) return
         setAccountAttempt((value) => value + 1)
         setReconnectRequested(false)
-      }),
-  )
+      })
+  })
   useEffect(() => {
     if (reconnectRequested) void refreshSession()
   }, [reconnectRequested])
@@ -294,6 +296,8 @@ export function NeonAuth({
     }
   }, [expiresAt, offlineSession?.userId, userId])
   const signOut = async () => {
+    const signingOut = signOutUser ?? userId ?? offlineSession?.userId
+    setSignOutUser(signingOut)
     clearOfflineAccess()
     setOfflineSession(null)
     setLogout('pending')
@@ -301,7 +305,7 @@ export function NeonAuth({
       const result = await authClient.signOut({
         fetchOptions: {
           signal: AbortSignal.timeout(15000),
-          headers: { 'X-User-Id': userId ?? offlineSession?.userId ?? '' },
+          headers: { 'X-User-Id': signingOut ?? '' },
         },
       })
       if (result.error) {
@@ -315,6 +319,8 @@ export function NeonAuth({
       setLogout('failed')
     }
   }
+  const cachedScopeMatches = offlineSession && cachedAccount()?.scope === offlineSession.scope
+  const cachedAccessExpired = offlineSession && !cachedScopeMatches && offline
   if (
     logout === 'idle' &&
     !switchingAccount &&
@@ -323,6 +329,7 @@ export function NeonAuth({
     !sessionDenied &&
     !sessionMissing &&
     offlineSession &&
+    cachedScopeMatches &&
     (!userId || userId === offlineSession.userId) &&
     account?.kind !== 'denied' &&
     (account?.kind !== 'ready' || Boolean(session.error) || connectionLost)
@@ -361,30 +368,41 @@ export function NeonAuth({
         </button>
       </main>
     )
-  if ((session.isPending || retrying) && !stalled)
+  const keepSignInForm = editingSignIn && !userId
+  const checkingSession = (session.isPending || retrying) && !stalled && !cachedAccessExpired
+  if (checkingSession && !keepSignInForm)
     return <WorkspaceLoading message={t('Loading your session…')} />
-  if (session.error || stalled)
+  const sessionRecovery = !checkingSession && (session.error || stalled || cachedAccessExpired) && (
+    <>
+      <p role="alert">
+        {cachedAccessExpired
+          ? t('Offline access expired. Connect and sign in again.')
+          : t('Could not check your session. Please try again.')}
+      </p>
+      <button
+        className="secondary"
+        onClick={() => {
+          const generation = ++retryGeneration.current
+          setStalled(false)
+          setRetrying(true)
+          setAttempt((value) => value + 1)
+          void session
+            .refetch()
+            .catch(() => {})
+            .finally(() => {
+              if (retryGeneration.current === generation) setRetrying(false)
+            })
+        }}
+      >
+        {t('Try again')}
+      </button>
+    </>
+  )
+  if (sessionRecovery && !keepSignInForm)
     return (
       <main id="main-content" tabIndex={-1} className="workspace-auth panel space-y-3">
         <AuthHeader />
-        <p role="alert">{t('Could not check your session. Please try again.')}</p>
-        <button
-          className="secondary"
-          onClick={() => {
-            const generation = ++retryGeneration.current
-            setStalled(false)
-            setRetrying(true)
-            setAttempt((value) => value + 1)
-            void session
-              .refetch()
-              .catch(() => {})
-              .finally(() => {
-                if (retryGeneration.current === generation) setRetrying(false)
-              })
-          }}
-        >
-          {t('Try again')}
-        </button>
+        {sessionRecovery}
       </main>
     )
   if (userId && !switchingAccount) {
@@ -513,9 +531,10 @@ export function NeonAuth({
         aria-labelledby="sign-in-title"
         aria-busy={busy}
         className="panel space-y-3 auth-form"
+        onInput={() => setEditingSignIn(true)}
         onSubmit={async (event) => {
           event.preventDefault()
-          if (session.isPending || session.error || busy) return
+          if (checkingSession || sessionRecovery || busy) return
           const form = event.currentTarget
           const credentials = new FormData(form)
           const phone = credentials.get('username')
@@ -528,6 +547,7 @@ export function NeonAuth({
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({ phone, password }),
+              signal: AbortSignal.timeout(15000),
             })
             if (!response.ok) {
               setError(
@@ -589,19 +609,20 @@ export function NeonAuth({
             autoComplete="current-password"
           />
         </label>
-        {error && (
-          <p role="alert">
-            {error === 'Invalid phone number or password.'
-              ? language === 'ar'
-                ? 'رقم الهاتف أو كلمة المرور غير صحيحة.'
-                : error
-              : errorMessage(error)}
-          </p>
-        )}
+        {sessionRecovery ||
+          (error && (
+            <p role="alert">
+              {error === 'Invalid phone number or password.'
+                ? language === 'ar'
+                  ? 'رقم الهاتف أو كلمة المرور غير صحيحة.'
+                  : error
+                : errorMessage(error)}
+            </p>
+          ))}
         <button
           type="submit"
           className="primary auth-sign-in"
-          disabled={busy || session.isPending || Boolean(session.error)}
+          disabled={busy || checkingSession || Boolean(sessionRecovery)}
         >
           {busy ? t('Please wait…') : t('Sign in')}
         </button>

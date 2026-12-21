@@ -511,7 +511,7 @@ async fn migrated_database_scopes_approvals_to_the_session_and_dispatches_once()
         StatusCode::CONFLICT,
     )
     .await;
-    send(
+    let cancelled = send(
         &route,
         request(
             &confirm("cancel", conversation, replacement_id),
@@ -521,6 +521,7 @@ async fn migrated_database_scopes_approvals_to_the_session_and_dispatches_once()
         StatusCode::OK,
     )
     .await;
+    assert_eq!(cancelled["feedbackId"], replacement["feedbackId"]);
     send(
         &route,
         request(
@@ -534,11 +535,12 @@ async fn migrated_database_scopes_approvals_to_the_session_and_dispatches_once()
     assert_eq!(event_count().await, 0);
 
     let approved = approval().await;
-    let confirm_once = confirm(
+    let mut confirm_once = confirm(
         "confirm",
         conversation,
         approved["approvalId"].as_str().unwrap(),
     );
+    confirm_once["language"] = json!("ar");
     let saved = send(
         &route,
         request(&confirm_once, teacher, teacher),
@@ -546,7 +548,27 @@ async fn migrated_database_scopes_approvals_to_the_session_and_dispatches_once()
     )
     .await;
     assert_eq!(saved["kind"], "answer");
-    assert!(saved.get("feedbackId").is_none());
+    assert!(
+        saved["text"]
+            .as_str()
+            .unwrap()
+            .starts_with("Request submitted")
+    );
+    assert!(saved["feedbackId"].is_string());
+    assert_eq!(saved["feedbackId"], approved["feedbackId"]);
+    let down = json!({"action":"rate","feedbackId":saved["feedbackId"],"rating":"down"});
+    send(
+        &route,
+        request_at("/api/assistant/quality", &down, teacher, teacher),
+        StatusCode::OK,
+    )
+    .await;
+    let reopened = history(&route, open(), teacher, teacher, StatusCode::OK).await;
+    let messages = reopened["messages"].as_array().unwrap();
+    assert!(messages[messages.len() - 2].get("feedbackId").is_none());
+    let receipt = messages.last().unwrap();
+    assert_eq!(receipt["feedbackId"], saved["feedbackId"]);
+    assert_eq!(receipt["rating"], "down");
     assert_eq!(
         saved["chat"]["revision"].as_i64().unwrap(),
         approved["chat"]["revision"].as_i64().unwrap() + 1,
@@ -622,6 +644,7 @@ async fn migrated_database_scopes_approvals_to_the_session_and_dispatches_once()
             Err(StatusCode::TOO_MANY_REQUESTS)
         ));
         turn.save(Approval {
+            language: Language::En,
             id: "expired".into(),
             draft,
             expires: Instant::now(),

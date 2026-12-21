@@ -1,11 +1,12 @@
-import { useEffect, useRef } from 'react'
+import { useContext, useEffect, useRef } from 'react'
 import { ProfileMenu, type Profile } from './ProfileMenu'
 import { ArrowLeft, BookOpen, House, MessagesSquare, Settings, UserRound } from 'lucide-react'
 import { useLanguage, type TranslationKey } from './useLanguage'
 import {
   isAttendanceTab,
   messagesInbox,
-  navigateNotebook,
+  navigateWorkspaceTab,
+  notebookDestination,
   openChildView,
   queryHref,
   setQuery,
@@ -13,6 +14,8 @@ import {
   useQueryState,
 } from './queryState'
 import { WartaqIcon, WartaqLogo } from './brand/components'
+import { StaffLedgerContext } from './staffReplicaContext'
+import { hasReadyPwaUpdate } from './pwa'
 
 const tabs: { id: 'attendance' | 'roster'; label: TranslationKey }[] = [
   { id: 'attendance', label: 'Attendance' },
@@ -33,6 +36,7 @@ export function WorkspaceNavigation({
   profile,
   leave,
   disabled,
+  deferUpdate = false,
   back,
 }: {
   administrator: boolean
@@ -46,21 +50,59 @@ export function WorkspaceNavigation({
   profile?: Profile
   leave: () => void
   disabled?: boolean
+  deferUpdate?: boolean
   back?: WorkspaceBack
 }) {
   const { t, language } = useLanguage()
   const defaultLabel = language === 'ar' ? 'افتراضية' : 'Default'
   const query = useQueryState()
+  const ledger = useContext(StaffLedgerContext)
+  const messagesActive = query.view === 'messages'
   const notebookCourse =
     query.view === 'notebook' ||
     query.view === 'history' ||
     query.view === 'student' ||
-    (query.view === 'courses' && !!query.course) ||
-    query.view === 'changes'
+    query.view === 'changes' ||
+    messagesActive ||
+    (query.view === 'courses' && !!query.course)
       ? query.courseScope === 'all'
         ? ''
         : query.courseScope || defaultCourse
       : defaultCourse
+  function switchSection(destination: Record<string, string>, sameSection: boolean) {
+    const safeSource =
+      query.view === 'notebook' ||
+      query.settingsHub ||
+      (messagesActive && !query.messagePeer && !query.messageGroup && !query.messageView)
+    const reload =
+      !sameSection &&
+      safeSource &&
+      !student &&
+      !offline &&
+      !disabled &&
+      !deferUpdate &&
+      Boolean(
+        ledger?.loaded &&
+        !ledger.changingFocus &&
+        !ledger.busy &&
+        !ledger.offline &&
+        !ledger.error &&
+        !ledger.storageBlocked &&
+        !ledger.invalidSnapshot &&
+        !ledger.offlineExpired &&
+        !ledger.pending.length &&
+        !ledger.offlinePendingCount &&
+        !ledger.delivering,
+      ) &&
+      hasReadyPwaUpdate() &&
+      !document.querySelector(
+        'dialog[open], [data-grade-pending], [aria-busy="true"], .assistant-settings-toggle[aria-expanded="true"]',
+      ) &&
+      !Array.from(document.querySelectorAll('[role="dialog"]:not([data-slot="toast"])')).some(
+        (dialog) => dialog.getClientRects().length > 0,
+      )
+    navigateWorkspaceTab(destination, reload)
+  }
   const roster = query.view === 'notebook' && query.tab === 'roster'
   const studentSubview = ['student', 'add-student', 'edit-student'].includes(query.view)
   const settingsCourse =
@@ -74,7 +116,6 @@ export function WorkspaceNavigation({
     settingsCourse ||
     settingsAddStudent ||
     ['settings', 'administration', 'history', 'telegram', 'invitation-message'].includes(query.view)
-  const messagesActive = query.view === 'messages'
   const messagesButton = (
     <a
       href={queryHref(messagesInbox)}
@@ -84,7 +125,7 @@ export function WorkspaceNavigation({
         if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey)
           return
         event.preventDefault()
-        setQuery(messagesInbox, true)
+        switchSection(messagesInbox, messagesActive)
       }}
     >
       <MessagesSquare size={20} strokeWidth={1.6} aria-hidden="true" focusable="false" />
@@ -264,7 +305,7 @@ export function WorkspaceNavigation({
             <button
               className={query.view !== 'profile' && !messagesActive ? 'active' : ''}
               aria-current={query.view !== 'profile' && !messagesActive ? 'page' : undefined}
-              onClick={() => setQuery({ view: 'notebook' }, true)}
+              onClick={() => navigateWorkspaceTab(notebookDestination('dashboard', notebookCourse))}
             >
               <WartaqIcon name="attendance" />
               <span>{language === 'ar' ? 'حضوري' : 'My attendance'}</span>
@@ -287,11 +328,16 @@ export function WorkspaceNavigation({
               aria-label={language === 'ar' ? 'الرئيسية' : 'Dashboard'}
               aria-current={notebookActive && query.tab === 'dashboard' ? 'page' : undefined}
               onClick={() =>
-                navigateNotebook('dashboard', notebookCourse, {
-                  courseView: '',
-                  student: '',
-                  account: '',
-                })
+                switchSection(
+                  notebookDestination('dashboard', notebookCourse, {
+                    courseView: '',
+                    student: '',
+                    account: '',
+                    q: '',
+                    group: '',
+                  }),
+                  query.view === 'notebook' && query.tab === 'dashboard',
+                )
               }
             >
               <House size={20} strokeWidth={1.6} aria-hidden="true" focusable="false" />
@@ -307,17 +353,17 @@ export function WorkspaceNavigation({
                 className={coursesActive ? 'active' : ''}
                 aria-current={coursesActive ? 'page' : undefined}
                 onClick={() =>
-                  setQuery(
+                  switchSection(
                     {
                       view: 'courses',
                       settingsSection: '',
                       courseView: '',
-                      course: '',
+                      tab: '',
                       q: '',
                       student: '',
                       account: '',
                     },
-                    true,
+                    coursesActive,
                   )
                 }
               >
@@ -336,15 +382,19 @@ export function WorkspaceNavigation({
                   aria-label={t(tab.label)}
                   aria-current={active ? 'page' : undefined}
                   onClick={() =>
-                    navigateNotebook(
-                      tab.id,
-                      tab.id === 'roster' && query.courseScope === 'all' ? 'all' : notebookCourse,
-                      {
-                        student: '',
-                        account: '',
-                        courseView: '',
-                        ...(tab.id === 'attendance' ? { date: '' } : {}),
-                      },
+                    switchSection(
+                      notebookDestination(
+                        tab.id,
+                        tab.id === 'roster' && query.courseScope === 'all' ? 'all' : notebookCourse,
+                        {
+                          student: '',
+                          account: '',
+                          courseView: '',
+                          ...(query.view === 'messages' ? { q: '' } : {}),
+                          ...(tab.id === 'attendance' ? { date: '' } : {}),
+                        },
+                      ),
+                      active,
                     )
                   }
                 >
@@ -365,7 +415,7 @@ export function WorkspaceNavigation({
               <button
                 className={settingsActive ? 'active' : ''}
                 aria-current={settingsActive ? 'page' : undefined}
-                onClick={() => setQuery(settingsDestination('hub'), true)}
+                onClick={() => switchSection(settingsDestination('hub'), settingsActive)}
               >
                 <Settings size={20} strokeWidth={1.6} aria-hidden="true" />
                 <span>{language === 'ar' ? 'الإعدادات' : 'Settings'}</span>

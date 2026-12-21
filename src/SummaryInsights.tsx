@@ -1,3 +1,4 @@
+import { Popover } from '@base-ui/react/popover'
 import { useId, useState } from 'react'
 import { rankAbsenceSessions } from '../shared/attendanceInsights'
 import type { AttendanceRecord } from '../shared/effectiveAttendance'
@@ -7,6 +8,8 @@ import { SummaryDistribution, SummaryTrend } from './SummaryCharts'
 import { chartColors } from './summaryChartCanvas'
 import { useLanguage } from './useLanguage'
 import './SummaryInsights.css'
+
+const shortWeekdayAr = ['أحد', 'اثن', 'ثلا', 'أرب', 'خمي', 'جمع', 'سبت']
 
 export function SummaryInsights({
   analytics,
@@ -35,6 +38,10 @@ export function SummaryInsights({
     weekday: 'long',
     timeZone: 'UTC',
   })
+  const shortWeekdays = new Intl.DateTimeFormat(ar ? 'ar-SY' : 'en', {
+    weekday: 'short',
+    timeZone: 'UTC',
+  })
   const dates = new Intl.DateTimeFormat(ar ? 'ar-SY-u-nu-arab' : 'en', {
     dateStyle: 'medium',
     timeZone: 'UTC',
@@ -60,29 +67,48 @@ export function SummaryInsights({
           <section className="summary-analysis-card" aria-labelledby={weekdayTitle}>
             <h2 id={weekdayTitle}>{ar ? 'الحضور حسب أيام الأسبوع' : 'Attendance by weekday'}</h2>
             <ul className="summary-weekdays" role="list">
-              {analytics.weekdays.map(({ date, averagePresent, sessions }) => (
-                <li key={date}>
-                  <h3>{weekdays.format(new Date(`${date}T00:00:00Z`))}</h3>
-                  <dl>
-                    <div>
-                      <dt>{ar ? 'متوسط الحضور' : 'Average present'}</dt>
-                      <dd>{numbers.format(averagePresent)}</dd>
-                    </div>
-                    <div>
-                      <dt>{ar ? 'الجلسات' : 'Sessions'}</dt>
-                      <dd>{numbers.format(sessions)}</dd>
-                    </div>
-                  </dl>
-                  <div className="summary-weekday-track" aria-hidden="true">
-                    <span
-                      style={{
-                        inlineSize: `${(averagePresent / weekdayMax) * 100}%`,
-                        backgroundColor: chartColors.total,
-                      }}
-                    />
-                  </div>
-                </li>
-              ))}
+              {analytics.weekdays.map(({ date, averagePresent, sessions }) => {
+                const day = new Date(`${date}T00:00:00Z`)
+                const fullName = weekdays.format(day)
+                const average = numbers.format(averagePresent)
+                const averageLabel = ar ? 'متوسط الحضور' : 'Average present'
+                const sessionsLabel = ar ? 'الجلسات' : 'Sessions'
+                const sessionCount = numbers.format(sessions)
+                return (
+                  <li key={date}>
+                    <Popover.Root>
+                      <Popover.Trigger
+                        className="summary-weekday-trigger"
+                        aria-label={`${fullName} · ${averageLabel}: ${average} · ${sessionsLabel}: ${sessionCount}`}
+                        openOnHover
+                      >
+                        <span className="font-semibold tabular-nums">{average}</span>
+                        <span className="summary-weekday-plot" aria-hidden="true">
+                          <span
+                            style={{
+                              blockSize: `${(averagePresent / weekdayMax) * 100}%`,
+                              backgroundColor: chartColors.total,
+                            }}
+                          />
+                        </span>
+                        <span>
+                          {ar ? shortWeekdayAr[day.getUTCDay()] : shortWeekdays.format(day)}
+                        </span>
+                      </Popover.Trigger>
+                      <Popover.Portal>
+                        <Popover.Positioner side="top" sideOffset={6} className="z-50">
+                          <Popover.Popup className="summary-weekday-popup" dir={ar ? 'rtl' : 'ltr'}>
+                            <Popover.Title className="font-semibold">{fullName}</Popover.Title>
+                            <Popover.Description className="muted">
+                              {averageLabel}: {average} · {sessionsLabel}: {sessionCount}
+                            </Popover.Description>
+                          </Popover.Popup>
+                        </Popover.Positioner>
+                      </Popover.Portal>
+                    </Popover.Root>
+                  </li>
+                )
+              })}
             </ul>
           </section>
         )}

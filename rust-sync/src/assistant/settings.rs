@@ -114,6 +114,7 @@ pub(super) async fn manage(
                        'date', to_char(u.date, 'YYYY-MM-DD'), 'channel', u.channel, 'model', u.model,
                        'requests', u.requests, 'meteredRequests', u.metered_requests,
                        'inputTokens', u.input_tokens, 'outputTokens', u.output_tokens,
+                       'cachedTokens', u.cached_tokens, 'cacheTrackedTokens', u.cache_tracked_tokens,
                        'reasoningTokens', u.reasoning_tokens
                      ) ORDER BY u.date, u.channel, u.model), '[]'::jsonb)
                       FROM public.assistant_model_usage u WHERE u.date BETWEEN today - 6 AND today
@@ -162,6 +163,10 @@ struct Usage {
     metered_requests: u32,
     input_tokens: u64,
     output_tokens: u64,
+    #[serde(default)]
+    cached_tokens: u64,
+    #[serde(default)]
+    cache_tracked_tokens: u64,
     reasoning_tokens: u64,
 }
 
@@ -171,6 +176,8 @@ impl Usage {
             && self.metered_requests <= self.requests
             && self.input_tokens <= MAX_TOKENS
             && self.output_tokens <= MAX_TOKENS
+            && self.cached_tokens <= self.cache_tracked_tokens
+            && self.cache_tracked_tokens <= self.input_tokens
             && self.reasoning_tokens <= self.output_tokens
             && (self.metered_requests > 0 || (self.input_tokens == 0 && self.output_tokens == 0))
             && openai_options()
@@ -189,6 +196,8 @@ pub(super) async fn record_site(pool: &Pool, observation: &Observation) {
         metered_requests: observation.metered_requests,
         input_tokens: observation.input_tokens,
         output_tokens: observation.output_tokens,
+        cached_tokens: observation.cached_tokens,
+        cache_tracked_tokens: observation.cache_tracked_tokens,
         reasoning_tokens: observation.reasoning_tokens,
     };
     if usage.valid() {
@@ -201,14 +210,16 @@ async fn record(pool: &Pool, channel: &str, usage: &Usage) -> HttpResult<()> {
     db.execute(
         &format!(
             "INSERT INTO public.assistant_model_usage AS daily
-               (date, channel, model, requests, metered_requests, input_tokens, output_tokens, reasoning_tokens)
-             VALUES ({DAMASCUS_DATE}, $1, $2, $3, $4, $5, $6, $7)
+               (date, channel, model, requests, metered_requests, input_tokens, output_tokens, reasoning_tokens, cached_tokens, cache_tracked_tokens)
+             VALUES ({DAMASCUS_DATE}, $1, $2, $3, $4, $5, $6, $7, $8, $9)
              ON CONFLICT (date, channel, model) DO UPDATE SET
                requests = daily.requests + excluded.requests,
                metered_requests = daily.metered_requests + excluded.metered_requests,
                input_tokens = daily.input_tokens + excluded.input_tokens,
                output_tokens = daily.output_tokens + excluded.output_tokens,
-               reasoning_tokens = daily.reasoning_tokens + excluded.reasoning_tokens"
+               reasoning_tokens = daily.reasoning_tokens + excluded.reasoning_tokens,
+               cached_tokens = daily.cached_tokens + excluded.cached_tokens,
+               cache_tracked_tokens = daily.cache_tracked_tokens + excluded.cache_tracked_tokens"
         ),
         &[
             &channel,
@@ -218,6 +229,8 @@ async fn record(pool: &Pool, channel: &str, usage: &Usage) -> HttpResult<()> {
             &(usage.input_tokens as i64),
             &(usage.output_tokens as i64),
             &(usage.reasoning_tokens as i64),
+            &(usage.cached_tokens as i64),
+            &(usage.cache_tracked_tokens as i64),
         ],
     )
     .await

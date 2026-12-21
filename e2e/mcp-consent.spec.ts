@@ -1,5 +1,7 @@
+import { readFileSync } from 'node:fs'
 import { expect, test } from '@playwright/test'
-import { mcpConsentPage } from '../server/mcp-consent'
+
+const template = readFileSync(new URL('../rust-sync/src/mcp_consent.html', import.meta.url), 'utf8')
 
 for (const width of [320, 1440]) {
   for (const language of ['en', 'ar']) {
@@ -16,11 +18,15 @@ for (const width of [320, 1440]) {
           const request = route.request()
           const url = new URL(request.url())
           if (url.pathname === '/mcp/consent' || url.pathname === '/mcp/login') {
-            const page = mcpConsentPage(new Request(url))
             await route.fulfill({
-              status: 200,
-              headers: Object.fromEntries(page.headers),
-              body: await page.text(),
+              contentType: 'text/html; charset=utf-8',
+              headers: {
+                'content-security-policy':
+                  "default-src 'none'; script-src 'nonce-synthetic'; style-src 'nonce-synthetic'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
+              },
+              body: template
+                .replaceAll('__WARTAQ_CSP_NONCE__', 'synthetic')
+                .replaceAll('__WARTAQ_IS_CONSENT__', String(url.pathname === '/mcp/consent')),
             })
           } else if (url.pathname === '/api/auth/get-session') {
             await route.fulfill({ json: { user: { id: 'synthetic-user', name: 'Synthetic' } } })
@@ -53,11 +59,32 @@ for (const width of [320, 1440]) {
           }
         })
         const page = await context.newPage()
-        const query = 'client_id=synthetic&scope=mcp%3Aread&signed=synthetic-signature'
+        const scopes =
+          path === '/mcp/consent' ? 'mcp%3Aread+mcp%3Awrite+offline_access' : 'mcp%3Aread'
+        const query = `client_id=synthetic&scope=${scopes}&signed=synthetic-signature`
         await page.goto(`${baseURL}${path}?${query}`)
         await expect(page.locator('html')).toHaveAttribute('lang', 'ar')
         await expect(page.locator('html')).toHaveAttribute('dir', 'rtl')
         if (language === 'en') await page.getByRole('button', { name: 'English' }).click()
+        await expect(page.locator('#client-id')).toHaveText('synthetic')
+        await expect(page.locator('#current')).toContainText(
+          language === 'ar' ? 'تم تسجيل الدخول باسم: Synthetic' : 'Signed in as: Synthetic',
+        )
+        if (path === '/mcp/consent') {
+          const permissions = page.locator('#permissions').getByRole('listitem')
+          await expect(permissions).toHaveCount(4)
+          await expect(permissions.nth(0)).toContainText(
+            language === 'ar' ? 'سجل حضورهم الشخصي' : 'their own attendance',
+          )
+          await expect(permissions.nth(1)).toContainText(
+            language === 'ar' ? 'تسجيل الحضور' : 'recording attendance',
+          )
+          await expect(permissions.nth(3)).toContainText(
+            language === 'ar' ? 'ينتهي الوصول عند تسجيل الخروج' : 'Signing out',
+          )
+        } else {
+          await expect(page.locator('#permission')).toBeHidden()
+        }
         const signIn = page.locator('#login summary')
         await signIn.click()
         const form = page.getByRole('form', {

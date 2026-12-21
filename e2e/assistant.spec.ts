@@ -4,6 +4,8 @@ import writeExcelFile from 'write-excel-file/universal'
 import type { AssistantChatMessage, AssistantRating } from '../src/siteAssistantApi'
 import { clickAccountAction } from './profileActions'
 import { chatFixture } from './assistantHistory'
+import { expectIconOnlyAction } from './recordActions'
+import { expectComposerAboveKeyboard, mockChatViewport } from './chatViewport'
 
 test.use({ trace: 'off' })
 
@@ -591,19 +593,33 @@ test('a stale saved chat requires a fresh read without replaying the question', 
 
 test('teacher previews, cancels and confirms once each', async ({ page }) => {
   const decision = Promise.withResolvers<void>()
-  const calls = await mockSite(page, 'teacher', async (call, route) => {
-    if (call.action === 'ask')
+  const cancelledId = '46000000-0000-4000-8000-000000000003'
+  const confirmedId = '46000000-0000-4000-8000-000000000004'
+  const ratings: unknown[] = []
+  const calls = await mockSite(
+    page,
+    'teacher',
+    async (call, route) => {
+      if (call.action === 'ask')
+        return route.fulfill({
+          json: { kind: 'approval', text: 'Change one synthetic record?', approvalId },
+        })
+      if (call.action === 'confirm') await decision.promise
       return route.fulfill({
-        json: { kind: 'approval', text: 'Change one synthetic record?', approvalId },
+        json: {
+          kind: 'answer',
+          text: call.action === 'cancel' ? 'Change cancelled.' : 'Change saved.',
+          feedbackId: call.action === 'cancel' ? cancelledId : confirmedId,
+        },
       })
-    if (call.action === 'confirm') await decision.promise
-    return route.fulfill({
-      json: {
-        kind: 'answer',
-        text: call.action === 'cancel' ? 'Change cancelled.' : 'Change saved.',
-      },
-    })
-  })
+    },
+    {},
+    undefined,
+    async (route) => {
+      ratings.push(route.request().postDataJSON())
+      return route.fulfill({ json: { ok: true } })
+    },
+  )
   await page.goto('/?page=app')
   await signIn(page)
   const dialog = await openAssistant(page)
@@ -640,6 +656,23 @@ test('teacher previews, cancels and confirms once each', async ({ page }) => {
   }
   await expect(dialog.getByText('Change saved.')).toBeVisible()
   await expect(confirm).toHaveCount(0)
+  const messages = dialog.getByRole('log').locator('.site-assistant-message')
+  const cancelledRating = messages
+    .filter({ hasText: 'Change cancelled.' })
+    .getByRole('button', { name: 'Unhelpful answer', exact: true })
+  const confirmedRating = messages
+    .filter({ hasText: 'Change saved.' })
+    .getByRole('button', { name: 'Helpful answer', exact: true })
+  await cancelledRating.click()
+  await expect(cancelledRating).toHaveAttribute('aria-pressed', 'true')
+  await confirmedRating.click()
+  await expect(confirmedRating).toHaveAttribute('aria-pressed', 'true')
+  await expect
+    .poll(() => ratings)
+    .toEqual([
+      { action: 'rate', feedbackId: cancelledId, rating: 'down' },
+      { action: 'rate', feedbackId: confirmedId, rating: 'up' },
+    ])
   const conversationId = calls[0].conversationId
   expect(
     calls.map(({ revision, ...call }) => {
@@ -663,6 +696,7 @@ test('composer handles multiline questions, long answers, copying and a fresh ch
   page,
 }, testInfo) => {
   const phoneLayout = testInfo.project.name === 'mobile'
+  if (phoneLayout) await mockChatViewport(page)
   const longAnswer = Array.from({ length: 60 }, (_, i) => `Course ${i + 1} — Open`).join('\n')
   const calls = await mockSite(page, 'teacher', (call, route) =>
     route.fulfill({
@@ -682,10 +716,15 @@ test('composer handles multiline questions, long answers, copying and a fresh ch
   const field = dialog.getByRole('textbox', { name: 'Your question' })
   const send = dialog.getByRole('button', { name: 'Send question' })
   const reset = dialog.getByRole('button', { name: 'New chat' })
+  await expectIconOnlyAction(send, 'Send question', 'send-horizontal')
   await expect(send).toBeDisabled()
   if (!phoneLayout) await expect(field).toBeFocused()
   await page.screenshot({ path: testInfo.outputPath('welcome.png'), scale: 'css' })
   await field.fill('List courses')
+  if (phoneLayout) {
+    await expectComposerAboveKeyboard(page, field, send)
+    await expect(field).toHaveValue('List courses')
+  }
   const firstHeight = await field.evaluate((element) => element.clientHeight)
   await field.dispatchEvent('keydown', { key: 'Enter', isComposing: true })
   await field.press(phoneLayout ? 'Enter' : 'Shift+Enter')
@@ -703,6 +742,9 @@ test('composer handles multiline questions, long answers, copying and a fresh ch
   if (!phoneLayout) await expect(field).toBeFocused()
   const log = dialog.getByRole('log')
   await expect(log).toContainText('Course 1 — Open')
+  await expect(log.locator('.chat-bubble[data-outgoing="true"] p')).toHaveText(
+    'List courses\nOpen courses only',
+  )
   expect(await log.evaluate((element) => element.scrollTop)).toBeLessThan(160)
   await jump.click()
   const copy = dialog.getByRole('button', { name: 'Copy answer' })

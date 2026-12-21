@@ -344,6 +344,9 @@ test('the full roster, attendance, notes and profile edits survive a cold offlin
   const profile = offlinePage.getByRole('button', { name: 'Profile', exact: true })
   await profile.click()
   await expect(offlinePage.getByRole('button', { name: 'Profile settings' })).toBeDisabled()
+  await expect(
+    offlinePage.locator('.profile-panel').getByRole('button', { name: 'Switch', exact: true }),
+  ).toHaveCount(0)
   await offlinePage.keyboard.press('Escape')
   const noteField = offlinePage.getByRole('textbox', { name: 'Note', exact: true })
   const savedNotes = offlinePage.getByRole('list', { name: 'Student notes' })

@@ -27,7 +27,11 @@ function ToastViewport() {
       >
         {toasts.map((toast) => {
           const Icon =
-            toast.type === 'warning' ? TriangleAlert : toast.type === 'success' ? CircleCheck : Info
+            toast.type === 'warning'
+              ? TriangleAlert
+              : toast.type === 'success' || toast.type === 'course-saved'
+                ? CircleCheck
+                : Info
           return (
             <Toast.Root key={toast.id} toast={toast} className="toast-item" data-slot="toast">
               <Toast.Content className="toast-content">

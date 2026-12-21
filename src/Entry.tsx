@@ -2,7 +2,7 @@ import { lazy, Suspense } from 'react'
 import { z } from 'zod'
 import { invitationCodeSchema } from '../shared/invitations'
 import { App } from './App'
-import { sanitizedSearch } from './queryState'
+import { initializeWorkspaceHistory, sanitizedSearch } from './queryState'
 
 const DraftGallery = lazy(() =>
   import('./design-drafts/Gallery').then(({ DraftGallery }) => ({ default: DraftGallery })),
@@ -22,18 +22,12 @@ const invitation = fragment.has('invite')
     }
   : undefined
 const hash = invitation || fragment.has('access') ? '' : window.location.hash
-const historyState = window.history.state
-const settingsHubDepth = historyState?.settingsHubDepth
 window.history.replaceState(
-  !invitation &&
-    !fragment.has('access') &&
-    Number.isSafeInteger(settingsHubDepth) &&
-    settingsHubDepth > 0
-    ? { settingsHubDepth, workspaceChild: historyState.workspaceChild === true }
-    : null,
+  !invitation && !fragment.has('access') ? window.history.state : null,
   '',
   window.location.pathname + (search.size ? `?${search}` : '') + hash,
 )
+if (!invitation && !design) initializeWorkspaceHistory()
 try {
   sessionStorage.removeItem('halaqa-access-v1')
 } catch {

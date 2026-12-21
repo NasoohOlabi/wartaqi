@@ -169,7 +169,16 @@ pub(crate) struct AssistantAccess {
 
 impl AssistantAccess {
     pub(crate) async fn verify(auth: &Auth, chat: &str) -> Result<Self> {
-        let access = auth.current_access(chat)?.ok_or(SignInRequired)?;
+        let access = match auth.access(chat).await {
+            Err(error)
+                if error.downcast_ref::<RequestFailure>().is_some_and(|error| {
+                    matches!(error.0, StatusCode::BAD_REQUEST | StatusCode::UNAUTHORIZED)
+                }) && !auth.linked(chat)? =>
+            {
+                return Err(SignInRequired.into());
+            }
+            result => result?.ok_or(SignInRequired)?,
+        };
         let catalog = live_catalog(auth, &access).await?;
         check_access(auth, chat, &fingerprint(&access))?;
         Ok(Self { access, catalog })

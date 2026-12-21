@@ -8,6 +8,24 @@ const assetVersionSchema = z
   .length(16)
   .regex(/^[0-9a-f]{16}$/)
 let receiveDeploymentHint: ((version: unknown) => string | undefined) | undefined
+let readyWorker: ServiceWorker | null = null
+let reloadHolds = 0
+
+export function deferPwaReload() {
+  reloadHolds++
+  return () => {
+    reloadHolds--
+  }
+}
+
+export function hasReadyPwaUpdate() {
+  return (
+    navigator.onLine &&
+    document.visibilityState === 'visible' &&
+    readyWorker?.state === 'activated' &&
+    navigator.serviceWorker.controller === readyWorker
+  )
+}
 
 function takeUpdateConfirmation() {
   try {
@@ -37,11 +55,16 @@ export function registerPwa() {
     document.querySelector('meta[name="wartaq-asset-version"]')?.getAttribute('content'),
   )
   let registration: ServiceWorkerRegistration | undefined
+  let registering = false
   let pendingHint = false
   let checking = false
   let reloading = false
   const checkForUpdate = () => {
-    if (!registration || checking || reloading || !navigator.onLine) return
+    if (checking || reloading || !navigator.onLine) return
+    if (!registration) {
+      register()
+      return
+    }
     checking = true
     pendingHint = false
     void registration
@@ -70,26 +93,36 @@ export function registerPwa() {
     controller = next
     if (!replacing) return
 
-    reloading = true
-    workers.removeEventListener('controllerchange', refreshOnUpdate)
+    readyWorker = next
     try {
       sessionStorage.setItem(updateKey, 'true')
     } catch {
       // The update can still reload this page if storage is blocked.
     }
+    if (reloadHolds) return
+    reloading = true
+    workers.removeEventListener('controllerchange', refreshOnUpdate)
     window.location.reload()
   })
 
-  void workers
-    .register(`${import.meta.env.BASE_URL}sw.js`)
-    .then((registered) => {
-      registration = registered
-      if (pendingHint) checkForUpdate()
-      const checkWhenVisible = () => {
-        if (document.visibilityState === 'visible') checkForUpdate()
-      }
-      document.addEventListener('visibilitychange', checkWhenVisible)
-      window.addEventListener('online', checkWhenVisible)
-    })
-    .catch(() => {})
+  function register() {
+    if (registering || registration) return
+    registering = true
+    void workers
+      .register(`${import.meta.env.BASE_URL}sw.js`)
+      .then((registered) => {
+        registration = registered
+        if (pendingHint) checkForUpdate()
+      })
+      .catch(() => {})
+      .finally(() => {
+        registering = false
+      })
+  }
+  const checkWhenVisible = () => {
+    if (document.visibilityState === 'visible') checkForUpdate()
+  }
+  document.addEventListener('visibilitychange', checkWhenVisible)
+  window.addEventListener('online', checkWhenVisible)
+  register()
 }

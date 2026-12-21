@@ -1,5 +1,9 @@
 use crate::access::Grant;
-use crate::ledger::{InvalidData, date as valid_date, decode_event, valid_uuid};
+use crate::ledger::{
+    InvalidData, NOTEBOOK_EVENT_PAYLOAD, NotebookEvent, date as valid_date, notebook_event,
+    valid_uuid,
+};
+use crate::notebook_summary::AttendanceByDate;
 use futures_util::TryStreamExt;
 use serde_json::Value;
 use std::collections::{BTreeMap, HashSet};
@@ -37,7 +41,7 @@ pub(crate) async fn events(
         r#"SELECT e.sequence, e.id::text AS id, e.actor::text AS actor,
         to_char(e.client_time AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS client_time,
         to_char(e.received_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS received_at,
-        wartaq_event_payload(e.payload, e.payload_packed, e.student_id, e.enrollment_id) AS payload
+        {NOTEBOOK_EVENT_PAYLOAD}
         FROM events e JOIN students s ON s.id=e.student_id
         LEFT JOIN course_enrollments ce ON ce.id=e.enrollment_id
         WHERE $1::text IS NOT NULL AND {scope} AND (e.payload->>'kind' = 'reversal' OR
@@ -59,7 +63,7 @@ pub(crate) async fn events(
     let mut fold = Fold::new(date);
     while let Some(row) = rows.try_next().await? {
         let sequence: i64 = row.try_get("sequence")?;
-        fold.push(sequence, decode_event(&row)?);
+        fold.push(sequence, notebook_event(&row)?)?;
     }
     Ok(fold.finish())
 }
@@ -67,7 +71,7 @@ pub(crate) async fn events(
 struct Fold<'a> {
     date: &'a str,
     reversed: HashSet<String>,
-    seen: HashSet<(String, String, String)>,
+    seen: AttendanceByDate<()>,
     recent: BTreeMap<String, Vec<(i64, Value)>>,
     selected_clears: Vec<(i64, Value)>,
     recorded: HashSet<String>,
@@ -78,7 +82,7 @@ impl<'a> Fold<'a> {
         Self {
             date,
             reversed: HashSet::new(),
-            seen: HashSet::new(),
+            seen: AttendanceByDate::default(),
             recent: BTreeMap::new(),
             selected_clears: Vec::new(),
             recorded: HashSet::new(),
@@ -87,43 +91,41 @@ impl<'a> Fold<'a> {
 
     // Input must be in descending database sequence order. A reversal only affects
     // an earlier event, so it cannot accidentally cancel a forward reference.
-    fn push(&mut self, sequence: i64, event: Value) {
-        let payload = &event["payload"];
-        if payload["kind"] == "reversal" {
+    fn push(&mut self, sequence: i64, event: NotebookEvent<'_>) -> Result<(), Error> {
+        if let NotebookEvent::Canonical(event) = &event
+            && event["payload"]["kind"] == "reversal"
+        {
             self.reversed
-                .insert(payload["targetId"].as_str().unwrap().to_owned());
-            return;
+                .insert(event["payload"]["targetId"].as_str().unwrap().to_owned());
+            return Ok(());
         }
-        if payload["kind"] != "attendance" || self.reversed.contains(event["id"].as_str().unwrap())
+        let Some(mark) = event.attendance() else {
+            return Ok(());
+        };
+        if self.reversed.contains(event.id())
+            || !self
+                .seen
+                .record_first(mark.student, mark.enrollment, mark.date, ())
         {
-            return;
+            return Ok(());
         }
-        let student = payload["studentId"].as_str().unwrap();
-        let enrollment = payload
-            .get("enrollmentId")
-            .and_then(Value::as_str)
-            .unwrap_or("");
-        let day = payload["date"].as_str().unwrap();
-        if !self
-            .seen
-            .insert((student.to_owned(), enrollment.to_owned(), day.to_owned()))
+        if mark.status.is_some()
+            && let Some(enrollment) = mark.enrollment
         {
-            return;
-        }
-        if !payload["status"].is_null() && !enrollment.is_empty() {
             self.recorded.insert(enrollment.to_owned());
         }
-        if day == self.date && payload["status"].is_null() {
-            self.selected_clears.push((sequence, event));
-        } else if day <= self.date && !payload["status"].is_null() {
+        if mark.date == self.date && mark.status.is_none() {
+            self.selected_clears.push((sequence, event.into_value()?));
+        } else if mark.date <= self.date && mark.status.is_some() {
             self.recent
-                .entry(day.to_owned())
+                .entry(mark.date.to_owned())
                 .or_default()
-                .push((sequence, event));
+                .push((sequence, event.into_value()?));
             if self.recent.len() > 6 {
                 self.recent.pop_first();
             }
         }
+        Ok(())
     }
 
     fn finish(self) -> FocusEvents {
@@ -162,7 +164,8 @@ mod tests {
             mark("2", "2026-01-02", json!("present")),
         ];
         for (i, event) in input.into_iter().enumerate() {
-            fold.push(100 - i as i64, event);
+            fold.push(100 - i as i64, NotebookEvent::Canonical(event))
+                .unwrap();
         }
         let result = fold.finish();
         let ids: Vec<_> = result

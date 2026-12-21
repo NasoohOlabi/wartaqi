@@ -716,11 +716,10 @@ test('administrator assigns roles and creates an assigned student', async ({ pag
   await expect(page.getByRole('button', { name: 'Open notebook', exact: true })).toHaveCount(0)
   await navigation.getByRole('button', { name: 'Dashboard' }).click()
   await expect(page.getByRole('button', { name: 'Take attendance' })).toBeVisible()
-  await page.goBack()
-  await expect(page.getByRole('heading', { name: 'Settings', exact: true })).toBeVisible()
   await navigation.getByRole('button', { name: 'Attendance' }).click()
   await expect(page.getByLabel('Attendance for Synthetic Student')).toBeVisible()
   await page.goBack()
+  await expect(page.locator('.dashboard')).toBeVisible()
   await navigation.getByRole('button', { name: 'Courses' }).click()
   await expect(page).toHaveURL(/view=courses/)
   await page.goBack()
@@ -733,7 +732,7 @@ test('administrator assigns roles and creates an assigned student', async ({ pag
   await expect(page.getByLabel('Role')).toBeVisible()
   await page.getByRole('button', { name: 'Back to accounts' }).click()
   await expect(page.getByText('admin@example.test')).toHaveCount(0)
-  await page.goBack()
+  await page.goForward()
   await expect(page.getByLabel('Role')).toBeVisible()
   await page.goto(`${origin}/?page=app&view=settings&account=missing`)
   await expect(page.getByText('Account unavailable')).toBeVisible()
@@ -905,8 +904,9 @@ test('administrator assigns roles and creates an assigned student', async ({ pag
   })
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
   for (const locale of ['English', 'العربية']) {
-    await clickAccountAction(page, locale)
     const arabic = locale === 'العربية'
+    if ((await page.locator('html').getAttribute('lang')) !== (arabic ? 'ar' : 'en'))
+      await clickAccountAction(page, locale)
     await clickAccountAction(page, arabic ? 'داكن' : 'Light')
     const saveTeacher = teacherEditor.getByRole('button', {
       name: arabic ? 'حفظ بيانات المعلم' : 'Save teacher',

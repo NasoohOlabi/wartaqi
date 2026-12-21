@@ -1542,6 +1542,25 @@ async fn help_mode_rejects_empty_catalog_and_waits_for_sign_in_without_hiding_ou
 }
 
 #[tokio::test]
+async fn signed_out_questions_open_the_existing_sign_in_flow() -> Result<()> {
+    let mock = Arc::new(Fixtures::default());
+    let (worker, task) = assistant_worker(mock.clone(), true).await?;
+    let mut poller = Poller::new(&worker.telegram, &worker.auth.store);
+    for (id, message_text) in [(1, "/help"), (2, "Who attended yesterday?")] {
+        mock.update(message(id, 9, message_text));
+        poll(&worker, &mut poller).await?;
+        let reply = mock.last("SendMessage");
+        let text = reply["text"].as_str().unwrap();
+        assert!(text.contains("/linkaccount") && text.contains("/sharephone"));
+        assert!(worker.auth.store.get("assistant-epoch:9")?.is_none());
+    }
+    assert_eq!(mock.count("model"), 0);
+    assert_eq!(mock.count("assistant-access"), 0);
+    task.abort();
+    Ok(())
+}
+
+#[tokio::test]
 async fn worker_binds_detached_agent_approval_to_message_and_mutates_once() -> Result<()> {
     let mock = Arc::new(Fixtures::default());
     mock.agent_catalog.store(true, Ordering::Relaxed);

@@ -39,6 +39,8 @@ fn quality_event_has_only_the_shared_observation_fields() -> Result<()> {
         metered_requests: 1,
         input_tokens: 10,
         output_tokens: 5,
+        cached_tokens: 0,
+        cache_tracked_tokens: 0,
         reasoning_tokens: 3,
     }))?;
     assert_eq!(

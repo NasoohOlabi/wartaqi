@@ -572,7 +572,15 @@ test('worker upgrades refresh open tabs and show a one-time localized toast', as
     await mockSyntheticNotebook(secondPage, { role: 'teacher' })
     await secondPage.goto(origin + prefix + '?page=app')
     await secondPage.getByRole('button', { name: 'Attendance', exact: true }).click()
-    const notebookUrl = secondPage.url()
+    await secondPage.evaluate(() => {
+      navigator.serviceWorker.addEventListener(
+        'controllerchange',
+        () => {
+          document.documentElement.dataset.updatedWorker = 'true'
+        },
+        { once: true },
+      )
+    })
     await page.evaluate(async () => {
       await caches.open('other-project-sentinel')
       const legacy = await caches.open('wartaq-' + encodeURIComponent('/notebook/') + '-legacy')
@@ -587,8 +595,11 @@ test('worker upgrades refresh open tabs and show a one-time localized toast', as
     await expect(page.locator('meta[name=test-version]')).toHaveAttribute('content', 'two')
     await expect(page.locator('.update-notice')).toHaveCount(0)
     await expect(page.getByRole('button', { name: 'Refresh', exact: true })).toHaveCount(0)
+    await expect(secondPage.locator('html')).toHaveAttribute('data-updated-worker', 'true')
+    await expect(secondPage.locator('meta[name=test-version]')).toHaveAttribute('content', 'one')
+    await secondPage.getByRole('button', { name: 'Students', exact: true }).click()
     await expect(secondPage.locator('meta[name=test-version]')).toHaveAttribute('content', 'two')
-    await expect(secondPage).toHaveURL(notebookUrl)
+    await expect(secondPage).toHaveURL(/tab=roster/)
     expect(await page.evaluate(() => caches.has('other-project-sentinel'))).toBe(true)
     expect(
       await page.evaluate(() => fetch('./assets/old-lazy.js').then((response) => response.text())),

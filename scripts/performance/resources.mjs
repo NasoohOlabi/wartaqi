@@ -78,6 +78,10 @@ function containerSnapshot(socketPath, container) {
   })
 }
 
+export async function readContainerResources(name) {
+  return containerSnapshot(await dockerSocket(), name)
+}
+
 export async function sampleResources() {
   const web = process.env.WARTAQ_PERF_WEB
   const database = process.env.WARTAQ_PERF_DB

@@ -16,7 +16,7 @@
     "typecheck": "tsc -b --pretty false",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "verify": "npm run format:check && npm test && node --test scripts/assistant-quality.test.mjs && npm run lint && npm run build && npm run check:artifact",
+    "verify": "npm run format:check && npm test && node --test scripts/assistant-quality.test.mjs scripts/performance/benchmark.test.mjs tests/offline-matrix.test.mjs tests/offline-matrix-meter.test.mjs && npm run lint && npm run build && npm run check:artifact",
     "verify:ui": "vite build --mode verification && playwright test",
     "verify:offline:coverage": "node scripts/check-offline-coverage.mjs",
     "verify:offline": "npm run verify:offline:coverage && vite build --mode verification && playwright test --config playwright.offline.config.ts",
@@ -31,6 +31,7 @@
     "db:migrate": "tsx scripts/neon-admin.ts migrate",
     "neon:admin": "tsx scripts/neon-admin.ts",
     "verify:neon:live": "tsx scripts/verify-neon-live.ts",
+    "verify:live": "tsx scripts/verify-live.ts",
     "prepare": "husky",
     "agent:lab": "tsx scripts/agent-lab.ts"
   },

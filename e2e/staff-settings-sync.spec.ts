@@ -833,7 +833,9 @@ test('a late sync 401 on an unchanged grant keeps the queued mark', async ({ pag
   }
 })
 
-test('a saved mark leaves the queue before the first full offline snapshot', async ({ page }) => {
+test('a saved mark rebuilds its evicted snapshot while the server read is held', async ({
+  page,
+}) => {
   await page.route('**/socket.io/**', (route) => route.abort())
   await mockSyntheticNotebook(page, { names: ['First student'] })
   await page.goto('/?page=app&tab=attendance')
@@ -880,7 +882,10 @@ test('a saved mark leaves the queue before the first full offline snapshot', asy
     await expect.poll(() => pendingEventIds(page)).toEqual([])
     await expect
       .poll(() => storedSnapshotFacts(page))
-      .toEqual({ revision: 1, names: [], eventIds: [] })
+      .toMatchObject({
+        names: ['First student'],
+        eventIds: expect.arrayContaining([receipt.outcomes[0].id]),
+      })
     await expect(mark).toHaveAttribute('aria-pressed', 'false')
     hold.resolve()
     await expect
@@ -890,6 +895,52 @@ test('a saved mark leaves the queue before the first full offline snapshot', asy
   } finally {
     hold.resolve()
   }
+})
+
+test('a failed snapshot commit keeps attendance editable and sends nothing until preparation succeeds', async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    sessionStorage.setItem('reject-snapshot-writes', 'true')
+    const put = IDBObjectStore.prototype.put
+    IDBObjectStore.prototype.put = function (
+      this: IDBObjectStore,
+      ...args: Parameters<typeof put>
+    ) {
+      if (this.name === 'snapshots' && sessionStorage.getItem('reject-snapshot-writes'))
+        throw new DOMException('Synthetic storage limit', 'QuotaExceededError')
+      return put.apply(this, args)
+    }
+  })
+  await page.route('**/socket.io/**', (route) => route.abort())
+  await mockSyntheticNotebook(page, { names: ['Prepared student'] })
+  let deliveries = 0
+  page.on('request', (request) => {
+    if (new URL(request.url()).pathname === '/api/attendance/sync') deliveries++
+  })
+  await page.goto('/?page=app&tab=attendance')
+  const mark = page
+    .getByRole('group', { name: 'Attendance for Prepared student' })
+    .getByRole('button', { name: 'present', exact: true })
+  await expect(mark).toHaveAttribute('aria-pressed', 'true')
+  await mark.click()
+  await expect(
+    page.getByText(
+      'Could not save these changes on this device. Restore browser storage and try again.',
+    ),
+  ).toBeVisible()
+  await expect(mark).toHaveAttribute('aria-pressed', 'true')
+  expect(deliveries).toBe(0)
+  expect(await pendingEventIds(page)).toEqual([])
+  expect((await storedSnapshotFacts(page)).names).toEqual([])
+
+  await page.evaluate(() => sessionStorage.removeItem('reject-snapshot-writes'))
+  await mark.click()
+  await expect.poll(() => deliveries).toBe(1)
+  await expect(mark).toHaveAttribute('aria-pressed', 'false')
+  await expect
+    .poll(() => storedSnapshotFacts(page).then(({ names }) => names))
+    .toContain('Prepared student')
 })
 
 test('a notebook read started at the current revision stores the fresh roster', async ({

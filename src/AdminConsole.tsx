@@ -32,7 +32,7 @@ import { NeonRequestError, request } from './neon'
 import type { CachedAccess } from './offlineAccess'
 import { useAdminBoardReplica } from './useRoleReplica'
 import { openStaffChanges, useStaffReplica } from './staffReplicaContext'
-import { backToSettings, returnToParent, setQuery, useQueryState } from './queryState'
+import { backToSettings, openChildView, returnToParent, useQueryState } from './queryState'
 import { StudentIdentityFields } from './StudentIdentityFields'
 import { useStudentIdentity } from './useStudentIdentity'
 import type { StudentNameError } from '../shared/studentIdentity'
@@ -80,8 +80,6 @@ export function AdminConsole({
   const [invitingFromAccounts, setInvitingFromAccounts] = useState(false)
   const [accountSearch, setAccountSearch] = useState('')
   const [inviteSending, setInviteSending] = useState(false)
-  const [editing, setEditing] = useState<Student | null>(null)
-  const [creating, setCreating] = useState(initialCreateStudent)
   const courseName = ledger.courses.find((course) => course.id === courseId)?.name ?? ''
   const courseError = courseId && !courseName ? ledger.error : ''
   const editingStudentId = initialCreateStudent || query.account ? '' : query.student
@@ -104,17 +102,29 @@ export function AdminConsole({
   const inviting = invitingFromSettings || invitingFromAccounts
   const addStudentFromSettings =
     initialCreateStudent && query.settingsSection === 'hub' && !query.courseView
-  const activeEditing = editingStudentId ? linkedStudent : editing
-  const studentFormOpen = creating || !!editingStudentId || !!editing
+  const editFromDirectory = query.view === 'settings' || query.view === 'administration'
+  const addFromDirectory = initialCreateStudent && query.settingsSection === 'students'
+  const studentFormOpen = initialCreateStudent || !!editingStudentId
   const showStudentTable = !studentFormOpen
   const settingsBack = backToSettings(ar)
   const returnFromNewStudent = addStudentFromSettings
     ? settingsBack.onClick
     : () =>
         returnToParent(
-          courseId ? { view: 'courses', courseView: 'students' } : { view: 'notebook' },
+          courseId
+            ? { view: 'courses', courseView: 'students' }
+            : addFromDirectory
+              ? { view: 'settings', settingsSection: 'students' }
+              : { view: 'notebook' },
         )
-  const returnToStudent = () => returnToParent({ view: 'student' })
+  const returnFromEdit = () => {
+    setError('')
+    returnToParent(
+      editFromDirectory
+        ? { view: 'settings', settingsSection: 'students', student: '' }
+        : { view: 'student' },
+    )
+  }
   const accountsBackLabel = ar
     ? '\u0627\u0644\u0639\u0648\u062f\u0629 \u0625\u0644\u0649 \u0627\u0644\u062d\u0633\u0627\u0628\u0627\u062a'
     : 'Back to accounts'
@@ -135,7 +145,7 @@ export function AdminConsole({
             ? ar
               ? '\u0627\u0644\u0639\u0648\u062f\u0629 \u0625\u0644\u0649 \u0637\u0644\u0627\u0628 \u0627\u0644\u062f\u0648\u0631\u0629'
               : 'Back to course students'
-            : query.tab === 'roster'
+            : query.tab === 'roster' || addFromDirectory
               ? ar
                 ? '\u0627\u0644\u0639\u0648\u062f\u0629 \u0625\u0644\u0649 \u0627\u0644\u0637\u0644\u0627\u0628'
                 : 'Back to students'
@@ -146,34 +156,33 @@ export function AdminConsole({
         }
     : editingStudentId
       ? {
-          label: ar
-            ? '\u0627\u0644\u0639\u0648\u062f\u0629 \u0625\u0644\u0649 \u0627\u0644\u0637\u0627\u0644\u0628'
-            : 'Back to student',
-          onClick: returnToStudent,
+          label: editFromDirectory
+            ? ar
+              ? 'العودة إلى الطلاب'
+              : 'Back to students'
+            : ar
+              ? 'العودة إلى الطالب'
+              : 'Back to student',
+          onClick: returnFromEdit,
         }
-      : creating || editing
-        ? {
-            label: ar
-              ? '\u0627\u0644\u0639\u0648\u062f\u0629 \u0625\u0644\u0649 \u0627\u0644\u0637\u0644\u0627\u0628'
-              : 'Back to students',
-            onClick: () => {
-              setCreating(false)
-              setEditing(null)
-              setError('')
-            },
-          }
-        : inviting
-          ? inviteSending
-            ? undefined
-            : invitingFromSettings
-              ? settingsBack
-              : { label: accountsBackLabel, onClick: returnToAccounts }
-          : query.account
+      : inviting
+        ? inviteSending
+          ? undefined
+          : invitingFromSettings
+            ? settingsBack
+            : { label: accountsBackLabel, onClick: returnToAccounts }
+        : query.account
+          ? query.courseView === 'grades' && query.course
             ? {
-                label: accountsBackLabel,
-                onClick: () => setQuery({ account: '', student: '', settingsSection: '' }, true),
+                label: ar ? 'العودة إلى الدرجات' : 'Back to grades',
+                onClick: () => returnToParent({ view: 'courses', account: '' }),
               }
-            : settingsBack
+            : {
+                label: accountsBackLabel,
+                onClick: () =>
+                  returnToParent({ account: '', student: '', settingsSection: 'accounts' }),
+              }
+          : settingsBack
   const refreshButton = (
     <button
       className="icon-button"
@@ -264,11 +273,11 @@ export function AdminConsole({
         {(!directory || !board) && (
           <WorkspacePageHeader
             title={
-              initialCreateStudent || creating
+              initialCreateStudent
                 ? ar
                   ? '\u0625\u0636\u0627\u0641\u0629 \u0637\u0627\u0644\u0628'
                   : 'Add student'
-                : editingStudentId || editing
+                : editingStudentId
                   ? ar
                     ? '\u062a\u0639\u062f\u064a\u0644 \u0627\u0644\u0637\u0627\u0644\u0628'
                     : 'Edit student'
@@ -281,13 +290,7 @@ export function AdminConsole({
                       : directoryTitle
             }
             parent={
-              back && backsToSettings ? (
-                <WorkspaceBackButton {...back} />
-              ) : back && !inviting ? (
-                <button className="secondary workspace-page-back" onClick={back.onClick}>
-                  {back.label}
-                </button>
-              ) : undefined
+              back && (backsToSettings || !inviting) ? <WorkspaceBackButton {...back} /> : undefined
             }
             actions={refreshButton}
           />
@@ -321,7 +324,7 @@ export function AdminConsole({
                         void Promise.resolve(refresh()).then(() => {
                           if (window.location.search !== source) return
                           setInvitingFromAccounts(false)
-                          setQuery({ account: authUserId, settingsSection: '' }, true)
+                          openChildView({ account: authUserId, settingsSection: '' })
                         })
                       }}
                       backLabel={invitingFromSettings ? undefined : accountsBackLabel}
@@ -444,11 +447,13 @@ export function AdminConsole({
                           className="icon-button"
                           aria-label={addStudentLabel}
                           title={addStudentLabel}
-                          onClick={() => {
-                            setEditing(null)
-                            setCreating(true)
-                            window.scrollTo(0, 0)
-                          }}
+                          onClick={() =>
+                            openChildView({
+                              view: 'add-student',
+                              settingsSection: 'students',
+                              student: '',
+                            })
+                          }
                         >
                           <UserRoundPlus size={22} aria-hidden="true" />
                         </button>
@@ -469,10 +474,10 @@ export function AdminConsole({
                       : 'Student unavailable'}
                   </p>
                 )}
-                {(creating || activeEditing) && (
+                {(initialCreateStudent || linkedStudent) && (
                   <StudentForm
-                    key={activeEditing?.studentId ?? (courseId || 'new')}
-                    student={activeEditing ?? null}
+                    key={linkedStudent?.studentId ?? (courseId || 'new')}
+                    student={linkedStudent ?? null}
                     teachers={board.teachers}
                     busy={busy || offline || (!!courseId && !courseName)}
                     ar={ar}
@@ -494,12 +499,7 @@ export function AdminConsole({
                           returnFromNewStudent()
                           return
                         }
-                        if (editingStudentId) {
-                          returnToStudent()
-                          return
-                        }
-                        setEditing(null)
-                        setCreating(false)
+                        returnFromEdit()
                       }
                     }}
                     cancel={() => {
@@ -507,13 +507,7 @@ export function AdminConsole({
                         returnFromNewStudent()
                         return
                       }
-                      if (editingStudentId) {
-                        returnToStudent()
-                        return
-                      }
-                      setEditing(null)
-                      setCreating(false)
-                      setError('')
+                      returnFromEdit()
                     }}
                   />
                 )}
@@ -628,11 +622,7 @@ export function AdminConsole({
                                   className="icon-button"
                                   aria-label={editLabel}
                                   title={editLabel}
-                                  onClick={() => {
-                                    setCreating(false)
-                                    setEditing(student)
-                                    window.scrollTo(0, 0)
-                                  }}
+                                  onClick={() => openChildView({ student: student.studentId })}
                                 >
                                   <Pencil size={18} aria-hidden="true" />
                                 </button>

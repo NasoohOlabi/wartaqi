@@ -418,15 +418,14 @@ test('read-only teacher opens all attendance charts and downloads or shares any 
     expect(box?.height).toBeGreaterThanOrEqual(44)
   }
   await page.screenshot({
-    path: `.artifacts/verification/attendance-charts-${testInfo.project.name}-en.png`,
+    path: testInfo.outputPath('attendance-charts-en.png'),
     fullPage: true,
   })
   const downloadEvent = page.waitForEvent('download')
   await page.getByRole('link', { name: 'Download chart 2 as PNG' }).click()
   const download = await downloadEvent
   expect(download.suggestedFilename()).toMatch(/\.png$/)
-  const path = `.artifacts/verification/group-attendance-${testInfo.project.name}.png`
-  await mkdir('.artifacts/verification', { recursive: true })
+  const path = testInfo.outputPath('group-attendance.png')
   await download.saveAs(path)
   const png = await readFile(path)
   expect(png.subarray(0, 8).toString('hex')).toBe('89504e470d0a1a0a')

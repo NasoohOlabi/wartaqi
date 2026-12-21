@@ -1,10 +1,12 @@
 use crate::access::Grant;
 use crate::ledger::{
-    InvalidData, VISIBLE_LEDGER_EVENT, decode_event, iso_datetime, js_trim, valid_uuid,
-    write_notebook_event,
+    InvalidData, NOTEBOOK_EVENT_PAYLOAD, VISIBLE_LEDGER_EVENT, decode_event, iso_datetime, js_trim,
+    valid_uuid, write_notebook_event,
 };
 use futures_util::TryStreamExt;
+use serde::Serialize;
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 use std::io::{BufWriter, Write};
 use tokio_postgres::{Row, Transaction};
 
@@ -12,7 +14,33 @@ type Error = Box<dyn std::error::Error + Send + Sync>;
 
 pub(crate) struct NotebookSlice {
     pub(crate) events: Vec<Value>,
-    pub(crate) focus: Value,
+    pub(crate) focus: NotebookFocus,
+}
+
+#[derive(Serialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub(crate) enum NotebookFocus {
+    Session {
+        recorded_enrollment_ids: Vec<String>,
+    },
+    Summary {
+        summary: crate::notebook_summary::Summary,
+    },
+    Register {
+        summary: crate::notebook_summary::Summary,
+    },
+    Student {
+        session_dates: BTreeMap<String, Vec<String>>,
+    },
+    Catalog,
+    History {
+        next_before: Option<String>,
+        reversed_ids: Vec<String>,
+    },
 }
 
 fn object(row: &Row) -> Value {
@@ -37,18 +65,24 @@ pub(crate) async fn notebook(
     }
 }
 
-pub(crate) async fn snapshot(
+pub(crate) async fn snapshot(tx: &Transaction<'_>, grant: &Grant) -> Result<Value, Error> {
+    collect_snapshot(tx, grant, SnapshotUse::Write, None).await
+}
+
+pub(crate) async fn append_scope(
     tx: &Transaction<'_>,
     grant: &Grant,
-    include_peer_dates: bool,
+    event_ids: &[&str],
 ) -> Result<Value, Error> {
-    collect_snapshot(tx, grant, include_peer_dates, SnapshotUse::Write).await
+    // Keep the roster lock order used by the legacy full-snapshot response.
+    // Only submitted IDs and correction targets can affect append validation.
+    collect_snapshot(tx, grant, SnapshotUse::Write, Some(event_ids)).await
 }
 
 // MCP read transactions use REPEATABLE READ. Locking every course and
 // enrollment would abort the whole report if an unrelated edit committed.
 pub(crate) async fn tool_snapshot(tx: &Transaction<'_>, grant: &Grant) -> Result<Value, Error> {
-    collect_snapshot(tx, grant, true, SnapshotUse::Tool).await
+    collect_snapshot(tx, grant, SnapshotUse::Tool, None).await
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -61,8 +95,8 @@ enum SnapshotUse {
 async fn collect_snapshot(
     tx: &Transaction<'_>,
     grant: &Grant,
-    include_peer_dates: bool,
     usage: SnapshotUse,
+    event_ids: Option<&[&str]>,
 ) -> Result<Value, Error> {
     let mut snapshot = json!({"teacher":grant.view()});
     let teacher_id = grant.id();
@@ -71,9 +105,15 @@ async fn collect_snapshot(
     } else {
         &[&teacher_id]
     };
-    for (name, shape, sql) in snapshot_queries(grant, usage) {
+    for (name, shape, sql) in snapshot_queries(grant, usage, event_ids.is_some()) {
+        let query_params: &[&(dyn tokio_postgres::types::ToSql + Sync)] = match (shape, &event_ids)
+        {
+            (Shape::Event, Some(ids)) if grant.is_admin() => &[ids],
+            (Shape::Event, Some(ids)) => &[&teacher_id, ids],
+            _ => params,
+        };
         let mut values = Vec::new();
-        read_rows(tx, &sql, params, |row| {
+        read_rows(tx, &sql, query_params, |row| {
             values.push(snapshot_value(row, shape)?);
             Ok(())
         })
@@ -81,7 +121,7 @@ async fn collect_snapshot(
         snapshot[name] = Value::Array(values);
     }
     // Internal write validation does not require session dates from outside the roster.
-    if include_peer_dates {
+    if event_ids.is_none() {
         let dates = crate::notebook_student::outside_roster_session_dates(tx, grant).await?;
         if !dates.is_empty() {
             snapshot["peerSessionDates"] = json!(dates);
@@ -140,7 +180,7 @@ async fn encode_snapshot(
     } else {
         &[&teacher_id]
     };
-    for (name, shape, sql) in snapshot_queries(grant, SnapshotUse::Stream) {
+    for (name, shape, sql) in snapshot_queries(grant, SnapshotUse::Stream, false) {
         write!(out, ",\"{name}\":[")?;
         if let (Shape::Event, Some(slice)) = (shape, &slice) {
             for (index, event) in slice.events.iter().enumerate() {
@@ -181,7 +221,11 @@ async fn encode_snapshot(
     Ok(())
 }
 
-fn snapshot_queries(grant: &Grant, usage: SnapshotUse) -> [(&'static str, Shape, String); 4] {
+fn snapshot_queries(
+    grant: &Grant,
+    usage: SnapshotUse,
+    restrict_events: bool,
+) -> [(&'static str, Shape, String); 4] {
     let admin = grant.is_admin();
     let lock = usage == SnapshotUse::Write;
     // Teacher access depends on the current assignment on each student row.
@@ -195,21 +239,18 @@ fn snapshot_queries(grant: &Grant, usage: SnapshotUse) -> [(&'static str, Shape,
         "SELECT jsonb_build_object('kind','student','studentId',s.id::text,'name',s.name,'group',s.group_name,'active',true,'firstName',COALESCE(s.first_name,s.name),'lastName',COALESCE(s.last_name,''),'whatsapp',s.whatsapp,'location',s.location,'birthYear',s.birth_year,'fatherName',s.father_name) FROM students s WHERE {scope} ORDER BY s.name,s.id{}",
         if lock_students { " FOR SHARE" } else { "" }
     );
-    let canonical_payload =
-        "wartaq_event_payload(e.payload, e.payload_packed, e.student_id, e.enrollment_id)";
-    let event_payload = if usage != SnapshotUse::Stream {
-        format!("{canonical_payload} AS payload")
+    let event_payload = if usage == SnapshotUse::Stream {
+        NOTEBOOK_EVENT_PAYLOAD
     } else {
-        format!(
-            "CASE WHEN e.payload_packed AND e.payload->'kind' = '\"attendance\"'::jsonb THEN NULL ELSE {canonical_payload} END AS payload,
-             CASE WHEN e.payload_packed THEN (e.payload->'date')::text END AS packed_date,
-             CASE WHEN e.payload_packed THEN e.enrollment_id::text END AS packed_enrollment,
-             CASE WHEN e.payload_packed THEN (e.payload->'status')::text END AS packed_status,
-             CASE WHEN e.payload_packed THEN e.student_id::text END AS packed_student"
-        )
+        "wartaq_event_payload(e.payload, e.payload_packed, e.student_id, e.enrollment_id) AS payload"
+    };
+    let event_filter = match (restrict_events, admin) {
+        (true, true) => " AND e.id = ANY($1::text[]::uuid[])",
+        (true, false) => " AND e.id = ANY($2::text[]::uuid[])",
+        (false, _) => "",
     };
     let events = format!(
-        "SELECT e.id::text AS id, e.actor::text AS actor, to_char(e.client_time AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS client_time, to_char(e.received_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS received_at, {event_payload} FROM events e JOIN students s ON s.id=e.student_id WHERE {scope} AND {VISIBLE_LEDGER_EVENT} ORDER BY e.sequence"
+        "SELECT e.id::text AS id, e.actor::text AS actor, to_char(e.client_time AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS client_time, to_char(e.received_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS received_at, {event_payload} FROM events e JOIN students s ON s.id=e.student_id WHERE {scope} AND {VISIBLE_LEDGER_EVENT}{event_filter} ORDER BY e.sequence"
     );
     let enrollments = format!(
         "SELECT jsonb_build_object('id',ce.id::text,'courseId',ce.course_id::text,'studentId',ce.student_id::text,'level',ce.level,'practical',{},'theory',{},'notes',{},'active',ce.active,'handbookReceived',ce.handbook_received,'teacherId',ce.teacher_id::text,'teacherName',(SELECT name FROM teachers WHERE id=ce.teacher_id),'gradeDecisions',{}) FROM course_enrollments ce JOIN students s ON s.id=ce.student_id WHERE {scope} ORDER BY ce.id{}",

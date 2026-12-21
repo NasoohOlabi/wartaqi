@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import { expect, test, type Page } from '@playwright/test'
 import { clickAccountAction } from './profileActions'
+import { expectIconOnlyAction } from './recordActions'
 import type { Status } from '../shared/ledger'
 
 test.use({ trace: 'off' })
@@ -120,6 +121,7 @@ async function openSummary(page: Page, course = mainCourse) {
 
 test('recorded dates and exact-day buckets stay independent of the student filters', async ({
   page,
+  hasTouch,
 }, testInfo) => {
   if (testInfo.project.name === 'mobile') await page.setViewportSize({ width: 320, height: 800 })
   await openSummary(page)
@@ -136,9 +138,26 @@ test('recorded dates and exact-day buckets stay independent of the student filte
   await expect(sessions.nth(11)).toContainText('Three or more in a row: 1')
 
   const weekdays = page.getByRole('region', { name: 'Attendance by weekday', exact: true })
-  await expect(weekdays.getByRole('heading', { level: 3 })).toHaveText(['Tuesday', 'Thursday'])
-  await expect(weekdays.getByRole('listitem').first().locator('dd')).toHaveText(['0.8', '8'])
-  await expect(weekdays.getByRole('listitem').last().locator('dd')).toHaveText(['1', '7'])
+  const tuesday = weekdays.getByRole('button', {
+    name: 'Tuesday · Average present: 0.8 · Sessions: 8',
+  })
+  await expect(weekdays.getByRole('button').last()).toHaveAccessibleName(
+    'Thursday · Average present: 1 · Sessions: 7',
+  )
+  await expect(tuesday).toContainText('Tue')
+  if (hasTouch) await tuesday.tap()
+  else await tuesday.hover()
+  const details = page.getByRole('dialog', { name: 'Tuesday' })
+  await expect(details).toBeInViewport()
+  await expect(details).toHaveAccessibleDescription('Average present: 0.8 · Sessions: 8')
+  if (hasTouch) await tuesday.tap()
+  else await weekdays.getByRole('heading').hover()
+  await expect(details).toBeHidden()
+  await tuesday.press('Enter')
+  await expect(details).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(details).toBeHidden()
+  await expect(tuesday).toBeFocused()
 
   const followUp = page.getByRole('region', { name: 'Regulars to follow up' })
   await expect(followUp.getByRole('button')).toHaveText(['Recently Missing'])
@@ -166,54 +185,98 @@ test('recorded dates and exact-day buckets stay independent of the student filte
 
   await clickAccountAction(page, 'العربية')
   const arabicWeekdays = page.getByRole('region', { name: 'الحضور حسب أيام الأسبوع', exact: true })
-  await expect(arabicWeekdays.getByRole('heading', { level: 3 })).toHaveText(['الثلاثاء', 'الخميس'])
-  await expect(arabicWeekdays.getByRole('listitem').first().locator('dd')).toHaveText(['٠٫٨', '٨'])
+  const arabicTuesday = arabicWeekdays.getByRole('button', { name: /^الثلاثاء ·/ })
+  await expect(arabicTuesday).toContainText('ثلا')
+  if (hasTouch) await arabicTuesday.tap()
+  else await arabicTuesday.press('Space')
+  const arabicDetails = page.getByRole('dialog', { name: 'الثلاثاء' })
+  await expect(arabicDetails).toBeInViewport()
+  await expect(arabicDetails).toHaveAccessibleDescription('متوسط الحضور: ٠٫٨ · الجلسات: ٨')
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
     await page.evaluate(() => innerWidth),
   )
 
   await page.goto(`/?page=app&view=notebook&tab=summary&course=${oneDayCourse}`)
-  await expect(arabicWeekdays.getByRole('heading', { level: 3 })).toHaveText(['الاثنين'])
-  await expect(arabicWeekdays.getByRole('listitem').first().locator('dd')).toHaveText(['٠', '١'])
+  await expect(arabicWeekdays.getByRole('button')).toHaveAccessibleName(
+    'الاثنين · متوسط الحضور: ٠ · الجلسات: ١',
+  )
 })
 
-test('exports totals, breakdown, and the complete distribution as PNGs', async ({ page }) => {
-  await openSummary(page)
+for (const ar of [false, true]) {
+  test(`exports totals, breakdown, and the complete distribution as PNGs (${ar ? 'ar' : 'en'})`, async ({
+    page,
+  }, testInfo) => {
+    if (testInfo.project.name === 'mobile') await page.setViewportSize({ width: 320, height: 800 })
+    if (ar) {
+      await page.addInitScript(() => localStorage.setItem('halaqa-language-preference', 'ar'))
+    }
+    await openSummary(page)
 
-  async function download(label: string, filename: string) {
-    const link = page.getByRole('link', { name: label })
-    const box = await link.boundingBox()
-    expect(box?.width).toBeGreaterThanOrEqual(44)
-    expect(box?.height).toBeGreaterThanOrEqual(44)
-    const pending = page.waitForEvent('download')
-    await link.click()
-    const file = await pending
-    expect(file.suggestedFilename()).toBe(filename)
-    const path = await file.path()
-    if (!path) throw new Error('Expected PNG download')
-    const bytes = await readFile(path)
-    expect(bytes.subarray(0, 8).toString('hex')).toBe('89504e470d0a1a0a')
-    return bytes
-  }
+    async function download(label: string, filename: string) {
+      const link = page.getByRole('link', { name: label })
+      await expectIconOnlyAction(link, label, 'download')
+      const pending = page.waitForEvent('download')
+      await link.click()
+      const file = await pending
+      expect(file.suggestedFilename()).toBe(filename)
+      const path = await file.path()
+      if (!path) throw new Error('Expected PNG download')
+      const bytes = await readFile(path)
+      expect(bytes.subarray(0, 8).toString('hex')).toBe('89504e470d0a1a0a')
+      return bytes
+    }
 
-  const totals = await download('Download attendance totals as PNG', 'attendance-totals.png')
-  await page.getByRole('button', { name: 'Breakdown', exact: true }).click()
-  const breakdown = await download(
-    'Download attendance breakdown as PNG',
-    'attendance-breakdown.png',
-  )
-  expect(totals.readUInt32BE(16)).toBeGreaterThan(1400)
-  expect(breakdown.readUInt32BE(16)).toBe(totals.readUInt32BE(16))
-  expect(breakdown.equals(totals)).toBe(false)
+    const totals = await download(
+      ar ? 'تنزيل إجمالي الحضور بصيغة PNG' : 'Download attendance totals as PNG',
+      'attendance-totals.png',
+    )
+    await page.getByRole('button', { name: ar ? 'التفصيل' : 'Breakdown', exact: true }).click()
+    const breakdown = await download(
+      ar ? 'تنزيل تفصيل الحضور بصيغة PNG' : 'Download attendance breakdown as PNG',
+      'attendance-breakdown.png',
+    )
+    expect(totals.readUInt32BE(16)).toBeGreaterThan(1400)
+    expect(breakdown.readUInt32BE(16)).toBe(totals.readUInt32BE(16))
+    for (const png of [totals, breakdown]) {
+      expect(png.readUInt32BE(20)).toBeLessThan(500)
+      // Check the 15 positions immediately above the same baseline in reading order.
+      const barColors = await page.evaluate(
+        async ({ encoded, ar }) => {
+          const image = new Image()
+          image.src = 'data:image/png;base64,' + encoded
+          await image.decode()
+          const canvas = document.createElement('canvas')
+          canvas.width = image.width
+          canvas.height = image.height
+          const context = canvas.getContext('2d')!
+          context.drawImage(image, 0, 0)
+          return Array.from({ length: 15 }, (_, index) => {
+            const x = 64 + (index + 0.5) * ((image.width - 100) / 15)
+            return Array.from(context.getImageData(ar ? image.width - x : x, 345, 1, 1).data)
+          })
+        },
+        { encoded: png.toString('base64'), ar },
+      )
+      expect(barColors.slice(0, 9)).toEqual(Array(9).fill([255, 255, 255, 255]))
+      if (png === totals) {
+        expect(barColors.slice(9)).toEqual(Array(6).fill([0, 123, 132, 255]))
+      } else {
+        expect(barColors[9]).toEqual([35, 132, 103, 255])
+        expect(barColors[10]).toEqual([50, 111, 189, 255])
+        expect(barColors.slice(9)).not.toContainEqual([255, 255, 255, 255])
+      }
+    }
 
-  const full = await download(
-    'Download attendance distribution as PNG',
-    'attendance-distribution.png',
-  )
-  await page.getByRole('button', { name: 'Days present: 0 · Students: 2' }).click()
-  const filtered = await download(
-    'Download attendance distribution as PNG',
-    'attendance-distribution.png',
-  )
-  expect(filtered.equals(full)).toBe(true)
-})
+    const distribution = ar
+      ? 'تنزيل توزيع الحضور بصيغة PNG'
+      : 'Download attendance distribution as PNG'
+    const full = await download(distribution, 'attendance-distribution.png')
+    await page
+      .getByRole('button', {
+        name: ar ? 'أيام الحضور: ٠ · عدد الطلاب: ٢' : 'Days present: 0 · Students: 2',
+      })
+      .click()
+    const filtered = await download(distribution, 'attendance-distribution.png')
+    expect(filtered.equals(full)).toBe(true)
+  })
+}

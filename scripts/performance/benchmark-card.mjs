@@ -1,6 +1,7 @@
 ﻿import { readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { renderReport, reportVersion } from './benchmark-report.mjs'
+import { staffTabCoverage } from './staff-tabs-metrics.mjs'
 
 const [label, baseline] = process.argv.slice(2)
 if (!/^[a-z0-9-]+$/.test(label ?? '') || (baseline && !/^[a-z0-9-]+$/.test(baseline)))
@@ -131,6 +132,7 @@ function measurements({ manifest, reports }) {
       : null,
     loadP95Ms: percentile(operations),
     loadSamples: operations.length,
+    staffTabs: reports['staff-tabs'] ?? null,
   }
 }
 function compare(a, b) {
@@ -161,6 +163,12 @@ const requiredReports = (current.manifest.stages ?? [])
 if (previous && requiredReports.some((name) => !current.reports[name] || !previous.reports[name]))
   reasons.push('missing workload reports')
 const old = previous ? measurements(previous) : null
+if (
+  old &&
+  JSON.stringify(stable(staffTabCoverage(metrics.staffTabs))) !==
+    JSON.stringify(stable(staffTabCoverage(old.staffTabs)))
+)
+  reasons.push('staff tab coverage')
 const deltas =
   old && !reasons.length
     ? Object.fromEntries(
@@ -215,6 +223,26 @@ const lines = [
   '',
   notes,
 ]
+if (metrics.staffTabs) {
+  const { activeStudents, summary, configurations } = metrics.staffTabs
+  const report = current.manifest.stages.find(({ name }) => name === 'staff-tabs').report
+  lines.push(
+    '',
+    '## Staff tab switching',
+    '',
+    `Administrator with ${activeStudents} synthetic students on desktop and Android portrait and landscape in English and Arabic. [Raw observations](${report}).`,
+    '',
+    '| Transition | Timed / attempted | p50 / p95 (ms) | Max movement (px) | Skeleton / loading / blank flashes | API reads | Nav slot changes |',
+    '| --- | ---: | ---: | ---: | ---: | ---: | ---: |',
+    ...summary.map(
+      (row) =>
+        `| ${row.transition} | ${row.timed} / ${row.attempted} | ${format(row.p50Ms)} / ${format(row.p95Ms)} | ${format(row.maxMovementPx)} | ${row.skeletonFlashes} / ${row.loadingFlashes} / ${row.blankFlashes} | ${row.reads} | ${row.navSlotChanges} |`,
+    ),
+    ...configurations.flatMap(({ device, language, error }) =>
+      error ? ['', `- ${device} ${language} failed. See the raw report.`] : [],
+    ),
+  )
+}
 if (previous) {
   lines.push('', `## Compared with ${baseline}`, '')
   if (reasons.length)

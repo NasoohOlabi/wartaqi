@@ -222,6 +222,7 @@ struct ConversationKey {
 }
 
 struct Approval {
+    language: Language,
     id: String,
     draft: Draft,
     expires: Instant,
@@ -308,7 +309,7 @@ impl<'a> Turn<'a> {
         id: &str,
         access: &BrowserAccess,
         position: chats::Position,
-    ) -> HttpResult<Draft> {
+    ) -> HttpResult<(Draft, Language)> {
         let mut state = self
             .memory
             .lock()
@@ -323,11 +324,11 @@ impl<'a> Turn<'a> {
             return Err(StatusCode::CONFLICT);
         }
         // Consume under the registry lock before dispatch.
-        Ok(state
+        let approval = state
             .approvals
             .remove(&self.key)
-            .ok_or(StatusCode::CONFLICT)?
-            .draft)
+            .ok_or(StatusCode::CONFLICT)?;
+        Ok((approval.draft, approval.language))
     }
 }
 
@@ -503,6 +504,7 @@ fn limit_management(app: &App, account: &str) -> HttpResult<()> {
 async fn handle_turn(app: &App, identity: &BrowserSession, input: Input) -> HttpResult<TurnOutput> {
     let turn = Turn::start(&app.memory, identity, input.conversation_id())?;
     let chat = chats::Chat::new(identity, input.conversation_id());
+    let chat_id = input.conversation_id().to_owned();
     let confirming = matches!(input, Input::Confirm { .. });
     let backend = backend::Browser::new(&app.pool, &app.origin, identity, confirming);
     match input {
@@ -514,6 +516,8 @@ async fn handle_turn(app: &App, identity: &BrowserSession, input: Input) -> Http
             ..
         } => {
             let question = question.trim();
+            let reference = wartaq_agent::student_reference(question, &app.origin);
+            let question = reference.as_deref().unwrap_or(question);
             let private = has_private_input(question);
             let (position, mut context) = {
                 let mut db = app.pool.get().await.map_err(unavailable)?;
@@ -567,6 +571,7 @@ async fn handle_turn(app: &App, identity: &BrowserSession, input: Input) -> Http
             let chat = if let Some(saved) = saved {
                 if let Some((id, draft, slot)) = pending {
                     turn.save(Approval {
+                        language,
                         id,
                         draft,
                         expires: Instant::now() + APPROVAL_LIFETIME,
@@ -587,13 +592,13 @@ async fn handle_turn(app: &App, identity: &BrowserSession, input: Input) -> Http
         }
         Input::Confirm {
             approval_id,
-            language,
+            language: _ui_language,
             revision,
             ..
         }
         | Input::Cancel {
             approval_id,
-            language,
+            language: _ui_language,
             revision,
             ..
         } => {
@@ -602,7 +607,7 @@ async fn handle_turn(app: &App, identity: &BrowserSession, input: Input) -> Http
                 .try_acquire()
                 .map_err(|_| StatusCode::TOO_MANY_REQUESTS)?;
             let mut db = app.pool.get().await.map_err(unavailable)?;
-            let tx = db.transaction().await.map_err(unavailable)?;
+            let mut tx = db.transaction().await.map_err(unavailable)?;
             let position = chat.begin_decision(&tx, revision).await.map_err(|status| {
                 if revision.is_none() && status == StatusCode::NOT_FOUND {
                     StatusCode::CONFLICT
@@ -610,7 +615,7 @@ async fn handle_turn(app: &App, identity: &BrowserSession, input: Input) -> Http
                     status
                 }
             })?;
-            let draft = turn.consume(&approval_id, &identity.access, position)?;
+            let (draft, language) = turn.consume(&approval_id, &identity.access, position)?;
             let text = if confirming {
                 app.agent
                     .confirm(&backend, draft, language)
@@ -622,11 +627,12 @@ async fn handle_turn(app: &App, identity: &BrowserSession, input: Input) -> Http
             backend.revalidate().await?;
             let message = chats::Message::display(chats::Kind::Answer, &text, language);
             let summary = chat.finish_decision(&tx, position, message).await?;
+            let feedback_id = quality::decision_feedback(&mut tx, &chat_id).await;
             tx.commit().await.map_err(unavailable)?;
             Ok(TurnOutput {
                 output: Output::Answer { text, html: None },
                 chat: Some(summary),
-                feedback_id: None,
+                feedback_id,
             })
         }
     }

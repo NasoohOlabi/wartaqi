@@ -6,6 +6,7 @@ import type { NotebookFocus } from './neon'
 import { useQueryState } from './queryState'
 import { useLanguage } from './useLanguage'
 import { useLedger } from './useLedger'
+import { useTransientRequestToast } from './useTransientRequestToast'
 
 import { openStaffChanges, StaffLedgerContext } from './staffReplicaContext'
 
@@ -13,17 +14,24 @@ export function StaffReplicaProvider({
   neon,
   cached,
   notebookView,
+  catalogOnly,
   focus,
   children,
 }: {
   neon: { userId: string; teacher: NeonTeacher }
   cached?: CachedAccess
   notebookView: boolean
+  catalogOnly: boolean
   focus?: NotebookFocus
   children: ReactNode
 }) {
   const [started, setStarted] = useState(notebookView)
-  const ledger = useLedger(neon, cached?.offline ?? false, started || notebookView, focus)
+  // Every notebook scope includes the catalog. Keep the last scope across pages
+  // that need only the course list or do not read notebook records.
+  const [lastFocus, setLastFocus] = useState(focus)
+  const requested = !notebookView || (catalogOnly && started) ? lastFocus : focus
+  if (JSON.stringify(lastFocus) !== JSON.stringify(requested)) setLastFocus(requested)
+  const ledger = useLedger(neon, cached?.offline ?? false, started || notebookView, requested)
   const { language, errorMessage } = useLanguage()
   const { add, close } = Toast.useToastManager()
   const { view } = useQueryState()
@@ -40,9 +48,13 @@ export function StaffReplicaProvider({
     ledger.error &&
     !ledger.pending.length &&
     !ledger.storageBlocked &&
+    !ledger.offlinePendingCount &&
+    !ledger.offlineExpired &&
     !ledger.invalidSnapshot
-      ? errorMessage(ledger.error)
+      ? ledger.error
       : ''
+  const transient = useTransientRequestToast(ledger.loaded ? errorTitle : '')
+  const persistentTitle = !transient && errorTitle ? errorMessage(errorTitle) : ''
 
   useEffect(() => {
     if (!showPending) return
@@ -82,11 +94,11 @@ export function StaffReplicaProvider({
   }, [add, close, language, needsReview, showPending])
 
   useEffect(() => {
-    if (!errorTitle) return
+    if (!persistentTitle) return
     const id = 'ledger-error'
-    add({ id, title: errorTitle, type: 'warning' })
+    add({ id, title: persistentTitle, type: 'warning', timeout: 0 })
     return () => close(id)
-  }, [add, close, errorTitle])
+  }, [add, close, persistentTitle])
 
   if (!started && (notebookView || ledger.offlinePendingCount > 0 || ledger.pending.length > 0))
     setStarted(true)

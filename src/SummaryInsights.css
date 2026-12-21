@@ -218,6 +218,7 @@
 .summary-chart-value {
   font-weight: 700;
   font-size: 0.875rem;
+  white-space: nowrap;
 }
 
 .summary-chart-label {
@@ -255,10 +256,10 @@
 }
 
 .summary-weekdays {
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(44px, 1fr));
+  gap: 0.25rem;
 }
 
-.summary-weekdays li,
 .summary-regulars li {
   display: grid;
   gap: 0.4rem;
@@ -267,37 +268,53 @@
   border-radius: 0.75rem;
 }
 
-.summary-weekdays h3,
 .summary-regular-name {
   font-weight: 650;
 }
 
-.summary-weekday-track {
-  block-size: 0.4rem;
-  border-radius: 99px;
-  background: var(--summary-track);
-  overflow: hidden;
+.summary-weekday-trigger {
+  display: grid;
+  justify-items: center;
+  grid-template-rows: auto 3.25rem auto;
+  gap: 0.25rem;
+  inline-size: 100%;
+  min-block-size: 44px;
+  border-radius: 0.5rem;
+  font-size: 0.75rem;
+  overflow-wrap: anywhere;
+  cursor: pointer;
 }
 
-.summary-weekday-track span {
-  display: block;
-  block-size: 100%;
-  border-radius: inherit;
+.summary-weekday-plot {
+  display: flex;
+  align-items: end;
+  inline-size: min(60%, 2.5rem);
+  border-block-end: 1px solid var(--summary-border);
+}
+
+.summary-weekday-plot span {
+  inline-size: 100%;
+  border-radius: 0.25rem 0.25rem 0 0;
+}
+
+.summary-weekday-popup {
+  max-inline-size: calc(100vw - 1rem);
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--dark-border, #cfdfdf);
+  border-radius: 0.5rem;
+  background: var(--dark-raised, #f7fbfb);
+  color: var(--dark-text, #163438);
+  font-size: 0.875rem;
 }
 
 .summary-analysis-card dl {
   font-size: 0.875rem;
 }
 
-.summary-weekdays dl > div,
 .summary-regulars dd {
   display: flex;
   flex-wrap: wrap;
   gap: 0.25rem 0.5rem;
-}
-
-.summary-weekdays dl > div {
-  justify-content: space-between;
 }
 
 .summary-regulars {

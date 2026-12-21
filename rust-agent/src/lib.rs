@@ -36,6 +36,9 @@ const MAX_QUESTION: usize = 1000;
 const WRITE_INTENT: &str = r"(?i)\b(mark|record|add|create|save|change|edit|update|remove|delete|enroll|correct|set)\b|سجّل|سجل|حط|أضف|اضف|أنشئ|انشئ|عدل|عدّل|صحح|غيّر|غير|احذف";
 
 fn requests_write(question: &str) -> bool {
+    if approval_status_question(question) {
+        return false;
+    }
     // “Record” and “سجل” also occur as nouns in attendance lookups.
     let Some(nouns) = schema::regex(
         r"(?i)\battendance\s+(?:records?|marks?)\b|\b(?:create|prepare|build) (?:a |an |the )?(?:(?:small|short|inline|html|attendance|student|session) )*(?:report|card|widget|chart|table|page)\b|(?:أرني|ارني|اعرض|عرض|شوف|بدي|ورجيني|فرجيني)\s+سجل\b|غير\s+(?:ال)?مسجّ?ل|لم\s+يُ?سجّ?ل|مُ?سَ?ج[َِّ]*ل",
@@ -43,6 +46,13 @@ fn requests_write(question: &str) -> bool {
         return false;
     };
     matches(WRITE_INTENT, &nouns.replace_all(question, " "))
+}
+
+fn approval_status_question(question: &str) -> bool {
+    matches(
+        r"(?i)^\s*(?:(?:did (?:i|you|we)|(?:has|have|was|were|is|are)\b|(?:can|could) you (?:check|tell me) (?:if|whether))[^!?؟\n]*\b(?:approv(?:e|ed)|confirm(?:ed)?|sav(?:e|ed)|submit(?:ted)?|apply|applied)\b|(?:هل\s+)?تمت?\s+(?:الموافقة|تأكيد|حفظ|اعتماد|تنفيذ|إرسال))",
+        question,
+    )
 }
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
@@ -491,7 +501,21 @@ impl Agent {
         // Reserve time to recheck the current tool scope after inference.
         let deadline = turn.deadline;
         turn.deadline = deadline - Duration::from_secs(2);
-        let reply = if boolean_matrix::request(question) {
+        let subject = intent::words(question);
+        let reply = if matches(
+            r"\bmerge\b.*\b(?:duplicate|students?|records?)\b|\b(?:duplicate|students?|records?)\b.*\bmerge\b|دمج.*(?:طلاب|طالب|سجل|مكرر)",
+            &subject,
+        ) {
+            Reply::Answer(lang.text(
+                "Wartaq cannot merge duplicate student records. You can review matching names and enrollment details in the records available to your account.",
+                "لا يمكن دمج سجلات الطلاب المكرّرة في وارتق. يمكنك مراجعة الأسماء المتشابهة وتفاصيل التسجيل في السجلات المتاحة لحسابك.",
+            ).into())
+        } else if approval_status_question(question) {
+            Reply::Answer(lang.text(
+                "Check the earlier reply for the result. Confirming sends the change, and the reply after confirmation tells you whether it was submitted, blocked, or needs checking in the record.",
+                "راجع الرد السابق لمعرفة النتيجة. يرسل التأكيد التغيير، ويوضح الرد بعد التأكيد ما إذا أُرسل أو تعذّر أو احتاج إلى التحقق من السجل.",
+            ).into())
+        } else if boolean_matrix::request(question) {
             next.attendance = None;
             let available: Vec<_> = catalog
                 .iter()
@@ -831,6 +855,40 @@ pub fn valid_question(question: &str) -> bool {
             .any(|ch| ch.is_control() && !matches!(ch, '\r' | '\n' | '\t'))
 }
 
+/// Turn a link to this site's student page into a record reference without fetching it.
+pub fn student_reference(question: &str, origin: &str) -> Option<String> {
+    if !valid_question(question) {
+        return None;
+    }
+    let origin = url::Url::parse(origin).ok()?.origin();
+    let mut found = false;
+    let mut words = Vec::new();
+    for word in question.split_whitespace() {
+        if word.starts_with("https://") || word.starts_with("http://") {
+            let url = url::Url::parse(word).ok()?;
+            if found
+                || url.origin() != origin
+                || url.path() != "/"
+                || !url.username().is_empty()
+                || url.password().is_some()
+                || url.fragment().is_some()
+            {
+                return None;
+            }
+            let mut ids = url.query_pairs().filter(|(key, _)| key == "student");
+            let id = ids.next()?.1.into_owned();
+            if !schema::uuid(&id) || ids.next().is_some() {
+                return None;
+            }
+            found = true;
+            words.push(id);
+        } else {
+            words.push(word.to_owned());
+        }
+    }
+    found.then(|| words.join(" "))
+}
+
 /// Detects private input that must be excluded from assistant processing and chat storage.
 pub fn has_private_input(question: &str) -> bool {
     if matches(
@@ -838,6 +896,12 @@ pub fn has_private_input(question: &str) -> bool {
         question,
     ) || matches(
         r"(?i)[\w.+-]+@[\w.-]+\.[a-z]{2,}|https?://|\bwww\.|\bt\.me/|\btg://",
+        question,
+    ) || matches(
+        r"(?im)^(?:whatsapp|واتساب): [+.\p{Nd} ()-]{6,40}$",
+        question,
+    ) || matches(
+        r"(?i)\b(?:verification code|sign[ -]in code|otp|رمز التحقق|رمز الدخول)\s*(?:[:=]|is\b|هو\b)?\s*\p{Nd}{4,8}\b",
         question,
     ) || matches(
         r"(?i)\b(?:sk[-_][a-z0-9_-]{12,}|(?:ghp|gho|ghs|github_pat)_[a-z0-9_]{12,}|AKIA[A-Z0-9]{16}|eyJ[a-z0-9_-]{6,}\.[a-z0-9_-]{6,}\.[a-z0-9_-]{6,})\b|\bbearer\s+\S+|(?:api[ _-]?key|access[ _-]?key)\s*[:=]\s*\S+|-----BEGIN [A-Z ]*PRIVATE KEY-----",
@@ -849,6 +913,11 @@ pub fn has_private_input(question: &str) -> bool {
     let mut masked = text.clone().into_bytes();
     for (start, end) in date_spans(&text) {
         masked[start..end].fill(b' ');
+    }
+    if let Some(uuid) = schema::regex(r"(?i)\b[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\b") {
+        for id in uuid.find_iter(&text) {
+            masked[id.range()].fill(b' ');
+        }
     }
     String::from_utf8(masked).is_ok_and(|text| matches(r"(?:\p{Nd}[\s()+-]*){8,}", &text))
 }
@@ -885,7 +954,13 @@ fn explicit_date(question: &str) -> Option<String> {
 }
 
 fn detect_language(question: &str, lang: Language) -> Language {
-    if matches(r"[\p{Arabic}&&\p{L}]{3}", question) {
+    // An Arabic name can appear inside an English question.
+    if matches(
+        r"(?i)^\s*(?:there (?:are|is)|are there|is there|how many|who|what|(?:can|could) you|please|show me|did (?:i|you|we)|i did)\b",
+        question,
+    ) {
+        Language::En
+    } else if matches(r"[\p{Arabic}&&\p{L}]{3}", question) {
         Language::Ar
     } else if matches(r"(?i)[a-z]{3}", question) {
         Language::En

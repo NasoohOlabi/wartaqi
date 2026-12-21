@@ -6,6 +6,13 @@ use tokio_postgres::{Row, Transaction};
 
 type Error = Box<dyn std::error::Error + Send + Sync>;
 pub(crate) const VISIBLE_LEDGER_EVENT: &str = "(e.payload->>'kind' = 'contact_receipt' AND e.payload = jsonb_build_object('kind', 'contact_receipt', 'fingerprint', e.payload->>'fingerprint') AND e.payload->>'fingerprint' ~ '^[a-f0-9]{64}$') IS NOT TRUE";
+pub(crate) const NOTEBOOK_EVENT_PAYLOAD: &str = r#"
+    CASE WHEN e.payload_packed AND e.payload->'kind' = '"attendance"'::jsonb THEN NULL
+         ELSE wartaq_event_payload(e.payload, e.payload_packed, e.student_id, e.enrollment_id) END AS payload,
+    CASE WHEN e.payload_packed THEN (e.payload->'date')::text END AS packed_date,
+    CASE WHEN e.payload_packed THEN e.enrollment_id::text END AS packed_enrollment,
+    CASE WHEN e.payload_packed THEN (e.payload->'status')::text END AS packed_status,
+    CASE WHEN e.payload_packed THEN e.student_id::text END AS packed_student"#;
 
 #[derive(Debug)]
 pub(crate) struct InvalidData;
@@ -277,7 +284,7 @@ impl<'a> PackedAttendance<'a> {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct PackedAttendanceEvent<'a> {
+pub(crate) struct PackedAttendanceEvent<'a> {
     actor: &'a str,
     client_time: &'a str,
     id: &'a str,
@@ -285,16 +292,71 @@ struct PackedAttendanceEvent<'a> {
     received_at: &'a str,
 }
 
-pub(crate) fn write_notebook_event(row: &Row, out: &mut impl Write) -> Result<(), Error> {
+#[derive(Serialize)]
+#[serde(untagged)]
+pub(crate) enum NotebookEvent<'a> {
+    Canonical(Value),
+    Packed(PackedAttendanceEvent<'a>),
+}
+
+pub(crate) struct NotebookAttendance<'a> {
+    pub(crate) student: &'a str,
+    pub(crate) enrollment: Option<&'a str>,
+    pub(crate) date: &'a str,
+    pub(crate) status: Option<&'a str>,
+}
+
+impl NotebookEvent<'_> {
+    pub(crate) fn id(&self) -> &str {
+        match self {
+            Self::Canonical(event) => event["id"].as_str().unwrap(),
+            Self::Packed(event) => event.id,
+        }
+    }
+
+    pub(crate) fn attendance(&self) -> Option<NotebookAttendance<'_>> {
+        match self {
+            Self::Packed(event) => Some(NotebookAttendance {
+                student: event.payload.student_id,
+                enrollment: Some(event.payload.enrollment_id),
+                date: event.payload.date,
+                status: event.payload.status,
+            }),
+            Self::Canonical(event) => {
+                let payload = &event["payload"];
+                (payload["kind"] == "attendance").then(|| NotebookAttendance {
+                    student: payload["studentId"].as_str().unwrap(),
+                    enrollment: payload["enrollmentId"].as_str(),
+                    date: payload["date"].as_str().unwrap(),
+                    status: payload["status"].as_str(),
+                })
+            }
+        }
+    }
+
+    pub(crate) fn into_value(self) -> Result<Value, serde_json::Error> {
+        match self {
+            Self::Canonical(event) => Ok(event),
+            Self::Packed(event) => serde_json::to_value(event),
+        }
+    }
+}
+
+pub(crate) fn notebook_event(row: &Row) -> Result<NotebookEvent<'_>, Error> {
     let event_id = row.try_get("id")?;
     let actor = row.try_get("actor")?;
     let client_time = row.try_get("client_time")?;
     let received_at = row.try_get("received_at")?;
     if let Some(raw) = row.try_get::<_, Option<Value>>("payload")? {
-        let event = canonical_event(event_id, actor, client_time, received_at, &raw)?;
-        serde_json::to_writer(out, &event)?;
+        Ok(NotebookEvent::Canonical(canonical_event(
+            event_id,
+            actor,
+            client_time,
+            received_at,
+            &raw,
+        )?))
     } else {
-        let event = PackedAttendanceEvent {
+        Ok(NotebookEvent::Packed(PackedAttendanceEvent {
             actor: canonical_actor(event_id, actor, client_time)?,
             client_time,
             id: event_id,
@@ -305,9 +367,12 @@ pub(crate) fn write_notebook_event(row: &Row, out: &mut impl Write) -> Result<()
                 row.try_get("packed_student")?,
             )?,
             received_at,
-        };
-        serde_json::to_writer(out, &event)?;
+        }))
     }
+}
+
+pub(crate) fn write_notebook_event(row: &Row, out: &mut impl Write) -> Result<(), Error> {
+    serde_json::to_writer(out, &notebook_event(row)?)?;
     Ok(())
 }
 

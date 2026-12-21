@@ -5,6 +5,11 @@ import type { Language } from './useLanguage'
 
 const copy = {
   en: {
+    cost: 'Estimated cost',
+    hit: 'Cache hit rate',
+    tracked: 'Cached / tracked input tokens',
+    avg: 'Tokens per metered request',
+    note: 'Estimate in USD at standard short-context rates. Input without cache data uses the full input rate. Actual charges can vary by mode and context length.',
     title: 'OpenAI token usage',
     period: 'Last 7 days · Damascus time',
     scope:
@@ -24,6 +29,11 @@ const copy = {
     telegram: 'Telegram',
   },
   ar: {
+    cost: 'التكلفة التقديرية',
+    hit: 'نسبة الاستفادة من التخزين المؤقت',
+    tracked: 'رموز الإدخال المخزّنة مؤقتًا / المتتبّعة',
+    avg: 'متوسط الرموز لكل طلب مقاس',
+    note: 'تقدير بالدولار وفق الأسعار القياسية للسياق القصير. تُحسب رموز الإدخال التي لا تتوفر لها بيانات التخزين المؤقت بالسعر الكامل. قد تختلف التكلفة الفعلية حسب الوضع وطول السياق.',
     title: 'استخدام رموز OpenAI',
     period: 'آخر ٧ أيام · بتوقيت دمشق',
     scope:
@@ -44,6 +54,26 @@ const copy = {
   },
 }
 
+// Standard short-context USD per million tokens, https://developers.openai.com/api/docs/pricing
+const rates = new Map([
+  ['gpt-6-luna', [0.1, 0.01, 0.5]],
+  ['gpt-6.1-terra', [1, 0.05, 5]],
+  ['gpt-6.2-sol', [2, 0.1, 10]],
+  ['gpt-6.2-astra', [8, 0.4, 40]],
+  ['gpt-6.3-astra', [8, 0.4, 40]],
+])
+function estimate(row: AssistantUsage) {
+  if (!row.meteredRequests) return 0
+  const rate = rates.get(row.model)
+  if (!rate) return NaN
+  const [input, cached, output] = rate
+  return (
+    ((row.inputTokens - row.cachedTokens) * input +
+      row.cachedTokens * cached +
+      row.outputTokens * output) /
+    1e6
+  )
+}
 function emptyCounts() {
   return { requests: 0, meteredRequests: 0, inputTokens: 0, outputTokens: 0, reasoningTokens: 0 }
 }
@@ -83,11 +113,17 @@ export function AssistantTokenUsage({
       return [day.toISOString().slice(0, 10), emptyCounts()] as const
     }),
   )
+  let cost = 0
+  let hits = 0
+  let tracked = 0
   const totals = emptyCounts()
   const breakdown = new Map<string, Counts & Pick<AssistantUsage, 'channel' | 'model'>>()
   for (const row of usage) {
     const day = days.get(row.date)
     if (!day) continue
+    cost += estimate(row)
+    hits += row.cachedTokens
+    tracked += row.cacheTrackedTokens
     addCounts(day, row)
     addCounts(totals, row)
     const key = `${row.channel}:${row.model}`
@@ -95,6 +131,13 @@ export function AssistantTokenUsage({
     addCounts(group, row)
     breakdown.set(key, group)
   }
+  const tokens = totals.inputTokens + totals.outputTokens
+  const percent = new Intl.NumberFormat(language, { style: 'percent', maximumFractionDigits: 1 })
+  const usd = new Intl.NumberFormat('en-US', {
+    style: 'currency',
+    currency: 'USD',
+    maximumFractionDigits: 4,
+  })
   const maximum = Math.max(
     1,
     ...[...days.values()].map(({ inputTokens, outputTokens }) =>
@@ -121,8 +164,41 @@ export function AssistantTokenUsage({
           <p>{labels.period}</p>
         </div>
       </header>
-      <p>{labels.scope}</p>
+
       <dl className="assistant-token-totals">
+        <div>
+          <dt>{labels.cost}</dt>
+          <dd>
+            <bdi dir="ltr">
+              {totals.meteredRequests && Number.isFinite(cost)
+                ? cost > 0 && cost < 0.0001
+                  ? '<$0.0001'
+                  : usd.format(cost)
+                : '—'}
+            </bdi>
+          </dd>
+        </div>
+        <div>
+          <dt>{labels.hit}</dt>
+          <dd>{tracked ? percent.format(hits / tracked) : '—'}</dd>
+          {tracked > 0 && <progress aria-hidden="true" max={tracked} value={hits} />}
+        </div>
+        <div>
+          <dt>{labels.tracked}</dt>
+          <dd>
+            <bdi dir="ltr">
+              {number.format(hits)} / {number.format(tracked)}
+            </bdi>
+          </dd>
+        </div>
+        <div>
+          <dt>{labels.avg}</dt>
+          <dd>
+            {totals.meteredRequests
+              ? number.format(Math.round(tokens / totals.meteredRequests))
+              : '—'}
+          </dd>
+        </div>
         <div>
           <dt>{labels.tokens}</dt>
           <dd>
@@ -142,55 +218,62 @@ export function AssistantTokenUsage({
           </dd>
         </div>
       </dl>
-      <p>{labels.reasoningNote}</p>
+      <p>{labels.note}</p>
       {totals.requests === 0 ? (
         <p className="assistant-token-empty" role="status">
           {labels.empty}
         </p>
       ) : (
         <>
-          <table className="assistant-token-daily">
-            <caption className="sr-only">{labels.daily}</caption>
-            <thead>
-              <tr>
-                <th scope="col">{labels.date}</th>
-                <th scope="col" className="assistant-token-in">
-                  {labels.input}
-                </th>
-                <th scope="col" className="assistant-token-out">
-                  {labels.output}
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {[...days].map(([day, counts]) => (
-                <tr key={day}>
-                  <th scope="row">
-                    <time dateTime={day}>{date.format(new Date(day))}</time>
+          <details className="assistant-token-breakdown">
+            <summary>
+              {labels.daily}
+              <ChevronDown size={16} aria-hidden="true" />
+            </summary>
+            <p>{labels.reasoningNote}</p>
+            <table className="assistant-token-daily">
+              <caption className="sr-only">{labels.daily}</caption>
+              <thead>
+                <tr>
+                  <th scope="col">{labels.date}</th>
+                  <th scope="col" className="assistant-token-in">
+                    {labels.input}
                   </th>
-                  <td className="assistant-token-in">
-                    <bdi>{number.format(counts.inputTokens)}</bdi>
-                    <progress aria-hidden="true" max={maximum} value={counts.inputTokens} />
+                  <th scope="col" className="assistant-token-out">
+                    {labels.output}
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {[...days].map(([day, counts]) => (
+                  <tr key={day}>
+                    <th scope="row">
+                      <time dateTime={day}>{date.format(new Date(day))}</time>
+                    </th>
+                    <td className="assistant-token-in">
+                      <bdi>{number.format(counts.inputTokens)}</bdi>
+                      <progress aria-hidden="true" max={maximum} value={counts.inputTokens} />
+                    </td>
+                    <td className="assistant-token-out">
+                      <bdi>{number.format(counts.outputTokens)}</bdi>
+                      <progress aria-hidden="true" max={maximum} value={counts.outputTokens} />
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+              <tfoot>
+                <tr>
+                  <th scope="row">{labels.total}</th>
+                  <td>
+                    <bdi>{number.format(totals.inputTokens)}</bdi>
                   </td>
-                  <td className="assistant-token-out">
-                    <bdi>{number.format(counts.outputTokens)}</bdi>
-                    <progress aria-hidden="true" max={maximum} value={counts.outputTokens} />
+                  <td>
+                    <bdi>{number.format(totals.outputTokens)}</bdi>
                   </td>
                 </tr>
-              ))}
-            </tbody>
-            <tfoot>
-              <tr>
-                <th scope="row">{labels.total}</th>
-                <td>
-                  <bdi>{number.format(totals.inputTokens)}</bdi>
-                </td>
-                <td>
-                  <bdi>{number.format(totals.outputTokens)}</bdi>
-                </td>
-              </tr>
-            </tfoot>
-          </table>
+              </tfoot>
+            </table>
+          </details>
           <details className="assistant-token-breakdown">
             <summary>
               {labels.breakdown}
@@ -223,6 +306,7 @@ export function AssistantTokenUsage({
           </details>
         </>
       )}
+      <p>{labels.scope}</p>
     </section>
   )
 }

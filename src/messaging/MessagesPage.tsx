@@ -14,6 +14,7 @@ import {
 } from 'lucide-react'
 import {
   useCallback,
+  useContext,
   useEffect,
   useId,
   useMemo,
@@ -29,12 +30,15 @@ import {
   openChildView,
   returnToParent,
   setQuery,
+  useCoursePreference,
   useQueryState,
 } from '../queryState'
 import { subscribeWorkspaceChanges } from '../syncStream'
 import { useLanguage, type Language } from '../useLanguage'
 import { WorkspaceNavigation, type WorkspaceBack } from '../WorkspaceNavigation'
 import { WorkspacePageHeader } from '../WorkspacePageHeader'
+import { StaffLedgerContext } from '../staffReplicaContext'
+import { deferPwaReload } from '../pwa'
 import {
   accessDenied,
   readConversation,
@@ -55,6 +59,7 @@ import type {
 import type { Draft } from './draft'
 import { InboxAssistant } from './InboxAssistant'
 import { PushPreferences } from './PushPreferences'
+import { watchChatViewport } from './useChatViewport'
 import './messages.css'
 
 type ChatData<Value> = { kind: 'loading' | 'failed' | 'denied' } | { kind: 'ready'; value: Value }
@@ -100,6 +105,12 @@ export default function MessagesPage({
   const { language, t } = useLanguage()
   const ar = language === 'ar'
   const { messageCourse, messageGroup, messagePeer, messageView, q } = useQueryState()
+  const ledger = useContext(StaffLedgerContext)
+  const preference = useCoursePreference(
+    ledger ? userId : undefined,
+    !!ledger?.loaded,
+    ledger?.courses ?? [],
+  )
   const selection = useMemo<ConversationKey | null>(
     () =>
       messagePeer
@@ -136,29 +147,14 @@ export default function MessagesPage({
     onClick: () => returnToParent(messagesInbox),
   }
 
+  useEffect(() => deferPwaReload(), [])
+
   useEffect(() => {
-    const viewport = window.visualViewport
     const element = workspace.current
     const site = element?.closest<HTMLElement>('.wartaq-site')
-    if (!chatOpen || !viewport || !element || !site) return
+    if (!chatOpen || !element || !site) return
     const phone = window.matchMedia('(max-width: 700px)')
-    function resize() {
-      if (!element || !viewport || !site) return
-      const keyboard =
-        phone.matches && viewport.scale === 1 && window.innerHeight - viewport.height > 100
-      element.toggleAttribute('data-chat-keyboard', keyboard)
-      if (keyboard) site.style.setProperty('--chat-viewport-height', `${viewport.height}px`)
-      else site.style.removeProperty('--chat-viewport-height')
-    }
-    resize()
-    viewport.addEventListener('resize', resize)
-    window.addEventListener('resize', resize)
-    return () => {
-      viewport.removeEventListener('resize', resize)
-      window.removeEventListener('resize', resize)
-      element.removeAttribute('data-chat-keyboard')
-      site.style.removeProperty('--chat-viewport-height')
-    }
+    return watchChatViewport(element, site, () => phone.matches)
   }, [chatOpen])
 
   return (
@@ -166,7 +162,9 @@ export default function MessagesPage({
       <WorkspaceNavigation
         administrator={role === 'administrator'}
         student={role === 'student'}
-        offline={cached?.offline}
+        offline={cached?.offline || ledger?.offline}
+        defaultCourse={preference.defaultCourse || undefined}
+        deferUpdate={Boolean(cached || localDraft)}
         profile={profile}
         leave={signOut}
         back={!chatOpen && (selection || newChat) ? back : undefined}

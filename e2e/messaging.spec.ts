@@ -6,6 +6,8 @@ import { type ChatMessage, pollDraftSchema } from '../src/messaging/contracts'
 import { expectMobileBack } from './headerLayout'
 import { chatFixture } from './assistantHistory'
 import { mockSyntheticNotebook } from './syntheticNotebook'
+import { expectIconOnlyAction } from './recordActions'
+import { expectComposerAboveKeyboard, mockChatViewport } from './chatViewport'
 
 const userId = 'c03e5f91-8ad1-407c-a12d-8a3d8afc2e09'
 const studentId = 'f7d8a359-cc44-4c28-9c52-5cc6d0960762'
@@ -1149,18 +1151,25 @@ test('notification opt-in and opt-out follow the user action', async ({ page }) 
   expect(fixture.pushActions).toEqual(['subscribe', 'unsubscribe'])
 })
 
-test('Arabic chat deep link stays within the page at the project width', async ({ page }) => {
+test('Arabic chat deep link stays within the page at the project width', async ({
+  page,
+  isMobile,
+}) => {
+  if (isMobile) await mockChatViewport(page)
   await page.addInitScript(() => localStorage.setItem('halaqa-language-preference', 'ar'))
   await mockMessaging(page)
   await page.goto(room)
   await expect(page.locator('html')).toHaveAttribute('dir', 'rtl')
   await expect(page.getByRole('heading', { name: groupTitle })).toBeVisible()
-  await expect(page.getByRole('textbox', { name: 'الرسالة' })).toBeVisible()
+  const field = page.getByRole('textbox', { name: 'الرسالة' })
+  await expect(field).toBeVisible()
   const send = page.getByRole('button', { name: 'إرسال', exact: true })
-  await expect(send).toBeVisible()
-  const box = await send.boundingBox()
-  expect(box?.width).toBeGreaterThanOrEqual(44)
-  expect(box?.height).toBeGreaterThanOrEqual(44)
+  await expectIconOnlyAction(send, 'إرسال', 'send-horizontal')
+  if (isMobile) {
+    await field.fill('مسودة رسالة')
+    await expectComposerAboveKeyboard(page, field, send)
+    await expect(field).toHaveValue('مسودة رسالة')
+  }
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(
     true,
   )
