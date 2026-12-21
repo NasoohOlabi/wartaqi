@@ -3772,3 +3772,9 @@ All 30 production-image outage cases passed on synthetic Chromium phone fixtures
 For ranks 1–5, 7, 10 and 26, added matched memory and staff-tab workloads, parallel outage checks with isolated cases, report validation and worker cleanup. Added Rust advisory checks, accessible-name lint, a live asset verifier, incremental TypeScript caches and Windows verification instructions.
 
 Both the three-worker audit and its independent validator passed 30 of 30 phone cases. The navigation workload completed in English and Arabic on desktop, portrait and landscape. All 25 Node checks passed. Warm TypeScript checks fell from 1.48 to 0.14 seconds in five isolated runs. The Docker lab was stopped and volumes preserved. CI and production behavior remain to be checked.
+
+### 2026-12-21 Asia/Damascus — Integrated verification of the first 26 ports
+
+Merged the updated mobile badge layout from main, preserving both histories. All 48 available offline browser cases passed, with two database-backed browser checks skipped. The asset verifier passed against the pre-deployment site. One full run switched sections before the update appeared. The test now explicitly waits for activation and an enabled roster refresh control. Twelve desktop and mobile reruns passed with those preconditions.
+
+Across three paired synthetic runs per CPU quota, median idle web RSS fell from 56,364 to 14,148 KiB at one CPU and from 116,556 to 15,416 KiB at eight CPUs. All 144 comparisons matched. The lab containers were removed without deleting volumes. The benchmarks use cached builds and do not establish Railway memory use or provider delivery.

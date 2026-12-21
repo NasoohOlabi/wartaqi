@@ -169,6 +169,10 @@ test('a ready build waits for a section switch and preserves course and Back', a
     await expect(page.locator('html')).toHaveAttribute('data-worker-changed', 'true', {
       timeout: 15000,
     })
+    // clients.claim() can change the controller before activate's waitUntil settles.
+    await expect
+      .poll(() => page.evaluate(() => navigator.serviceWorker.controller?.state))
+      .toBe('activated')
     await expect(version).toHaveAttribute('content', deployment.initialVersion)
     await expect(note).toHaveValue('Keep this draft through worker activation.')
     await page.getByRole('button', { name: 'Save note', exact: true }).click()
@@ -184,6 +188,7 @@ test('a ready build waits for a section switch and preserves course and Back', a
         url.searchParams.get('view') === 'notebook' && url.searchParams.get('tab') === 'roster',
     )
     await expect(page.locator('.roster-students-table')).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Refresh', exact: true })).toBeEnabled()
     const nav = page.getByRole('navigation', { name: 'Main navigation' })
     await nav.getByRole('button', { name: 'Attendance', exact: true }).click()
     await expect(version).toHaveAttribute('content', deployment.nextVersion)
