@@ -1,7 +1,6 @@
 import { Toast } from '@base-ui/react/toast'
 import './course-sections.css'
 import { WorkspaceBackButton } from './WorkspaceBackButton'
-import type { WorkspaceBack } from './WorkspaceNavigation'
 import { WorkspacePageHeader } from './WorkspacePageHeader'
 import { RowActions } from './RowActions'
 import { formatLevel } from './levelFormat'
@@ -521,7 +520,6 @@ export function CoursePageHeader({
   current: 'students' | 'groups' | 'grades' | 'history'
   actions?: React.ReactNode
 }) {
-  const { settingsSection } = useQueryState()
   const section = {
     students: ar
       ? '\u0625\u062f\u0627\u0631\u0629 \u0627\u0644\u0637\u0644\u0627\u0628'
@@ -535,7 +533,7 @@ export function CoursePageHeader({
   const back = courseListBack(ar)
   return (
     <WorkspacePageHeader
-      parent={<CourseBackButton back={back} iconOnly={settingsSection === 'hub'} />}
+      parent={<WorkspaceBackButton {...back} />}
       title={
         <>
           <bdi>{course.name}</bdi>
@@ -547,16 +545,6 @@ export function CoursePageHeader({
     >
       <CourseSections courseId={course.id} ar={ar} current={current} />
     </WorkspacePageHeader>
-  )
-}
-
-function CourseBackButton({ back, iconOnly }: { back: WorkspaceBack; iconOnly: boolean }) {
-  return iconOnly ? (
-    <WorkspaceBackButton {...back} />
-  ) : (
-    <button className="secondary workspace-page-back" onClick={back.onClick}>
-      {back.label}
-    </button>
   )
 }
 
@@ -945,7 +933,7 @@ export function Courses({
       {(query.courseView === 'create' || (query.courseView === 'edit' && course)) && (
         <>
           <WorkspacePageHeader
-            parent={<CourseBackButton back={back} iconOnly={settingsShortcut} />}
+            parent={<WorkspaceBackButton {...back} />}
             title={
               query.courseView === 'create'
                 ? ar
@@ -978,7 +966,7 @@ export function Courses({
               ? '\u0627\u0644\u062f\u0648\u0631\u0629 \u063a\u064a\u0631 \u0645\u062a\u0627\u062d\u0629'
               : 'Course unavailable'
           }
-          parent={<CourseBackButton back={back} iconOnly={settingsShortcut} />}
+          parent={<WorkspaceBackButton {...back} />}
         />
       )}
       {course && query.courseView === 'groups' && (
