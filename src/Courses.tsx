@@ -7,6 +7,7 @@ import { formatLevel } from './levelFormat'
 import { TableControls, TableHeader, TableToolbar } from './DataTable'
 import { useDataTable } from './useDataTable'
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { pointerIntersection } from '@dnd-kit/collision'
 import { Accessibility } from '@dnd-kit/dom'
 import {
@@ -18,7 +19,15 @@ import {
   useDragOperation,
 } from '@dnd-kit/react'
 import { useAdminBoardReplica } from './useRoleReplica'
-import { ArrowRightLeft, Download, GripVertical, Pencil, Plus, Save } from 'lucide-react'
+import {
+  ArrowRightLeft,
+  ChevronDown,
+  Download,
+  GripVertical,
+  Pencil,
+  Plus,
+  Save,
+} from 'lucide-react'
 import {
   accountProfileLabel,
   enrollmentAssignmentSchema,
@@ -33,6 +42,7 @@ import { applyGradeChanges, gradeValuesSchema, type GradeValues } from '../share
 import { gradeAcceptedEvent, gradeScope, queueGradeEdit, useGradeQueue } from './gradeSync'
 import type { CachedAccess } from './offlineAccess'
 import { CourseExportDialog } from './CourseExportDialog'
+import { CourseSwipeRow } from './CourseSwipeRow'
 import { newEditVersion } from './accountRequest'
 import { request } from './neon'
 import { useLanguage } from './useLanguage'
@@ -49,6 +59,21 @@ import { studentDisplayNames } from './studentDisplayName'
 type Board = ReturnType<typeof neonAdminBoardSchema.parse>
 
 type Draft = { id?: string; teacherId?: string }
+type SwipeAction = 'book' | 'level' | 'teacher'
+
+const mobileCourseRoster = '(max-width: 700px)'
+
+function useMobileCourseRoster() {
+  const [mobile, setMobile] = useState(() => window.matchMedia(mobileCourseRoster).matches)
+  useEffect(() => {
+    const media = window.matchMedia(mobileCourseRoster)
+    const update = () => setMobile(media.matches)
+    update()
+    media.addEventListener('change', update)
+    return () => media.removeEventListener('change', update)
+  }, [])
+  return mobile
+}
 
 type GroupMoveMember = {
   name: string
@@ -336,12 +361,16 @@ function CourseLevelEditor({
   ar,
   disabled,
   save,
+  triggerRef,
+  iconOnly = false,
 }: {
   entry: Enrollment
   name: string
   ar: boolean
   disabled: boolean
   save: (value: Extract<EnrollmentAssignment, { kind: 'level' }>) => void
+  triggerRef?: React.Ref<HTMLButtonElement>
+  iconOnly?: boolean
 }) {
   const [original, setOriginal] = useState<{ level: string }>()
   const dialog = useRef<HTMLDialogElement>(null)
@@ -352,16 +381,21 @@ function CourseLevelEditor({
   return (
     <>
       <button
+        ref={triggerRef}
         type="button"
-        className="secondary inline-flex min-h-11 min-w-11 max-w-full items-center gap-1 px-2 text-start"
+        className={
+          iconOnly
+            ? 'icon-button'
+            : 'secondary inline-flex min-h-11 min-w-11 max-w-full items-center gap-1 px-2 text-start'
+        }
         title={editLabel}
         aria-label={`${editLabel}: ${name}`}
         aria-haspopup="dialog"
         disabled={disabled}
         onClick={() => setOriginal({ level: entry.level })}
       >
-        <bdi>{formatLevel(entry.level) || '—'}</bdi>
-        <Pencil size={14} className="shrink-0" aria-hidden="true" />
+        {!iconOnly && <bdi>{formatLevel(entry.level) || '—'}</bdi>}
+        <Pencil size={iconOnly ? 18 : 14} className="shrink-0" aria-hidden="true" />
       </button>
       {original && (
         <dialog
@@ -574,12 +608,18 @@ export function Courses({
   }, [offline])
   const [drafts, setDrafts] = useState<Record<string, Draft>>({})
   const [error, setError] = useState('')
-  const { add: addToast } = Toast.useToastManager()
+  const { add: addToast, close: closeToast } = Toast.useToastManager()
   const [busy, setBusy] = useState(false)
   const [selected, setSelected] = useState<Record<string, string[]>>({})
   const [bulkTeacher, setBulkTeacher] = useState('unchanged')
   const [failedSaves, setFailedSaves] = useState<Record<string, () => void>>({})
   const [pendingMembership, setPendingMembership] = useState<Record<string, boolean>>({})
+  const mobileRoster = useMobileCourseRoster()
+  const [expandedStudent, setExpandedStudent] = useState<string>()
+  const [swipeAction, setSwipeAction] = useState<SwipeAction>('book')
+  const [dismissedTutorial, setDismissedTutorial] = useState<string>()
+  const swipeLevelTrigger = useRef<HTMLButtonElement>(null)
+  const swipeTeacherTrigger = useRef<HTMLSelectElement>(null)
   const writeQueue = useRef<Promise<void>>(Promise.resolve())
   const readbackQueue = useRef<Promise<void>>(Promise.resolve())
   const pendingSaves = useRef(0)
@@ -592,6 +632,7 @@ export function Courses({
       refreshOnly?: boolean
       membership?: { key: string; active: boolean }
       edit?: ReturnType<typeof newEditVersion>
+      undo?: () => void
     },
   ) {
     const { refreshOnly = false, membership } = options ?? {}
@@ -624,7 +665,21 @@ export function Courses({
         if (!(await refreshAfterWrite()) && saveKey)
           throw new Error('Could not refresh student changes')
         onSuccess?.()
-        addToast({ id: 'course-saved', type: 'success', title: ar ? 'تم الحفظ' : 'Saved' })
+        addToast({
+          id: 'course-saved',
+          type: 'success',
+          title: ar ? 'تم الحفظ' : 'Saved',
+          actionProps: options?.undo
+            ? {
+                children: ar ? 'تراجع' : 'Undo',
+                onClick: () => {
+                  if (offlineRef.current || pendingSaves.current) return
+                  closeToast('course-saved')
+                  options.undo?.()
+                },
+              }
+            : undefined,
+        })
         return true
       } catch (cause) {
         if (saveKey)
@@ -635,6 +690,7 @@ export function Courses({
                 refreshOnly: writeSucceeded,
                 membership,
                 edit,
+                undo: options?.undo,
               }),
           }))
         else setError(cause instanceof Error ? cause.message : 'Save failed')
@@ -769,6 +825,393 @@ export function Courses({
     return entry ? [entry.id] : []
   })
   const retries = Object.values(failedSaves)
+  const swipeLabels: Record<SwipeAction, string> = {
+    book: ar ? 'تسجيل استلام الكتاب' : 'Mark handbook received',
+    level: ar ? 'تعديل مستوى الدورة' : 'Edit course level',
+    teacher: ar ? 'تعيين معلّم' : 'Assign teacher',
+  }
+
+  function renderStudentRoster(course: Course) {
+    const regionLabel = ar ? 'طلاب الدورة' : 'Course students'
+    const levelLabel = ar ? 'مستوى الدورة' : 'Course level'
+    const teacherLabel = ar ? 'المعلم' : 'Teacher'
+    const enrolledLabel = ar ? 'مسجل' : 'Enrolled'
+    const handbookLabel = ar ? 'استلم الكتاب' : 'Handbook received'
+    const noTeacher = ar ? 'بلا معلم' : 'No teacher'
+    const rightLabel = ar ? 'تسجيل الطالب' : 'Enroll student'
+    const pickerLabel = ar ? 'إجراء السحب لليسار' : 'Left swipe action'
+    const entries = new Map(courseEntries.map((item) => [item.studentId, item]))
+    const canSwipeLeft = (entry?: Enrollment) =>
+      swipeAction === 'teacher' ||
+      (Boolean(entry) && (swipeAction === 'level' || !entry?.handbookReceived))
+    const tutorialStudent =
+      mobileRoster && !offline && dismissedTutorial !== course.id && !query.q
+        ? membershipTable.rows.find((student) => {
+            const entry = entries.get(student.studentId)
+            return !entry?.active || canSwipeLeft(entry)
+          })?.studentId
+        : undefined
+    const rows = membershipTable.rows.map((student) => {
+      const entry = entries.get(student.studentId)
+      const draftKey = `${course.id}:${student.studentId}`
+      const storedDraft = drafts[draftKey]
+      const draft = {
+        id: storedDraft?.id ?? entry?.id ?? '',
+        teacherId: storedDraft?.teacherId ?? entry?.teacherId ?? '',
+      }
+      const name = studentLabel(student)
+      const level = formatLevel(entry?.level ?? student.group) || '—'
+      const active = pendingMembership[draftKey] ?? entry?.active ?? false
+      const expanded = expandedStudent === draftKey
+      const canWrite = !busy && !offline
+      const clearTeacherDraft = (value: string) => {
+        setDrafts((current) => {
+          const stored = current[draftKey]
+          if (!stored || stored.teacherId !== value) return current
+          const next = { ...stored }
+          delete next.teacherId
+          return { ...current, [draftKey]: next }
+        })
+      }
+      const saveMembership = (active: boolean) => {
+        if (!active && entry)
+          setSelected((current) => ({
+            ...current,
+            [course.id]: (current[course.id] ?? []).filter((id) => id !== entry.id),
+          }))
+        const id = draft.id || crypto.randomUUID()
+        if (!entry)
+          setDrafts((current) => ({
+            ...current,
+            [draftKey]: { ...current[draftKey], id },
+          }))
+        void submit(
+          entry ? '/api/admin/enrollments/assignment' : '/api/admin/enrollments/membership',
+          entry
+            ? { kind: 'edit', courseId: course.id, id, active }
+            : {
+                id,
+                courseId: course.id,
+                studentId: student.studentId,
+                teacherId: draft.teacherId || null,
+                active,
+              },
+          entry ? undefined : () => clearTeacherDraft(draft.teacherId),
+          `membership:${draftKey}`,
+          { membership: { key: draftKey, active } },
+        )
+      }
+      const saveHandbook = (handbookReceived: boolean) => {
+        if (entry)
+          void submit(
+            '/api/admin/enrollments/handbook',
+            { id: entry.id, handbookReceived },
+            undefined,
+            `handbook:${draftKey}`,
+          )
+      }
+      const studentLink = (label: string) => (
+        <a
+          className="course-name-link"
+          href={`?${new URLSearchParams({ page: 'app', view: 'student', student: student.studentId, course: course.id, courseView: 'students' })}`}
+          onClick={(event) => {
+            event.preventDefault()
+            openChildView({ view: 'student', student: student.studentId })
+          }}
+        >
+          <bdi>{label}</bdi>
+        </a>
+      )
+      const selection = query.studentMode === 'groups' && entry?.active && (
+        <input
+          type="checkbox"
+          aria-label={`${ar ? 'تحديد' : 'Select'}: ${name}`}
+          checked={selectedIds.includes(entry.id)}
+          onChange={(event) => {
+            const checked = event.target.checked
+            setSelected((current) => {
+              const ids = current[course.id] ?? []
+              return {
+                ...current,
+                [course.id]: checked ? [...ids, entry.id] : ids.filter((id) => id !== entry.id),
+              }
+            })
+          }}
+        />
+      )
+      const levelEditor = entry && (
+        <CourseLevelEditor
+          key={entry.id}
+          entry={entry}
+          name={name}
+          ar={ar}
+          disabled={!canWrite}
+          iconOnly={mobileRoster}
+          triggerRef={mobileRoster && expanded ? swipeLevelTrigger : undefined}
+          save={(value) => {
+            const path = '/api/admin/enrollments/assignment'
+            const key = `level:${draftKey}`
+            // The level endpoint compares the saved value before applying the inverse edit.
+            void submit(path, value, undefined, key, {
+              undo: mobileRoster
+                ? () =>
+                    void submit(
+                      path,
+                      { ...value, originalLevel: value.level, level: value.originalLevel },
+                      undefined,
+                      key,
+                    )
+                : undefined,
+            })
+          }}
+        />
+      )
+      const teacherSelect = (
+        <select
+          ref={mobileRoster && expanded ? swipeTeacherTrigger : undefined}
+          aria-label={`${teacherLabel}: ${name}`}
+          value={draft.teacherId}
+          disabled={offline || (busy && !entry)}
+          onChange={(event) => {
+            const teacherId = event.target.value
+            setDrafts((current) => ({
+              ...current,
+              [draftKey]: { ...current[draftKey], teacherId },
+            }))
+            if (entry)
+              void submit(
+                '/api/admin/enrollments/assignment',
+                { kind: 'edit', courseId: course.id, id: entry.id, teacherId: teacherId || null },
+                () => clearTeacherDraft(teacherId),
+                `teacher:${draftKey}`,
+              )
+          }}
+        >
+          <option value="">{noTeacher}</option>
+          {board?.teachers.map((teacher) => (
+            <option key={teacher.teacherId} value={teacher.teacherId}>
+              {teacher.name}
+            </option>
+          ))}
+        </select>
+      )
+      const membershipSwitch = (
+        <input
+          type="checkbox"
+          role="switch"
+          aria-label={`${enrolledLabel}: ${name}`}
+          checked={active}
+          disabled={!canWrite}
+          onChange={(event) => saveMembership(event.target.checked)}
+        />
+      )
+      const handbookCheckbox = (
+        <input
+          type="checkbox"
+          aria-label={`${handbookLabel}: ${name}`}
+          checked={entry?.handbookReceived ?? false}
+          disabled={!canWrite || !entry}
+          onChange={(event) => saveHandbook(event.target.checked)}
+        />
+      )
+
+      if (mobileRoster) {
+        const teacherName = draft.teacherId
+          ? (board?.teachers.find((teacher) => teacher.teacherId === draft.teacherId)?.name ??
+            entry?.teacherName ??
+            '—')
+          : noTeacher
+        const toggle = () => {
+          setDismissedTutorial(course.id)
+          setExpandedStudent(expanded ? undefined : draftKey)
+        }
+        const runLeft = () => {
+          setDismissedTutorial(course.id)
+          if (swipeAction === 'book') {
+            saveHandbook(true)
+            return
+          }
+          flushSync(() => setExpandedStudent(draftKey))
+          if (swipeAction === 'level') {
+            swipeLevelTrigger.current?.focus()
+            swipeLevelTrigger.current?.click()
+            return
+          }
+          const select = swipeTeacherTrigger.current
+          select?.focus()
+          try {
+            select?.showPicker?.()
+          } catch {
+            // The focused select remains available when the browser restricts opening its picker.
+          }
+        }
+        return (
+          <CourseSwipeRow
+            key={draftKey}
+            expanded={expanded}
+            onToggle={toggle}
+            onRight={
+              canWrite && !active
+                ? () => {
+                    setDismissedTutorial(course.id)
+                    saveMembership(true)
+                  }
+                : undefined
+            }
+            onLeft={canWrite && canSwipeLeft(entry) ? runLeft : undefined}
+            rightLabel={rightLabel}
+            leftLabel={swipeLabels[swipeAction]}
+            tutorial={student.studentId === tutorialStudent}
+            details={
+              <div className="course-mobile-details">
+                {studentLink(ar ? 'فتح معلومات الطالب' : 'Open student')}
+                {showIdentityColumns && (
+                  <dl className="course-mobile-identity">
+                    <div>
+                      <dt>{ar ? 'اسم الأب' : 'Father’s name'}</dt>
+                      <dd>
+                        <bdi>{student.fatherName || '—'}</bdi>
+                      </dd>
+                    </div>
+                    <div>
+                      <dt>{ar ? 'سنة الميلاد' : 'Birth year'}</dt>
+                      <dd>
+                        <bdi>{student.birthYear ?? '—'}</bdi>
+                      </dd>
+                    </div>
+                  </dl>
+                )}
+                <div className="course-mobile-field">
+                  <span>{levelLabel}</span>
+                  <div className="course-mobile-level">
+                    <bdi>{level}</bdi>
+                    {levelEditor}
+                  </div>
+                </div>
+                <label className="course-mobile-teacher">
+                  {teacherLabel}
+                  {teacherSelect}
+                </label>
+                <label className="course-mobile-field">
+                  {enrolledLabel}
+                  {membershipSwitch}
+                </label>
+                <label className="course-mobile-field">
+                  {handbookLabel}
+                  {handbookCheckbox}
+                </label>
+                {selection && (
+                  <label className="course-mobile-field">
+                    {ar ? 'تحديد للمجموعة' : 'Select for group'}
+                    {selection}
+                  </label>
+                )}
+              </div>
+            }
+          >
+            <span className="course-mobile-summary">
+              <bdi className="course-mobile-name">{student.name}</bdi>
+              <span className="course-mobile-meta">
+                <span>
+                  {teacherLabel} <bdi>{teacherName}</bdi>
+                </span>
+                <span>
+                  {levelLabel} <bdi>{level}</bdi>
+                </span>
+              </span>
+              <span className="course-mobile-status" data-enrolled={active}>
+                {active ? enrolledLabel : ar ? 'غير مسجل' : 'Not enrolled'}
+              </span>
+              <ChevronDown
+                size={20}
+                className="course-mobile-chevron"
+                aria-hidden="true"
+                data-expanded={expanded}
+              />
+            </span>
+          </CourseSwipeRow>
+        )
+      }
+
+      return (
+        <tr key={student.studentId}>
+          <td data-label={ar ? 'الاسم الأول' : 'First name'}>
+            {selection ? (
+              <div className="course-student-check course-student-name">
+                {selection}
+                {studentLink(student.firstName)}
+              </div>
+            ) : (
+              studentLink(student.firstName)
+            )}
+          </td>
+          <td dir="auto" data-label={ar ? 'اسم العائلة' : 'Last name'}>
+            {student.lastName || '—'}
+          </td>
+          {showIdentityColumns && (
+            <>
+              <td data-label={ar ? 'اسم الأب' : 'Father’s name'}>
+                <bdi>{student.fatherName || '—'}</bdi>
+              </td>
+              <td data-label={ar ? 'سنة الميلاد' : 'Birth year'}>
+                <bdi>{student.birthYear ?? '—'}</bdi>
+              </td>
+            </>
+          )}
+          {query.studentMode !== 'books' && (
+            <>
+              <td data-label={levelLabel}>{levelEditor ?? <bdi>{level}</bdi>}</td>
+              <td className="course-student-teacher" data-label={teacherLabel}>
+                {teacherSelect}
+              </td>
+            </>
+          )}
+          <td data-label={enrolledLabel}>{membershipSwitch}</td>
+          {query.studentMode !== 'groups' && (
+            <td data-label={handbookLabel}>
+              <label className="inline-flex size-11 items-center justify-center align-middle">
+                {handbookCheckbox}
+              </label>
+            </td>
+          )}
+        </tr>
+      )
+    })
+
+    return mobileRoster ? (
+      <>
+        <label className="course-mobile-swipe-picker">
+          {pickerLabel}
+          <select
+            aria-label={pickerLabel}
+            value={swipeAction}
+            onChange={(event) => {
+              setDismissedTutorial(course.id)
+              setSwipeAction(event.target.value as SwipeAction)
+            }}
+          >
+            {Object.entries(swipeLabels).map(([value, label]) => (
+              <option key={value} value={value}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <div className="course-mobile-roster" role="region" aria-label={regionLabel}>
+          {rows}
+        </div>
+      </>
+    ) : (
+      <div className="role-table-scroll" role="region" aria-label={regionLabel} tabIndex={0}>
+        <table
+          className={`mobile-record-table role-table course-students-table course-students-${query.studentMode}`}
+        >
+          <TableHeader model={membershipTable} />
+          <tbody>{rows}</tbody>
+        </table>
+      </div>
+    )
+  }
   return (
     <section className="panel space-y-5">
       {!query.courseView && (
@@ -1122,223 +1565,7 @@ export function Courses({
                   )}
                 </div>
               )}
-              <div
-                className="role-table-scroll"
-                role="region"
-                aria-label={ar ? 'طلاب الدورة' : 'Course students'}
-                tabIndex={0}
-              >
-                <table
-                  className={`mobile-record-table role-table course-students-table course-students-${query.studentMode}`}
-                >
-                  <TableHeader model={membershipTable} />
-                  <tbody>
-                    {membershipTable.rows.map((student) => {
-                      const entry = courseEntries.find(
-                        (item) => item.studentId === student.studentId,
-                      )
-                      const draftKey = `${course.id}:${student.studentId}`
-                      const storedDraft = drafts[draftKey]
-                      const draft = {
-                        id: storedDraft?.id ?? entry?.id ?? '',
-                        teacherId: storedDraft?.teacherId ?? entry?.teacherId ?? '',
-                      }
-                      const clearTeacherDraft = (value: string) => {
-                        setDrafts((current) => {
-                          const stored = current[draftKey]
-                          if (!stored || stored.teacherId !== value) return current
-                          const next = { ...stored }
-                          delete next.teacherId
-                          return { ...current, [draftKey]: next }
-                        })
-                      }
-                      const saveMembership = (active: boolean) => {
-                        if (!active && entry)
-                          setSelected((current) => ({
-                            ...current,
-                            [course.id]: (current[course.id] ?? []).filter((id) => id !== entry.id),
-                          }))
-                        const id = draft.id || crypto.randomUUID()
-                        if (!entry)
-                          setDrafts((current) => ({
-                            ...current,
-                            [draftKey]: { ...current[draftKey], id },
-                          }))
-                        void submit(
-                          entry
-                            ? '/api/admin/enrollments/assignment'
-                            : '/api/admin/enrollments/membership',
-                          entry
-                            ? { kind: 'edit', courseId: course.id, id, active }
-                            : {
-                                id,
-                                courseId: course.id,
-                                studentId: student.studentId,
-                                teacherId: draft.teacherId || null,
-                                active,
-                              },
-                          entry ? undefined : () => clearTeacherDraft(draft.teacherId),
-                          `membership:${draftKey}`,
-                          { membership: { key: draftKey, active } },
-                        )
-                      }
-                      return (
-                        <tr key={student.studentId}>
-                          <td data-label={ar ? 'الاسم الأول' : 'First name'}>
-                            {query.studentMode === 'groups' && entry?.active ? (
-                              <div className="course-student-check course-student-name">
-                                <input
-                                  type="checkbox"
-                                  aria-label={`${ar ? 'تحديد' : 'Select'}: ${studentLabel(student)}`}
-                                  checked={selectedIds.includes(entry.id)}
-                                  onChange={(event) => {
-                                    const checked = event.target.checked
-                                    setSelected((current) => {
-                                      const ids = current[course.id] ?? []
-                                      return {
-                                        ...current,
-                                        [course.id]: checked
-                                          ? [...ids, entry.id]
-                                          : ids.filter((id) => id !== entry.id),
-                                      }
-                                    })
-                                  }}
-                                />
-                                <a
-                                  className="course-name-link"
-                                  href={`?${new URLSearchParams({ page: 'app', view: 'student', student: student.studentId, course: course.id, courseView: 'students' })}`}
-                                  onClick={(event) => {
-                                    event.preventDefault()
-                                    openChildView({ view: 'student', student: student.studentId })
-                                  }}
-                                >
-                                  <bdi>{student.firstName}</bdi>
-                                </a>
-                              </div>
-                            ) : (
-                              <a
-                                className="course-name-link"
-                                href={`?${new URLSearchParams({ page: 'app', view: 'student', student: student.studentId, course: course.id, courseView: 'students' })}`}
-                                onClick={(event) => {
-                                  event.preventDefault()
-                                  openChildView({ view: 'student', student: student.studentId })
-                                }}
-                              >
-                                <bdi>{student.firstName}</bdi>
-                              </a>
-                            )}
-                          </td>
-                          <td dir="auto" data-label={ar ? 'اسم العائلة' : 'Last name'}>
-                            {student.lastName || '—'}
-                          </td>
-                          {showIdentityColumns && (
-                            <>
-                              <td data-label={ar ? 'اسم الأب' : 'Father’s name'}>
-                                <bdi>{student.fatherName || '—'}</bdi>
-                              </td>
-                              <td data-label={ar ? 'سنة الميلاد' : 'Birth year'}>
-                                <bdi>{student.birthYear ?? '—'}</bdi>
-                              </td>
-                            </>
-                          )}
-                          {query.studentMode !== 'books' && (
-                            <td data-label={ar ? 'مستوى الدورة' : 'Course level'}>
-                              {entry ? (
-                                <CourseLevelEditor
-                                  key={entry.id}
-                                  entry={entry}
-                                  name={studentLabel(student)}
-                                  ar={ar}
-                                  disabled={offline || busy}
-                                  save={(value) =>
-                                    void submit(
-                                      '/api/admin/enrollments/assignment',
-                                      value,
-                                      undefined,
-                                      `level:${draftKey}`,
-                                    )
-                                  }
-                                />
-                              ) : (
-                                <bdi>{formatLevel(student.group) || '—'}</bdi>
-                              )}
-                            </td>
-                          )}
-                          {query.studentMode !== 'books' && (
-                            <td
-                              className="course-student-teacher"
-                              data-label={ar ? 'المعلم' : 'Teacher'}
-                            >
-                              <select
-                                aria-label={`${ar ? 'المعلم' : 'Teacher'}: ${studentLabel(student)}`}
-                                value={draft.teacherId}
-                                disabled={offline || (busy && !entry)}
-                                onChange={(event) => {
-                                  const teacherId = event.target.value
-                                  setDrafts((current) => ({
-                                    ...current,
-                                    [draftKey]: { ...current[draftKey], teacherId },
-                                  }))
-                                  if (entry)
-                                    void submit(
-                                      '/api/admin/enrollments/assignment',
-                                      {
-                                        kind: 'edit',
-                                        courseId: course.id,
-                                        id: entry.id,
-                                        teacherId: teacherId || null,
-                                      },
-                                      () => clearTeacherDraft(teacherId),
-                                      `teacher:${draftKey}`,
-                                    )
-                                }}
-                              >
-                                <option value="">{ar ? 'بلا معلم' : 'No teacher'}</option>
-                                {board?.teachers.map((teacher) => (
-                                  <option key={teacher.teacherId} value={teacher.teacherId}>
-                                    {teacher.name}
-                                  </option>
-                                ))}
-                              </select>
-                            </td>
-                          )}
-                          <td data-label={ar ? 'مسجل' : 'Enrolled'}>
-                            <input
-                              type="checkbox"
-                              role="switch"
-                              aria-label={`${ar ? 'مسجل' : 'Enrolled'}: ${studentLabel(student)}`}
-                              checked={pendingMembership[draftKey] ?? entry?.active ?? false}
-                              disabled={busy || offline}
-                              onChange={(event) => saveMembership(event.target.checked)}
-                            />
-                          </td>
-                          {query.studentMode !== 'groups' && (
-                            <td data-label={ar ? 'استلم الكتاب' : 'Handbook received'}>
-                              <label className="inline-flex size-11 items-center justify-center align-middle">
-                                <input
-                                  type="checkbox"
-                                  aria-label={`${ar ? 'استلم الكتاب' : 'Handbook received'}: ${studentLabel(student)}`}
-                                  checked={entry?.handbookReceived ?? false}
-                                  disabled={busy || offline || !entry}
-                                  onChange={(event) =>
-                                    entry &&
-                                    void submit(
-                                      '/api/admin/enrollments/handbook',
-                                      { id: entry.id, handbookReceived: event.target.checked },
-                                      undefined,
-                                      `handbook:${draftKey}`,
-                                    )
-                                  }
-                                />
-                              </label>
-                            </td>
-                          )}
-                        </tr>
-                      )
-                    })}
-                  </tbody>
-                </table>
-              </div>
+              {renderStudentRoster(course)}
             </>
           )}
           {query.courseView === 'grades' && board && (

@@ -33,6 +33,30 @@ const courseB = '30000000-0000-4000-8000-000000000002'
 const enrollA = '40000000-0000-4000-8000-000000000001'
 const enrollB = '40000000-0000-4000-8000-000000000002'
 
+function courseStudentHeader(page: Page, name: string) {
+  return page
+    .getByRole('button')
+    .and(page.locator('.course-swipe-header'))
+    .filter({ hasText: name })
+}
+
+async function openCourseStudent(page: Page, name = 'Synthetic Student') {
+  if ((page.viewportSize()?.width ?? Infinity) > 700) return
+  const header = courseStudentHeader(page, name)
+  await expect(header).toBeVisible()
+  if ((await header.getAttribute('aria-expanded')) === 'false') await header.click()
+  await expect(header).toHaveAttribute('aria-expanded', 'true')
+}
+
+function courseStudentLevel(page: Page, name = 'Synthetic Student', ar = false) {
+  const editor = page.getByRole('button', {
+    name: `${ar ? 'تعديل مستوى الدورة' : 'Edit course level'}: ${name}`,
+  })
+  return (page.viewportSize()?.width ?? Infinity) <= 700
+    ? editor.locator('..').locator(':scope > bdi')
+    : editor
+}
+
 async function selectCourse(page: Page, name: string) {
   await page.locator('.workspace-course-switcher summary').click()
   await page.locator('.workspace-course-menu').getByRole('button', { name, exact: true }).click()
@@ -690,8 +714,10 @@ test('course sections and Settings keep their place in the workspace', async ({
   await expect(students).toHaveAttribute('aria-current', 'page')
   const frame = await main.boundingBox()
   await search.fill('Synthetic')
-  const studentLink = page.getByRole('link', { name: 'Synthetic', exact: true })
-  await expect(studentLink).toHaveCSS('text-decoration-line', 'underline')
+  await openCourseStudent(page)
+  const studentLink = page.getByRole('link').and(page.locator(`a[href*="student=${studentId}"]`))
+  if (testInfo.project.name !== 'mobile')
+    await expect(studentLink).toHaveCSS('text-decoration-line', 'underline')
   await studentLink.click()
   await expect(nav.getByRole('button', { name: 'Courses' })).toHaveAttribute('aria-current', 'page')
   await page.getByRole('button', { name: 'General info', exact: true }).click()
@@ -847,7 +873,8 @@ test('student profiles explain missing enrollment and open general information',
 test('course assignment sends a second edit while readback is slow', async ({ page }) => {
   const { assignments, holdNextNotebook, savedToast } = await setupCourses(page)
   await page.goto(`/?page=app&view=courses&courseView=students&course=${courseA}`)
-  const teacher = page.getByLabel('Teacher: Synthetic Student')
+  await openCourseStudent(page)
+  const teacher = page.getByRole('combobox', { name: 'Teacher: Synthetic Student' })
   await expect(teacher).toHaveValue('')
 
   const readback = holdNextNotebook()
@@ -864,6 +891,7 @@ test('course assignment sends a second edit while readback is slow', async ({ pa
 
   await expect(savedToast).toBeVisible()
   await page.reload()
+  await openCourseStudent(page)
   await expect(teacher).toHaveValue('')
 })
 
@@ -1306,31 +1334,40 @@ test('course enrollment and same-day attendance stay separate', async ({ page },
     .click()
   await expect(page.getByRole('button', { name: 'All courses' })).toBeVisible()
   await page.getByRole('searchbox', { name: 'Find a student' }).fill('Nw Student')
-  const newRow = page.getByRole('row').filter({ hasText: 'New' })
-  await expect(newRow.locator('td').nth(2)).toHaveText('A')
+  const newHeader = courseStudentHeader(page, 'New Student')
+  const newLevel = page.getByRole('row').filter({ hasText: 'New' }).locator('td').nth(2)
+  const mobile = testInfo.project.name === 'mobile'
+  if (mobile) await expect(newHeader.locator('.course-mobile-meta')).toContainText('Course level A')
+  else await expect(newLevel).toHaveText('A')
   await page.getByRole('searchbox', { name: 'Find a student' }).fill('Synthetic')
   await page.getByRole('searchbox', { name: 'Find a student' }).fill('New')
-  await expect(newRow.locator('td').nth(2)).toHaveText('A')
-  await newRow.getByLabel('Teacher: New Student').selectOption(teacherId)
+  await openCourseStudent(page, 'New Student')
+  if (!mobile) await expect(newLevel).toHaveText('A')
+  await page.getByRole('combobox', { name: 'Teacher: New Student' }).selectOption(teacherId)
+  const newMembership = page.getByRole('switch', { name: /: New Student$/ })
   const membershipHeading = page.getByRole('heading', { name: /Manage students/ })
   const headingTop = () =>
     membershipHeading.evaluate((heading) => heading.getBoundingClientRect().top + window.scrollY)
   const beforeSave = await headingTop()
-  await newRow.getByRole('switch').click()
+  await newMembership.click()
   await expect.poll(() => enrollments.length).toBe(3)
   expect(enrollments[2].teacherId).toBe(teacherId)
+  expect(enrollments[2].level).toBe('A')
   await expect(savedToast).toHaveText('Saved')
   await expect(page.locator('[data-slot="toast-viewport"]')).toHaveCSS('position', 'fixed')
   expect(await headingTop()).toBeCloseTo(beforeSave)
+  await page.mouse.move(1, 1)
   await page.clock.fastForward(4_000)
   await expect(savedToast).toBeHidden()
   await page.reload()
-  await expect(newRow.locator('td').nth(2)).toHaveText('A')
-  await newRow.getByRole('switch').click()
+  await openCourseStudent(page, 'New Student')
+  await expect(courseStudentLevel(page, 'New Student')).toHaveText('A')
+  await newMembership.click()
   await expect.poll(() => enrollments[2].active).toBe(false)
   await clickAccountAction(page, 'العربية')
   if (testInfo.project.name === 'mobile') await page.setViewportSize({ width: 320, height: 844 })
-  await newRow.getByRole('switch').click()
+  await openCourseStudent(page, 'New Student')
+  await newMembership.click()
   await expect.poll(() => enrollments[2].active).toBe(true)
   await expect(savedToast).toHaveText('تم الحفظ')
   await expect(savedToast).toBeInViewport({ ratio: 1 })
@@ -1347,6 +1384,7 @@ test('course enrollment and same-day attendance stay separate', async ({ page },
   if (testInfo.project.name === 'mobile') {
     for (const width of [320, 390, 430]) {
       await page.setViewportSize({ width, height: 844 })
+      await openCourseStudent(page, 'New Student')
       const table = page.getByRole('region', { name: 'Course students' })
       expect(await table.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(
         true,
@@ -1354,7 +1392,7 @@ test('course enrollment and same-day attendance stay separate', async ({ page },
       expect(
         await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
       ).toBe(true)
-      const box = await newRow.getByRole('switch').boundingBox()
+      const box = await newMembership.locator('..').boundingBox()
       expect(box?.width).toBeGreaterThanOrEqual(44)
       expect(box?.height).toBeGreaterThanOrEqual(44)
       await page.screenshot({
@@ -1419,30 +1457,39 @@ test('course enrollment and same-day attendance stay separate', async ({ page },
     .filter({ hasText: 'Course A' })
     .getByRole('button', { name: 'Edit', exact: true })
     .click()
+  await openCourseStudent(page)
   const handbook = page.getByRole('checkbox', { name: 'Handbook received: Synthetic Student' })
   const handbookTarget = handbook.locator('..')
   await expect(handbook).toHaveCSS('width', '20px')
   await expect(handbook).toHaveCSS('height', '20px')
   await expect(handbook).toHaveCSS('cursor', 'pointer')
-  await expect(handbookTarget).toHaveCSS('width', '44px')
-  await expect(handbookTarget).toHaveCSS('height', '44px')
-  await expect(handbookTarget).toHaveCSS('cursor', 'pointer')
+  if (mobile) {
+    expect((await handbookTarget.boundingBox())?.height).toBeGreaterThanOrEqual(44)
+  } else {
+    await expect(handbookTarget).toHaveCSS('width', '44px')
+    await expect(handbookTarget).toHaveCSS('height', '44px')
+    await expect(handbookTarget).toHaveCSS('cursor', 'pointer')
+  }
+  await openCourseStudent(page, 'Quick Student')
   await expect(
     page.getByRole('checkbox', { name: 'Handbook received: Quick Student' }),
   ).toBeDisabled()
+  await openCourseStudent(page)
   await expect(handbook).not.toBeChecked()
-  await handbookTarget.click({ position: { x: 4, y: 4 } })
+  if (mobile) await handbook.tap()
+  else await handbookTarget.click({ position: { x: 4, y: 4 } })
   await expect(handbook).toBeChecked()
   await page.reload()
+  await openCourseStudent(page)
   await expect(handbook).toBeChecked()
   await handbook.scrollIntoViewIfNeeded()
   await page.screenshot({
     path: `.artifacts/verification/handbook-${testInfo.project.name}.png`,
     fullPage: true,
   })
-  const syntheticRow = page.getByRole('row').filter({ hasText: 'Synthetic' })
-  await expect(syntheticRow.locator('td').nth(2)).toHaveText('\u2014')
-  await page.getByLabel('Teacher: Synthetic Student').selectOption(teacherId)
+  await expect(courseStudentLevel(page)).toHaveText('\u2014')
+  const teacher = page.getByRole('combobox', { name: 'Teacher: Synthetic Student' })
+  await teacher.selectOption(teacherId)
   await expect.poll(() => enrollments[0].teacherId).toBe(teacherId)
   await coursesNavigation.click()
   await page
@@ -1450,16 +1497,18 @@ test('course enrollment and same-day attendance stay separate', async ({ page },
     .filter({ hasText: 'Course B' })
     .getByRole('button', { name: 'Edit', exact: true })
     .click()
-  await expect(page.getByLabel('Handbook received: Synthetic Student')).not.toBeChecked()
-  await expect(syntheticRow.locator('td').nth(2)).toHaveText('Advanced')
+  await openCourseStudent(page)
+  await expect(handbook).not.toBeChecked()
+  await expect(courseStudentLevel(page)).toHaveText('Advanced')
   await coursesNavigation.click()
   await page
     .getByRole('row')
     .filter({ hasText: 'Course A' })
     .getByRole('button', { name: 'Edit', exact: true })
     .click()
-  await expect(syntheticRow.locator('td').nth(2)).toHaveText('\u2014')
-  await expect(page.getByLabel('Teacher: Synthetic Student')).toHaveValue(teacherId)
+  await openCourseStudent(page)
+  await expect(courseStudentLevel(page)).toHaveText('\u2014')
+  await expect(teacher).toHaveValue(teacherId)
 })
 
 test('course management updates an enrollment despite a legacy student status', async ({
@@ -1479,16 +1528,19 @@ test('course management updates an enrollment despite a legacy student status', 
   const handbook = page.getByRole('checkbox', {
     name: `${ar ? 'استلم الكتاب' : 'Handbook received'}: Synthetic Student`,
   })
+  await openCourseStudent(page)
   await expect(membership).toBeChecked()
   await expect(handbook).toBeChecked()
 
   await membership.click()
   await expect(savedToast).toBeVisible()
   await page.reload()
+  await openCourseStudent(page)
   await expect(membership).not.toBeChecked()
   await membership.click()
   await expect(savedToast).toBeVisible()
   await page.reload()
+  await openCourseStudent(page)
   await expect(membership).toBeChecked()
   await expect(handbook).toBeChecked()
   expect(assignments).toEqual([
@@ -1499,6 +1551,126 @@ test('course management updates an enrollment despite a legacy student status', 
     { id: enrollA, level: '4', theory: 90, handbookReceived: true },
   ])
   expect(students[0].active).toBe(false)
+})
+
+test('mobile course roster demonstrates and handles physical swipes', async ({
+  page,
+}, testInfo) => {
+  test.skip(testInfo.project.name !== 'mobile', 'Requires a touch viewport')
+  const { board, enrollments, savedToast } = await setupCourses(page)
+  await page.addInitScript(() => localStorage.setItem('halaqa-language-preference', 'ar'))
+  await page.setViewportSize({ width: 320, height: 844 })
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  for (let index = 0; index < 24; index += 1) {
+    board.students.push({
+      ...board.students[1],
+      studentId: `20000000-0000-4000-8000-${String(index + 10).padStart(12, '0')}`,
+      name: `Zed ${index}`,
+      firstName: 'Zed',
+      lastName: String(index),
+    })
+  }
+  const writes: string[] = []
+  page.on('request', (request) => {
+    const path = new URL(request.url()).pathname
+    if (path.startsWith('/api/admin/enrollments/') && request.method() !== 'GET')
+      writes.push(path.slice(path.lastIndexOf('/') + 1))
+  })
+  await page.goto(`/?page=app&view=courses&courseView=students&course=${courseA}`)
+  await expect(page.locator('html')).toHaveAttribute('dir', 'rtl')
+  const roster = page.getByRole('region', { name: 'طلاب الدورة' })
+  const newStudent = courseStudentHeader(page, 'New Student')
+  const currentStudent = courseStudentHeader(page, 'Synthetic Student')
+  const tutorial = roster.locator('.course-swipe-track[data-demo]')
+  await expect(tutorial).toHaveCount(1)
+  await expect(tutorial.locator('button')).toHaveCSS('animation-name', 'course-swipe-demo')
+  await expect(tutorial.locator('.course-swipe-label')).toHaveCount(2)
+  await expect(tutorial).toHaveCount(0, { timeout: 5_000 })
+  expect(writes).toEqual([])
+  expect(enrollments).toHaveLength(2)
+  expect(enrollments[0].handbookReceived).toBe(false)
+
+  await expect(newStudent).toHaveAttribute('aria-expanded', 'false')
+  await expect(newStudent.locator('svg.lucide-chevron-down')).toBeVisible()
+  await newStudent.tap()
+  await expect(newStudent).toHaveAttribute('aria-expanded', 'true')
+  const detailsId = await newStudent.getAttribute('aria-controls')
+  await expect(roster.locator(`[id="${detailsId}"]`).getByRole('switch')).not.toBeChecked()
+  await currentStudent.tap()
+  await expect(newStudent).toHaveAttribute('aria-expanded', 'false')
+  await expect(currentStudent).toHaveAttribute('aria-expanded', 'true')
+  await currentStudent.tap()
+  await expect(currentStudent).toHaveAttribute('aria-expanded', 'false')
+
+  const touch = await page.context().newCDPSession(page)
+  const swipe = async (target: Locator, dx: number, dy = 0) => {
+    await target.evaluate((row) => row.scrollIntoView({ block: 'center', behavior: 'instant' }))
+    const box = await target.boundingBox()
+    if (!box) throw new Error('Expected the swipe header in the viewport')
+    const x = Math.round(box.x + box.width / 2)
+    const y = Math.round(box.y + box.height / 2)
+    await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] })
+    for (const fraction of [0.25, 0.5, 0.75, 1]) {
+      await touch.send('Input.dispatchTouchEvent', {
+        type: 'touchMove',
+        touchPoints: [{ x: Math.round(x + fraction * dx), y: Math.round(y + fraction * dy) }],
+      })
+    }
+    await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+    await expect(target).toHaveCSS('transform', 'matrix(1, 0, 0, 1, 0, 0)')
+  }
+
+  await swipe(newStudent, 105)
+  await expect(savedToast).toBeVisible()
+  await expect(newStudent).toHaveAttribute('aria-expanded', 'false')
+  expect(enrollments.find((entry) => entry.studentId === secondStudentId)).toMatchObject({
+    courseId: courseA,
+    active: true,
+    handbookReceived: false,
+  })
+  await newStudent.press('Enter')
+  const membership = roster.locator(`[id="${detailsId}"]`).getByRole('switch')
+  await expect(membership).toBeChecked()
+  await expect(membership).toBeEnabled()
+  await newStudent.tap()
+  await swipe(newStudent, 105)
+  await expect(newStudent).toHaveAttribute('aria-expanded', 'false')
+  expect(writes).toEqual(['membership'])
+
+  const action = page.getByRole('combobox', { name: 'إجراء السحب لليسار' })
+  await action.selectOption('book')
+  const bookSaved = page.waitForResponse('**/api/admin/enrollments/handbook')
+  await swipe(currentStudent, -105)
+  expect((await bookSaved).ok()).toBe(true)
+  expect(enrollments[0]).toMatchObject({ active: true, handbookReceived: true, level: '' })
+
+  await action.selectOption('level')
+  await swipe(currentStudent, -105)
+  const dialog = page.getByRole('dialog')
+  await expect(dialog.getByRole('textbox', { name: 'مستوى الدورة' })).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(dialog).toBeHidden()
+  expect(enrollments[0].level).toBe('')
+
+  await action.selectOption('teacher')
+  await swipe(currentStudent, -105)
+  const teacher = page.getByRole('combobox', { name: 'المعلم: Synthetic Student' })
+  await expect(teacher).toBeFocused()
+  expect(writes).toEqual(['membership', 'handbook'])
+  await page.keyboard.press('Escape')
+  await teacher.selectOption(teacherId)
+  await expect.poll(() => enrollments[0].teacherId).toBe(teacherId)
+  expect(writes).toEqual(['membership', 'handbook', 'assignment'])
+
+  await currentStudent.tap()
+  await expect(currentStudent).toHaveAttribute('aria-expanded', 'false')
+  await currentStudent.evaluate((header) => header.scrollIntoView({ block: 'center' }))
+  const scrollY = await page.evaluate(() => window.scrollY)
+  await swipe(currentStudent, 12, -145)
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(scrollY)
+  await expect(currentStudent).toHaveAttribute('aria-expanded', 'false')
+  expect(writes).toEqual(['membership', 'handbook', 'assignment'])
+  await touch.detach()
 })
 
 test('course group badges show only the selected enrollment level', async ({ page }, testInfo) => {
@@ -1840,10 +2012,17 @@ test('a blank course level can be corrected and cleared from the course roster',
   const original = { ...enrollments[0] }
   const membershipUrl = `/?page=app&view=courses&courseView=students&course=${courseA}`
   await page.goto(membershipUrl)
+  await openCourseStudent(page)
   const edit = page.getByRole('button', {
     name: `${ar ? 'تعديل مستوى الدورة' : 'Edit course level'}: Synthetic Student`,
   })
-  await expect(edit).toHaveText('—', { timeout: 3500 })
+  const level = courseStudentLevel(page, 'Synthetic Student', ar)
+  await expect(level).toHaveText('—', { timeout: 3500 })
+  if (ar) {
+    await expect(edit).toHaveText('')
+    await expect(edit).toHaveAttribute('title', 'تعديل مستوى الدورة')
+    await expect(edit.locator('svg.lucide-pencil')).toBeVisible()
+  }
   expect((await edit.boundingBox())?.height).toBeGreaterThanOrEqual(44)
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(ar ? 320 : 1280)
   const dialog = page.getByRole('dialog')
@@ -1861,9 +2040,10 @@ test('a blank course level can be corrected and cleared from the course roster',
   await edit.click()
   await field.fill('2')
   await save.click()
-  await expect(edit).toHaveText('2')
+  await expect(level).toHaveText('2')
   await page.reload()
-  await expect(edit).toHaveText('2')
+  await openCourseStudent(page)
+  await expect(level).toHaveText('2')
   expect(enrollments[0]).toEqual({ ...original, level: '2' })
   expect(enrollments[1].level).toBe('Advanced')
   expect(board.students[0].group).toBe('Roster level')
@@ -1871,17 +2051,19 @@ test('a blank course level can be corrected and cleared from the course roster',
   await page.goto(`/?page=app&view=student&student=${studentId}&course=${courseA}`)
   await expect(page.locator('.student-detail-level bdi')).toHaveText('2')
   await page.goto(membershipUrl)
+  await openCourseStudent(page)
   await edit.click()
   await field.clear()
   failNextAssignment()
   await save.click()
   const retry = page.getByRole('button', { name: ar ? 'إعادة المحاولة' : 'Retry', exact: true })
   await expect(retry).toBeVisible()
-  await expect(edit).toHaveText('2')
+  await expect(level).toHaveText('2')
   await retry.click()
-  await expect(edit).toHaveText('—')
+  await expect(level).toHaveText('—')
   await page.reload()
-  await expect(edit).toHaveText('—')
+  await openCourseStudent(page)
+  await expect(level).toHaveText('—')
   expect(enrollments[0]).toEqual(original)
 })
 
@@ -1900,32 +2082,39 @@ test('course roster modes focus the table and save a group across searches', asy
   Object.assign(enrollments[0], { practical: 0, theory: 92, notes: 'Private feedback' })
   await page.goto(`/?page=app&view=courses&courseView=students&course=${courseA}`)
   const view = page.getByRole('combobox', { name: 'Student view' })
-  const level = page.getByRole('row').filter({ hasText: 'Synthetic' }).locator('td').nth(2)
-  const receipt = page.getByLabel('Handbook received: Synthetic Student')
+  const level = courseStudentLevel(page)
+  const receipt = page.getByRole('checkbox', { name: 'Handbook received: Synthetic Student' })
   const teachers = page.getByRole('combobox', { name: 'Teacher for selected' })
   const apply = page.getByRole('button', { name: 'Apply to selected' })
   const search = page.getByRole('searchbox', { name: 'Find a student' })
 
   await expect(view).toHaveValue('all')
+  await openCourseStudent(page)
   await expect(level).toHaveText('\u2014')
-  await expect(page.locator('th').filter({ hasText: /^Course level$/ })).toHaveCount(1)
-  await expect(page.locator('th').filter({ hasText: /^Roster level$/ })).toHaveCount(0)
+  if (testInfo.project.name !== 'mobile') {
+    await expect(page.getByRole('columnheader', { name: 'Course level' })).toHaveCount(1)
+    await expect(page.getByRole('columnheader', { name: 'Roster level' })).toHaveCount(0)
+  }
   await expect(
     page.getByRole('button', { name: 'Edit course level: Synthetic Student' }),
   ).toBeVisible()
   await expect(page.getByRole('columnheader', { name: 'Actions' })).toHaveCount(0)
   await view.selectOption('books')
-  await expect(page.locator('th').filter({ hasText: /^Course level$/ })).toHaveCount(0)
+  await openCourseStudent(page)
+  if (testInfo.project.name !== 'mobile') await expect(level).toHaveCount(0)
   await receipt.click()
   await expect(savedToast).toHaveText('Saved')
   await page.reload()
   await expect(view).toHaveValue('books')
+  await openCourseStudent(page)
   await expect(receipt).toBeChecked()
 
   await view.selectOption('groups')
-  await expect(receipt).toHaveCount(0)
+  await openCourseStudent(page)
+  if (testInfo.project.name !== 'mobile') await expect(receipt).toHaveCount(0)
   const selectStudent = page.getByRole('checkbox', { name: 'Select: Synthetic Student' })
-  await expect(selectStudent.locator('..')).toHaveCSS('flex-direction', 'row')
+  if (testInfo.project.name !== 'mobile')
+    await expect(selectStudent.locator('..')).toHaveCSS('flex-direction', 'row')
   expect((await selectStudent.locator('..').boundingBox())?.height).toBeGreaterThanOrEqual(44)
   await selectStudent.check()
   await search.fill('New')
@@ -1951,6 +2140,7 @@ test('course roster modes focus the table and save a group across searches', asy
   await search.fill('')
   await page.reload()
   await expect(view).toHaveValue('groups')
+  await openCourseStudent(page)
   await expect(level).toHaveText('\u2014')
   expect(enrollments[0]).toMatchObject({
     teacherId,
@@ -1962,7 +2152,7 @@ test('course roster modes focus the table and save a group across searches', asy
   })
   expect(enrollments[1]).toMatchObject({ level: 'Advanced', teacherId: null })
 
-  const teacher = page.getByLabel('Teacher: Synthetic Student')
+  const teacher = page.getByRole('combobox', { name: 'Teacher: Synthetic Student' })
   failNextAssignment()
   await teacher.selectOption('')
   await expect(page.getByRole('alert')).toBeVisible()
@@ -1981,6 +2171,7 @@ test('course roster modes focus the table and save a group across searches', asy
   await expect.poll(() => assignments.at(-1)?.teacherId).toBeNull()
   await expect(savedToast).toHaveText('Saved')
   await page.reload()
+  await openCourseStudent(page)
   await expect(teacher).toHaveValue('')
   await expect(level).toHaveText('\u2014')
 
@@ -2029,33 +2220,30 @@ test('course roster modes focus the table and save a group across searches', asy
           .locator('select')
           .filter({ has: page.locator('option[value="groups"]') })
           .selectOption(mode)
-        const table = page.locator('.course-students-table')
-        await expect(table).toBeVisible()
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
           true,
         )
-        expect(
-          await table
-            .locator('..')
-            .evaluate((element) => element.scrollWidth <= element.clientWidth),
-        ).toBe(true)
-        const firstRowFields = mode === 'books' ? 2 : 3
-        for (const row of await table.locator('tbody tr').all()) {
-          const fields = await row.locator('td').evaluateAll((cells) =>
-            cells.map((cell) => ({
-              top: cell.getBoundingClientRect().top,
-              fits: cell.scrollWidth <= cell.clientWidth,
-            })),
-          )
-          const tops = fields.map((field) => field.top)
-          if (width === 1440) {
+        const table = page.locator('.course-students-table')
+        if (width === 1440) {
+          await expect(table).toBeVisible()
+          for (const row of await table.locator('tbody tr').all()) {
+            const tops = await row
+              .locator('td')
+              .evaluateAll((cells) => cells.map((cell) => cell.getBoundingClientRect().top))
             expect(new Set(tops).size).toBe(1)
-          } else {
-            expect(new Set(tops.slice(0, firstRowFields)).size).toBe(1)
-            expect(new Set(tops.slice(firstRowFields)).size).toBe(1)
-            expect(tops[firstRowFields]).toBeGreaterThan(tops[0])
-            expect(fields.every((field) => field.fits)).toBe(true)
           }
+        } else {
+          await expect(table).toBeHidden()
+          await openCourseStudent(page)
+          const roster = page.locator('.course-mobile-roster')
+          await expect(roster).toBeVisible()
+          await expect(roster.locator('.course-swipe-details:visible')).toHaveCount(1)
+          expect(
+            await roster.evaluate((element) => element.scrollWidth <= element.clientWidth),
+          ).toBe(true)
+          expect(
+            (await courseStudentHeader(page, 'Synthetic Student').boundingBox())?.height,
+          ).toBeGreaterThanOrEqual(44)
         }
         if (width === 320 || width === 1440)
           await page.screenshot({
@@ -2776,6 +2964,7 @@ test('grades, attendance, and withdrawal preserve course history', async ({ page
   await expect(page.getByLabel('Attendance for Synthetic Student')).toBeVisible()
   await page.getByRole('button', { name: 'Courses', exact: true }).click()
   await edit.click()
+  await openCourseStudent(page)
   await page.getByRole('switch', { name: 'Enrolled: Synthetic Student' }).click()
   await expect.poll(() => enrollments[0].active).toBe(false)
   await clickAccountAction(page, 'Settings')
@@ -3204,6 +3393,7 @@ test('membership switch shows pending changes and retries safely', async ({ page
   const membership = page.getByRole('switch', {
     name: `${mobile ? 'مسجل' : 'Enrolled'}: New Student`,
   })
+  await openCourseStudent(page, 'New Student')
   const activate = () => (mobile ? membership.tap() : membership.click())
   try {
     await activate()

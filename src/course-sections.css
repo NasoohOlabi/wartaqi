@@ -57,6 +57,134 @@
   font: inherit;
 }
 
+.course-mobile-swipe-picker {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.375rem 0.75rem;
+}
+
+.course-mobile-swipe-picker select {
+  min-width: 0;
+  min-height: 44px;
+  max-width: 100%;
+}
+
+.course-mobile-roster {
+  display: grid;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.course-mobile-summary {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.3rem 0.625rem;
+  width: 100%;
+  min-width: 0;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+.course-mobile-name {
+  font-weight: 700;
+}
+
+.course-mobile-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.125rem 0.75rem;
+  grid-row: 2;
+  font-size: 0.8125rem;
+}
+
+.course-mobile-meta bdi {
+  font-weight: 600;
+}
+
+.course-mobile-status {
+  grid-row: 3;
+  justify-self: start;
+  padding: 0.125rem 0.5rem;
+  border: 1px solid var(--dark-border, #cde1df);
+  border-radius: 0.75rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.course-mobile-status[data-enrolled='true'] {
+  background: var(--dark-active, #e4f4f2);
+}
+
+.course-mobile-chevron {
+  grid-column: 2;
+  grid-row: 1 / span 3;
+}
+
+.course-mobile-chevron[data-expanded='true'] {
+  transform: rotate(180deg);
+}
+
+.course-mobile-details {
+  display: grid;
+  min-width: 0;
+  gap: 0.5rem;
+  overflow-wrap: anywhere;
+}
+
+.course-mobile-details .course-name-link {
+  display: inline-flex;
+  justify-self: start;
+  align-items: center;
+  min-height: 44px;
+}
+
+.course-mobile-identity {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1rem;
+}
+
+.course-mobile-identity dd {
+  margin: 0;
+  font-weight: 600;
+}
+
+.course-mobile-field,
+.course-mobile-level {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 44px;
+  min-width: 0;
+}
+
+.course-mobile-field {
+  justify-content: space-between;
+}
+
+.course-mobile-field:has(input:enabled) {
+  cursor: pointer;
+}
+
+.course-mobile-level {
+  justify-content: end;
+}
+
+.course-mobile-level .icon-button {
+  flex: none;
+}
+
+.course-mobile-teacher select {
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+}
+
 @media (max-width: 480px) {
   .workspace-sections {
     gap: 0;

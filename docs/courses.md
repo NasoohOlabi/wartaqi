@@ -14,6 +14,8 @@ Teacher groups appear when they have active enrollments. Use **Move** to assign 
 
 Teacher choices save immediately for students with an enrollment. The enrollment switch moves on the first tap and stays locked until the save settles. If Wartaq cannot confirm the save, the switch returns to the last confirmed state and offers Retry. Withdrawal and rejoining preserve level, history and grades. Changing membership affects only the selected course. A student can have different teachers in different courses. Course teacher assignments do not grant notebook access. Switching off blocks new attendance for that enrollment on the server.
 
+On phones, tap a student’s name or chevron in **Manage students** to expand their course details. Opening another row closes the previous one. Swipe right to enroll a student. Swiping right again leaves the student enrolled. Choose the left swipe action above the list to record book receipt, edit the course level or assign a teacher. The directions stay the same in Arabic and English. The brief movement when the page opens demonstrates the gestures without saving changes.
+
 Successful saves on Courses, Manage students and Grades show a brief confirmation in the lower corner, above the navigation on phones. Save errors appear in the page.
 
 For timestamped course and enrollment saves, including group changes, Wartaq records a private receipt in the same transaction. If the response is lost, retrying with the same account, operation ID, timestamp and input confirms the original save and keeps any later changes. A delayed edit that never committed still conflicts with a newer version. Reusing the operation ID with different input also conflicts. Receipts cover saves made after this behavior is enabled.

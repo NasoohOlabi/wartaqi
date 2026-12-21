@@ -3716,3 +3716,7 @@ Made the teacher heading toggle only its student rows, rounded the group corners
 ### 2026-12-21 Asia/Damascus — PR #347 integration
 
 Merged b484b55 to resolve the shared work-log conflict. Preserved both entries and checked the combined table tests. Six focused synthetic browser cases passed across desktop and emulated mobile for teacher toggles and the Courses header. No physical device testing.
+
+### 2026-12-21 Asia/Damascus — Mobile course roster
+
+Implemented the requested chevron accordion, physical right swipe to enroll, selectable left action and opening tutorial. Kept desktop tables and accessible course controls. Recorded an Arabic walkthrough with synthetic data for review before PR creation. With pinned Bun 1.3.0, npm run verify passed on a clean copy of the changes. The UI suite passed 513 tests and skipped 10. Its one mobile enrollment failure passed on rerun after replacing the immediate checkbox assertion with a tap and a wait for saved state. Focused gesture and enrollment tests passed. No physical device or live provider checks. PR and deployment held for video review.
