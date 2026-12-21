@@ -70,7 +70,7 @@ Use the audit for an on-demand check of saved roster, course, group, attendance 
 ./scripts/performance/run.ps1 -Mode audit -Image wartaq-perf:audit -Label roster-audit
 ```
 
-The audit starts with roughly 50 active learners in a synthetic register of 134, archived learners without a teacher assignment, and one open and one closed course. The small and stress workload sizes stay fixed.
+The audit starts with 52 learners assigned to teachers in a synthetic register of 134, and one open and one closed course. The small and stress workload sizes stay fixed.
 
 Prepare and build once, then reuse the template and image for repeat runs. The audit fixture has 134 synthetic students, two courses, 74 enrollments and 783 ledger events. `prepare.ps1` without `-Fixture audit` prepares all three profiles, and `run.ps1 -Mode audit -Fixture large` selects the stress-scale dataset for the same journeys.
 

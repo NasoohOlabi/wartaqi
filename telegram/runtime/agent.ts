@@ -28,9 +28,7 @@ const courseSchema = z
   .max(10000)
 const studentSchema = z.object({
   total: z.number().int().nonnegative(),
-  students: z
-    .array(z.object({ name: z.string().max(200), active: z.boolean(), level: z.string().max(200) }))
-    .max(50),
+  students: z.array(z.object({ name: z.string().max(200), level: z.string().max(200) })).max(50),
 })
 const sessionSchema = z.object({
   date: z.iso.date(),
@@ -274,8 +272,7 @@ export function createAgent(model?: AgentModel) {
               ? [
                   `${input.lang === 'ar' ? 'النتائج' : 'Results'}: ${data.total}`,
                   ...data.students.map(
-                    (student) =>
-                      `${student.name}${student.level ? ` — ${student.level}` : ''} (${input.lang === 'ar' ? (student.active ? 'نشط' : 'غير نشط') : student.active ? 'Active' : 'Inactive'})`,
+                    (student) => `${student.name}${student.level ? ` — ${student.level}` : ''}`,
                   ),
                   ...(data.total > data.students.length
                     ? [

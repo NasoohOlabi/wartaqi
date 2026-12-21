@@ -387,7 +387,6 @@ pub(super) async fn lookup(
 struct CourseTotal {
     student_id: String,
     name: String,
-    active: bool,
     membership_active: bool,
     present: usize,
     present_through_date: Option<usize>,
@@ -425,7 +424,7 @@ fn never_attended_answer(
     let mut names = Vec::new();
     for row in rows {
         let total: CourseTotal = serde_json::from_value(row.clone()).ok()?;
-        if total.active && total.membership_active {
+        if total.membership_active {
             if expected.remove(total.student_id.as_str()) != Some(total.name.as_str()) {
                 return None;
             }

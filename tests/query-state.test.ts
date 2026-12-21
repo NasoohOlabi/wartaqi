@@ -15,6 +15,10 @@ test('view URLs discard unknown parameters including bearer credentials', () => 
   )
 })
 
+test('view URLs discard the retired student status filter', () => {
+  expect(sanitizedSearch('?page=app&tab=roster&all=1').toString()).toBe('page=app&tab=roster')
+})
+
 test('Messages preserves the inbox filter and removes it from room links', () => {
   const inbox = '?page=app&view=messages&q=group'
   const target = '40000000-0000-4000-8000-000000000001'

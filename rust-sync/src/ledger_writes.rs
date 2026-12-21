@@ -79,8 +79,8 @@ async fn sync_scope(
     let teacher = grant.id();
     let admin = grant.is_admin();
     // Match the snapshot lock order: students, enrollments, then courses.
-    tx.query("SELECT id FROM students WHERE id::text = ANY($1) AND active AND ($2 OR teacher_id=$3::text::uuid) ORDER BY name,id FOR SHARE", &[&students, &admin, &teacher]).await?;
-    let rows = tx.query("SELECT ce.id::text, ce.student_id::text, ce.course_id::text, ce.active FROM course_enrollments ce JOIN students s ON s.id=ce.student_id WHERE ce.id::text = ANY($1) AND s.id::text = ANY($2) AND s.active AND ($3 OR s.teacher_id=$4::text::uuid) ORDER BY ce.id FOR SHARE OF ce", &[&enrollments, &students, &admin, &teacher]).await?;
+    tx.query("SELECT id FROM students WHERE id::text = ANY($1) AND ($2 OR teacher_id=$3::text::uuid) ORDER BY name,id FOR SHARE", &[&students, &admin, &teacher]).await?;
+    let rows = tx.query("SELECT ce.id::text, ce.student_id::text, ce.course_id::text, ce.active FROM course_enrollments ce JOIN students s ON s.id=ce.student_id WHERE ce.id::text = ANY($1) AND s.id::text = ANY($2) AND ($3 OR s.teacher_id=$4::text::uuid) ORDER BY ce.id FOR SHARE OF ce", &[&enrollments, &students, &admin, &teacher]).await?;
     let courses: Vec<String> = rows.iter().map(|r| r.get(2)).collect();
     let open: HashSet<String> = tx.query("SELECT id::text, open FROM courses WHERE id::text = ANY($1) ORDER BY btrim(name) COLLATE \"en-US-x-icu\", id FOR SHARE", &[&courses]).await?.iter().filter(|r| r.get::<_, bool>(1)).map(|r| r.get(0)).collect();
     Ok(rows
@@ -207,9 +207,9 @@ pub(crate) async fn correct(
         .iter()
         .map(|e| e["payload"]["targetId"].as_str().unwrap())
         .collect();
-    // Lock target students in the same order as the legacy snapshot, including inactive rows.
+    // Lock target students in the same order as the notebook snapshot.
     tx.query("SELECT s.id FROM students s WHERE EXISTS (SELECT 1 FROM events e WHERE e.id::text=ANY($1) AND (e.student_id=s.id OR wartaq_event_payload(e.payload,e.payload_packed,e.student_id,e.enrollment_id)->>'studentId'=s.id::text)) ORDER BY s.name,s.id FOR SHARE", &[&targets]).await?;
-    let rows = tx.query("SELECT e.id::text AS id, e.actor::text AS actor, to_char(e.client_time AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS client_time, to_char(e.received_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS received_at, wartaq_event_payload(e.payload,e.payload_packed,e.student_id,e.enrollment_id) AS payload, (s.active AND EXISTS (SELECT 1 FROM students assigned WHERE assigned.id::text=wartaq_event_payload(e.payload,e.payload_packed,e.student_id,e.enrollment_id)->>'studentId' AND assigned.active)) AS student_active FROM events e JOIN students s ON s.id=e.student_id WHERE e.id::text=ANY($1)", &[&targets]).await?;
+    let rows = tx.query("SELECT e.id::text AS id, e.actor::text AS actor, to_char(e.client_time AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS client_time, to_char(e.received_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS received_at, wartaq_event_payload(e.payload,e.payload_packed,e.student_id,e.enrollment_id) AS payload, EXISTS (SELECT 1 FROM students assigned WHERE assigned.id::text=wartaq_event_payload(e.payload,e.payload_packed,e.student_id,e.enrollment_id)->>'studentId') AS student_exists FROM events e JOIN students s ON s.id=e.student_id WHERE e.id::text=ANY($1)", &[&targets]).await?;
     let mut targets_by_id = std::collections::HashMap::new();
     for row in &rows {
         let event = crate::ledger::decode_event(row).map_err(Error::Other)?;
@@ -217,14 +217,14 @@ pub(crate) async fn correct(
             event["id"].as_str().unwrap().to_owned(),
             (
                 event["payload"].clone(),
-                row.get::<_, bool>("student_active"),
+                row.get::<_, bool>("student_exists"),
             ),
         );
     }
     for event in &parsed {
         let id = event["id"].as_str().unwrap();
         let target_id = event["payload"]["targetId"].as_str().unwrap();
-        let (target, active) = targets_by_id.get(target_id).ok_or(Error::Forbidden)?;
+        let (target, student_exists) = targets_by_id.get(target_id).ok_or(Error::Forbidden)?;
         if !matches!(target["kind"].as_str(), Some("attendance" | "note")) {
             return Err(Error::Forbidden);
         }
@@ -240,7 +240,7 @@ pub(crate) async fn correct(
             }
             continue;
         }
-        if !active {
+        if !student_exists {
             return Err(Error::Forbidden);
         }
         if target["kind"] == "attendance"

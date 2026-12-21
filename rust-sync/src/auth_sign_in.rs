@@ -149,7 +149,7 @@ async fn eligible_account(
           WHERE "userId" = u.id AND "providerId" = 'credential' AND "accountId" = u.id::text LIMIT 1) c ON true
         WHERE ((NOT $2::boolean AND a.verified_phone = $1) OR ($2 AND a.auth_user_id = $1))
           AND a.verified_phone IS NOT NULL AND a.active AND (a.expires_at IS NULL OR a.expires_at > now())
-          AND ((a.role = 'student' AND EXISTS (SELECT 1 FROM students s WHERE s.id = a.student_id AND s.active))
+          AND ((a.role = 'student' AND EXISTS (SELECT 1 FROM students s WHERE s.id = a.student_id))
             OR (a.role IN ('teacher', 'administrator') AND EXISTS (SELECT 1 FROM teachers t
               WHERE t.id = a.teacher_id AND t.active AND (t.expires_at IS NULL OR t.expires_at > now()))))
         LIMIT 1

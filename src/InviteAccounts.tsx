@@ -259,7 +259,6 @@ export function InviteAccounts({
                   ...identityFields,
                   whatsapp: normalized.data,
                   group: '',
-                  active: true,
                   teacherId: null,
                 })
                 void submit({ kind: 'student', student })

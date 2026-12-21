@@ -1,7 +1,7 @@
 import type { projectEvents } from './ledger'
 import type { Course, Enrollment, NeonRosterStudent } from './neon'
 
-export function courseReadiness({
+export function courseReadiness<Student extends Pick<NeonRosterStudent, 'studentId'>>({
   course,
   enrollments,
   students,
@@ -10,13 +10,11 @@ export function courseReadiness({
 }: {
   course: Course
   enrollments: Enrollment[]
-  students: NeonRosterStudent[]
+  students: Student[]
   attendance: ReturnType<typeof projectEvents>['attendance']
   recordedEnrollmentIds?: string[]
 }) {
-  const activeStudents = new Map(
-    students.filter((student) => student.active).map((student) => [student.studentId, student]),
-  )
+  const studentsById = new Map(students.map((student) => [student.studentId, student]))
   const marked = new Set(
     recordedEnrollmentIds ??
       attendance.flatMap(({ value }) => (value.enrollmentId ? [value.enrollmentId] : [])),
@@ -26,7 +24,7 @@ export function courseReadiness({
     (entry) => entry.courseId === course.id && marked.has(entry.id),
   )
   const rows = enrollments.flatMap((entry) => {
-    const student = activeStudents.get(entry.studentId)
+    const student = studentsById.get(entry.studentId)
     if (!entry.active || entry.courseId !== course.id || !student) return []
     return [{ entry, student }]
   })

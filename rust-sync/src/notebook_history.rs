@@ -30,7 +30,7 @@ pub(crate) async fn history(
     let scope = if grant.is_admin() {
         "true"
     } else {
-        "s.active AND s.teacher_id = $1::text::uuid"
+        "s.teacher_id = $1::text::uuid"
     };
     // Scope ordinary records once, then attach reversals to their earlier target.
     let sql = format!(

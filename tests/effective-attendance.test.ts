@@ -108,19 +108,17 @@ test('a session can come from outside the roster selection, while absence requir
     { ...second, courseId: crypto.randomUUID() },
   ])
     expect(effectiveAttendance(records, [first, extra], students)).toEqual(records)
-  expect(
-    effectiveAttendance(records, [first, second], [{ ...students[1], active: false }]),
-  ).toEqual(records)
+  const legacyRoster = [students[0], { ...students[1], active: false }]
+  expect(effectiveAttendance(records, [first, second], legacyRoster).at(-1)).toMatchObject({
+    inferred: true,
+    value: { enrollmentId: second.id, status: 'absent' },
+  })
 
   const historical = [{ value: { ...records[0].value, enrollmentId: undefined } }]
   expect(effectiveAttendance(historical, [first, second], students)).toEqual(historical)
   expect(effectiveAttendance(records, [first, second], [students[1]])).toHaveLength(2)
   expect(
-    effectiveAttendance(
-      records,
-      [{ ...first, active: false }, second],
-      [{ ...students[0], active: false }, students[1]],
-    ),
+    effectiveAttendance(records, [{ ...first, active: false }, second], legacyRoster),
   ).toHaveLength(2)
 })
 

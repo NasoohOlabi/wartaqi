@@ -20,7 +20,6 @@ const arabic = {
   'Name / اسم الطالب': 'اسم الطالب',
   Group: 'المجموعة',
   'All groups': 'كل المجموعات',
-  'Include inactive': 'إظهار غير النشطين',
   'All my students': 'كل طلابي',
   Refresh: 'تحديث',
   'Retry pending batch': 'إعادة محاولة الدفعة المعلّقة',
@@ -52,7 +51,6 @@ const arabic = {
     'لا يوجد طلاب بعد. أضف اسماً ومجموعة اختيارية أعلاه.',
   Name: 'الاسم',
   'Save changes': 'حفظ التغييرات',
-  'Make inactive': 'تعطيل',
   Activate: 'تفعيل',
   'Attendance overview': 'نظرة عامة على الحضور',
   'The end date must be on or after the start date.':
@@ -70,8 +68,6 @@ const arabic = {
   Correction: 'تصحيح',
   'General / unknown student': 'طالب عام / غير معروف',
   'No group': 'بلا مجموعة',
-  active: 'نشط',
-  inactive: 'غير نشط',
   device: 'الجهاز',
   Undone: 'تم التراجع',
   'Could not check your session. Please try again.': 'تعذّر التحقق من جلستك. حاول مجدداً.',
@@ -100,8 +96,7 @@ const arabic = {
   'The request failed. Please try again.': 'تعذّر إكمال الطلب. حاول مجدداً.',
   'App configuration is unavailable.': 'إعدادات التطبيق غير متاحة.',
   'Your session changed. Please sign in again.': 'تغيرت جلستك. سجّل الدخول مجدداً.',
-  'This record is outside your assigned active students.':
-    'هذا السجل خارج قائمة طلابك النشطين المعيّنين.',
+  'This record is outside your assigned students.': 'هذا السجل خارج قائمة طلابك المعيّنين.',
   'The request failed.': 'فشل الطلب.',
   'Offline access expired. Connect and sign in again.':
     'انتهت صلاحية الوصول دون اتصال. اتصل بالإنترنت وسجّل الدخول مجدداً.',

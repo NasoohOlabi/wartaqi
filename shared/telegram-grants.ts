@@ -49,7 +49,7 @@ export async function rosterStudentForPhone(db: PoolClient, phone: string): Prom
         await db.query(`SELECT s.id, s.whatsapp,
           (a.auth_user_id IS NULL OR (a.active AND (a.expires_at IS NULL OR a.expires_at > now()))) AS allowed
           FROM students s LEFT JOIN app_accounts a ON a.student_id = s.id
-          WHERE s.active AND s.whatsapp IS NOT NULL`)
+          WHERE s.whatsapp IS NOT NULL`)
       ).rows,
     )
   const matches = rows.filter((row) => {

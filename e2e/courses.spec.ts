@@ -353,11 +353,13 @@ async function setupCourses(page: Page) {
     }
     if (path === '/api/admin/students/enroll') {
       const body = neonAdminStudentEnrollmentsSchema.parse(route.request().postDataJSON())
+      expect(body.student).not.toHaveProperty('active')
       attemptedStudentEnrollments.push(body)
       const student = body.student
       const fields = 'name' in student ? { firstName: student.name, lastName: '' } : student
       const record = {
         ...student,
+        active: student.active ?? true,
         firstName: fields.firstName,
         lastName: fields.lastName,
         name: [fields.firstName, fields.lastName].filter(Boolean).join(' '),
@@ -1011,16 +1013,10 @@ test('course enrollment and same-day attendance stay separate', async ({ page },
     'Level',
     'Birth year',
     'Courses',
-    'Active',
     'Actions',
   ])
   const level = row.locator('td[data-label="Level"]')
   await expect(level).toHaveText('Roster level')
-  await expect(row.getByRole('img', { name: 'Active', exact: true })).toBeVisible()
-  await expect(row.getByRole('img', { name: 'Active', exact: true })).toHaveAttribute(
-    'title',
-    'Active',
-  )
   await expectCompactLevel(list)
   await selectCourse(page, 'Course A')
   await expect(level).toHaveText('—')
@@ -1095,14 +1091,6 @@ test('course enrollment and same-day attendance stay separate', async ({ page },
   await page.getByRole('button', { name: 'Students', exact: true }).click()
   await clickAccountAction(page, 'العربية')
   const arabicList = page.getByRole('region', { name: 'قائمة الطلاب' })
-  await expect(arabicList.getByRole('img', { name: 'نشط', exact: true }).first()).toBeVisible()
-  await expect(arabicList.getByRole('img', { name: 'نشط', exact: true }).first()).toHaveAttribute(
-    'title',
-    'نشط',
-  )
-  await expect(
-    arabicList.locator('tbody tr').first().locator('td[data-label="الحالة"]'),
-  ).toHaveText('')
   await expectCompactLevel(arabicList)
   await page.screenshot({
     path: `.artifacts/verification/roster-layout-${testInfo.project.name}-ar.png`,
@@ -1118,7 +1106,6 @@ test('course enrollment and same-day attendance stay separate', async ({ page },
     'المستوى',
     'سنة الميلاد',
     'الدورات',
-    'الحالة',
     'الإجراءات',
   ])
   if (testInfo.project.name === 'mobile') {
@@ -1488,7 +1475,7 @@ test('course enrollment and same-day attendance stay separate', async ({ page },
   await expect(page.getByLabel('Teacher: Synthetic Student')).toHaveValue(teacherId)
 })
 
-test('course management updates an existing enrollment for an inactive roster student', async ({
+test('course management updates an enrollment despite a legacy student status', async ({
   page,
 }, testInfo) => {
   const { assignments, board, enrollments, savedToast, students } = await setupCourses(page)
@@ -2858,7 +2845,7 @@ test('grades, attendance, and withdrawal preserve course history', async ({ page
   })
 })
 
-test('administrator no-course Students includes the complete inactive register', async ({
+test('student lists use the complete register and course attendance uses enrollment', async ({
   page,
 }, testInfo) => {
   const teacher = {
@@ -3124,7 +3111,7 @@ test('administrator no-course Students includes the complete inactive register',
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   }
   await expect(count).toHaveText('3')
-  await expect(page.getByRole('img', { name: 'Inactive', exact: true })).toHaveCount(2)
+  await expect(page.getByRole('img', { name: 'Inactive', exact: true })).toHaveCount(0)
   await page.getByLabel('Find a student').fill('Historical')
   await expect(rows).toHaveCount(2)
   await page.getByLabel('Find a student').fill('')
@@ -3134,15 +3121,16 @@ test('administrator no-course Students includes the complete inactive register',
   await page.reload()
   await expect(rows).toHaveCount(3)
   await selectCourse(page, 'Synthetic Course')
-  await expect(rows).toHaveCount(1)
-  await expect(count).toHaveText('1')
+  await expect(rows).toHaveCount(2)
+  await expect(count).toHaveText('2')
   await page.getByRole('button', { name: 'Attendance', exact: true }).click()
-  await expect(page.getByLabel('Attendance for Historical Student')).toHaveCount(0)
+  await expect(page.getByLabel('Attendance for Historical Student')).toBeVisible()
+  await expect(page.getByLabel('Attendance for Unassigned Historical')).toHaveCount(0)
   await page.getByRole('button', { name: 'Students', exact: true }).click()
   await selectCourse(page, 'All students')
   await expect(rows).toHaveCount(3)
   await page.getByRole('button', { name: 'Dashboard', exact: true }).click()
-  await expect(count).toHaveText('1')
+  await expect(count).toHaveText('3')
   await page.getByRole('button', { name: 'Students', exact: true }).click()
   await selectCourse(page, 'All students')
   await expect(rows).toHaveCount(3)
@@ -3157,7 +3145,6 @@ test('administrator no-course Students includes the complete inactive register',
     'المستوى',
     'سنة الميلاد',
     'الدورات',
-    'الحالة',
     'الإجراءات',
   ])
   await historical.getByRole('button', { name: 'فتح الطالب' }).click()
@@ -3168,7 +3155,7 @@ test('administrator no-course Students includes the complete inactive register',
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   }
   await page.goBack()
-  await expect(page.getByRole('img', { name: 'غير نشط', exact: true })).toHaveCount(2)
+  await expect(page.getByRole('img', { name: 'غير نشط', exact: true })).toHaveCount(0)
   for (const width of [320, 390, 430]) {
     await page.setViewportSize({ width, height: 844 })
     const disclosure = historical.locator('.roster-courses-mobile')

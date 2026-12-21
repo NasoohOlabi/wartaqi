@@ -60,7 +60,7 @@ const studentInput = z
       teacherId: z.uuid().nullable(),
       name: z.string().trim().min(1).max(200),
       group: z.string().trim().max(100),
-      active: z.boolean(),
+      active: z.boolean().optional(), // Compatibility with old roster input files.
       whatsapp: z.string().trim().max(40).nullable().optional(),
       location: z.string().trim().max(200).nullable().optional(),
       birthYear: studentBirthYearSchema,
@@ -189,7 +189,7 @@ async function setSignInPhone(client: PoolClient, authUserId: string, phone: str
         )
       ).rowCount
     )
-      throw new Error('Phone already in use or the roster record is inactive')
+      throw new Error('Phone already in use or the roster record is ineligible')
   }
   await client.query(
     `UPDATE app_accounts SET invitation_username = NULL,
@@ -321,20 +321,19 @@ async function main() {
           .map(({ id }) => id)
         for (const student of students)
           await client.query(
-            `INSERT INTO students (id, teacher_id, name, group_name, active, whatsapp, location, birth_year, father_name) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $12)
-            ON CONFLICT (id) DO UPDATE SET teacher_id = EXCLUDED.teacher_id, name = EXCLUDED.name, group_name = EXCLUDED.group_name, active = EXCLUDED.active,
+            `INSERT INTO students (id, teacher_id, name, group_name, whatsapp, location, birth_year, father_name) VALUES ($1, $2, $3, $4, $5, $6, $7, $11)
+            ON CONFLICT (id) DO UPDATE SET teacher_id = EXCLUDED.teacher_id, name = EXCLUDED.name, group_name = EXCLUDED.group_name,
               first_name = CASE WHEN students.name = EXCLUDED.name THEN students.first_name ELSE NULL END,
               last_name = CASE WHEN students.name = EXCLUDED.name THEN students.last_name ELSE NULL END,
-              whatsapp = CASE WHEN $9 THEN EXCLUDED.whatsapp ELSE students.whatsapp END,
-              location = CASE WHEN $10 THEN EXCLUDED.location ELSE students.location END,
-              birth_year = CASE WHEN $11 THEN EXCLUDED.birth_year ELSE students.birth_year END,
-              father_name = CASE WHEN $13 THEN EXCLUDED.father_name ELSE students.father_name END`,
+              whatsapp = CASE WHEN $8 THEN EXCLUDED.whatsapp ELSE students.whatsapp END,
+              location = CASE WHEN $9 THEN EXCLUDED.location ELSE students.location END,
+              birth_year = CASE WHEN $10 THEN EXCLUDED.birth_year ELSE students.birth_year END,
+              father_name = CASE WHEN $12 THEN EXCLUDED.father_name ELSE students.father_name END`,
             [
               student.id,
               student.teacherId,
               student.name,
               student.group,
-              student.active,
               student.whatsapp || null,
               student.location || null,
               student.birthYear ?? null,

@@ -122,4 +122,10 @@ $$;
 
 -- Existing identities and passwords are preserved. Legacy verified numbers distinct from the
 -- contact field remain in place until an administrator explicitly edits the roster phone.
-SELECT wartaq_reconcile_roster_accounts();
+DO $$ BEGIN
+  -- The all-files migration runner replays this before migration 039.
+  -- Skip the historical bulk provisioning after that migration has run.
+  IF to_regclass('public.students_teacher_idx') IS NULL THEN
+    PERFORM wartaq_reconcile_roster_accounts();
+  END IF;
+END $$;

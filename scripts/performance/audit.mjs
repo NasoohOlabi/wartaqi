@@ -311,13 +311,6 @@ try {
       await check(form().getByLabel(field)).toHaveValue('')
     })
   }
-  await step('22-deactivate-created-student', async () => {
-    await editStudent()
-    await form().getByLabel('Active', { exact: true }).uncheck()
-    await saveStudent()
-    await editStudent()
-    await check(form().getByLabel('Active', { exact: true })).not.toBeChecked()
-  })
   await step('23-close-created-course', async () => {
     await courses()
     await write(

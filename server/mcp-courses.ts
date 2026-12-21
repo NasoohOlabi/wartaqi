@@ -8,6 +8,7 @@ import {
   savedGradeResult,
 } from '../shared/courseGrading'
 import { projectEvents } from '../shared/ledger'
+import { effectiveAttendance } from '../shared/effectiveAttendance'
 import { accountProfileLabel, neonAdminBoardSchema, neonSnapshotSchema } from '../shared/neon'
 import { rankStudents } from '../shared/studentSearch'
 import type { McpOperation } from './mcp-tools'
@@ -43,12 +44,18 @@ export function registerCourseWorkflows(
       const course = snapshot.courses.find(({ id }) => id === courseId)
       if (!course) return { content: [{ type: 'text', text: 'Course not found' }], isError: true }
       const entries = snapshot.enrollments.filter((entry) => entry.courseId === courseId)
-      const attendance = projectEvents(snapshot.events).attendance
+      const recordedAttendance = projectEvents(snapshot.events).attendance
+      const attendance = effectiveAttendance(
+        recordedAttendance,
+        entries,
+        snapshot.students,
+        snapshot.peerSessionDates,
+      )
       const readiness = courseReadiness({
         course,
         enrollments: entries,
-        students: board.students.map((student) => ({ ...student, kind: 'student' })),
-        attendance,
+        students: board.students,
+        attendance: recordedAttendance,
       })
       const missing = missingCourseScores(entries)
       const entryByStudent = new Map(entries.map((entry) => [entry.studentId, entry]))
@@ -56,7 +63,7 @@ export function registerCourseWorkflows(
         const entry = entryByStudent.get(student.studentId)
         if (view === 'membership') return true
         if (!entry) return false
-        if (view === 'readiness') return student.active && entry.active
+        if (view === 'readiness') return entry.active
         return !missingScores || missing.includes(entry)
       })
       const has = (rows: typeof readiness.theory, id: string) =>
@@ -68,7 +75,7 @@ export function registerCourseWorkflows(
           name: student.name,
           firstName: student.firstName,
           lastName: student.lastName,
-          active: student.active,
+          active: true,
           rosterLevel: student.group,
         }
         if (view === 'membership')

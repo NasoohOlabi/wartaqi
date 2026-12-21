@@ -105,7 +105,7 @@ pub(crate) async fn apply(
     if name.encode_utf16().count() > 200 {
         return Err(Error::Invalid);
     }
-    let row = tx.query_opt("SELECT COALESCE(first_name, name), COALESCE(last_name, ''), group_name, whatsapp, location, birth_year FROM students WHERE id = $1::text::uuid AND active AND ($2::boolean OR teacher_id = $3::text::uuid) FOR UPDATE", &[&id, &grant.is_admin(), &grant.id()]).await?.ok_or(Error::Forbidden)?;
+    let row = tx.query_opt("SELECT COALESCE(first_name, name), COALESCE(last_name, ''), group_name, whatsapp, location, birth_year FROM students WHERE id = $1::text::uuid AND ($2::boolean OR teacher_id = $3::text::uuid) FOR UPDATE", &[&id, &grant.is_admin(), &grant.id()]).await?.ok_or(Error::Forbidden)?;
     let current = json!({"firstName":row.get::<_, String>(0), "lastName":row.get::<_, String>(1), "group":row.get::<_, String>(2), "whatsapp":row.get::<_, Option<String>>(3), "location":row.get::<_, Option<String>>(4), "birthYear":row.get::<_, Option<i32>>(5)});
     let timed: bool = tx
         .query_one(
@@ -123,7 +123,7 @@ pub(crate) async fn apply(
     }
     let location = next["location"].as_str();
     let birth_year = next["birthYear"].as_i64().map(|n| n as i32);
-    tx.execute("UPDATE students SET first_name = $2, last_name = $3, name = $4, whatsapp = $5, location = $6, birth_year = $7 WHERE id = $1::text::uuid AND active AND ($8::boolean OR teacher_id = $9::text::uuid)", &[&id, &first, &last, &name, &whatsapp, &location, &birth_year, &grant.is_admin(), &grant.id()]).await?;
+    tx.execute("UPDATE students SET first_name = $2, last_name = $3, name = $4, whatsapp = $5, location = $6, birth_year = $7 WHERE id = $1::text::uuid AND ($8::boolean OR teacher_id = $9::text::uuid)", &[&id, &first, &last, &name, &whatsapp, &location, &birth_year, &grant.is_admin(), &grant.id()]).await?;
     Ok(json!({"saved":true}))
 }
 
@@ -168,7 +168,7 @@ pub(crate) async fn sync_note(
         &[],
     )
     .await?;
-    let Some(row) = tx.query_opt("SELECT whatsapp FROM students WHERE id = $1::text::uuid AND active AND ($2::boolean OR teacher_id = $3::text::uuid) FOR UPDATE", &[&student_id, &grant.is_admin(), &grant.id()]).await? else {
+    let Some(row) = tx.query_opt("SELECT whatsapp FROM students WHERE id = $1::text::uuid AND ($2::boolean OR teacher_id = $3::text::uuid) FOR UPDATE", &[&student_id, &grant.is_admin(), &grant.id()]).await? else {
         return Ok(Some(json!({"id":id,"kind":"forbidden","currentWhatsapp":null})));
     };
     let whatsapp: Option<String> = row.get(0);
@@ -268,7 +268,7 @@ pub(crate) async fn sync_contact(
         &[],
     )
     .await?;
-    let Some(row) = tx.query_opt("SELECT whatsapp FROM students WHERE id = $1::text::uuid AND active AND ($2::boolean OR teacher_id = $3::text::uuid) FOR UPDATE", &[&student_id, &grant.is_admin(), &grant.id()]).await? else {
+    let Some(row) = tx.query_opt("SELECT whatsapp FROM students WHERE id = $1::text::uuid AND ($2::boolean OR teacher_id = $3::text::uuid) FOR UPDATE", &[&student_id, &grant.is_admin(), &grant.id()]).await? else {
         return Ok(Some(json!({"id":id,"kind":"forbidden","currentWhatsapp":null})));
     };
     let current: Option<String> = row.get(0);
@@ -477,7 +477,7 @@ pub(crate) async fn sync_profile(
         }
         tx.query_one("SELECT set_config('wartaq.edit_time', $1, true), set_config('wartaq.edit_id', $2, true)", &[&edit_time, &id]).await?;
     }
-    let Some(row) = tx.query_opt("SELECT COALESCE(first_name, name), COALESCE(last_name, ''), whatsapp, location, birth_year, COALESCE((edit_time, edit_id) >= ($4::text::timestamptz, $5::text::uuid), false) FROM students WHERE id = $1::text::uuid AND active AND ($2::boolean OR teacher_id = $3::text::uuid) FOR UPDATE", &[&student_id, &grant.is_admin(), &grant.id(), &edit_time, &id]).await? else {
+    let Some(row) = tx.query_opt("SELECT COALESCE(first_name, name), COALESCE(last_name, ''), whatsapp, location, birth_year, COALESCE((edit_time, edit_id) >= ($4::text::timestamptz, $5::text::uuid), false) FROM students WHERE id = $1::text::uuid AND ($2::boolean OR teacher_id = $3::text::uuid) FOR UPDATE", &[&student_id, &grant.is_admin(), &grant.id(), &edit_time, &id]).await? else {
         return Ok(Some(json!({"id":id,"kind":"forbidden","currentWhatsapp":null})));
     };
     let raw = json!({"firstName":row.get::<_,String>(0),"lastName":row.get::<_,String>(1),"whatsapp":row.get::<_,Option<String>>(2),"location":row.get::<_,Option<String>>(3),"birthYear":row.get::<_,Option<i32>>(4)});

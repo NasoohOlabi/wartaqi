@@ -15,7 +15,6 @@ import {
   BookOpen,
   Cake,
   ChevronRight,
-  CircleCheck,
   CircleMinus,
   ClipboardCheck,
   Download,
@@ -448,12 +447,6 @@ function Notebook({
   const reviewChanges = query.view === 'changes' && canCacheOffline
   const { refresh } = ledger
   const preference = useCoursePreference(neon.userId, ledger.loaded, ledger.courses)
-  const fullRegister =
-    administrator &&
-    (query.view === 'notebook' || query.view === 'student') &&
-    tab === 'roster' &&
-    !query.course
-  const includeInactive = fullRegister || (history && administrator)
   const baseProjection = useMemo(() => projectEvents(ledger.events), [ledger.events])
   const historyPage = ledger.focus?.kind === 'history' ? ledger.focus : undefined
   const selectedCourse = ledger.courses.find((course) => course.id === query.course)
@@ -481,18 +474,15 @@ function Notebook({
     return projectEvents(events)
   }, [baseProjection, historyPage, selectedEnrollments, query.course])
   const courseStudents = useMemo(() => {
-    const activeStudents = new Set(
-      selectedEnrollments.filter((entry) => entry.active).map((entry) => entry.studentId),
+    if (!query.course) return ledger.roster
+    const currentRoster = tab === 'dashboard' || tab === 'attendance' || tab === 'roster'
+    const enrolledStudents = new Set(
+      selectedEnrollments
+        .filter((entry) => !currentRoster || entry.active)
+        .map((entry) => entry.studentId),
     )
-    const enrolledStudents = new Set(selectedEnrollments.map((entry) => entry.studentId))
-    return ledger.roster.filter((student) =>
-      query.course
-        ? tab === 'dashboard' || tab === 'attendance' || tab === 'roster'
-          ? student.active && activeStudents.has(student.studentId)
-          : enrolledStudents.has(student.studentId)
-        : includeInactive || student.active,
-    )
-  }, [includeInactive, ledger.roster, query.course, selectedEnrollments, tab])
+    return ledger.roster.filter((student) => enrolledStudents.has(student.studentId))
+  }, [ledger.roster, query.course, selectedEnrollments, tab])
   const projected = { ...scopedProjection, students: courseStudents }
   const summary = ledger.focus?.kind === 'summary' ? ledger.focus.summary : undefined
   const pendingMarks = sessionMarks[sessionKey]
@@ -607,11 +597,10 @@ function Notebook({
     () =>
       courseStudents.filter(
         (student) =>
-          (includeInactive || query.all || student.active) &&
           (tab === 'attendance' || !listedStudentId || student.studentId === listedStudentId) &&
           (tab === 'attendance' || !query.group || student.group === query.group),
       ),
-    [courseStudents, includeInactive, listedStudentId, query.all, query.group, tab],
+    [courseStudents, listedStudentId, query.group, tab],
   )
   const matchListedName = useMemo(
     () => createTextFilter(listedStudents, (student) => student.name),
@@ -623,7 +612,6 @@ function Notebook({
     () =>
       listedStudents.filter(
         (student) =>
-          student.active &&
           (!query.course ||
             ledger.courses.some((course) => course.id === query.course && course.open)) &&
           (query.course ||
@@ -678,7 +666,7 @@ function Notebook({
       disabled ||
       !selectedCourse?.open ||
       !enrollment ||
-      !ledger.roster.some((student) => student.studentId === studentId && student.active)
+      !ledger.roster.some((student) => student.studentId === studentId)
     )
       return false
     const date = query.date
@@ -1000,9 +988,7 @@ function Notebook({
             courses={ledger.courses}
             enrollments={ledger.enrollments}
             gradeEnrollments={ledger.enrollments.filter((entry) =>
-              ledger.roster.some(
-                (student) => student.active && student.studentId === entry.studentId,
-              ),
+              ledger.roster.some((student) => student.studentId === entry.studentId),
             )}
             attendance={overviewAttendance}
             refreshAfterWrite={ledger.refreshAfterWrite}
@@ -1379,9 +1365,9 @@ function StudentDetails({
   const activeCourses = courses.filter((course) =>
     memberships.some((entry) => entry.courseId === course.id && entry.active),
   )
-  const eligible =
-    student.active &&
-    (!courseId ? !memberships.length : courseMembership?.active && selectedCourse?.open)
+  const eligible = !courseId
+    ? !memberships.length
+    : courseMembership?.active && selectedCourse?.open
   const sessionStatus = sessionRecords[0]?.value.status
   const editInSettings = administrator && !offline
   const editLabel = ar ? 'تعديل الطالب' : 'Edit student'
@@ -1408,7 +1394,7 @@ function StudentDetails({
           }
           actions={
             <>
-              {userId && canMessage && !offline && student.active && (
+              {userId && canMessage && !offline && (
                 <StudentMessageButton
                   key={`${userId}:${student.studentId}`}
                   userId={userId}
@@ -2256,29 +2242,6 @@ function AttendanceView({
   )
 }
 
-function RosterStudentStatus({
-  active,
-  ar,
-  compact,
-}: {
-  active: boolean
-  ar: boolean
-  compact?: boolean
-}) {
-  const label = active ? (ar ? 'نشط' : 'Active') : ar ? 'غير نشط' : 'Inactive'
-  const Icon = active ? CircleCheck : CircleMinus
-  return (
-    <span
-      className={compact ? 'roster-mobile-status' : 'block'}
-      role="img"
-      aria-label={label}
-      title={label}
-    >
-      <Icon className="mx-auto" size={20} aria-hidden="true" />
-    </span>
-  )
-}
-
 function RosterView({
   students,
   searchScope,
@@ -2404,12 +2367,6 @@ function RosterView({
           .map((course) => course.name)
           .join(', ') || (ar ? 'لا يوجد' : 'None'),
     },
-    {
-      id: 'active',
-      choices: ar ? ['نشط', 'غير نشط'] : ['Active', 'Inactive'],
-      label: ar ? 'الحالة' : 'Active',
-      value: (s) => (s.active ? (ar ? 'نشط' : 'Active') : ar ? 'غير نشط' : 'Inactive'),
-    },
   ])
   const matches = searchRoster(searchQuery, choices)
   const eligible = new Set(rosterTable.rows)
@@ -2514,7 +2471,6 @@ function RosterView({
             <col className="roster-level-column" />
             <col className="roster-birth-year-column" />
             <col className="roster-courses-column" />
-            <col className="roster-active-column" />
             <col className="roster-actions-column" />
           </colgroup>
           <TableHeader model={rosterTable} actions />
@@ -2543,7 +2499,6 @@ function RosterView({
                     >
                       <bdi>{student.firstName ?? student.name}</bdi>
                     </button>
-                    <RosterStudentStatus active={student.active} ar={ar} compact />
                     <button
                       type="button"
                       className="icon-button roster-mobile-open"
@@ -2653,9 +2608,6 @@ function RosterView({
                     ) : (
                       'None'
                     )}
-                  </td>
-                  <td className="roster-student-status" data-label={ar ? 'الحالة' : 'Active'}>
-                    <RosterStudentStatus active={student.active} ar={ar} />
                   </td>
                   <td className="roster-desktop-action" data-label={ar ? 'الإجراءات' : 'Actions'}>
                     <button
@@ -2851,7 +2803,7 @@ function Summary({
   const rosterIds = new Set(activeEnrollments.map(({ studentId }) => studentId))
   const currentStudentIds = new Set(
     students
-      .filter(({ active, studentId }) => active && (!courseId || rosterIds.has(studentId)))
+      .filter(({ studentId }) => !courseId || rosterIds.has(studentId))
       .map(({ studentId }) => studentId),
   )
   const distributionTable = 'summary-distribution'
@@ -3105,10 +3057,6 @@ function History({
                     <dt>{language === 'ar' ? 'المستوى' : 'Level'}</dt>
                     <dd dir="auto">{formatLevel(event.payload.group) || '—'}</dd>
                   </div>
-                  <div>
-                    <dt>{language === 'ar' ? 'الحالة' : 'Status'}</dt>
-                    <dd>{t(event.payload.active ? 'active' : 'inactive')}</dd>
-                  </div>
                 </dl>
               ) : (
                 <p dir="auto" className="font-medium">
@@ -3186,8 +3134,7 @@ function describeEvent(
   const name =
     students.find((student) => student.studentId === value.studentId)?.name ??
     t('General / unknown student')
-  if (value.kind === 'student')
-    return `${t('Student')}: ${value.name} · ${t(value.active ? 'active' : 'inactive')}`
+  if (value.kind === 'student') return `${t('Student')}: ${value.name}`
   if (value.kind === 'attendance')
     return `${name} · ${value.date} · ${t(value.status === null ? 'Not marked' : normalizeStatus(value.status))}`
   if (excerpt) {

@@ -8,6 +8,7 @@ import {
   type CourseExportInput,
 } from '../shared/courseExport'
 import { projectEvents, payloadSchema, statusSchema } from '../shared/ledger'
+import { effectiveAttendance } from '../shared/effectiveAttendance'
 import { invitationProfileInputSchema, invitationRequestSchema } from '../shared/invitations'
 import {
   courseInputSchema,
@@ -69,7 +70,7 @@ const courseReport = z
     format: z.enum(['rows', 'xlsx']).default('rows'),
     language: z.enum(['en', 'ar']).default('en'),
     columns: z
-      .array(z.enum([...courseExportColumns('full'), 'date', 'mark'] as const))
+      .array(z.enum([...courseExportColumns('full'), 'date', 'mark', 'studentActive'] as const))
       .min(1)
       .optional()
       .describe('Columns to include in the requested order. Omit to use the website defaults.'),
@@ -86,7 +87,10 @@ const courseReport = z
     ({ report, columns }) =>
       !columns ||
       (new Set(columns).size === columns.length &&
-        columns.every((column) => courseExportColumns(report).includes(column))),
+        columns.some((column) => column !== 'studentActive') &&
+        columns.every(
+          (column) => column === 'studentActive' || courseExportColumns(report).includes(column),
+        )),
     {
       message: 'Choose distinct columns supported by this report.',
       path: ['columns'],
@@ -235,7 +239,7 @@ export function registerMcpTools(
       'update_student',
       {
         description:
-          "Update an active assigned student's name, location or birth year. Keep their saved phone number unchanged.",
+          "Update an assigned student's name, location or birth year. Keep their saved phone number unchanged.",
         inputSchema: teacherStudentUpdateSchema.extend({ edit: editVersionSchema.optional() }),
       },
       ({ edit, ...student }) => result('/api/student/update', 'POST', student, edit),
@@ -334,7 +338,11 @@ export function registerMcpTools(
       inputSchema: courseReport,
       annotations: { readOnlyHint: true },
     },
-    async ({ courseId, format, language, ...options }) => {
+    async ({ courseId, format, language, columns: requestedColumns, ...filters }) => {
+      const options = {
+        ...filters,
+        columns: requestedColumns?.filter((column) => column !== 'studentActive'),
+      }
       const response = await call({ path: '/api/notebook', method: 'GET' })
       if (!response.ok) return text(await response.text(), true)
       const snapshot = neonSnapshotSchema.parse(await response.json())
@@ -347,7 +355,12 @@ export function registerMcpTools(
         course,
         entries: snapshot.enrollments,
         students,
-        attendance: projectEvents(snapshot.events).attendance,
+        attendance: effectiveAttendance(
+          projectEvents(snapshot.events).attendance,
+          snapshot.enrollments,
+          snapshot.students,
+          snapshot.peerSessionDates,
+        ),
         ar: language === 'ar',
         options,
       }

@@ -723,7 +723,7 @@ fn overview(raw: &Value) -> Result<Value> {
     let mut remaining = 8_000usize.saturating_sub(result.to_string().len());
     let mut names_budget = 3_000usize;
     for row in raw["totals"].as_array().ok_or("missing totals")? {
-        if row["active"] != true || row["membershipActive"] != true {
+        if row["membershipActive"] != true {
             continue;
         }
         enrolled += 1;

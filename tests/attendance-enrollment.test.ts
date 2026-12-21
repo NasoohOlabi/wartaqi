@@ -184,7 +184,6 @@ integration(
 
       for (const endpoint of endpoints) {
         expect((await post(endpoint, attempt(course, fresh), teacher)).status).toBe(403)
-        expect((await post(endpoint, attempt(course, inactive))).status).toBe(409)
         expect((await post(endpoint, attempt(closedCourse, fresh))).status).toBe(409)
         expect((await post(endpoint, attempt(course, stale))).status).toBe(409)
       }
@@ -192,6 +191,11 @@ integration(
       expect((await events(stale)).map(({ id }) => id)).toEqual([newerMark])
       expect(await membership(fresh)).toBeUndefined()
       expect(await events(fresh)).toEqual([])
+
+      const legacy = attempt(course, inactive)
+      expect((await post(second, legacy)).status).toBe(200)
+      expect(await membership(inactive)).toMatchObject({ active: true })
+      expect((await events(inactive)).map(({ id }) => id)).toEqual([legacy.attendance.id])
 
       const initial = attempt(course, fresh)
       expect(await (await post(first, initial)).json()).toEqual({ saved: true })

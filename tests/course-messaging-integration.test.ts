@@ -187,16 +187,16 @@ integration(
       const membership = await fixture.enroll(course, student.id, teacher.id)
       await fixture.enroll(course, otherStudent.id, otherTeacher.id)
       await fixture.enroll(unrelated, otherStudent.id, teacher.id)
-      const [groupMate, anotherGroupMate, inactiveLearner, withdrawnLearner] = await Promise.all([
+      const [groupMate, anotherGroupMate, legacyLearner, withdrawnLearner] = await Promise.all([
         fixture.student('Group A classmate'),
         fixture.student('Group A classmate'),
-        fixture.student('Inactive learner'),
+        fixture.student('Legacy learner'),
         fixture.student('Withdrawn enrollment'),
       ])
       await fixture.enroll(course, groupMate.id, teacher.id)
       await fixture.enroll(course, anotherGroupMate.id, teacher.id)
-      await fixture.enroll(course, inactiveLearner.id, teacher.id)
-      await pool.query('UPDATE students SET active = false WHERE id = $1', [inactiveLearner.id])
+      await fixture.enroll(course, legacyLearner.id, teacher.id)
+      await pool.query('UPDATE students SET active = false WHERE id = $1', [legacyLearner.id])
       const withdrawn = await fixture.enroll(course, withdrawnLearner.id, teacher.id)
       await pool.query('UPDATE course_enrollments SET active = false WHERE id = $1', [withdrawn])
       const endpoint = (groupId: string, courseId = course) =>
@@ -230,10 +230,12 @@ integration(
           groupId: teacher.id,
           courseOpen: true,
           canPost: true,
-          activeStudentCount: 3,
+          activeStudentCount: 4,
         },
       ])
       expect((await call(outsider, 'rooms')).status).toBe(403)
+      expect((await call(legacyLearner, room)).status).toBe(200)
+      expect((await call(withdrawnLearner, room)).status).toBe(403)
       expect((await call(otherStudent, room)).status).toBe(403)
       expect((await call(otherTeacher, room)).status).toBe(403)
       expect((await call(student, endpoint('announcements', unrelated))).status).toBe(403)
@@ -244,6 +246,7 @@ integration(
         'Group A classmate',
         'Group A classmate',
         'Group A learner',
+        'Legacy learner',
       ])
       expect((await call(otherStudent, groupMembers(teacher.id))).status).toBe(403)
       expect((await call(otherTeacher, groupMembers(teacher.id))).status).toBe(403)
@@ -429,7 +432,10 @@ integration(
         'Unlinked student',
         teacher.id,
       ])
-      await pool.query('UPDATE students SET active = false WHERE id = $1', [inactive.id])
+      await pool.query('UPDATE students SET active = false WHERE id = $1', [student.id])
+      await pool.query('UPDATE app_accounts SET active = false WHERE auth_user_id = $1', [
+        inactive.subject,
+      ])
       await pool.query(
         `UPDATE app_accounts SET invitation_requires_setup = true, invitation_request_id = gen_random_uuid()
          WHERE auth_user_id = $1`,

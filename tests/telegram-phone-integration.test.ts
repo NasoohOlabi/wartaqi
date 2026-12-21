@@ -149,10 +149,8 @@ integration('Telegram phone grants follow student and teacher access', async () 
   await pool.query("UPDATE students SET whatsapp = '1 202 555 0791' WHERE id = $1", [studentId])
   expect((await post({ action: 'attendance', token: rosterToken })).status).toBe(200)
   await pool.query('UPDATE students SET active = false WHERE id = $1', [studentId])
-  expect((await post({ action: 'attendance', token: rosterToken })).status).toBe(403)
-  await pool.query("UPDATE students SET active = true, whatsapp = '+12025550792' WHERE id = $1", [
-    studentId,
-  ])
+  expect((await post({ action: 'attendance', token: rosterToken })).status).toBe(200)
+  await pool.query("UPDATE students SET whatsapp = '+12025550792' WHERE id = $1", [studentId])
   expect((await post({ action: 'attendance', token: rosterToken })).status).toBe(403)
   await pool.query("UPDATE students SET whatsapp = '+12025550791' WHERE id = $1", [studentId])
   await pool.query('UPDATE app_accounts SET active = false WHERE auth_user_id = $1', [user])
