@@ -1,0 +1,36 @@
+﻿.attendance-chart-workspace {
+  --chart-line: #d3e4e6;
+  --chart-inspector: #f7fbfb;
+  --chart-mat: #eaf3f3;
+}
+
+:root[data-theme='dark'] .attendance-chart-workspace {
+  --chart-line: var(--dark-border);
+  --chart-inspector: var(--dark-navigation);
+  --chart-mat: var(--dark-page);
+}
+
+.attendance-chart-inspector,
+.attendance-chart-preview,
+.attendance-chart-editor,
+.attendance-chart-paper-frame,
+.attendance-chart-students,
+.attendance-chart-student + .attendance-chart-student {
+  border-color: var(--chart-line);
+}
+
+.attendance-chart-inspector {
+  background: var(--chart-inspector);
+}
+
+.attendance-chart-student + .attendance-chart-student {
+  border-block-start-width: 1px;
+}
+
+.attendance-chart-paper-frame {
+  background: var(--chart-mat);
+}
+
+.attendance-chart-paper {
+  box-shadow: 0 1px 5px #132f3429;
+}

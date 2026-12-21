@@ -1207,6 +1207,22 @@ function Notebook({
                 key={query.course}
                 students={projected.students}
                 attendance={overviewAttendance}
+                courseTeachers={
+                  query.course
+                    ? new Map(
+                        selectedEnrollments.flatMap(({ studentId, teacherId, teacherName }) =>
+                          teacherId
+                            ? [[studentId, { id: teacherId, name: teacherName ?? '' }] as const]
+                            : [],
+                        ),
+                      )
+                    : undefined
+                }
+                courseLevels={
+                  query.course
+                    ? new Map(selectedEnrollments.map(({ studentId, level }) => [studentId, level]))
+                    : undefined
+                }
                 scope={
                   selectedCourse?.name ||
                   (language === 'ar' ? 'السجل السابق / بلا دورة' : 'Previous / no course')
