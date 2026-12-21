@@ -38,7 +38,7 @@ const WRITE_INTENT: &str = r"(?i)\b(mark|record|add|create|save|change|edit|upda
 fn requests_write(question: &str) -> bool {
     // “Record” and “سجل” also occur as nouns in attendance lookups.
     let Some(nouns) = schema::regex(
-        r"(?i)\battendance\s+(?:records?|marks?)\b|\b(?:create|prepare|build) (?:a |an |the )?(?:(?:small|short|inline|html|attendance|student|session) )*(?:report|card|widget|chart|table|page)\b|(?:أرني|ارني|اعرض|عرض|شوف|بدي|ورجيني|فرجيني)\s+سجل\b|غير\s+(?:ال)?مسجّ?ل|لم\s+يُ?سجّ?ل",
+        r"(?i)\battendance\s+(?:records?|marks?)\b|\b(?:create|prepare|build) (?:a |an |the )?(?:(?:small|short|inline|html|attendance|student|session) )*(?:report|card|widget|chart|table|page)\b|(?:أرني|ارني|اعرض|عرض|شوف|بدي|ورجيني|فرجيني)\s+سجل\b|غير\s+(?:ال)?مسجّ?ل|لم\s+يُ?سجّ?ل|مُ?سَ?ج[َِّ]*ل",
     ) else {
         return false;
     };
