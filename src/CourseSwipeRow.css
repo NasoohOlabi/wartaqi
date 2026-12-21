@@ -9,7 +9,7 @@
 }
 
 .course-swipe-track {
-  --course-swipe-width: min(100%, 11rem);
+  --course-swipe-width: min(100%, 12.5rem);
   --course-swipe-rest: 0px;
   display: grid;
   overflow: clip;
@@ -68,7 +68,7 @@
 
 .course-swipe-actions {
   display: grid;
-  grid-template-columns: repeat(3, minmax(44px, 1fr));
+  grid-template-columns: minmax(44px, 1fr) minmax(44px, 1.35fr) minmax(44px, 1fr);
   align-content: center;
   justify-self: right;
   gap: 0.25rem;
@@ -90,7 +90,7 @@
   gap: 0.1875rem;
   min-inline-size: 44px;
   min-block-size: 44px;
-  padding-block: 0.125rem;
+  padding: 0;
   color: inherit;
   font-size: 0.75rem;
   font-weight: 600;
@@ -112,8 +112,8 @@
 .course-swipe-action-icon {
   display: grid;
   place-items: center;
-  inline-size: 44px;
-  block-size: 44px;
+  inline-size: 36px;
+  block-size: 36px;
   border-radius: 50%;
   background: #18624e;
   color: white;

@@ -1560,6 +1560,7 @@ test('course actions close on outside tap without saving in reduced motion', asy
   await page.goto(`/?page=app&view=courses&courseView=students&course=${courseA}`)
   const header = courseStudentHeader(page, 'New Student')
   await expect(header).toHaveCSS('animation-name', 'none')
+  await expect(header.locator('.course-mobile-status')).toHaveCSS('grid-row-start', '1')
   const box = await header.boundingBox()
   if (!box) throw new Error('Expected the mobile student row')
   const y = box.y + box.height / 2
@@ -1616,6 +1617,14 @@ test('mobile course roster demonstrates and handles physical swipes', async ({
   await expect(tutorial.locator('.course-swipe-actions button')).toHaveCount(3)
   await expect(tutorial).toHaveCount(0, { timeout: 5_000 })
   const rows = roster.locator('.course-swipe-row')
+  for (const header of [currentStudent, newStudent]) {
+    const name = await header.locator('.course-mobile-name').boundingBox()
+    const badge = await header.locator('.course-mobile-status').boundingBox()
+    if (!name || !badge) throw new Error('Expected a student name and enrollment status')
+    expect(badge.x + badge.width).toBeLessThan(name.x)
+    expect(badge.y).toBeLessThan(name.y + name.height)
+    expect(badge.y + badge.height).toBeGreaterThan(name.y)
+  }
   const edges = await rows.evaluateAll((items) => items.map((item) => item.getBoundingClientRect()))
   expect(edges.length).toBeGreaterThan(1)
   for (let i = 1; i < edges.length; i++) expect(edges[i].top).toBe(edges[i - 1].bottom)
