@@ -1080,6 +1080,9 @@ for (const ar of [false, true]) {
       for (const record of await rows.all()) {
         await expect(record.getByRole('button')).toHaveCount(1)
         const action = record.getByRole('button', { name: t('Edit', 'تعديل'), exact: true })
+        await expect(action).toHaveText('')
+        await expect(action).toHaveAttribute('title', t('Edit', 'تعديل'))
+        await expect(action.locator('svg.lucide-pencil')).toBeVisible()
         await expect(action).toBeInViewport({ ratio: 1 })
         const bounds = await action.boundingBox()
         expect(Math.min(bounds?.width ?? 0, bounds?.height ?? 0)).toBeGreaterThanOrEqual(44)

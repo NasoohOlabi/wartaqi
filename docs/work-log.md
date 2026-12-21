@@ -3654,3 +3654,9 @@ The verify gate passed with 200 tests and 27 skips after deduplicating identical
 ## 2026-12-21 12:20 Asia/Damascus - Merge the course editor into PR 339
 
 Resolved the course verification guide and work log conflicts. Kept the Edit and Groups path and the legacy enrollment regression case. Updated course navigation instructions. Offline coverage passed. The merged course, export and Settings browser tests passed 67 cases with one skip using synthetic data on desktop and phone. No live provider changes were made.
+
+## 2026-12-21 12:55 Asia/Damascus — Icon-only course editing
+
+The owner requested a pencil without visible Edit text. Course rows now use the shared icon button with a localized tooltip and accessible name. Clarified the familiar-action rule and added a regression check for the pencil and empty button text.
+
+All four synthetic English and Arabic editor cases passed on desktop and emulated phones, including 320, 390 and 430px widths. Inspected the Arabic phone screenshot. Physical devices and live edits were not tested.
