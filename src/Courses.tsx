@@ -772,7 +772,20 @@ export function Courses({
   return (
     <section className="panel space-y-5">
       {!query.courseView && (
-        <TableToolbar model={courses.length ? courseTable : undefined}>
+        <TableToolbar
+          model={courses.length ? courseTable : undefined}
+          actions={
+            <button
+              type="button"
+              className="icon-button"
+              aria-label={createCourseLabel}
+              title={createCourseLabel}
+              onClick={() => go('create', '')}
+            >
+              <Plus size={22} aria-hidden="true" />
+            </button>
+          }
+        >
           <div className="flex min-w-0 items-center gap-2">
             {settingsCourseList && <WorkspaceBackButton {...backToSettings(ar)} />}
             <h1 className="title">{ar ? 'الدورات' : 'Courses'}</h1>
@@ -807,15 +820,6 @@ export function Courses({
       )}
       {!query.courseView && (
         <>
-          <button
-            type="button"
-            className="icon-button"
-            aria-label={createCourseLabel}
-            title={createCourseLabel}
-            onClick={() => go('create', '')}
-          >
-            <Plus size={22} aria-hidden="true" />
-          </button>
           {!courses.length && <p>{ar ? 'لا توجد دورات بعد.' : 'No courses yet.'}</p>}
           {courses.length > 0 && (
             <div
