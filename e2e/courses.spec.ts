@@ -1,4 +1,4 @@
-import { clickRecordAction, recordActions } from './recordActions'
+import { clickRecordAction, expectIconOnlyAction, recordActions } from './recordActions'
 import { clickAccountAction } from './profileActions'
 import { expectMobileBack } from './headerLayout'
 import { expect, test, type Locator, type Page } from '@playwright/test'
@@ -966,11 +966,7 @@ test('course list plus opens the localized creation page', async ({ page }) => {
     )
     await page.reload()
     const button = page.getByRole('button', { name, exact: true })
-    await expect(button).toHaveAttribute('title', name)
-    await expect(button.locator('svg.lucide-plus')).toBeVisible()
-    const box = await button.boundingBox()
-    expect(box?.width).toBeGreaterThanOrEqual(44)
-    expect(box?.height).toBeGreaterThanOrEqual(44)
+    await expectIconOnlyAction(button, name, 'plus')
     await button.click()
     await expect(page.getByRole('heading', { level: 1 })).toHaveText(name)
   }
@@ -1034,7 +1030,8 @@ for (const ar of [false, true]) {
     const list = page.getByRole('region', { name: t('Course list', 'قائمة الدورات') })
     const rows = list.locator('tbody').getByRole('row')
     const row = rows.filter({ has: page.getByRole('link', { name: 'Course B', exact: true }) })
-    const edit = row.getByRole('button', { name: t('Edit', 'تعديل'), exact: true })
+    const editLabel = t('Edit', 'تعديل')
+    const edit = row.getByRole('button', { name: editLabel, exact: true })
     const sections = main.getByRole('navigation', { name: t('Course sections', 'أقسام الدورة') })
     const courseName = t('Course name', 'اسم الدورة')
     const nameTab = sections.getByRole('link', { name: courseName, exact: true })
@@ -1079,10 +1076,9 @@ for (const ar of [false, true]) {
       expect(headingBox.width).toBeCloseTo(actionCell.width)
       for (const record of await rows.all()) {
         await expect(record.getByRole('button')).toHaveCount(1)
-        const action = record.getByRole('button', { name: t('Edit', 'تعديل'), exact: true })
+        const action = record.getByRole('button', { name: editLabel, exact: true })
+        await expectIconOnlyAction(action, editLabel, 'pencil')
         await expect(action).toBeInViewport({ ratio: 1 })
-        const bounds = await action.boundingBox()
-        expect(Math.min(bounds?.width ?? 0, bounds?.height ?? 0)).toBeGreaterThanOrEqual(44)
       }
       await expectNoOverflow()
       await page.screenshot({
