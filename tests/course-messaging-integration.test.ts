@@ -519,6 +519,7 @@ integration(
         messagePage.parse(await (await call(teacher, history(student))).json()).messages,
       ).toEqual([])
 
+      await pool.query('UPDATE students SET active = true WHERE id = $1', [student.id])
       const hints = [0, 0, 0]
       await Promise.all(
         [teacher, student, otherTeacher].map((actor, index) => {
@@ -584,7 +585,8 @@ integration(
       await expect.poll(() => hints).toEqual([2, 2, 0])
 
       await pool.query(await readFile('neon/034-pending-teacher-direct-messaging.sql', 'utf8'))
-      await pool.query('UPDATE students SET teacher_id = $1 WHERE id = $2', [
+      await pool.query(await readFile('neon/039-retire-student-active.sql', 'utf8'))
+      await pool.query('UPDATE students SET teacher_id = $1, active = false WHERE id = $2', [
         otherTeacher.id,
         student.id,
       ])

@@ -756,7 +756,7 @@ fn overview(raw: &Value) -> Result<Value> {
             }
         }
     }
-    result["activeStudents"] = json!(enrolled);
+    result["enrolledStudents"] = json!(enrolled);
     result["noRecordedPresence"] = json!({"count":never,"names":never_names,"unknown":unknown});
     result["omittedStudents"] = json!(enrolled - rows.len());
     result["totals"] = Value::Array(rows);
@@ -958,7 +958,7 @@ mod tests {
         let raw = json!({"date":"2026-03-11","recentDates":["2026-03-10","2026-03-11"],
             "totals":totals, "followUp":[{"studentId":"internal","marks":["absent","present"]}]});
         let answer = overview(&raw).unwrap();
-        assert_eq!(answer["activeStudents"], 180);
+        assert_eq!(answer["enrolledStudents"], 180);
         assert!(answer["omittedStudents"].as_u64().unwrap() > 0);
         assert_eq!(answer["totals"][0]["presentThroughDate"], 1);
         assert_eq!(

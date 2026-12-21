@@ -279,6 +279,7 @@ async fn members(
     let names = tx
         .query(
             "SELECT s.name FROM public.course_enrollments e
+             JOIN public.students s ON s.id = e.student_id
              WHERE e.course_id = $1::text::uuid AND e.active
                AND e.teacher_id IS NOT DISTINCT FROM NULLIF($2, 'unassigned')::uuid
              ORDER BY s.name, s.id",
