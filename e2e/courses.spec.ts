@@ -937,6 +937,29 @@ test('mobile course subpages put All courses in the app bar', async ({ page }, t
   }
 })
 
+test('course list plus opens the localized creation page', async ({ page }) => {
+  await setupCourses(page)
+  for (const [language, name] of [
+    ['en', 'Create course'],
+    ['ar', 'إنشاء دورة'],
+  ]) {
+    await page.goto('/?page=app&view=courses')
+    await page.evaluate(
+      (value) => localStorage.setItem('halaqa-language-preference', value),
+      language,
+    )
+    await page.reload()
+    const button = page.getByRole('button', { name, exact: true })
+    await expect(button).toHaveAttribute('title', name)
+    await expect(button.locator('svg.lucide-plus')).toBeVisible()
+    const box = await button.boundingBox()
+    expect(box?.width).toBeGreaterThanOrEqual(44)
+    expect(box?.height).toBeGreaterThanOrEqual(44)
+    await button.click()
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText(name)
+  }
+})
+
 test('course creation keeps retry and navigation identities separate', async ({ page }) => {
   const { courses, attemptedCourseIds, savedToast } = await setupCourses(page)
   await page.goto('/?page=app&view=courses')

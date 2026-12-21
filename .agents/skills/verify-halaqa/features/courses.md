@@ -1,5 +1,7 @@
 # Courses and enrollment
 
+Check that the Create course plus button has a localized tooltip and accessible name and opens the creation page on desktop and phones in both languages.
+
 On a wide course list, verify all seven available actions fit on one line as named icons in English and Arabic. Constrain the list while keeping a wide viewport and verify each row switches to a three-dot menu. Check the divider, keyboard opening and dismissal, and 44px targets on narrow lists. Verify Edit, History, Grades, membership, groups and course status actions through their destinations.
 
 Open **Manage groups** from the course row. Expand a teacher and **Unassigned**. Open the two-arrow **Move** icon and verify the dialog names the student and offers empty teachers and **Unassigned**. Dismiss it with Escape or Cancel and verify focus returns to the button and no assignment is made. Move a student to an empty teacher, exercise Retry after a failed save, and verify the destination appears after success and the source disappears if they were its last student. Reload and check that membership, grades, course level and other courses remain intact. Include an active enrollment for an inactive roster student. In English and Arabic, check that the course tabs, student row and dialog fit on a 320px phone, the icon has a localized tooltip, and controls retain 44px targets. `e2e/courses.spec.ts` covers the synthetic move and retry on desktop and a phone.
