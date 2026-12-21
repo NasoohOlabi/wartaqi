@@ -1,5 +1,6 @@
 import { DirectionProvider } from '@base-ui/react/direction-provider'
 import { Toggle } from '@base-ui/react/toggle'
+import { getSortedRowModel } from '@tanstack/react-table'
 import { RowActions } from './RowActions'
 import { LevelInput } from './level'
 import { formatLevel } from './levelFormat'
@@ -2058,17 +2059,24 @@ function AttendanceView({
   const unenrolledMatches = enrollmentSearch.find(searchQuery, choices)
   const completed =
     !searching && query.unmarked && attendanceTable.table.getState().columnFilters.length === 0
-  const teacherIds = [
-    ...new Set(enrollments.flatMap((entry) => (entry.teacherId ? [entry.teacherId] : []))),
-  ].sort((a, b) => a.localeCompare(b))
+  const enrollmentByStudent = new Map(enrollments.map((entry) => [entry.studentId, entry]))
+  function rosterEntry(student: Student) {
+    const enrollment = enrollmentByStudent.get(student.studentId)
+    return {
+      level: courseSelected ? formatLevel(enrollment?.level ?? '') : formatLevel(student.group),
+      teacherName: enrollment?.teacherName ?? '',
+      teacherId: enrollment?.teacherId ?? null,
+    }
+  }
+  // Use the current ordering without hiding roster members behind search or filters.
+  const roster = getSortedRowModel<Student>()({
+    ...attendanceTable.table,
+    getPreSortedRowModel: attendanceTable.table.getCoreRowModel,
+  })().rows.map(({ original }) => rosterEntry(original))
   const attendanceRows = visible.map((student) => ({
     id: student.studentId,
     name: studentLabel(student),
-    level: level(student),
-    teacherName:
-      enrollments.find((entry) => entry.studentId === student.studentId)?.teacherName ?? '',
-    teacherId:
-      enrollments.find((entry) => entry.studentId === student.studentId)?.teacherId ?? null,
+    ...rosterEntry(student),
     saved:
       pendingMarks[student.studentId]?.status === null
         ? null
@@ -2198,9 +2206,9 @@ function AttendanceView({
             <AttendanceRows
               key={date}
               rows={attendanceRows}
-              teacherIds={teacherIds}
+              roster={roster}
+              searching={searching}
               exitingRows={exitingRows}
-              header={<TableHeader model={attendanceTable} />}
               canCorrect={canCorrect}
               disabled={disabled}
               onOpenStudent={(studentId, trigger) => {

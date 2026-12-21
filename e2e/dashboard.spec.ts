@@ -155,16 +155,12 @@ test('dashboard and attendance reflect immediate marks', async ({ page }, testIn
   await expect(page.locator('details.attendance-group')).toHaveCount(0)
   const table = page.getByRole('region', { name: 'Attendance list' })
   await expect(table.locator('.student-name-link')).toHaveText(['Omar'])
-  await expect(table.locator('thead th[aria-label="Teacher"]')).toHaveAttribute(
-    'aria-sort',
-    'ascending',
-  )
-  await expect(table.locator('thead .table-sort-label')).toHaveText([
-    'Student',
-    'Level',
-    'Teacher',
-    'Attendance',
-  ])
+  await expect(table.locator('.attendance-teacher-heading')).toBeVisible()
+  await page.getByRole('button', { name: 'Sort options' }).click()
+  const sort = page.getByRole('dialog', { name: 'Sort options' })
+  await expect(sort.locator('.sort-pill-label')).toHaveText('Teacher')
+  await expect(sort.getByRole('button', { name: 'Sort direction 1: Ascending' })).toBeVisible()
+  await page.keyboard.press('Escape')
   const mark = page.getByRole('group', { name: 'Attendance for Omar' })
   const present = mark.getByRole('button', { name: 'present', exact: true })
   await expect(mark.getByRole('button')).toHaveCount(1)
@@ -183,7 +179,7 @@ test('dashboard and attendance reflect immediate marks', async ({ page }, testIn
         expect(await table.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(
           true,
         )
-        await expect(table.locator('td[data-label]').first()).toBeVisible()
+        await expect(table.getByRole('button', { name: 'Omar', exact: true })).toBeVisible()
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
           true,
         )

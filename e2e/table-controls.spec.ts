@@ -43,7 +43,7 @@ for (const language of ['en', 'ar']) {
     const names = ['Alpha', 'Zulu', 'Middle', 'Bravo', 'Echo', 'Delta']
     const teacherNames = ['Teacher 10', 'Teacher 2', 'Teacher 2', null, 'Teacher 10', null]
     const teacherOrder = ['Middle', 'Zulu', 'Alpha', 'Echo', 'Bravo', 'Delta']
-    const nameOrder = ['Alpha', 'Bravo', 'Delta', 'Echo', 'Middle', 'Zulu']
+    const nameOrder = ['Alpha', 'Echo', 'Bravo', 'Delta', 'Middle', 'Zulu']
     const savedOrder = ['Echo', 'Alpha', 'Zulu', 'Middle', 'Bravo', 'Delta']
     const width = testInfo.project.name === 'mobile' ? 320 : 1280
     const view = `/?page=app&view=notebook&tab=attendance&course=${courseId}`
