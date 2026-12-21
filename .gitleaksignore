@@ -1,0 +1,2 @@
+# Literal PEM delimiters in a historical parser checkpoint, no key material.
+a9ce0363d93a5f9cbbdf69dcbd6601b035dae852:rust-agent/src/sheets.rs:private-key:81
