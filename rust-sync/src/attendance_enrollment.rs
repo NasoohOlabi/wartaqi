@@ -62,7 +62,7 @@ pub(crate) async fn save(tx: &Transaction<'_>, grant: &Grant, body: Value) -> Re
     .await?;
     let roster = tx
         .query_opt(
-            "SELECT active, group_name FROM students WHERE id=$1::text::uuid FOR UPDATE",
+            "SELECT group_name FROM students WHERE id=$1::text::uuid FOR UPDATE",
             &[&student],
         )
         .await?
@@ -88,7 +88,7 @@ pub(crate) async fn save(tx: &Transaction<'_>, grant: &Grant, body: Value) -> Re
         }
         return Err(Error::Conflict);
     }
-    if !roster.get::<_, bool>(0) || membership.as_ref().is_some_and(|row| row.get::<_, bool>(1)) {
+    if membership.as_ref().is_some_and(|row| row.get::<_, bool>(1)) {
         return Err(Error::Conflict);
     }
     tx.query_opt(
@@ -102,7 +102,7 @@ pub(crate) async fn save(tx: &Transaction<'_>, grant: &Grant, body: Value) -> Re
         &[&time, &id],
     )
     .await?;
-    let level: &str = roster.get(1);
+    let level: &str = roster.get(0);
     let enrollment: String = tx.query_opt(
         "INSERT INTO course_enrollments (id, course_id, student_id, level, active)
          VALUES (gen_random_uuid(), $1::text::uuid, $2::text::uuid, $3, true)

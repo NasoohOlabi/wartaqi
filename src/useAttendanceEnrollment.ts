@@ -39,7 +39,7 @@ export function useAttendanceEnrollment({
     const enrolled = new Set(
       memberships.filter(({ active }) => active).map((entry) => entry.studentId),
     )
-    return roster.filter(({ active, studentId }) => active && !enrolled.has(studentId))
+    return roster.filter(({ studentId }) => !enrolled.has(studentId))
   }, [enabled, memberships, roster])
   const search = useMemo(() => createStaffStudentSearch(candidates), [candidates])
   const label = useMemo(() => studentDisplayNames(enabled ? roster : []), [enabled, roster])

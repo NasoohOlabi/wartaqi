@@ -23,7 +23,7 @@ export async function members(state: CourseContext): Promise<Screen> {
   if (!course) return denied()
   if (ctx.route === 'co.members') {
     const query = ctx.args.q ?? ''
-    const roster: { studentId: string; name: string; group: string; active: boolean }[] =
+    const roster: { studentId: string; name: string; group: string }[] =
       board?.students ?? snapshot.students
     const list = rankStudents(
       admin
@@ -91,7 +91,7 @@ export async function members(state: CourseContext): Promise<Screen> {
     }
     rows.push(back('co.members', base))
     return {
-      text: `${person.name}\n${t('Course level', 'مستوى الدورة')}: ${selected?.level || '—'}\n${t('Membership', 'التسجيل')}: ${selected?.active ? t('Active', 'نشط') : t('Not active', 'غير نشط')}${selected && admin ? `\n${t('Theory / practical', 'النظري / العملي')}: ${selected.theory ?? '—'} / ${selected.practical ?? '—'}\n${t('Notes', 'الملاحظات')}: ${selected.notes.slice(0, 500) || '—'}\n${t('Handbook', 'الدليل')}: ${selected.handbookReceived ? '✓' : '—'}` : ''}`,
+      text: `${person.name}\n${t('Course level', 'مستوى الدورة')}: ${selected?.level || '—'}\n${t('Membership', 'التسجيل')}: ${selected?.active ? t('Enrolled', 'مسجل') : t('Not enrolled', 'غير مسجل')}${selected && admin ? `\n${t('Theory / practical', 'النظري / العملي')}: ${selected.theory ?? '—'} / ${selected.practical ?? '—'}\n${t('Notes', 'الملاحظات')}: ${selected.notes.slice(0, 500) || '—'}\n${t('Handbook', 'الدليل')}: ${selected.handbookReceived ? '✓' : '—'}` : ''}`,
       rows,
     }
   }

@@ -17,7 +17,7 @@ export async function exports(state: CourseContext): Promise<Screen> {
       attendance: projectEvents(snapshot.events).attendance,
     })
     return {
-      text: `${t('Result readiness', 'جاهزية النتائج')} — ${course.name}\n${t('Active students', 'الطلاب النشطون')}: ${readiness.total}\n${t('Missing theory / practical / attendance', 'النظري / العملي / الحضور الناقص')}: ${readiness.theory.length} / ${readiness.practical.length} / ${readiness.attendance.length}\n${t('Below theory / practical minimum', 'دون حد النظري / العملي')}: ${readiness.lowTheory.length} / ${readiness.lowPractical.length}`,
+      text: `${t('Result readiness', 'جاهزية النتائج')} — ${course.name}\n${t('Enrolled students', 'الطلاب المسجلون')}: ${readiness.total}\n${t('Missing theory / practical / attendance', 'النظري / العملي / الحضور الناقص')}: ${readiness.theory.length} / ${readiness.practical.length} / ${readiness.attendance.length}\n${t('Below theory / practical minimum', 'دون حد النظري / العملي')}: ${readiness.lowTheory.length} / ${readiness.lowPractical.length}`,
       rows: [back('co.view', base)],
     }
   }

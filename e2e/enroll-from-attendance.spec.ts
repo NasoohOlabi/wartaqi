@@ -19,12 +19,12 @@ async function setup(
   open = true,
 ) {
   await mockSyntheticNotebook(page, { names, userId, role })
-  const [outside, enrolled, inactive] = names.map((name, index) => ({
+  const [outside, enrolled, unenrolled] = names.map((name, index) => ({
     kind: 'student' as const,
     studentId: crypto.randomUUID(),
     name,
     group: '',
-    active: index < 2,
+    active: index === 1,
   }))
   const course = { id: courseId, name: 'Synthetic course', open }
   const member = (studentId: string, active: boolean) => ({
@@ -46,7 +46,7 @@ async function setup(
       canWrite: true,
       expiresAt: null,
     },
-    students: [outside, enrolled, inactive],
+    students: [outside, enrolled, unenrolled],
     courses: [course],
     enrollments: [member(outside.studentId, false), member(enrolled.studentId, true)],
     events: [],
@@ -85,7 +85,7 @@ async function setup(
   return { requests, snapshot, originalMembership }
 }
 
-test('an administrator can reactivate an existing student and mark the reviewed date once', async ({
+test('an administrator can restore an enrollment and mark the reviewed date once', async ({
   page,
 }, testInfo) => {
   const ar = testInfo.project.name === 'mobile'
@@ -93,13 +93,13 @@ test('an administrator can reactivate an existing student and mark the reviewed 
     await page.addInitScript(() => localStorage.setItem('halaqa-language-preference', 'ar'))
     await page.setViewportSize({ width: 320, height: 800 })
   }
-  const [outside, enrolled, inactive] = ar
-    ? ['سليم الأيوبي', 'سليم المسجل', 'سليم المتوقف']
-    : ['Sami Outside', 'Sami Enrolled', 'Sami Inactive']
+  const [outside, enrolled, unenrolled] = ar
+    ? ['سليم الأيوبي', 'سليم المسجل', 'سليم غير المسجل']
+    : ['Sami Outside', 'Sami Enrolled', 'Sami Unenrolled']
   const { requests, snapshot, originalMembership } = await setup(page, [
     outside,
     enrolled,
-    inactive,
+    unenrolled,
   ])
   await page.goto(attendanceUrl)
   const search = page.getByRole('searchbox', { name: ar ? 'ابحث عن طالب' : 'Find a student' })
@@ -110,7 +110,7 @@ test('an administrator can reactivate an existing student and mark the reviewed 
   await expect(region).toHaveCount(0)
   await search.fill(ar ? 'سليم' : 'Sami')
   await expect(action).toBeVisible()
-  await expect(region.getByText(inactive, { exact: true })).toHaveCount(0)
+  await expect(region.getByText(unenrolled, { exact: true })).toBeVisible()
   await expect(region.getByText(enrolled, { exact: true })).toHaveCount(0)
   const box = await action.boundingBox()
   expect(box?.height).toBeGreaterThanOrEqual(44)
@@ -152,13 +152,13 @@ test('an administrator can reactivate an existing student and mark the reviewed 
     theory: 88,
     notes: 'Synthetic grade note',
   })
-  await expect(region).toHaveCount(0)
+  await expect(action).toHaveCount(0)
   await page.reload()
   await expect(marks).toBeVisible()
 })
 
 test('teachers cannot enroll from attendance search', async ({ page }) => {
-  const names = ['Sami Outside', 'Sami Enrolled', 'Sami Inactive']
+  const names = ['Sami Outside', 'Sami Enrolled', 'Sami Unenrolled']
   const teacher = await setup(page, names, 'teacher')
   await page.goto(attendanceUrl)
   await page.getByRole('searchbox', { name: 'Find a student' }).fill('Sami')
@@ -167,7 +167,7 @@ test('teachers cannot enroll from attendance search', async ({ page }) => {
 })
 
 test('losing the connection hides the enrollment action', async ({ page, context }) => {
-  const { requests } = await setup(page, ['Sami Outside', 'Sami Enrolled', 'Sami Inactive'])
+  const { requests } = await setup(page, ['Sami Outside', 'Sami Enrolled', 'Sami Unenrolled'])
   await page.goto(attendanceUrl)
   await page.getByRole('searchbox', { name: 'Find a student' }).fill('Sami')
   const action = page.getByRole('button', { name: 'Enroll and mark Present: Sami Outside' })
@@ -180,7 +180,7 @@ test('losing the connection hides the enrollment action', async ({ page, context
 test('a closed course offers no enrollment action', async ({ page }) => {
   const { requests } = await setup(
     page,
-    ['Sami Outside', 'Sami Enrolled', 'Sami Inactive'],
+    ['Sami Outside', 'Sami Enrolled', 'Sami Unenrolled'],
     'administrator',
     false,
   )

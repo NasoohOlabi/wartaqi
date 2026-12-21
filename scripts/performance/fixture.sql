@@ -11,9 +11,9 @@
 \else
 \set slots 2
 \endif
-\if :{?active_students}
+\if :{?assigned_students}
 \else
-\set active_students :students
+\set assigned_students :students
 \endif
 \if :{?open_courses}
 \else
@@ -32,13 +32,13 @@ SELECT pg_temp.fixture_id('teacher-' || n), pg_temp.fixture_id('staff-login-' ||
        CASE WHEN n = 0 THEN 'Fixture administrator' ELSE 'Fixture teacher ' || n END, 'read_write'
 FROM generate_series(0, 12) AS s(n);
 
-INSERT INTO students (id, name, first_name, last_name, teacher_id, group_name, active)
+INSERT INTO students (id, name, first_name, last_name, teacher_id, group_name)
 SELECT pg_temp.fixture_id('student-' || n),
        CASE WHEN n % 4 = 0 THEN 'طالب اختباري ' ELSE 'Fixture learner ' END || lpad(n::text, 4, '0'),
        CASE WHEN n % 4 = 0 THEN 'طالب اختباري' ELSE 'Fixture learner' END,
        lpad(n::text, 4, '0'),
-       CASE WHEN n <= :active_students THEN pg_temp.fixture_id('teacher-' || (1 + (n - 1) % 12)) END,
-       'Level ' || (1 + (n - 1) % 6), n <= :active_students AND n % 29 <> 0
+       CASE WHEN n <= :assigned_students THEN pg_temp.fixture_id('teacher-' || (1 + (n - 1) % 12)) END,
+       'Level ' || (1 + (n - 1) % 6)
 FROM generate_series(1, :students) AS s(n);
 
 INSERT INTO courses (id, name, open)

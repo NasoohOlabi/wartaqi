@@ -69,8 +69,8 @@ export function CourseReadiness({
           <p className="muted">
             {course.name} ·{' '}
             {ar
-              ? `${number(readiness.total)} طالب مسجل نشط`
-              : `${number(readiness.total)} active enrolled students`}
+              ? `${number(readiness.total)} طالب مسجل`
+              : `${number(readiness.total)} enrolled students`}
           </p>
         </div>
         <button type="button" className="secondary" onClick={onGrades}>
@@ -88,9 +88,7 @@ export function CourseReadiness({
       </p>
       {readiness.total === 0 ? (
         <p>
-          {ar
-            ? 'لا يوجد طلاب نشطون في هذه الدورة.'
-            : 'No active students are enrolled in this course.'}
+          {ar ? 'لا يوجد طلاب مسجلون في هذه الدورة.' : 'No students are enrolled in this course.'}
         </p>
       ) : (
         <div className="course-readiness-groups">

@@ -987,6 +987,6 @@ test('pending retry rejects a student removed from the current assignment', asyn
     route.fulfill({ json: { teacher, students: [], events: [] } }),
   )
   await page.getByRole('button', { name: 'Retry pending batch' }).click()
-  await expect(page.getByRole('alert')).toContainText('outside your assigned active students')
+  await expect(page.getByRole('alert')).toContainText('outside your assigned students')
   expect(posts).toBe(0)
 })

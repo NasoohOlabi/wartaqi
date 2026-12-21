@@ -406,7 +406,7 @@ impl Allowed {
                 "Read one accessible student's profile, courses and effective attendance, newest first. Use studentId from find_students. Omit courseId for all history. Optional from and through are inclusive YYYY-MM-DD. attendanceSummary covers all matching marks even if rows are shortened. rate is the integer percent present or null with no sessions. inferred marks are absences without a saved event. Private contact details and note bodies are withheld."
             }
             Name::GetCourseAttendanceView => {
-                "Read attendance for an authorized course. Date defaults to today in Damascus. Use status for effective attendance and savedStatus for explicitly saved or unmarked rows. Use session for one day, chart for anonymous rows, and overview for active students. presentThroughDate counts through the requested day. Other totals span all dates. omittedStudents counts missing rows."
+                "Read attendance for an authorized course. Date defaults to today in Damascus. Use status for effective attendance and savedStatus for explicitly saved or unmarked rows. Use session for one day, chart for anonymous rows, and overview for enrolled students. presentThroughDate counts through the requested day. Other totals span all dates. omittedStudents counts missing rows."
             }
             Name::GetMyAttendance => {
                 "Read the signed-in student's own projected marks, including course names and dates. Use no arguments. Never use these records to answer for another student or an entire course."

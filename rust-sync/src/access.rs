@@ -130,7 +130,7 @@ pub(crate) async fn load_with_lock(
         let Some(id) = account.get::<_, Option<String>>("student_id") else {
             return Ok(None);
         };
-        let Some(row) = tx.query_typed_opt(&"SELECT id::text, name, group_name FROM students WHERE id = $1::text::uuid AND active FOR SHARE".replace(" FOR SHARE", if lock { " FOR SHARE" } else { "" }), &[(&id, Type::TEXT)]).await? else { return Ok(None) };
+        let Some(row) = tx.query_typed_opt(&"SELECT id::text, name, group_name FROM students WHERE id = $1::text::uuid FOR SHARE".replace(" FOR SHARE", if lock { " FOR SHARE" } else { "" }), &[(&id, Type::TEXT)]).await? else { return Ok(None) };
         (
             row.get("id"),
             row.get("name"),

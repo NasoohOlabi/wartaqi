@@ -154,12 +154,16 @@
   },
   "find_students": {
     "name": "find_students",
-    "description": "Find accessible students and their courses. Omit query to browse. Filter by courseId for active students with active memberships in that course.",
+    "description": "Find accessible students and their courses. Omit query to browse. Filter by courseId for current members of that course.",
     "inputSchema": {
       "type": "object",
       "properties": {
         "query": { "default": "", "type": "string", "maxLength": 200 },
-        "status": { "default": "all", "type": "string", "enum": ["all", "active", "inactive"] },
+        "status": {
+          "description": "Deprecated compatibility field. All values browse the same roster.",
+          "type": "string",
+          "enum": ["all", "active", "inactive"]
+        },
         "courseId": {
           "type": "string",
           "format": "uuid",
@@ -256,7 +260,7 @@
   },
   "update_student": {
     "name": "update_student",
-    "description": "Update an active assigned student's name, location or birth year. Keep their saved phone number unchanged.",
+    "description": "Update an accessible student's name, location or birth year. Keep their saved phone number unchanged.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -791,7 +795,6 @@
               "ratio",
               "result",
               "rosterLevel",
-              "studentActive",
               "teacher",
               "handbook",
               "whatsapp",
@@ -1096,7 +1099,10 @@
                   ]
                 },
                 "group": { "type": "string", "maxLength": 100 },
-                "active": { "type": "boolean" },
+                "active": {
+                  "type": "boolean",
+                  "description": "Deprecated roster field accepted for compatibility."
+                },
                 "whatsapp": {
                   "anyOf": [{ "type": "string", "maxLength": 40 }, { "type": "null" }]
                 },
@@ -1114,7 +1120,7 @@
                 },
                 "name": { "type": "string", "minLength": 1, "maxLength": 200 }
               },
-              "required": ["studentId", "teacherId", "group", "active", "name"],
+              "required": ["studentId", "teacherId", "group", "name"],
               "additionalProperties": false
             },
             {
@@ -1136,7 +1142,10 @@
                   ]
                 },
                 "group": { "type": "string", "maxLength": 100 },
-                "active": { "type": "boolean" },
+                "active": {
+                  "type": "boolean",
+                  "description": "Deprecated roster field accepted for compatibility."
+                },
                 "whatsapp": {
                   "anyOf": [{ "type": "string", "maxLength": 40 }, { "type": "null" }]
                 },
@@ -1155,7 +1164,7 @@
                 "firstName": { "type": "string", "minLength": 1, "maxLength": 200 },
                 "lastName": { "type": "string", "maxLength": 200 }
               },
-              "required": ["studentId", "teacherId", "group", "active", "firstName", "lastName"],
+              "required": ["studentId", "teacherId", "group", "firstName", "lastName"],
               "additionalProperties": false
             }
           ]
@@ -1215,7 +1224,10 @@
                       ]
                     },
                     "group": { "type": "string", "maxLength": 100 },
-                    "active": { "type": "boolean" },
+                    "active": {
+                      "type": "boolean",
+                      "description": "Deprecated roster field accepted for compatibility."
+                    },
                     "whatsapp": {
                       "anyOf": [{ "type": "string", "maxLength": 40 }, { "type": "null" }]
                     },
@@ -1233,7 +1245,7 @@
                     },
                     "name": { "type": "string", "minLength": 1, "maxLength": 200 }
                   },
-                  "required": ["studentId", "teacherId", "group", "active", "name"],
+                  "required": ["studentId", "teacherId", "group", "name"],
                   "additionalProperties": false
                 },
                 {
@@ -1255,7 +1267,10 @@
                       ]
                     },
                     "group": { "type": "string", "maxLength": 100 },
-                    "active": { "type": "boolean" },
+                    "active": {
+                      "type": "boolean",
+                      "description": "Deprecated roster field accepted for compatibility."
+                    },
                     "whatsapp": {
                       "anyOf": [{ "type": "string", "maxLength": 40 }, { "type": "null" }]
                     },
@@ -1274,14 +1289,7 @@
                     "firstName": { "type": "string", "minLength": 1, "maxLength": 200 },
                     "lastName": { "type": "string", "maxLength": 200 }
                   },
-                  "required": [
-                    "studentId",
-                    "teacherId",
-                    "group",
-                    "active",
-                    "firstName",
-                    "lastName"
-                  ],
+                  "required": ["studentId", "teacherId", "group", "firstName", "lastName"],
                   "additionalProperties": false
                 }
               ]

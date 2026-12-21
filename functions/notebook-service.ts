@@ -77,7 +77,6 @@ const studentRow = z.object({
   id: z.uuid(),
   name: z.string(),
   group_name: z.string(),
-  active: z.boolean(),
 })
 const eventRow = z.object({
   id: z.uuid(),
@@ -129,17 +128,8 @@ async function validateStudentCreation(
   if (result.data.conflict) throw new HttpError(409, result.data.conflict)
 }
 
-async function courseBoard(
-  db: PoolClient,
-  teacher: z.infer<typeof neonTeacherSchema>,
-  includeInactiveStudents = false,
-) {
-  const scope =
-    teacher.role === 'administrator'
-      ? includeInactiveStudents
-        ? 'true'
-        : 's.active'
-      : 's.teacher_id = $1 AND s.active'
+async function courseBoard(db: PoolClient, teacher: z.infer<typeof neonTeacherSchema>) {
+  const scope = teacher.role === 'administrator' ? 'true' : 's.teacher_id = $1'
   const values = teacher.role === 'administrator' ? [] : [teacher.id]
   const enrollments = (
     await db.query(
@@ -162,7 +152,7 @@ async function courseBoard(
         ).rows
       : (
           await db.query(
-            'SELECT c.id, c.name, c.open FROM courses c WHERE EXISTS (SELECT 1 FROM course_enrollments ce JOIN students s ON s.id = ce.student_id WHERE ce.course_id = c.id AND s.teacher_id = $1 AND s.active) ORDER BY c.id FOR SHARE OF c',
+            'SELECT c.id, c.name, c.open FROM courses c WHERE EXISTS (SELECT 1 FROM course_enrollments ce JOIN students s ON s.id = ce.student_id WHERE ce.course_id = c.id AND s.teacher_id = $1) ORDER BY c.id FOR SHARE OF c',
             [teacher.id],
           )
         ).rows
@@ -173,13 +163,12 @@ async function courseBoard(
 
 async function peerSessionDates(db: PoolClient, id: string, scope: 'student' | 'teacher') {
   const recipient = scope === 'student' ? 's.id = $1' : 's.teacher_id = $1'
-  const peer =
-    scope === 'student' ? 's.id <> $1' : '(s.teacher_id IS DISTINCT FROM $1 OR NOT s.active)'
+  const peer = scope === 'student' ? 's.id <> $1' : 's.teacher_id IS DISTINCT FROM $1'
   // Both storage layouts keep date and status in the payload. Resolve clears before filtering.
   const { rows } = await db.query(
     `WITH recipients AS MATERIALIZED (
        SELECT ce.id, ce.course_id FROM course_enrollments ce JOIN students s ON s.id=ce.student_id
-       WHERE ce.active AND s.active AND ${recipient}
+       WHERE ce.active AND ${recipient}
      ), latest AS (
        SELECT DISTINCT ON (ce.id, e.payload->>'date')
          ce.course_id, e.payload->>'date' AS day, e.payload->>'status' AS status
@@ -220,15 +209,9 @@ async function peerSessionDates(db: PoolClient, id: string, scope: 'student' | '
 async function snapshot(
   db: PoolClient,
   teacher: z.infer<typeof neonTeacherSchema>,
-  includeInactiveStudents = false,
   includePeerDates = false,
 ) {
-  const scope =
-    teacher.role === 'administrator'
-      ? includeInactiveStudents
-        ? 'true'
-        : 's.active'
-      : 's.teacher_id = $1 AND s.active'
+  const scope = teacher.role === 'administrator' ? 'true' : 's.teacher_id = $1'
   const values = teacher.role === 'administrator' ? [] : [teacher.id]
   const students = z
     .array(
@@ -244,7 +227,7 @@ async function snapshot(
     .parse(
       (
         await db.query(
-          `SELECT s.id, s.name, s.group_name, s.active, s.first_name, s.last_name, s.whatsapp, s.location, s.birth_year, s.father_name FROM students s WHERE ${scope} ORDER BY s.name, s.id FOR SHARE`,
+          `SELECT s.id, s.name, s.group_name, s.first_name, s.last_name, s.whatsapp, s.location, s.birth_year, s.father_name FROM students s WHERE ${scope} ORDER BY s.name, s.id FOR SHARE`,
           values,
         )
       ).rows,
@@ -254,7 +237,7 @@ async function snapshot(
       studentId: s.id,
       name: s.name,
       group: s.group_name,
-      active: s.active,
+      active: true, // Legacy notebook clients expect this field.
       firstName: s.first_name ?? s.name,
       lastName: s.last_name ?? '',
       whatsapp: s.whatsapp ?? null,
@@ -289,7 +272,7 @@ async function snapshot(
     teacher,
     students,
     events,
-    ...(await courseBoard(db, teacher, includeInactiveStudents)),
+    ...(await courseBoard(db, teacher)),
     ...(peerDates?.size ? { peerSessionDates: Object.fromEntries(peerDates) } : {}),
   })
 }
@@ -352,7 +335,7 @@ async function adminBoard(db: PoolClient) {
   ).rows
   const students = (
     await db.query(
-      'SELECT id AS "studentId", name, COALESCE(first_name, name) AS "firstName", COALESCE(last_name, \'\') AS "lastName", group_name AS "group", active, teacher_id AS "teacherId", whatsapp, location, birth_year AS "birthYear", father_name AS "fatherName" FROM students ORDER BY name, id',
+      'SELECT id AS "studentId", name, COALESCE(first_name, name) AS "firstName", COALESCE(last_name, \'\') AS "lastName", group_name AS "group", true AS active, teacher_id AS "teacherId", whatsapp, location, birth_year AS "birthYear", father_name AS "fatherName" FROM students ORDER BY name, id',
     )
   ).rows
   const pendingTeachers = (
@@ -507,7 +490,7 @@ async function manage(db: PoolClient, path: string, body: unknown, subject: stri
     const previous = await db.query(
       `SELECT role, student_id, teacher_id, verified_phone FROM app_accounts a
        WHERE auth_user_id = $1 AND active AND (expires_at IS NULL OR expires_at > now())
-         AND ((role = 'student' AND EXISTS (SELECT 1 FROM students s WHERE s.id = a.student_id AND s.active))
+         AND ((role = 'student' AND EXISTS (SELECT 1 FROM students s WHERE s.id = a.student_id))
            OR (role IN ('teacher', 'administrator') AND EXISTS (SELECT 1 FROM teachers t
              WHERE t.id = a.teacher_id AND t.active AND (t.expires_at IS NULL OR t.expires_at > now()))))
        FOR UPDATE`,
@@ -619,7 +602,7 @@ async function manage(db: PoolClient, path: string, body: unknown, subject: stri
         .parse(
           (
             await db.query(
-              'SELECT s.id, s.name, s.group_name, s.active FROM students s JOIN course_enrollments ce ON ce.student_id = s.id WHERE ce.course_id = $1 ORDER BY s.name, s.id FOR UPDATE OF s',
+              'SELECT s.id, s.name, s.group_name FROM students s JOIN course_enrollments ce ON ce.student_id = s.id WHERE ce.course_id = $1 ORDER BY s.name, s.id FOR UPDATE OF s',
               [status.id],
             )
           ).rows,
@@ -663,7 +646,7 @@ async function manage(db: PoolClient, path: string, body: unknown, subject: stri
         const attendance = effectiveAttendance(
           projectEvents(events).attendance,
           entries,
-          students.map(({ id, active }) => ({ studentId: id, active })),
+          students.map(({ id }) => ({ studentId: id })),
         )
         for (const entry of entries.filter((item) => item.active)) {
           if (
@@ -671,7 +654,7 @@ async function manage(db: PoolClient, path: string, body: unknown, subject: stri
             'pass'
           )
             continue
-          const student = students.find((item) => item.id === entry.studentId && item.active)
+          const student = students.find((item) => item.id === entry.studentId)
           if (!student) continue
           const level = numericLevel(entry.level)
           const roster = numericLevel(student.group_name)
@@ -946,21 +929,20 @@ async function manage(db: PoolClient, path: string, body: unknown, subject: stri
     const year = student.birthYear ?? null
     if (!stored) await validateStudentCreation(db, name, firstName, lastName, father, year)
     await db.query(
-      `INSERT INTO students (id, teacher_id, name, group_name, active, first_name, last_name, whatsapp, location, birth_year, father_name) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $15)
+      `INSERT INTO students (id, teacher_id, name, group_name, first_name, last_name, whatsapp, location, birth_year, father_name) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $14)
       ON CONFLICT (id) DO UPDATE SET teacher_id = EXCLUDED.teacher_id, name = EXCLUDED.name,
-        group_name = CASE WHEN $14 THEN EXCLUDED.group_name ELSE students.group_name END, active = EXCLUDED.active,
+        group_name = CASE WHEN $13 THEN EXCLUDED.group_name ELSE students.group_name END,
         first_name = CASE WHEN EXCLUDED.first_name IS NULL AND students.name = EXCLUDED.name THEN students.first_name ELSE EXCLUDED.first_name END,
         last_name = CASE WHEN EXCLUDED.first_name IS NULL AND students.name = EXCLUDED.name THEN students.last_name ELSE EXCLUDED.last_name END,
-        whatsapp = CASE WHEN $11 THEN EXCLUDED.whatsapp ELSE students.whatsapp END,
-        location = CASE WHEN $12 THEN EXCLUDED.location ELSE students.location END,
-        birth_year = CASE WHEN $13 THEN EXCLUDED.birth_year ELSE students.birth_year END,
-        father_name = CASE WHEN $16 THEN EXCLUDED.father_name ELSE students.father_name END`,
+        whatsapp = CASE WHEN $10 THEN EXCLUDED.whatsapp ELSE students.whatsapp END,
+        location = CASE WHEN $11 THEN EXCLUDED.location ELSE students.location END,
+        birth_year = CASE WHEN $12 THEN EXCLUDED.birth_year ELSE students.birth_year END,
+        father_name = CASE WHEN $15 THEN EXCLUDED.father_name ELSE students.father_name END`,
       [
         student.studentId,
         student.teacherId,
         name,
         student.group,
-        student.active,
         firstName,
         lastName,
         student.whatsapp || null,
@@ -1216,9 +1198,9 @@ export function createHandler(
           if (path !== '/api/student/attendance') throw new HttpError(403)
           await db.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY')
           const credential = await db.query(
-            `SELECT s.id, s.name, s.group_name, s.active, s.whatsapp, v.value AS binding
+            `SELECT s.id, s.name, s.group_name, s.whatsapp, v.value AS binding
              FROM neon_auth.verification v JOIN students s ON s.id = $2
-             WHERE v.identifier = $1 AND v."expiresAt" > now() AND s.active`,
+             WHERE v.identifier = $1 AND v."expiresAt" > now()`,
             [telegramCredential.identifier, subject],
           )
           const student = studentRow
@@ -1321,9 +1303,7 @@ export function createHandler(
         if (path === '/api/me/invitation-profile') {
           const eligible =
             account.role === 'student'
-              ? await db.query('SELECT 1 FROM students WHERE id = $1 AND active', [
-                  account.student_id,
-                ])
+              ? await db.query('SELECT 1 FROM students WHERE id = $1', [account.student_id])
               : await db.query(
                   'SELECT 1 FROM teachers WHERE id = $1 AND active AND (expires_at IS NULL OR expires_at > now())',
                   [account.teacher_id],
@@ -1382,12 +1362,11 @@ export function createHandler(
         if (account.role === 'student') {
           if (!account.student_id) throw new HttpError(403)
           const result = await db.query(
-            'SELECT id, name, group_name, active FROM students WHERE id = $1 FOR SHARE',
+            'SELECT id, name, group_name FROM students WHERE id = $1 FOR SHARE',
             [account.student_id],
           )
           if (!result.rows.length) throw new HttpError(403)
           const student = studentRow.parse(result.rows[0])
-          if (!student.active) throw new HttpError(403)
           const profile = {
             role: 'student',
             id: student.id,
@@ -1465,7 +1444,7 @@ export function createHandler(
           if (!teacher.canWrite) throw new HttpError(403)
           const student = teacherStudentUpdateSchema.parse(await readBody(request))
           const current = await db.query(
-            `SELECT COALESCE(first_name, name) AS "firstName", COALESCE(last_name, '') AS "lastName", group_name AS "group", whatsapp, location, birth_year AS "birthYear" FROM students WHERE id = $1 AND active AND ($2::boolean OR teacher_id = $3) FOR UPDATE`,
+            `SELECT COALESCE(first_name, name) AS "firstName", COALESCE(last_name, '') AS "lastName", group_name AS "group", whatsapp, location, birth_year AS "birthYear" FROM students WHERE id = $1 AND ($2::boolean OR teacher_id = $3) FOR UPDATE`,
             [student.studentId, teacher.role === 'administrator', teacher.id],
           )
           if (!current.rows.length) throw new HttpError(403)
@@ -1480,7 +1459,7 @@ export function createHandler(
             throw new HttpError(409)
           const result = await db.query(
             `UPDATE students SET first_name = $2, last_name = $3, name = $4, whatsapp = $5, location = $6, birth_year = $7
-             WHERE id = $1 AND active AND ($8::boolean OR teacher_id = $9)`,
+             WHERE id = $1 AND ($8::boolean OR teacher_id = $9)`,
             [
               student.studentId,
               student.firstName,
@@ -1603,8 +1582,8 @@ export function createHandler(
               ? `SELECT COALESCE(first_name, name) AS "firstName", COALESCE(last_name, '') AS "lastName",
                  whatsapp, location, birth_year AS "birthYear",
                  COALESCE((edit_time, edit_id) >= ($4::timestamptz, $5::uuid), false) AS stale
-               FROM students WHERE id = $1 AND active AND ($2::boolean OR teacher_id = $3) FOR UPDATE`
-              : 'SELECT whatsapp FROM students WHERE id = $1 AND active AND ($2::boolean OR teacher_id = $3) FOR UPDATE',
+               FROM students WHERE id = $1 AND ($2::boolean OR teacher_id = $3) FOR UPDATE`
+              : 'SELECT whatsapp FROM students WHERE id = $1 AND ($2::boolean OR teacher_id = $3) FOR UPDATE',
             operation.kind === 'profile-v1'
               ? [
                   studentId,
@@ -1731,7 +1710,7 @@ export function createHandler(
             ...(savedProfile ? { profile: savedProfile } : {}),
           })
         }
-        const current = await snapshot(db, teacher, !batch && !sync, path === '/api/notebook')
+        const current = await snapshot(db, teacher, path === '/api/notebook')
         if (sync) {
           const outcomes = []
           for (const { event, expectedEventId, expectedRevision, editTime } of sync.records) {
@@ -1904,7 +1883,7 @@ export function createHandler(
           batch && !teacher.canRead
             ? { saved: batch.events.length }
             : batch
-              ? await snapshot(db, teacher, true, true)
+              ? await snapshot(db, teacher, true)
               : current
         await db.query('COMMIT')
         return reply(response)

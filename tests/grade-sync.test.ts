@@ -121,7 +121,9 @@ integration(
         [enrollment],
       )
       expect(closedGrade.rows).toEqual([{ practical: 82, open: false }])
-      const gradeTime = Date.now() + 100
+      // Compare with the database clock that timestamps the preceding edits.
+      const gradeTime =
+        (await pool.query('SELECT clock_timestamp() AS now')).rows[0].now.getTime() + 100
       const earlierTimed = operation(
         { notes: { previous: 'later', next: 'earlier device' } },
         new Date(gradeTime).toISOString(),

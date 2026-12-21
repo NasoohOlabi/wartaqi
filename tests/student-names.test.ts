@@ -1,6 +1,13 @@
 import { expect, test } from 'vitest-runner'
 import { neonAdminStudentSchema } from '../shared/neon'
 
+test('student writes accept omitted and legacy active values', () => {
+  const student = { studentId: crypto.randomUUID(), teacherId: null, group: '', name: 'Student' }
+  expect(neonAdminStudentSchema.parse(student)).toEqual(student)
+  const legacy = { ...student, active: false }
+  expect(neonAdminStudentSchema.parse(legacy)).toEqual(legacy)
+})
+
 test('student names validate structured input and retain legacy name-only compatibility', () => {
   const fields = {
     studentId: '20000000-0000-4000-8000-000000000001',

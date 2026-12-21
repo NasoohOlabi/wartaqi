@@ -35,7 +35,7 @@ function Get-AuditStorage([string]$Container, [string]$Database) {
 SELECT json_build_object(
     'bytes', pg_database_size(current_database()),
     'students', (SELECT count(*) FROM students),
-    'activeStudents', (SELECT count(*) FROM students WHERE active),
+    'assignedStudents', (SELECT count(*) FROM students WHERE teacher_id IS NOT NULL),
     'courses', (SELECT count(*) FROM courses),
     'openCourses', (SELECT count(*) FROM courses WHERE open),
     'enrollments', (SELECT count(*) FROM course_enrollments),

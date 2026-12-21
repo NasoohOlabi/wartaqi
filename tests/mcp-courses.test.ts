@@ -9,11 +9,11 @@ import { makeEvent } from '../shared/ledger'
 test('course workflow pages membership, saved grades and readiness with actionable IDs', async () => {
   const courseId = crypto.randomUUID()
   const firstId = crypto.randomUUID()
-  const inactiveId = crypto.randomUUID()
+  const legacyStudentId = crypto.randomUUID()
   const withdrawnId = crypto.randomUUID()
   const unassignedId = crypto.randomUUID()
   const enrollmentId = crypto.randomUUID()
-  const inactiveEnrollmentId = crypto.randomUUID()
+  const legacyEnrollmentId = crypto.randomUUID()
   const withdrawnEnrollmentId = crypto.randomUUID()
   const teacherId = crypto.randomUUID()
   const student = (studentId: string, name: string, active: boolean) => ({
@@ -27,7 +27,7 @@ test('course workflow pages membership, saved grades and readiness with actionab
   })
   const students = [
     student(firstId, 'Alice', true),
-    student(inactiveId, 'Inactive', false),
+    student(legacyStudentId, 'Legacy student', false),
     student(withdrawnId, 'Withdrawn', true),
     student(unassignedId, 'Unassigned', false),
   ]
@@ -70,7 +70,7 @@ test('course workflow pages membership, saved grades and readiness with actionab
           },
         ],
       },
-      enrollment(inactiveEnrollmentId, inactiveId, true),
+      enrollment(legacyEnrollmentId, legacyStudentId, true),
       enrollment(withdrawnEnrollmentId, withdrawnId, false),
       { ...enrollment(crypto.randomUUID(), unassignedId, true), courseId: crypto.randomUUID() },
     ],
@@ -121,6 +121,11 @@ test('course workflow pages membership, saved grades and readiness with actionab
       effectiveResult: 'pass',
       attendance: { present: 1 },
     })
+    expect(grades.rows[1]).toMatchObject({
+      student: { studentId: legacyStudentId, active: true },
+      enrollment: { id: legacyEnrollmentId },
+      attendance: { absent: 1 },
+    })
     expect(grades.gradesClose).toEqual({ eligibleWithSavedData: false, missingScores: 2 })
     const missing = await invoke({ missingScores: true })
     expect(missing.total).toBe(2)
@@ -134,7 +139,7 @@ test('course workflow pages membership, saved grades and readiness with actionab
     expect(membership.teachers).toMatchObject([{ teacherId }])
     expect((await invoke({ view: 'membership', offset: 1, limit: 1 })).rows).toHaveLength(1)
     const readiness = await invoke({ view: 'readiness' })
-    expect(readiness.total).toBe(1)
+    expect(readiness.total).toBe(2)
     expect(readiness.rows).toMatchObject([
       {
         enrollmentId,
@@ -143,14 +148,21 @@ test('course workflow pages membership, saved grades and readiness with actionab
         missingAttendance: false,
         lowPractical: true,
       },
+      {
+        enrollmentId: legacyEnrollmentId,
+        missingTheory: true,
+        missingPractical: false,
+        missingAttendance: false,
+        lowPractical: true,
+      },
     ])
     expect(readiness.readiness).toEqual({
-      total: 1,
-      missingTheory: 1,
+      total: 2,
+      missingTheory: 2,
       missingPractical: 0,
       missingAttendance: 0,
       lowTheory: 0,
-      lowPractical: 1,
+      lowPractical: 2,
     })
     expect(
       (

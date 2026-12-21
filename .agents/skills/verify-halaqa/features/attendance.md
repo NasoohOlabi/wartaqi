@@ -12,7 +12,7 @@ Use `e2e/enroll-from-attendance.spec.ts` to check the administrator's Not enroll
 
 Session offers one Present toggle. Open Student information to mark Excused in the same course and session date. Tap the selected status again to clear that student's mark. Attendance includes a session date, a registration status filter and course-wide summary across all dates. Historical early/late marks display and count as Present while their raw events remain unchanged.
 
-On a date with a saved mark, unchecked active members count as Absent even for past sessions. Verify that clearing the last mark removes the session. The Summary card on Session shows the active student total, the total marked on the selected date, and counts for Present, Absent and Excused. These counts cover the selected course and date even when search or table filters hide rows.
+On a date with a saved mark, unchecked active members count as Absent even for past sessions. Verify that clearing the last mark removes the session. The Summary card on Session shows the enrolled student total, the total marked on the selected date, and counts for Present, Absent and Excused. These counts cover the selected course and date even when search or table filters hide rows.
 
 ## How to get to it (user POV)
 

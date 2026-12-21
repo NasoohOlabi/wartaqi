@@ -93,7 +93,9 @@ test('teacher search and follow-up actions keep course, date and keyboard focus'
   const findStudent = ar ? 'ابحث عن طالب' : 'Find a student'
   const search = page.getByRole('searchbox', { name: findStudent })
   const results = page.getByRole('list', { name: findStudent })
-  for (const excluded of ['Inactive student', 'Withdrawn member', 'Other course only']) {
+  await search.fill('Legacy student')
+  await expect(results.getByRole('button', { name: 'Legacy student', exact: true })).toBeVisible()
+  for (const excluded of ['Withdrawn member', 'Other course only']) {
     await search.fill(excluded)
     await expect(results.getByRole('button', { name: excluded, exact: true })).toHaveCount(0)
   }
@@ -131,7 +133,7 @@ test('teacher search and follow-up actions keep course, date and keyboard focus'
   await expect(page.getByLabel(/Change course|تغيير الدورة/)).toBeVisible()
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
 
-  // The other course can show its own active students.
+  // The other course can show its own enrolled students.
   await page.goto(`/?page=app&tab=dashboard&course=${secondCourse.id}&date=${date}`)
   await search.fill('Other course only')
   await expect(

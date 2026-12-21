@@ -127,7 +127,7 @@ test('my changes hides a superseded grant and recovers only revalidated queue ro
     await route.fulfill({
       json: {
         ...snapshot,
-        students: [assigned],
+        students: [{ ...assigned, active: false }],
         enrollments: snapshot.enrollments.filter(
           ({ studentId }) => studentId === assigned.studentId,
         ),

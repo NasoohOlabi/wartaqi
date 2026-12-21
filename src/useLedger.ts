@@ -1116,7 +1116,7 @@ export function useLedger(
       storageBlocked ||
       invalidSnapshot ||
       pending.length ||
-      !roster.some((student) => student.studentId === input.studentId && student.active)
+      !roster.some((student) => student.studentId === input.studentId)
     )
       return false
     const changed = profileFields.filter((field) => input[field] !== input.expected[field])

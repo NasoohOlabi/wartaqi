@@ -77,10 +77,13 @@ pub(crate) async fn apply(tx: &Transaction<'_>, path: &str, body: Value) -> Resu
         _ => return Err(Error::Invalid),
     };
     let group = string(student, "group", 0, 100)?;
-    let active = student
+    // Older clients may still send the retired roster flag.
+    if student
         .get("active")
-        .and_then(Value::as_bool)
-        .ok_or(Error::Invalid)?;
+        .is_some_and(|value| !value.is_boolean())
+    {
+        return Err(Error::Invalid);
+    }
     let (name, first, last) = if split {
         let first = string(student, "firstName", 1, 200)?;
         let last = string(student, "lastName", 0, 200)?;
@@ -169,17 +172,17 @@ pub(crate) async fn apply(tx: &Transaction<'_>, path: &str, body: Value) -> Resu
         .as_ref()
         .and_then(|row| row.get::<_, Option<&str>>(2));
     tx.execute(
-        "INSERT INTO students (id, teacher_id, name, group_name, active, first_name, last_name, whatsapp, location, birth_year, father_name)
-         VALUES ($1::text::uuid, $2::text::uuid, $3, $4, $5, $6, $7, $8, $9, $10, $15)
+        "INSERT INTO students (id, teacher_id, name, group_name, first_name, last_name, whatsapp, location, birth_year, father_name)
+         VALUES ($1::text::uuid, $2::text::uuid, $3, $4, $5, $6, $7, $8, $9, $14)
          ON CONFLICT (id) DO UPDATE SET teacher_id = EXCLUDED.teacher_id, name = EXCLUDED.name,
-           group_name = CASE WHEN $14 THEN EXCLUDED.group_name ELSE students.group_name END, active = EXCLUDED.active,
+           group_name = CASE WHEN $13 THEN EXCLUDED.group_name ELSE students.group_name END,
            first_name = CASE WHEN EXCLUDED.first_name IS NULL AND students.name = EXCLUDED.name THEN students.first_name ELSE EXCLUDED.first_name END,
            last_name = CASE WHEN EXCLUDED.first_name IS NULL AND students.name = EXCLUDED.name THEN students.last_name ELSE EXCLUDED.last_name END,
-           whatsapp = CASE WHEN $11 THEN EXCLUDED.whatsapp ELSE students.whatsapp END,
-           location = CASE WHEN $12 THEN EXCLUDED.location ELSE students.location END,
-           birth_year = CASE WHEN $13 THEN EXCLUDED.birth_year ELSE students.birth_year END,
-           father_name = CASE WHEN $16 THEN EXCLUDED.father_name ELSE students.father_name END",
-        &[&id, &teacher, &name, &group, &active, &first, &last, &whatsapp, &location, &year, &has_whatsapp, &has_location, &has_year, &correct_group, &father, &has_father],
+           whatsapp = CASE WHEN $10 THEN EXCLUDED.whatsapp ELSE students.whatsapp END,
+           location = CASE WHEN $11 THEN EXCLUDED.location ELSE students.location END,
+           birth_year = CASE WHEN $12 THEN EXCLUDED.birth_year ELSE students.birth_year END,
+           father_name = CASE WHEN $15 THEN EXCLUDED.father_name ELSE students.father_name END",
+        &[&id, &teacher, &name, &group, &first, &last, &whatsapp, &location, &year, &has_whatsapp, &has_location, &has_year, &correct_group, &father, &has_father],
     ).await?;
     crate::roster_accounts::reconcile_student(
         tx,

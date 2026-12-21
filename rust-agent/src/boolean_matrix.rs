@@ -35,7 +35,7 @@ fn asks_to_apply(question: &str) -> bool {
 pub fn attendance_matrix_tool() -> Tool {
     definition(
         Name::GetCourseAttendanceMatrix,
-        "Read a complete bounded matrix of explicitly saved course attendance for active enrolled students. Discover the course with list_courses. Supply from and through as ISO dates when applicable. Empty marks are unmarked.",
+        "Read a complete bounded matrix of explicitly saved course attendance for current course members. Discover the course with list_courses. Supply from and through as ISO dates when applicable. Empty marks are unmarked.",
         json!({
             "courseId":{"type":"string","format":"uuid","maxLength":36},
             "from":{"type":"string","format":"date","maxLength":10},

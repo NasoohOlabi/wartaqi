@@ -480,9 +480,9 @@ fn membership(state: &CourseScreen<'_>, board: Option<&Value>) -> Result<Screen>
         }
         rows.push(state.navigation("co.members"));
         let status = if active {
-            state.t("Active", "نشط")
+            state.t("Enrolled", "مسجل")
         } else {
-            state.t("Not active", "غير نشط")
+            state.t("Not enrolled", "غير مسجل")
         };
         let mut text = format!(
             "{}\n{}: {}\n{}: {status}",
@@ -738,7 +738,7 @@ fn readiness(state: &CourseScreen<'_>, notebook: &Notebook, enrollments: &[Value
             || !notebook
                 .students
                 .iter()
-                .any(|student| student.active && enrollment["studentId"] == student.student_id)
+                .any(|student| enrollment["studentId"] == student.student_id)
         {
             continue;
         }
@@ -766,7 +766,7 @@ fn readiness(state: &CourseScreen<'_>, notebook: &Notebook, enrollments: &[Value
             "{} — {}\n{}: {total}\n{}: {} / {} / {}\n{}: {} / {}",
             state.t("Result readiness", "جاهزية النتائج"),
             short(string(state.course, "name"), 200),
-            state.t("Active students", "الطلاب النشطون"),
+            state.t("Enrolled students", "الطلاب المسجلون"),
             state.t(
                 "Missing theory / practical / attendance",
                 "النظري / العملي / الحضور الناقص"
