@@ -3620,6 +3620,11 @@ Reproduced SQLSTATE 40001 twice on disposable PostgreSQL 17. A retry also failed
 
 Six stress runs passed during 1,084 concurrent edit transactions. All 186 Rust tests, 15 optimized API checks and the signed-in English and Arabic browser flow passed. `npm run verify` and `npm run verify:release` passed with 200 Vitest passes, 13 quality checks and 502 browser passes (27 Vitest and 10 browser skips). Tests used synthetic data. Live model output, Telegram delivery and Google Sheets writes remain untested. Deployment evidence follows in the delivery PR.
 
+### 2026-12-21 11:51 Asia/Damascus
+
+Replaced the requested Courses list creation label with the shared plus button. Preserved localized names, tooltips and navigation. Four focused Playwright cases passed on desktop and emulated mobile, including Arabic and English target sizes and creation retries. Live deployment and physical devices remain unverified.
+Local Bun 1.4.5 installed two identical copies of @better-auth/core. Deduplicating the local install resolved server type errors without changing the lockfile.
+
 ## 2026-12-21 11:41 Asia/Damascus - Use enrollment for course participation
 
 The owner asked to remove the global student status. Removed the checkbox, filters and badges. Course participation now follows each enrollment across attendance, offline work, grades, exports and messaging. Assignment, account grants and course closure still restrict access. Migration 039 preserves the legacy column, enrollment history and account grants. Older clients can send the old flag without changing eligibility.

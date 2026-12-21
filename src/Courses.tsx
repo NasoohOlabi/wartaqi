@@ -561,6 +561,7 @@ export function Courses({
 }) {
   const { language } = useLanguage()
   const ar = language === 'ar'
+  const createCourseLabel = ar ? 'إنشاء دورة' : 'Create course'
   const addStudentLabel = ar ? 'إضافة طالب جديد إلى هذه الدورة' : 'Add new student to this course'
   const query = useQueryState()
   const course = courses.find((item) => item.id === query.course)
@@ -805,8 +806,14 @@ export function Courses({
       )}
       {!query.courseView && (
         <>
-          <button className="primary" onClick={() => go('create', '')}>
-            {ar ? 'إنشاء دورة' : 'Create course'}
+          <button
+            type="button"
+            className="icon-button"
+            aria-label={createCourseLabel}
+            title={createCourseLabel}
+            onClick={() => go('create', '')}
+          >
+            <Plus size={22} aria-hidden="true" />
           </button>
           {!courses.length && <p>{ar ? 'لا توجد دورات بعد.' : 'No courses yet.'}</p>}
           {courses.length > 0 && (
