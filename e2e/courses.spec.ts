@@ -912,9 +912,9 @@ test('threshold saves refresh after an older grade read', async ({ page }) => {
   await expect(row.locator('td[data-label="Result"] div > span').first()).toHaveText('Pass')
 })
 
-test('mobile course subpages put All courses in the app bar', async ({ page }, testInfo) => {
-  test.skip(testInfo.project.name !== 'mobile')
-  await page.setViewportSize({ width: 360, height: 800 })
+test('course subpages use a directional Back arrow', async ({ page }, testInfo) => {
+  const mobile = testInfo.project.name === 'mobile'
+  if (mobile) await page.setViewportSize({ width: 360, height: 800 })
   await setupCourses(page)
   const list = '/?page=app&view=courses'
   await page.goto(list)
@@ -926,7 +926,21 @@ test('mobile course subpages put All courses in the app bar', async ({ page }, t
           ? `${list}&courseView=edit`
           : `${list}&course=${courseA}&courseView=${section}`,
       )
-      const back = await expectMobileBack(page, ar ? 'كل الدورات' : 'All courses')
+      const label = ar ? 'كل الدورات' : 'All courses'
+      const back = mobile
+        ? await expectMobileBack(page, label)
+        : page.getByRole('button', { name: label, exact: true })
+      if (!mobile) {
+        await expect(back).toHaveAttribute('title', label)
+        await expect(back).toHaveText('')
+        await expect(back.locator('svg.lucide-arrow-left')).toHaveCSS(
+          'transform',
+          ar ? 'matrix(-1, 0, 0, 1, 0, 0)' : 'none',
+        )
+        const box = await back.boundingBox()
+        expect(box?.width).toBeGreaterThanOrEqual(44)
+        expect(box?.height).toBeGreaterThanOrEqual(44)
+      }
       await back.click()
       await expect(page).toHaveURL(
         (url) =>

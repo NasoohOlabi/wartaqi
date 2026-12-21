@@ -3626,6 +3626,14 @@ The owner asked to remove the global student status. Removed the checkbox, filte
 
 Verified with synthetic records. `npm run verify` passed with disposable PostgreSQL 17 (216 tests passed, 14 skipped), 13 assistant checks, lint, build and artifact checks. Focused desktop and phone checks covered enrollment, exports and offline reload. Corrected a test clock dependency exposed by the database run. Full browser, CI and live deployment evidence follows in the PR. Physical devices and real Telegram delivery remain unverified.
 
+## 2026-12-21 11:47 Asia/Damascus — Course Back arrow
+
+Replaced the course editor and sibling pages' text return button with the shared directional Back control. Preserved localized destination names and navigation. Desktop and mobile Chromium passed the English and Arabic course return tests, including direction and target size. Offline inventory passed. Physical devices and live deployment remain unverified.
+
 ## 2026-12-21 11:50 Asia/Damascus - Check membership names and old offline links
 
 During verification of the enrollment change, restored the student join needed to display group member names and updated the internal assistant count label. Exercised the transition from historical messaging functions to migration 039. All eight native messaging and phone integration tests passed with synthetic accounts. The first release run found a stale offline URL expectation. The corrected test passed on desktop and phone, including opening old links and removing the retired student filter. Live provider delivery remains untested.
+
+## 2026-12-21 12:04 Asia/Damascus - Resolve the PR 339 merge conflict
+
+Merged the course Back arrow change from main and retained both work-log entries. The offline inventory and six synthetic desktop and phone cases passed on the merged build, covering directional navigation, enrollment changes and attendance with legacy roster data. No live data was used.

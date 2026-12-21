@@ -360,7 +360,7 @@
         "courses.spec.ts :: grades, attendance, and withdrawal preserve course history",
         "courses.spec.ts :: membership switch shows pending changes and retries safely",
         "courses.spec.ts :: missing scores uses the left side of the Grades controls",
-        "courses.spec.ts :: mobile course subpages put All courses in the app bar",
+        "courses.spec.ts :: course subpages use a directional Back arrow",
         "courses.spec.ts :: student profiles explain missing enrollment and open general information",
         "grades-scroll.spec.ts :: long grades remain navigable in both languages",
         "phone-number.spec.ts :: staff phone links remain usable in both languages"
