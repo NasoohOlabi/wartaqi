@@ -3620,6 +3620,41 @@ Reproduced SQLSTATE 40001 twice on disposable PostgreSQL 17. A retry also failed
 
 Six stress runs passed during 1,084 concurrent edit transactions. All 186 Rust tests, 15 optimized API checks and the signed-in English and Arabic browser flow passed. `npm run verify` and `npm run verify:release` passed with 200 Vitest passes, 13 quality checks and 502 browser passes (27 Vitest and 10 browser skips). Tests used synthetic data. Live model output, Telegram delivery and Google Sheets writes remain untested. Deployment evidence follows in the delivery PR.
 
+### 2026-12-21 11:51 Asia/Damascus
+
+Replaced the requested Courses list creation label with the shared plus button. Preserved localized names, tooltips and navigation. Four focused Playwright cases passed on desktop and emulated mobile, including Arabic and English target sizes and creation retries. Live deployment and physical devices remain unverified.
+Local Bun 1.4.5 installed two identical copies of @better-auth/core. Deduplicating the local install resolved server type errors without changing the lockfile.
+
+## 2026-12-21 11:41 Asia/Damascus - Use enrollment for course participation
+
+The owner asked to remove the global student status. Removed the checkbox, filters and badges. Course participation now follows each enrollment across attendance, offline work, grades, exports and messaging. Assignment, account grants and course closure still restrict access. Migration 039 preserves the legacy column, enrollment history and account grants. Older clients can send the old flag without changing eligibility.
+
+Verified with synthetic records. `npm run verify` passed with disposable PostgreSQL 17 (216 tests passed, 14 skipped), 13 assistant checks, lint, build and artifact checks. Focused desktop and phone checks covered enrollment, exports and offline reload. Corrected a test clock dependency exposed by the database run. Full browser, CI and live deployment evidence follows in the PR. Physical devices and real Telegram delivery remain unverified.
+
+## 2026-12-21 11:47 Asia/Damascus — Course Back arrow
+
+Replaced the course editor and sibling pages' text return button with the shared directional Back control. Preserved localized destination names and navigation. Desktop and mobile Chromium passed the English and Arabic course return tests, including direction and target size. Offline inventory passed. Physical devices and live deployment remain unverified.
+
+## 2026-12-21 11:50 Asia/Damascus - Check membership names and old offline links
+
+During verification of the enrollment change, restored the student join needed to display group member names and updated the internal assistant count label. Exercised the transition from historical messaging functions to migration 039. All eight native messaging and phone integration tests passed with synthetic accounts. The first release run found a stale offline URL expectation. The corrected test passed on desktop and phone, including opening old links and removing the retired student filter. Live provider delivery remains untested.
+
+## 2026-12-21 12:04 Asia/Damascus - Resolve the PR 339 merge conflict
+
+Merged the course Back arrow change from main and retained both work-log entries. The offline inventory and six synthetic desktop and phone cases passed on the merged build, covering directional navigation, enrollment changes and attendance with legacy roster data. No live data was used.
+
+## 2026-12-21 11:44 Asia/Damascus — Course editor
+
+The owner requested one Edit action per course and a tab for renaming. Edit and the course link open Students. Course name keeps the existing edit URL and groups the rename form with default and close/reopen controls. Updated the guide, browser checks and coverage inventory.
+
+The verify gate passed with 200 tests and 27 skips after deduplicating identical local copies of Better Auth core. Focused synthetic browser runs passed 68 cases with two platform skips, including English and Arabic rename retry, reload and mobile layout. Physical phones and live course mutations were not tested. Full release and deployment results follow in the PR.
+
+2026-12-21 12:06 Asia/Damascus — Merged the shared directional Back arrow from main into the course editor. Course and Settings browser checks passed 55 cases with one skip on desktop and emulated phones. Live edits remain untested.
+
+## 2026-12-21 12:20 Asia/Damascus - Merge the course editor into PR 339
+
+Resolved the course verification guide and work log conflicts. Kept the Edit and Groups path and the legacy enrollment regression case. Updated course navigation instructions. Offline coverage passed. The merged course, export and Settings browser tests passed 67 cases with one skip using synthetic data on desktop and phone. No live provider changes were made.
+
 ## 2026-12-21 (Asia/Damascus) � Teacher colors in attendance
 
 Implemented the requested grouped roster and compact search using tinted teacher headings, a shared level and exception indicators. Cached an OKLab palette that prioritizes adjacent separation. Captured synthetic Arabic Vite screenshots for review. Verified 64 colors and contrast. Browser suite passed 498 initially with 10 skips and all six failures passed after updating keyboard expectations and rebuilding in verification mode. Local type checking required removing a duplicate identical installed Better Auth core copy. No live data or physical devices used. Held publication for design feedback.
@@ -3627,3 +3662,7 @@ Implemented the requested grouped roster and compact search using tinted teacher
 ## 2026-12-21 (Asia/Damascus) � Simplify attendance actions
 
 Removed the correction pencil and reserved space from attendance rows. History retains corrections. Student information now offers a dated note for today alongside the existing session-date workflow. Updated the feature map and tested date selection, correction, search and layout. Browser run had 505 passes, 10 skips and one desktop layout failure that passed after rebuilding with the final wide layout. Synthetic browsers only, no live or physical-device checks. Local review branch.
+
+## 2026-12-21 (Asia/Damascus) � Publish attendance changes
+
+Owner requested push and deployment. Integrated main through 0494e81, retained both work logs, removed obsolete column styles and updated the offline coverage inventory for grouped attendance and today's note. Prior focused browser checks passed. Release verification and Railway deployment tracked with the PR.

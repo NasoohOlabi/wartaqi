@@ -1,6 +1,6 @@
 import { CalendarDays, ChevronLeft, ChevronRight, UserRoundPlus } from 'lucide-react'
 import type { ReactNode } from 'react'
-import { useMemo, useState } from 'react'
+import { useState } from 'react'
 import type { Attendance } from '../shared/ledger'
 import type { NeonRosterStudent } from '../shared/neon'
 import { useLanguage } from './useLanguage'
@@ -142,10 +142,7 @@ export function NotebookDashboard({
     trigger: HTMLElement
     date: string
   } | null>(null)
-  const students = useMemo(
-    () => projected.students.filter((student) => student.active),
-    [projected.students],
-  )
+  const { students } = projected
   const selection = active && selected?.date === date ? selected : null
   const selectedStudent = students.find((student) => student.studentId === selection?.studentId)
   if (selected && (!teacher || !selectedStudent)) setSelected(null)

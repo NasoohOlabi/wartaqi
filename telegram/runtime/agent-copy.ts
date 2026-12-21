@@ -124,8 +124,8 @@ export function cannedReply(question: string, lang: Language): string | undefine
     )
   )
     return reply(
-      'Send /sharephone and use Telegram’s Share my phone button. A student with one matching active roster record can open their own attendance; teachers can use their verified sign-in number. If it does not work, ask your teacher to check your number, or use /linkaccount.',
-      'أرسل /sharephone واضغط زر مشاركة رقم هاتفي في تيليغرام. الطالب الذي يطابق رقمه سجلاً نشطاً واحداً يمكنه فتح حضوره، والمعلم يستخدم رقم دخوله المؤكد. إذا ما زبطت، اطلب من معلمك التأكد من الرقم أو استخدم /linkaccount.',
+      'Send /sharephone and use Telegram’s Share my phone button. A student with one matching roster record can open their own attendance. Teachers can use their verified sign-in number. If it does not work, ask your teacher to check your number, or use /linkaccount.',
+      'أرسل /sharephone واضغط زر مشاركة رقم هاتفي في تيليغرام. الطالب الذي يطابق رقمه سجلاً واحداً يمكنه فتح حضوره، والمعلم يستخدم رقم دخوله المؤكد. إذا ما زبطت، اطلب من معلمك التأكد من الرقم أو استخدم /linkaccount.',
     )
   if (has(/\b(privacy|private|secure|data|questions|messages)\b|خصوصي|سري|بيانات|اسئلتي|رسائلي/))
     return reply(

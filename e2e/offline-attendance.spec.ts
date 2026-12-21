@@ -46,7 +46,7 @@ test('the full roster, attendance, notes and profile edits survive a cold offlin
       studentId,
       name: names[index] ?? unenrolledName,
       group: '',
-      active: true,
+      active: index !== 0 && studentId !== unenrolledId,
       whatsapp: studentId === unenrolledId ? oldPhone : null,
     })),
     courses: [{ id: courseId, name: 'Offline Test Course', open: true }],

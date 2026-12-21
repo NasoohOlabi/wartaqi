@@ -240,7 +240,6 @@ async fn rooms(State(app): State<App>, headers: HeaderMap) -> Result<Response, P
         "SELECT r.course_id::text, r.course_name, r.group_id, r.group_name, r.can_post, c.open,
            CASE WHEN r.group_id <> 'announcements' THEN (
              SELECT count(*) FROM public.course_enrollments e
-             JOIN public.students s ON s.id = e.student_id AND s.active
              WHERE e.course_id = r.course_id AND e.active
                AND e.teacher_id IS NOT DISTINCT FROM NULLIF(r.group_id, 'unassigned')::uuid
            ) END AS active_student_count
@@ -280,7 +279,7 @@ async fn members(
     let names = tx
         .query(
             "SELECT s.name FROM public.course_enrollments e
-             JOIN public.students s ON s.id = e.student_id AND s.active
+             JOIN public.students s ON s.id = e.student_id
              WHERE e.course_id = $1::text::uuid AND e.active
                AND e.teacher_id IS NOT DISTINCT FROM NULLIF($2, 'unassigned')::uuid
              ORDER BY s.name, s.id",

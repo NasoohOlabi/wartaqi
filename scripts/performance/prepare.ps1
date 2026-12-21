@@ -12,7 +12,7 @@ if ($Fixture -eq 'all') {
     $fixtures += @{ name = 'wartaq_perf_small'; students = 48; days = 24; courses = 8; enrolled = 48; slots = 2 }
     $fixtures += @{ name = 'wartaq_perf'; students = 480; days = 120; courses = 8; enrolled = 480; slots = 2 }
 }
-$fixtures += @{ name = 'wartaq_perf_audit'; students = 134; activeStudents = 52; days = 10; courses = 2; openCourses = 1; enrolled = 74; slots = 1 }
+$fixtures += @{ name = 'wartaq_perf_audit'; students = 134; assignedStudents = 52; days = 10; courses = 2; openCourses = 1; enrolled = 74; slots = 1 }
 
 function Invoke-LabDocker {
     & docker @args
@@ -61,7 +61,7 @@ foreach ($profile in $fixtures) {
         '-v', "courses=$($profile.courses)", '-v', "enrolled=$($profile.enrolled)", '-v', "slots=$($profile.slots)",
         '-v', "password_hash=$hash"
     )
-    if ($profile.ContainsKey('activeStudents')) { $seedArgs += @('-v', "active_students=$($profile.activeStudents)") }
+    if ($profile.ContainsKey('assignedStudents')) { $seedArgs += @('-v', "assigned_students=$($profile.assignedStudents)") }
     if ($profile.ContainsKey('openCourses')) { $seedArgs += @('-v', "open_courses=$($profile.openCourses)") }
     $seedArgs += @('-f', '/tmp/wartaq-fixture.sql')
     Invoke-LabDocker @seedArgs

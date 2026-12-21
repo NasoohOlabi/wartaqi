@@ -1,7 +1,7 @@
 ﻿import { expect, test } from 'vitest-runner'
 import { makeEvent, projectEvents } from '../shared/ledger'
 import { courseSchema, enrollmentSchema, neonStudentSchema } from '../shared/neon'
-import { courseReadiness } from '../src/readinessCounts'
+import { courseReadiness } from '../shared/courseReadiness'
 
 test('readiness counts active course records, preserving zero and projected corrections', () => {
   const course = courseSchema.parse({ id: crypto.randomUUID(), name: 'Course' })
@@ -16,7 +16,7 @@ test('readiness counts active course records, preserving zero and projected corr
     })
   const a = student('A')
   const b = student('B')
-  const inactive = student('Inactive', false)
+  const legacy = student('Legacy roster record', false)
   const enrollment = (studentId: string, overrides: object = {}) =>
     enrollmentSchema.parse({
       id: crypto.randomUUID(),
@@ -50,22 +50,22 @@ test('readiness counts active course records, preserving zero and projected corr
   const reversal = makeEvent('test', { kind: 'reversal', targetId: mark.id, reason: 'Correction' })
   const result = courseReadiness({
     course,
-    students: [a, b, inactive],
+    students: [a, b, legacy],
     enrollments: [
       first,
       second,
-      enrollment(inactive.studentId),
+      enrollment(legacy.studentId),
       enrollment(a.studentId, { active: false }),
       enrollment(a.studentId, { courseId: otherCourse }),
     ],
     attendance: projectEvents([mark, reversal]).attendance,
   })
-  expect(result.total).toBe(2)
-  expect(result.theory.map(({ student }) => student.name)).toEqual(['B'])
-  expect(result.practical).toHaveLength(0)
+  expect(result.total).toBe(3)
+  expect(result.theory.map(({ student }) => student.name)).toEqual(['B', legacy.name])
+  expect(result.practical.map(({ student }) => student.name)).toEqual([legacy.name])
   expect(result.lowTheory.map(({ student }) => student.name)).toEqual(['A'])
   expect(result.lowPractical.map(({ student }) => student.name)).toEqual(['A'])
-  expect(result.attendance).toHaveLength(2)
+  expect(result.attendance).toHaveLength(3)
   expect(
     courseReadiness({
       course,

@@ -333,7 +333,7 @@
       "kind": "unasserted",
       "reason": "These course, enrollment, grade, and export cases stay connected. No selected case asserts these controls offline.",
       "tests": [
-        "course-contacts.spec.ts :: exports the active course roster as CSV, Excel and contacts",
+        "course-contacts.spec.ts :: exports the enrolled course roster as CSV, Excel and contacts",
         "course-export.spec.ts :: downloads saved course workbook at 1280px Arabic",
         "course-export.spec.ts :: downloads saved course workbook at 1280px English",
         "course-export.spec.ts :: downloads saved course workbook at 320px Arabic",
@@ -345,22 +345,25 @@
         "course-readiness.spec.ts :: teacher does not receive the administrator readiness panel",
         "courses.spec.ts :: a blank course level can be corrected and cleared from the course roster",
         "courses.spec.ts :: Add student saves courses with independent teachers and reuses IDs on retry",
-        "courses.spec.ts :: administrator no-course Students includes the complete inactive register",
+        "courses.spec.ts :: student lists use the complete register and course attendance uses enrollment",
         "courses.spec.ts :: course creation keeps retry and navigation identities separate",
         "courses.spec.ts :: course drag scrolls to a populated teacher below the phone viewport",
         "courses.spec.ts :: course enrollment and same-day attendance stay separate",
         "courses.spec.ts :: course group badges show only the selected enrollment level",
+        "courses.spec.ts :: course list plus opens the localized creation page",
         "courses.spec.ts :: course group move modal cancels and retries one enrollment assignment",
         "courses.spec.ts :: course groups accept a student drag onto a collapsed group",
-        "courses.spec.ts :: course management updates an existing enrollment for an inactive roster student",
+        "courses.spec.ts :: course management updates an enrollment despite a legacy student status",
         "courses.spec.ts :: course roster modes focus the table and save a group across searches",
+        "courses.spec.ts :: course row Edit opens the course sections and saves a rename in Arabic",
+        "courses.spec.ts :: course row Edit opens the course sections and saves a rename in English",
         "courses.spec.ts :: course sections and Settings keep their place in the workspace",
         "courses.spec.ts :: earlier grade edits require the same authorized administrator and an explicit retry",
         "courses.spec.ts :: grade drafts can be saved together or discarded",
         "courses.spec.ts :: grades, attendance, and withdrawal preserve course history",
         "courses.spec.ts :: membership switch shows pending changes and retries safely",
         "courses.spec.ts :: missing scores uses the left side of the Grades controls",
-        "courses.spec.ts :: mobile course subpages put All courses in the app bar",
+        "courses.spec.ts :: course subpages use a directional Back arrow",
         "courses.spec.ts :: student profiles explain missing enrollment and open general information",
         "grades-scroll.spec.ts :: long grades remain navigable in both languages",
         "phone-number.spec.ts :: staff phone links remain usable in both languages"
@@ -398,7 +401,8 @@
         "table-controls.spec.ts :: attendance shows and removes active filter chips in ar",
         "table-controls.spec.ts :: attendance shows and removes active filter chips in en",
         "table-controls.spec.ts :: table filtering preserves marks on hidden students",
-        "table-pages.spec.ts :: compact attendance shows teachers on badges and inline when space allows",
+        "table-pages.spec.ts :: attendance groups teachers and keeps color and controls in flat search in ar",
+        "table-pages.spec.ts :: attendance groups teachers and keeps color and controls in flat search in en",
         "table-pages.spec.ts :: compact roster opens by student name and sorts from its toolbar",
         "table-pages.spec.ts :: course list controls share the heading row at the opposite edge",
         "table-pages.spec.ts :: every staff table column sorts and filters without writes",
@@ -448,7 +452,7 @@
       "kind": "online-fault",
       "reason": "Enrollment and reactivation require an online administrator. The retry case drops an acknowledgement without disconnecting the browser.",
       "tests": [
-        "enroll-from-attendance.spec.ts :: an administrator can reactivate an existing student and mark the reviewed date once"
+        "enroll-from-attendance.spec.ts :: an administrator can restore an enrollment and mark the reviewed date once"
       ]
     },
     {
@@ -466,6 +470,7 @@
         "wrong-date.spec.ts :: main Attendance opens on the Damascus day while dated routes keep their dates",
         "wrong-date.spec.ts :: a different date is announced in full and cancellation leaves marks untouched",
         "wrong-date.spec.ts :: profile Excused and the correction form confirm the inherited session date",
+        "wrong-date.spec.ts :: student profile can save a note for Damascus today or for the selected session",
         "wrong-date.spec.ts :: date approval expires after switching course or day and after backgrounding"
       ]
     },

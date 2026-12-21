@@ -55,7 +55,7 @@ parity(
         users.push(user)
         if (role === 'student') {
           await pool.query(
-            "INSERT INTO students (id, teacher_id, name, group_name) VALUES ($1,$2,'Synthetic learner','Roster level')",
+            "INSERT INTO students (id, teacher_id, name, group_name, active) VALUES ($1,$2,'Synthetic learner','Roster level',false)",
             [id, teacherId],
           )
         } else {

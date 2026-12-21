@@ -38,7 +38,7 @@ pub(crate) async fn set_student_phone(
 ) -> Result<(), Error> {
     let row = tx
         .query_opt(
-            "SELECT whatsapp FROM students WHERE id = $1::text::uuid AND active FOR UPDATE",
+            "SELECT whatsapp FROM students WHERE id = $1::text::uuid FOR UPDATE",
             &[&student_id],
         )
         .await?

@@ -31,7 +31,7 @@ pub(crate) async fn events(
     let scope = if grant.is_admin() {
         "true"
     } else {
-        "s.active AND s.teacher_id = $1::text::uuid"
+        "s.teacher_id = $1::text::uuid"
     };
     let sql = format!(
         r#"SELECT e.sequence, e.id::text AS id, e.actor::text AS actor,

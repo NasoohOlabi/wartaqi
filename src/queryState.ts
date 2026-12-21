@@ -98,7 +98,6 @@ export function useQueryState() {
         .safeParse(query.get('courseView')).data ?? '',
     studentMode:
       z.enum(['all', 'groups', 'books']).safeParse(query.get('studentMode')).data ?? 'all',
-    all: query.get('all') === '1',
     missingScores: query.get('missing') === '1',
     registration,
     unmarked: registration === 'unmarked',
@@ -228,6 +227,7 @@ export function settingsDestination(
 export function sanitizedSearch(search: string) {
   const query = new URLSearchParams(search)
   for (const key of [...query.keys()]) if (!allowedKeys.has(key)) query.delete(key)
+  query.delete('all')
   sanitizeMessageNavigation(query)
   if (query.get('view') === 'diagnostics') {
     query.set('view', 'settings')

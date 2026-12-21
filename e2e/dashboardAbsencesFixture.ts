@@ -36,7 +36,7 @@ export async function mockDashboardAbsences(page: Page) {
       ...patterns,
       'Earlier absence',
       'Future absence',
-      'Inactive student',
+      'Legacy student',
       'Withdrawn member',
       'Other course only',
     ],
@@ -106,12 +106,13 @@ export async function mockDashboardAbsences(page: Page) {
     'Dana',
     ...patterns,
     'Future absence',
+    'Legacy student',
   ]) {
     mark(name, earlierDate, 'present')
   }
   mark('Earlier absence', earlierDate, 'absent')
   mark('Future absence', '2026-12-13', 'absent')
-  mark('Inactive student', missedDates[5], 'absent')
+  mark('Legacy student', missedDates[1], 'present')
   mark('Withdrawn member', missedDates[5], 'absent')
   for (const name of ['Omar', 'Other course only']) {
     mark(name, missedDates[5], 'absent', secondCourse.id)
@@ -121,7 +122,7 @@ export async function mockDashboardAbsences(page: Page) {
     teacher,
     students: students.map((student) => ({
       ...student,
-      active: student.name !== 'Inactive student',
+      active: student.name !== 'Legacy student',
     })),
     courses,
     enrollments,

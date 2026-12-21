@@ -5,7 +5,9 @@ import { mkdir, readFile } from 'node:fs/promises'
 
 test.use({ trace: 'off' })
 
-test('exports the active course roster as CSV, Excel and contacts', async ({ page }, testInfo) => {
+test('exports the enrolled course roster as CSV, Excel and contacts', async ({
+  page,
+}, testInfo) => {
   const id = '10000000-0000-4000-8000-000000000001'
   const course = '30000000-0000-4000-8000-000000000001'
   const other = '30000000-0000-4000-8000-000000000002'
@@ -23,7 +25,7 @@ test('exports the active course roster as CSV, Excel and contacts', async ({ pag
     { name: arabicName, whatsapp: '00442012345678', active: true },
     { name: 'Missing Test', firstName: '=1+1', lastName: 'Missing "Test"', active: true },
     { name: 'Withdrawn Test', whatsapp: '+12025550123', active: true },
-    { name: 'Inactive Test', whatsapp: '+12025550124', active: false },
+    { name: 'Legacy Test', whatsapp: '+12025550124', active: false },
     { name: 'Other Test', whatsapp: '1234567', active: true },
   ].map((student, i) => ({
     ...student,
@@ -73,7 +75,7 @@ test('exports the active course roster as CSV, Excel and contacts', async ({ pag
   })
   await page.goto('/?page=app&tab=roster')
   await expect(page.locator('.roster-students-table')).toBeVisible()
-  await expect(page.getByRole('img', { name: 'Inactive', exact: true })).toBeVisible()
+  await expect(page.getByRole('img', { name: 'Inactive', exact: true })).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'Export students' })).toHaveCount(0)
   await page.goto(`/?page=app&tab=roster&course=${course}`)
   const exportButton = page.getByRole('button', { name: 'Export students' })
@@ -81,7 +83,7 @@ test('exports the active course roster as CSV, Excel and contacts', async ({ pag
   await expect(exportButton).toBeVisible()
   await exportButton.click()
   await expect(exportOptions.getByRole('status')).toHaveText(
-    '2 ready to export, 1 without a usable number',
+    '3 ready to export, 1 without a usable number',
   )
   await page.keyboard.press('Escape')
   const chat = page.getByRole('link', { name: 'WhatsApp chat: ٠٩١٢٣٤٥٦٧٨' })
@@ -123,13 +125,15 @@ test('exports the active course roster as CSV, Excel and contacts', async ({ pag
   expect(content).toContain('\r\n ')
   expect(content.split('\r\n').every((line) => Buffer.byteLength(line, 'utf8') <= 75)).toBe(true)
   expect(content).toContain('TEL;TYPE=CELL:+442012345678\r\n')
-  expect(content).not.toMatch(/Missing|Withdrawn|Inactive|Other/)
+  expect(unfolded).toContain('FN:Legacy Test\r\n')
+  expect(content).not.toMatch(/Missing|Withdrawn|Other/)
   const csv = await downloadFormat('CSV', 'Synthetic Course-students.csv')
   const csvRows = csv.toString('utf8').split('\r\n')
   expect(csvRows[0]).toBe('\uFEFF"First name","Last name","Phone","Level"')
   expect(csvRows.slice(1).sort()).toEqual([
     `"'=1+1","Missing ""Test""","",""`,
     '"Alpha,","Test","٠٩١٢٣٤٥٦٧٨","Course level"',
+    `"Legacy","Test","'+12025550124",""`,
     '"أحمد","محمد عبد الرحمن عبد الكريم عبد الوهاب Test","00442012345678",""',
   ])
   const workbook = await downloadFormat('Excel', 'Synthetic Course-students.xlsx')
@@ -153,7 +157,7 @@ test('exports the active course roster as CSV, Excel and contacts', async ({ pag
     },
     { sheet, strings: strings ? strFromU8(strings) : '<sst/>' },
   )
-  expect(rows).toHaveLength(4)
+  expect(rows).toHaveLength(5)
   expect(rows[0]).toEqual(['First name', 'Last name', 'Phone', 'Level'])
   expect(rows).toContainEqual(['Alpha,', 'Test', '٠٩١٢٣٤٥٦٧٨', 'Course level'])
   expect(rows).toContainEqual([
@@ -163,6 +167,7 @@ test('exports the active course roster as CSV, Excel and contacts', async ({ pag
     '',
   ])
   expect(rows).toContainEqual(['=1+1', 'Missing "Test"', '', ''])
+  expect(rows).toContainEqual(['Legacy', 'Test', '+12025550124', ''])
   expect(sheet).not.toMatch(/<f[ >]/)
   await page.getByLabel('Find a student').fill('')
   const table = page.locator('.roster-students-table')
@@ -178,7 +183,6 @@ test('exports the active course roster as CSV, Excel and contacts', async ({ pag
     const whatsapp = row.getByRole('link', {
       name: ar ? 'محادثة واتساب: +442012345678' : 'WhatsApp chat: +442012345678',
     })
-    const status = row.getByRole('img', { name: ar ? 'نشط' : 'Active', exact: true })
     await expect(whatsapp).toHaveAttribute('href', 'https://wa.me/442012345678')
     await expect(whatsapp).toHaveText('')
     for (const width of [1624, 1280, 320, 360, 390, 430]) {
@@ -231,13 +235,10 @@ test('exports the active course roster as CSV, Excel and contacts', async ({ pag
       expect(Math.abs(dial.y + dial.height / 2 - target.y - target.height / 2)).toBeLessThan(1)
       if (ar) expect(target.x + target.width).toBeLessThanOrEqual(dial.x + 1)
       else expect(dial.x + dial.width).toBeLessThanOrEqual(target.x + 1)
-      await expect(status).toBeVisible()
       expect(
         await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1),
       ).toBe(true)
-      const desktopStatus = row.locator('.roster-student-status')
       if (width > 430) {
-        await expect(desktopStatus.getByRole('img')).toBeVisible()
         expect(
           await dialLink.evaluate((link) => {
             const range = document.createRange()
@@ -247,13 +248,6 @@ test('exports the active course roster as CSV, Excel and contacts', async ({ pag
         ).toBe(1)
         continue
       }
-      await expect(desktopStatus).toBeHidden()
-      const badge = await status.boundingBox()
-      const name = await row.locator('.roster-mobile-open bdi').boundingBox()
-      if (!badge || !name) throw new Error('Roster name or status is hidden')
-      expect(Math.abs(name.y + name.height / 2 - badge.y - badge.height / 2)).toBeLessThan(1)
-      if (ar) expect(name.x + name.width).toBeLessThanOrEqual(badge.x + 1)
-      else expect(badge.x + badge.width).toBeLessThanOrEqual(name.x + 1)
       expect(
         await table.evaluate((el) => el.scrollWidth <= el.parentElement!.clientWidth + 1),
       ).toBe(true)

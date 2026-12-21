@@ -112,7 +112,7 @@ async fn roster_student(
     tx: &Transaction<'_>,
     expected: &str,
 ) -> Result<Option<String>, tokio_postgres::Error> {
-    let rows = tx.query("SELECT s.id::text, s.whatsapp, (a.auth_user_id IS NULL OR (a.active AND (a.expires_at IS NULL OR a.expires_at > now()))) AS allowed FROM students s LEFT JOIN app_accounts a ON a.student_id = s.id WHERE s.active AND s.whatsapp IS NOT NULL", &[]).await?;
+    let rows = tx.query("SELECT s.id::text, s.whatsapp, (a.auth_user_id IS NULL OR (a.active AND (a.expires_at IS NULL OR a.expires_at > now()))) AS allowed FROM students s LEFT JOIN app_accounts a ON a.student_id = s.id WHERE s.whatsapp IS NOT NULL", &[]).await?;
     let mut matching = rows
         .iter()
         .filter(|row| phone(row.get::<_, &str>(1), true).as_deref() == Some(expected));
@@ -135,7 +135,7 @@ async fn login(
         FROM app_accounts a JOIN neon_auth."user" u ON u.id::text = a.auth_user_id
         LEFT JOIN students s ON s.id = a.student_id LEFT JOIN teachers t ON t.id = a.teacher_id
         WHERE a.verified_phone = $1 AND a.active AND (a.expires_at IS NULL OR a.expires_at > now())
-        AND ((a.role = 'student' AND s.active) OR ($2::boolean AND a.role = 'teacher' AND t.active AND (t.expires_at IS NULL OR t.expires_at > now()))) FOR UPDATE OF a"#, &[&phone, &allow_teacher]).await?;
+        AND ((a.role = 'student' AND s.id IS NOT NULL) OR ($2::boolean AND a.role = 'teacher' AND t.active AND (t.expires_at IS NULL OR t.expires_at > now()))) FOR UPDATE OF a"#, &[&phone, &allow_teacher]).await?;
     let grant = if let Some(row) = row {
         let subject: String = row.get(0);
         let verified: String = row.get(1);
@@ -215,7 +215,7 @@ async fn student_request(
         if matches!(request, StudentRequest::AssistantAccess) {
             return Ok(unavailable());
         }
-        let Some(row) = tx.query_opt("SELECT id::text, name, group_name, whatsapp FROM students WHERE id = $1::text::uuid AND active", &[&subject]).await? else { return Ok(unavailable()); };
+        let Some(row) = tx.query_opt("SELECT id::text, name, group_name, whatsapp FROM students WHERE id = $1::text::uuid", &[&subject]).await? else { return Ok(unavailable()); };
         let Some(number) = row
             .get::<_, Option<String>>(3)
             .and_then(|value| phone(&value, true))
@@ -243,7 +243,7 @@ async fn student_request(
             return Ok(unavailable());
         }
         if tx.query_opt("SELECT 1 FROM neon_auth.verification WHERE identifier = $1 AND value = $2 AND \"expiresAt\" > now() FOR SHARE", &[&identifier, &expected]).await?.is_none() { return Ok(unavailable()); }
-        let Some(row) = tx.query_opt("SELECT id::text, name, group_name, whatsapp FROM students WHERE id = $1::text::uuid AND active FOR SHARE", &[&id]).await? else { return Ok(unavailable()); };
+        let Some(row) = tx.query_opt("SELECT id::text, name, group_name, whatsapp FROM students WHERE id = $1::text::uuid FOR SHARE", &[&id]).await? else { return Ok(unavailable()); };
         row
     };
     if matches!(request, StudentRequest::AssistantAccess) {

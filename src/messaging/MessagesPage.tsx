@@ -377,7 +377,7 @@ function GroupMembers({ userId, room }: { userId: string; room: MessageRoom }) {
 
   return (
     <div>
-      <dt id={labelId}>{ar ? 'الطلاب النشطون المسجّلون' : 'Active enrolled students'}</dt>
+      <dt id={labelId}>{ar ? 'الطلاب المسجّلون' : 'Enrolled students'}</dt>
       <dd>
         {count != null && members.kind !== 'denied' && (
           <p>{new Intl.NumberFormat(language).format(count)}</p>
@@ -392,9 +392,7 @@ function GroupMembers({ userId, room }: { userId: string; room: MessageRoom }) {
               ))}
             </ul>
           ) : (
-            <p role="status">
-              {ar ? 'لا يوجد طلاب نشطون مسجّلون.' : 'No active enrolled students.'}
-            </p>
+            <p role="status">{ar ? 'لا يوجد طلاب مسجّلون.' : 'No enrolled students.'}</p>
           )
         ) : (
           <ChatStatus kind={members.kind} retry={refresh} scope="members" />

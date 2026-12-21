@@ -6,7 +6,7 @@ const prefix = 'wartaq:invitation-link:'
 
 export const signInEligibility = `
   a.active AND (a.expires_at IS NULL OR a.expires_at > now())
-  AND ((a.role = 'student' AND EXISTS (SELECT 1 FROM students s WHERE s.id = a.student_id AND s.active))
+  AND ((a.role = 'student' AND EXISTS (SELECT 1 FROM students s WHERE s.id = a.student_id))
     OR (a.role IN ('teacher', 'administrator') AND EXISTS (
       SELECT 1 FROM teachers t WHERE t.id = a.teacher_id AND t.active
         AND (t.expires_at IS NULL OR t.expires_at > now())

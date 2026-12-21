@@ -1,6 +1,6 @@
 # Student identity on registration
 
-New roster records, course-context Add student and student invitations check the complete register, including inactive and unassigned students. Matching ignores case and collapses whitespace in the first and last names. If a legacy record has no complete name split, its normalized full name is used. A matching name requires the father's name. A matching father's name requires a birth year. A match on all fields blocks registration.
+New roster records, course-context Add student and student invitations check the complete register, including unassigned students. Matching ignores case and collapses whitespace in the first and last names. If a legacy record has no complete name split, its normalized full name is used. A matching name requires the father's name. A matching father's name requires a birth year. A match on all fields blocks registration.
 
 Administrator creation requests may include `fatherName` and `birthYear`. An invitation supplies these on each student entry in `people`. HTTP 409 returns `student_father_name_required`, `student_birth_year_required` or `student_duplicate` in `error`, without details about other students. Staff receive the saved `fatherName` within their existing roster scope. Student attendance and account display names retain their existing formats. Existing records remain editable. An administrator can set or clear a father's name, and an older edit that omits it preserves the value.
 

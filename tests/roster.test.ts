@@ -5,9 +5,9 @@ const studentA = '20000000-0000-4000-8000-000000000001'
 const studentB = '20000000-0000-4000-8000-000000000002'
 
 describe('assigned roster', () => {
-  test('filters events and validates writes against active assignments', () => {
+  test('filters events and validates writes by assignment regardless of the legacy student flag', () => {
     const students: Student[] = [
-      { kind: 'student', studentId: studentA, name: 'Student A', group: '', active: true },
+      { kind: 'student', studentId: studentA, name: 'Student A', group: '', active: false },
     ]
     const own = makeEvent('A', {
       kind: 'attendance',

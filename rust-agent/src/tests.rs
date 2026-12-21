@@ -764,7 +764,6 @@ impl Backend for Sessions {
                     let recorded = self.recorded.contains(&course["id"].as_str().unwrap());
                     let amal = "10000000-0000-4000-8000-000000000005";
                     let withdrawn = "10000000-0000-4000-8000-000000000006";
-                    let inactive = "10000000-0000-4000-8000-000000000007";
                     let mut overview = json!({
                         "course":course,
                         "date":args["date"],
@@ -779,9 +778,8 @@ impl Backend for Sessions {
                         "recentDates": if recorded { json!([DATE, "2099-12-01"]) } else { json!([]) },
                         "totals":[
                             {"studentId":STUDENT,"name":"Demo Lina","active":true,"membershipActive":true,"present":u32::from(recorded),"presentThroughDate":u32::from(recorded)},
-                            {"studentId":amal,"name":"Demo Amal","active":true,"membershipActive":true,"present":u32::from(recorded),"presentThroughDate":0},
-                            {"studentId":withdrawn,"name":"Former member","active":true,"membershipActive":false,"present":0,"presentThroughDate":0},
-                            {"studentId":inactive,"name":"Inactive student","active":false,"membershipActive":true,"present":0,"presentThroughDate":0}
+                            {"studentId":amal,"name":"Demo Amal","active":false,"membershipActive":true,"present":u32::from(recorded),"presentThroughDate":0},
+                            {"studentId":withdrawn,"name":"Former member","active":true,"membershipActive":false,"present":0,"presentThroughDate":0}
                         ]
                     });
                     if self.overview_incomplete {
@@ -839,7 +837,7 @@ async fn never_attended_uses_course_history_and_only_current_enrollments() -> Re
         answer.contains("اسم 6") && answer.contains("Demo Amal"),
         "{answer}"
     );
-    for student in ["Demo Lina", "Former member", "Inactive student"] {
+    for student in ["Demo Lina", "Former member"] {
         assert!(!answer.contains(student), "{answer}");
     }
     let reads = backend.session_calls();

@@ -361,7 +361,7 @@ integration(title, { timeout: 30_000 }, async () => {
     const completeRoster = neonSnapshotSchema.parse(await (await readNotebook()).json())
     expect(completeRoster.events.some((e) => e.id === savedMark.id)).toBe(true)
     expect(completeRoster.students.find((s) => s.studentId === student)).toMatchObject({
-      active: false,
+      active: true,
     })
     expect(
       completeRoster.enrollments
@@ -372,29 +372,50 @@ integration(title, { timeout: 30_000 }, async () => {
     expect(completeRoster.courses.find((c) => c.id === rosterCourseIds[0])).toMatchObject({
       open: false,
     })
-    for (const event of [
-      makeEvent('Synthetic admin', {
-        kind: 'attendance',
-        studentId: student,
-        date: '2026-11-17',
-        status: 'present',
-      }),
-      makeEvent('Synthetic admin', {
-        kind: 'note',
-        studentId: student,
-        date: '2026-11-17',
-        tags: ['synthetic'],
-        text: 'Must be denied',
-      }),
+    const enrolledMark = makeEvent('Synthetic admin', {
+      kind: 'attendance',
+      studentId: student,
+      enrollmentId: attendanceEnrollment.id,
+      date: '2026-11-18',
+      status: 'present',
+    })
+    expect((await post(enrolledMark)).status).toBe(200)
+    expect(
+      (
+        await post(
+          makeEvent('Synthetic admin', {
+            kind: 'note',
+            studentId: student,
+            date: '2026-11-18',
+            tags: ['synthetic'],
+            text: 'Allowed with the legacy flag cleared',
+          }),
+        )
+      ).status,
+    ).toBe(200)
+    await pool.query('UPDATE course_enrollments SET active = false WHERE id = $1', [
+      attendanceEnrollment.id,
     ])
-      expect((await post(event)).status).toBe(403)
+    expect(
+      (
+        await post(
+          makeEvent('Synthetic admin', {
+            kind: 'attendance',
+            studentId: student,
+            enrollmentId: attendanceEnrollment.id,
+            date: '2026-11-19',
+            status: 'present',
+          }),
+        )
+      ).status,
+    ).toBe(403)
     expect(
       (
         await pool.query('SELECT count(*)::int AS count FROM events WHERE student_id = $1', [
           student,
         ])
       ).rows[0].count,
-    ).toBe(2)
+    ).toBe(4)
     const teacherNotebook = await teacherHandler(
       new Request('https://app.example/api/notebook', {
         headers: { Authorization: 'Bearer synthetic', Origin: 'https://app.example' },

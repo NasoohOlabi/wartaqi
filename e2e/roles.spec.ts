@@ -663,6 +663,9 @@ test('administrator assigns roles and creates an assigned student', async ({ pag
   await expect(page.getByRole('heading', { name: 'Add student', level: 1 })).toBeVisible()
   await expect(page.locator('form.role-editor').getByLabel('First name')).toBeVisible()
   await expect(page.getByRole('table')).toHaveCount(0)
+  await expect(
+    page.locator('form.role-editor').getByRole('checkbox', { name: 'Active', exact: true }),
+  ).toHaveCount(0)
   const navigation = page.getByRole('navigation', { name: 'Main navigation' })
   await expect(navigation.getByRole('button', { name: 'Dashboard' })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Open notebook', exact: true })).toHaveCount(0)
@@ -695,6 +698,7 @@ test('administrator assigns roles and creates an assigned student', async ({ pag
   await expect(page.getByRole('heading', { name: 'Accounts' })).toHaveCount(0)
   expect(posts[0].path).toBe('/api/admin/students')
   expect(posts[0].body).toMatchObject({ teacherId: null })
+  expect(posts[0].body).not.toHaveProperty('active')
   posts.length = 0
   await navigation.getByRole('button', { name: 'Dashboard' }).click()
   await page.reload()
@@ -1026,10 +1030,9 @@ test('administrator assigns roles and creates an assigned student', async ({ pag
     'Location',
     'Birth year',
     'Teacher',
-    'Active',
     'Actions',
   ])
-  await expect(list.locator('th[scope="col"]')).toHaveCount(9)
+  await expect(list.locator('th[scope="col"]')).toHaveCount(8)
   const rows = list.locator('tbody tr')
   await expect(rows.nth(0).locator('td')).toHaveText([
     'Synthetic Student',
@@ -1039,7 +1042,6 @@ test('administrator assigns roles and creates an assigned student', async ({ pag
     '—',
     '—',
     'Synthetic Teacher',
-    'Active',
     '',
   ])
   await expect(rows.nth(1).locator('td')).toHaveText(
@@ -1051,7 +1053,6 @@ test('administrator assigns roles and creates an assigned student', async ({ pag
       '—',
       '—',
       'Synthetic Teacher',
-      'Inactive',
       '',
     ],
     { useInnerText: true },
@@ -1064,7 +1065,6 @@ test('administrator assigns roles and creates an assigned student', async ({ pag
     '—',
     '—',
     'Unassigned',
-    'Active',
     '',
   ])
   await rows.nth(2).getByRole('button', { name: 'Edit' }).click()
@@ -1094,7 +1094,6 @@ test('administrator assigns roles and creates an assigned student', async ({ pag
       firstName: 'أحمد محمد',
       lastName: 'خالد',
       group: 'المستوى الثاني',
-      active: false,
       teacherId,
       whatsapp: '+963 123',
       location: 'Area',
@@ -1159,13 +1158,13 @@ test('administrator assigns roles and creates an assigned student', async ({ pag
           .evaluateAll((elements) =>
             elements.map((cell) => getComputedStyle(cell).display !== 'none'),
           ),
-      ).toEqual([true, false, true, false, false, false, true, true, true])
+      ).toEqual([true, false, true, false, false, false, true, true])
       const editedCells = studentRows.nth(1).locator('td')
       expect(
         await editedCells.evaluateAll((elements) =>
           elements.map((cell) => getComputedStyle(cell).display !== 'none'),
         ),
-      ).toEqual([true, false, true, true, true, true, true, true, true])
+      ).toEqual([true, false, true, true, true, true, true, true])
       await expect(studentRows.nth(1).locator('.role-student-first')).toHaveText('أحمد محمد خالد')
 
       const rowBox = await compactRow.boundingBox()
@@ -1190,7 +1189,6 @@ test('administrator assigns roles and creates an assigned student', async ({ pag
     'المنطقة',
     'سنة الميلاد',
     'المعلم',
-    'الحالة',
     'الإجراءات',
   ])
   if (testInfo.project.name === 'mobile') await checkStudentWidths(true)
@@ -1216,7 +1214,6 @@ test('administrator assigns roles and creates an assigned student', async ({ pag
     lastName: 'Student',
     group: 'Group B',
     teacherId: null,
-    active: true,
     whatsapp: null,
     location: null,
     birthYear: null,

@@ -35,7 +35,7 @@ pub(crate) async fn outside_roster_session_dates(
         tx,
         grant.id(),
         "s.teacher_id = $1::text::uuid",
-        "(s.teacher_id IS DISTINCT FROM $1::text::uuid OR NOT s.active)",
+        "s.teacher_id IS DISTINCT FROM $1::text::uuid",
     )
     .await
 }
@@ -51,7 +51,7 @@ async fn session_dates(
     let sql = format!(
         "WITH recipients AS MATERIALIZED (
            SELECT ce.id, ce.course_id FROM course_enrollments ce JOIN students s ON s.id=ce.student_id
-           WHERE ce.active AND s.active AND {recipient_scope}
+           WHERE ce.active AND {recipient_scope}
          ), latest AS (
            SELECT DISTINCT ON (ce.id, e.payload->>'date')
              ce.course_id, e.payload->>'date' AS day, e.payload->>'status' AS status
@@ -97,7 +97,7 @@ pub(crate) async fn events(
     let scope = if grant.is_admin() {
         "true"
     } else {
-        "s.active AND s.teacher_id = $2::text::uuid"
+        "s.teacher_id = $2::text::uuid"
     };
     let sql = format!(
         r#"SELECT e.id::text AS id, e.actor::text AS actor,

@@ -117,10 +117,7 @@ export async function attendanceWorkflow(ctx: BotContext, snapshot: NeonSnapshot
       const enrollment = snapshot.enrollments.find(
         (e) => e.id === args.enrollmentId && e.courseId === course.id && e.active,
       )
-      if (
-        !enrollment ||
-        !snapshot.students.some((s) => s.studentId === enrollment.studentId && s.active)
-      )
+      if (!enrollment || !snapshot.students.some((s) => s.studentId === enrollment.studentId))
         return unavailable(ctx)
       const record = event(
         {
@@ -164,7 +161,7 @@ export async function attendanceWorkflow(ctx: BotContext, snapshot: NeonSnapshot
     const entries = snapshot.enrollments
       .filter((e) => e.courseId === course.id && e.active)
       .flatMap((e) => {
-        const s = snapshot.students.find((item) => item.studentId === e.studentId && item.active)
+        const s = snapshot.students.find((item) => item.studentId === e.studentId)
         return s ? [{ enrollment: e, student: s }] : []
       })
     const index = page(args.page)
@@ -220,7 +217,7 @@ export async function attendanceWorkflow(ctx: BotContext, snapshot: NeonSnapshot
       ),
     ).length
     return {
-      text: `${short(course.name)} · ${courseArgs.date}\n${L('Marked', 'تم تسجيل')} ${marked}/${entries.length}${entries.length ? '' : `\n${L('No active enrolled students.', 'لا يوجد طلاب مسجلون نشطون.')}`}`,
+      text: `${short(course.name)} · ${courseArgs.date}\n${L('Marked', 'تم تسجيل')} ${marked}/${entries.length}${entries.length ? '' : `\n${L('No enrolled students.', 'لا يوجد طلاب مسجلون.')}`}`,
       rows,
     }
   }

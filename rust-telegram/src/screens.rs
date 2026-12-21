@@ -180,7 +180,6 @@ struct Course {
 struct Student {
     student_id: String,
     name: String,
-    active: bool,
     group: String,
     whatsapp: Option<String>,
     first_name: Option<String>,
@@ -640,13 +639,13 @@ fn roster(
         };
         let target = |route| Action::new(route).arg("studentId", &student.student_id);
         let mut rows = Vec::new();
-        if tools.contains("update_student") && student.active {
+        if tools.contains("update_student") {
             rows.push(vec![choice(
                 lang.text("Edit student", "تعديل الطالب"),
                 target("nb.edit"),
             )]);
         }
-        if tools.contains("append_events") && student.active {
+        if tools.contains("append_events") {
             rows.push(vec![choice(
                 lang.text("Add note", "إضافة ملاحظة"),
                 target("nb.note.tags"),
@@ -659,7 +658,7 @@ fn roster(
         rows.push(vec![back(lang, Action::new("nb.students")), home(lang)]);
         return Screen::new(
             format!(
-                "{}\n{}: {}\n{}: {}\n{}",
+                "{}\n{}: {}\n{}: {}",
                 short(&student.name, 200),
                 lang.text("Level", "المستوى"),
                 if student.group.is_empty() {
@@ -669,11 +668,6 @@ fn roster(
                 },
                 lang.text("Phone", "الهاتف"),
                 student.whatsapp.as_deref().unwrap_or("—"),
-                if student.active {
-                    lang.text("Active", "نشط")
-                } else {
-                    lang.text("Inactive", "غير نشط")
-                }
             ),
             rows,
         );
@@ -925,7 +919,7 @@ fn summary(
                 }
             }
         }
-        if let Some(entry) = enrollment.filter(|e| e.active && student.active) {
+        if let Some(entry) = enrollment.filter(|e| e.active) {
             let mut sessions = dates.clone();
             if let Some(peers) = notebook.peer_session_dates.get(&entry.id) {
                 sessions.extend(peers);
@@ -1046,7 +1040,7 @@ async fn roll(
             notebook
                 .students
                 .iter()
-                .find(|student| student.active && student.student_id == entry.student_id)
+                .find(|student| student.student_id == entry.student_id)
                 .map(|student| (entry, student))
         })
         .collect();
@@ -1222,7 +1216,7 @@ async fn note(
     let Some(student) = notebook
         .students
         .iter()
-        .find(|student| student.student_id == action.value("studentId") && student.active)
+        .find(|student| student.student_id == action.value("studentId"))
     else {
         return Ok(unavailable(lang));
     };

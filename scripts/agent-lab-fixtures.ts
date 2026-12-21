@@ -365,8 +365,7 @@ export function syntheticAccess(role: Role, data: Data, calls: string[]): AgentA
         if (data === 'ambiguous') return [course, { ...course, id: courses[1].id }]
         return data === 'empty' ? [] : courses
       case 'find_students': {
-        const students =
-          args.query === 'Demo Lina' ? [{ ...student, active: true, level: 'Level 1' }] : []
+        const students = args.query === 'Demo Lina' ? [{ ...student, level: 'Level 1' }] : []
         return { total: students.length, offset: 0, students }
       }
       case 'get_course_attendance_view':

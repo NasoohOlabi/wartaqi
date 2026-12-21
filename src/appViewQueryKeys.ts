@@ -19,7 +19,7 @@ export const appViewQueryKeys = [
   'messagePeer',
   'messageView',
   'studentMode',
-  'all',
+  'all', // Legacy roster links can still load the cached shell.
   'missing',
   'unmarked',
   'registration',

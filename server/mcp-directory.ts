@@ -45,15 +45,13 @@ export function registerDirectoryTools(
       if (!attendanceDate) return text(courses)
 
       const { attendanceVersions } = projectEvents(data.events)
-      const activeStudents = new Set(
-        data.students.filter(({ active }) => active).map(({ studentId }) => studentId),
-      )
+      const visibleStudents = new Set(data.students.map(({ studentId }) => studentId))
       const recorded = new Set<string>()
       for (const { id, courseId, studentId, active } of data.enrollments) {
         const key = attendanceScopeKey({ studentId, enrollmentId: id, date: attendanceDate })
         const peerDate =
           active &&
-          activeStudents.has(studentId) &&
+          visibleStudents.has(studentId) &&
           data.peerSessionDates?.[id]?.includes(attendanceDate)
         if (attendanceVersions.get(key)?.value || peerDate) recorded.add(courseId)
       }
@@ -64,17 +62,20 @@ export function registerDirectoryTools(
     'find_students',
     {
       description:
-        'Find accessible students and their courses. Omit query to browse. Filter by courseId for active students with active memberships in that course.',
+        'Find accessible students and their courses. Omit query to browse. Filter by courseId for active memberships in that course.',
       inputSchema: z.object({
         query: z.string().trim().max(200).default(''),
-        status: z.enum(['all', 'active', 'inactive']).default('all'),
+        status: z
+          .enum(['all', 'active', 'inactive'])
+          .optional()
+          .describe('Deprecated and ignored.'),
         courseId: z.uuid().optional(),
         offset: z.number().int().min(0).default(0),
         limit: z.number().int().min(1).max(50).default(20),
       }),
       annotations: { readOnlyHint: true },
     },
-    async ({ query, status, courseId, offset, limit }) => {
+    async ({ query, courseId, offset, limit }) => {
       const data = await snapshot()
       if (!data) return text('Unable to load students', true)
       const courses = new Map(data.courses.map((course) => [course.id, course]))
@@ -104,11 +105,9 @@ export function registerDirectoryTools(
         })
         memberships.set(studentId, entries)
       }
-      const students = data.students.filter(
-        (student) =>
-          (status === 'all' || student.active === (status === 'active')) &&
-          (!courseId || (student.active && memberships.has(student.studentId))),
-      )
+      const students = courseId
+        ? data.students.filter((student) => memberships.has(student.studentId))
+        : data.students
       const matches = rankStudents(students, query)
       return text({
         total: matches.length,
@@ -118,7 +117,7 @@ export function registerDirectoryTools(
           return {
             studentId: student.studentId,
             name: student.name,
-            active: student.active,
+            active: true,
             level: courseId ? (entries[0]?.level ?? '') : student.group,
             courses: entries,
           }
@@ -196,7 +195,7 @@ export function registerDirectoryTools(
         )
       const { group, ...profile } = student
       return text({
-        student: profile,
+        student: { ...profile, active: true },
         level: courseId ? (selected?.level ?? '') : group,
         courses: enrollments.map(({ id, courseId: idCourse, level, active }) => ({
           enrollmentId: id,

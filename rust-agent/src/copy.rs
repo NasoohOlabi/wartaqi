@@ -126,8 +126,8 @@ pub(super) fn guidance(topic: Topic, lang: Language) -> Reply {
             r#"أرسل /linkaccount في تيليغرام وافتح وارتق، ثم سجّل الدخول ووافق على الربط. انسخ الرمز المؤلف من ثمانية أرقام وأرسله في نفس المحادثة الخاصة خلال خمس دقائق. المسؤول يستخدم الربط عبر المتصفح."#,
         ).into()),
         Topic::SignIn => guidance(
-            r#"Send /sharephone and use Telegram’s Share my phone button. A student with one matching active roster record can open their own attendance; teachers can use their verified sign-in number. If it does not work, ask your teacher to check your number, or use /linkaccount."#,
-            r#"أرسل /sharephone واضغط زر مشاركة رقم هاتفي في تيليغرام. الطالب الذي يطابق رقمه سجلاً نشطاً واحداً يمكنه فتح حضوره، والمعلم يستخدم رقم دخوله المؤكد. إذا ما زبطت، اطلب من معلمك التأكد من الرقم أو استخدم /linkaccount."#,
+            r#"Send /sharephone and use Telegram’s Share my phone button. A student with one matching roster record can open their own attendance; teachers can use their verified sign-in number. If it does not work, ask your teacher to check your number, or use /linkaccount."#,
+            r#"أرسل /sharephone واضغط زر مشاركة رقم هاتفي في تيليغرام. الطالب الذي يطابق رقمه سجلاً واحداً يمكنه فتح حضوره، والمعلم يستخدم رقم دخوله المؤكد. إذا ما زبطت، اطلب من معلمك التأكد من الرقم أو استخدم /linkaccount."#,
             "Sign in to Wartaq with your verified phone number and password. Ask your teacher or an administrator if you need help with access.",
             "سجّل الدخول إلى وارتق برقم هاتفك المؤكّد وكلمة المرور. اسأل معلمك أو المسؤول إذا احتجت للمساعدة في الدخول.",
         ),
