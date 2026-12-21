@@ -1,7 +1,8 @@
 import { expect, test, type Page } from '@playwright/test'
 import { offlineAttendanceSyncSchema } from '../shared/offlineAttendance'
 import { confirmAttendanceDate } from './confirmAttendanceDate'
-import { courseId, mockSyntheticNotebook } from './syntheticNotebook'
+import { clickRecordAction } from './recordActions'
+import { courseId, mockSyntheticNotebook, openNotebookHistory } from './syntheticNotebook'
 
 const olderDate = '2024-02-29'
 const damascusDay = '2026-12-15'
@@ -14,6 +15,55 @@ const secondCourse = {
 }
 
 test.use({ timezoneId: 'America/Los_Angeles' })
+
+test('student profile can save a note for Damascus today or for the selected session', async ({
+  page,
+}, testInfo) => {
+  const ar = testInfo.project.name === 'mobile'
+  if (ar) {
+    await page.addInitScript(() => localStorage.setItem('halaqa-language-preference', 'ar'))
+    await page.setViewportSize({ width: 320, height: 800 })
+  }
+  await page.clock.setFixedTime(afterDamascusMidnight)
+  await mockSyntheticNotebook(page, { role: 'teacher', sessionDate: olderDate })
+  await page.goto(sessionUrl)
+  await page.getByRole('button', { name: 'Omar', exact: true }).click()
+
+  const information = page.getByRole('region', {
+    name: ar ? 'معلومات الطالب' : 'Student information',
+  })
+  const notes = page.getByRole('region', { name: ar ? 'ملاحظات الطالب' : 'Student notes' })
+  const todayAction = information.getByRole('button', {
+    name: ar ? 'إضافة ملاحظة لليوم' : 'Add a note for today',
+    exact: true,
+  })
+  const sessionAction = notes.getByRole('button', {
+    name: ar ? 'إضافة ملاحظة' : 'Add note',
+    exact: true,
+  })
+  for (const [region, action, date, text] of [
+    [information, todayAction, damascusDay, 'Today’s profile note'],
+    [notes, sessionAction, olderDate, 'Historical profile note'],
+  ] as const) {
+    await action.click()
+    const form = region.locator('form')
+    const note = form.getByRole('textbox', { name: ar ? 'الملاحظة' : 'Note', exact: true })
+    await expect(note).toBeFocused()
+    await expect(form.locator('time')).toHaveAttribute('datetime', date)
+    await note.fill(text)
+    const saved = page.waitForResponse(
+      (response) => new URL(response.url()).pathname === '/api/student/sync' && response.ok(),
+    )
+    await form.getByRole('button', { name: ar ? 'حفظ الملاحظة' : 'Save note' }).click()
+    await saved
+    await expect(form).toHaveCount(0)
+    await expect(
+      notes.getByRole('listitem').filter({ hasText: text }).locator('time'),
+    ).toHaveAttribute('datetime', date)
+    await expect(page).toHaveURL((url) => url.searchParams.get('date') === olderDate)
+  }
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+})
 
 function attendanceWrites(page: Page) {
   const writes: { date: string; status: 'present' | 'absent' | 'excused' | null }[] = []
@@ -144,8 +194,16 @@ test('profile Excused and the correction form confirm the inherited session date
   await expect.poll(() => writes).toEqual([{ date: olderDate, status: 'excused' }])
   await page.goBack()
 
-  const correction = page.getByRole('dialog', { name: 'Correct this mark · Mariam' })
-  await page.getByRole('button', { name: 'Correct this mark: Mariam' }).click()
+  const attendanceUrl = page.url()
+  await openNotebookHistory(page)
+  await clickRecordAction(
+    page
+      .locator('li')
+      .filter({ hasText: /Mariam.*present/i })
+      .first(),
+    'Undo',
+  )
+  const correction = page.getByRole('form', { name: 'Undo record' })
   const reason = correction.getByLabel('Reason')
   const submit = correction.getByRole('button', { name: 'Append correction' })
   await reason.fill('Correct the practice record')
@@ -158,6 +216,7 @@ test('profile Excused and the correction form confirm the inherited session date
   await submit.click()
   await confirmAttendanceDate(page, olderDate)
   await expect(correction).toHaveCount(0)
+  await page.goto(attendanceUrl)
   await expect(presentButton(page, 'Mariam')).toHaveAttribute('aria-pressed', 'false')
   expect(correctionWrites).toBe(1)
 })
