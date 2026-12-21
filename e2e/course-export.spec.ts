@@ -1,7 +1,6 @@
 import { expect, test } from '@playwright/test'
 import { mkdir, readFile } from 'node:fs/promises'
 import { unzipSync, strFromU8 } from 'fflate'
-import { clickRecordAction } from './recordActions'
 
 test.use({ trace: 'off' })
 const admin = '10000000-0000-4000-8000-000000000001'
@@ -133,10 +132,15 @@ for (const width of [320, 390, 1280]) {
         await page.addInitScript(() => localStorage.setItem('halaqa-language-preference', 'ar'))
       await page.goto('/?page=app')
       await page.getByRole('button', { name: ar ? 'الدورات' : 'Courses', exact: true }).click()
-      await clickRecordAction(
-        page.getByRole('row').filter({ hasText: 'Course A' }),
-        ar ? 'الدرجات' : 'Grades',
-      )
+      await page
+        .getByRole('row')
+        .filter({ hasText: 'Course A' })
+        .getByRole('button', { name: ar ? 'تعديل' : 'Edit', exact: true })
+        .click()
+      await page
+        .getByRole('navigation', { name: ar ? 'أقسام الدورة' : 'Course sections' })
+        .getByRole('link', { name: ar ? 'درجات الدورة' : 'Course grades', exact: true })
+        .click()
       const button = page.getByRole('button', { name: ar ? 'تصدير Excel' : 'Export Excel' })
       await expect(button).toBeVisible()
       const grade = page.getByLabel(ar ? 'نظري: Active Student' : 'Theory: Active Student')
