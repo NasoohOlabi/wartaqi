@@ -350,6 +350,7 @@
         "courses.spec.ts :: course drag scrolls to a populated teacher below the phone viewport",
         "courses.spec.ts :: course enrollment and same-day attendance stay separate",
         "courses.spec.ts :: course group badges show only the selected enrollment level",
+        "courses.spec.ts :: course list plus opens the localized creation page",
         "courses.spec.ts :: course group move modal cancels and retries one enrollment assignment",
         "courses.spec.ts :: course groups accept a student drag onto a collapsed group",
         "courses.spec.ts :: course management updates an existing enrollment for an inactive roster student",
