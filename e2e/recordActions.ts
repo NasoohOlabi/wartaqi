@@ -5,9 +5,16 @@ export async function expectIconOnlyAction(button: Locator, name: string, icon: 
   await expect(button).toHaveAttribute('title', name)
   await expect(button).toHaveText('')
   await expect(button.locator(`svg.lucide-${icon}`)).toBeVisible()
-  const box = await button.boundingBox()
-  expect(box?.width).toBeGreaterThanOrEqual(44)
-  expect(box?.height).toBeGreaterThanOrEqual(44)
+  // A cached view can be replaced by the authorized response between assertions.
+  await expect
+    .poll(
+      async () => {
+        const box = await button.boundingBox()
+        return box ? Math.min(box.width, box.height) : 0
+      },
+      { message: `${name} must have a target of at least 44 by 44 pixels` },
+    )
+    .toBeGreaterThanOrEqual(44)
 }
 
 export function recordActions(record: Locator) {

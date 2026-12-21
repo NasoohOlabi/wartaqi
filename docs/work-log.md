@@ -3778,3 +3778,7 @@ Both the three-worker audit and its independent validator passed 30 of 30 phone 
 Merged the updated mobile badge layout from main, preserving both histories. All 48 available offline browser cases passed, with two database-backed browser checks skipped. The asset verifier passed against the pre-deployment site. One full run switched sections before the update appeared. The test now explicitly waits for activation and an enabled roster refresh control. Twelve desktop and mobile reruns passed with those preconditions.
 
 Across three paired synthetic runs per CPU quota, median idle web RSS fell from 56,364 to 14,148 KiB at one CPU and from 116,556 to 15,416 KiB at eight CPUs. All 144 comparisons matched. The lab containers were removed without deleting volumes. The benchmarks use cached builds and do not establish Railway memory use or provider delivery.
+
+### 2026-12-21 Asia/Damascus — Check icon targets after cached views refresh
+
+The desktop Arabic navigation test observed a detached Back control while the cached view refreshed. The shared helper now polls for a measurable control with both dimensions at least 44 pixels, retaining the existing accessible-name, title, icon and empty-text requirements. All 20 focused repetitions passed across desktop, mobile, English and Arabic.
