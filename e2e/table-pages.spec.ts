@@ -196,14 +196,21 @@ async function syntheticTables(
   return { writes, snapshot }
 }
 
-async function everyColumn(table: Locator, count: number, actions = false, filters = true) {
-  await expect(table).toBeVisible()
+async function everyColumn(
+  table: Locator,
+  count: number,
+  actions = false,
+  filters = true,
+  compactCourseRoster = false,
+) {
   const page = table.page()
+  if (compactCourseRoster) await expect(table).toBeHidden()
+  else await expect(table).toBeVisible()
   const toolbar = page.locator('.table-toolbar, .workspace-page-actions')
   const sort = toolbar.getByRole('button', { name: 'Sort options' })
   const filter = toolbar.getByRole('button', { name: 'Filter options' })
   const headers = table.locator('thead th[aria-sort]')
-  await expect(headers).toHaveCount(count)
+  await expect(headers).toHaveCount(compactCourseRoster ? 0 : count)
   await expect(table.locator('caption')).toHaveCount(0)
   await expect(filter).toHaveCount(filters ? 1 : 0)
   for (const trigger of await toolbar.locator('.table-control-trigger').all()) {
@@ -214,7 +221,9 @@ async function everyColumn(table: Locator, count: number, actions = false, filte
   if ((page.viewportSize()?.width ?? 0) <= 1024) {
     for (const width of [320, 390, 430]) {
       await page.setViewportSize({ width, height: 844 })
-      const geometry = await table.evaluate((element) => {
+      const records = compactCourseRoster ? page.locator('.course-mobile-roster') : table
+      await expect(records).toBeVisible()
+      const geometry = await records.evaluate((element) => {
         const bounds = element.getBoundingClientRect()
         return {
           scroll: element.scrollWidth,
@@ -241,12 +250,15 @@ async function everyColumn(table: Locator, count: number, actions = false, filte
         await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1),
       ).toBe(true)
     }
-    if (await table.evaluate((element) => element.classList.contains('mobile-record-table'))) {
+    if (
+      compactCourseRoster ||
+      (await table.evaluate((element) => element.classList.contains('mobile-record-table')))
+    ) {
       await expect(table.locator('thead')).toBeHidden()
       await sort.click()
-      const labels = await headers.evaluateAll((items) =>
-        items.map((item) => item.getAttribute('aria-label')),
-      )
+      const labels = compactCourseRoster
+        ? ['First name', 'Last name', 'Course level', 'Teacher', 'Enrolled', 'Handbook received']
+        : await headers.evaluateAll((items) => items.map((item) => item.getAttribute('aria-label')))
       await expect(page.getByLabel('Add column').locator('option:not([disabled])')).toHaveText(
         labels.map((label) => label ?? ''),
       )
@@ -339,8 +351,13 @@ test('whole decimal levels display consistently and retain raw edit values', asy
   await page.goto(`/?page=app&view=student&student=${studentIds[0]}&course=${courseId}`)
   await expect(levelBadge).toHaveText('Level 2')
   await page.goto(`/?page=app&view=courses&course=${courseId}&courseView=students`)
-  const row = page.locator('tbody tr').filter({ hasText: 'Zulu' })
-  await expect(row.locator('td').nth(2)).toHaveText('2')
+  if ((page.viewportSize()?.width ?? Infinity) <= 700) {
+    const header = page.locator('.course-swipe-header').filter({ hasText: 'Zulu Family' })
+    await expect(header.locator('.course-mobile-meta')).toContainText('Course level 2')
+  } else {
+    const row = page.locator('tbody tr').filter({ hasText: 'Zulu' })
+    await expect(row.locator('td').nth(2)).toHaveText('2')
+  }
   await page.goto(`/?page=app&view=courses&course=${courseId}&courseView=grades`)
   await expect(
     page.locator('tbody tr').filter({ hasText: 'Zulu' }).locator('td').nth(2),
@@ -368,7 +385,15 @@ test('every staff table column sorts and filters without writes', async ({ page 
       await history.getByRole('button', { name: 'Show table' }).click()
       table = history.locator('table')
     }
-    await everyColumn(table, columns, actions, !query.includes('courseView=grades'))
+    const compactCourseRoster =
+      query.includes('courseView=students') && (page.viewportSize()?.width ?? Infinity) <= 700
+    await everyColumn(
+      table,
+      columns,
+      actions,
+      !query.includes('courseView=grades'),
+      compactCourseRoster,
+    )
   }
   for (const raw of [
     '{broken',

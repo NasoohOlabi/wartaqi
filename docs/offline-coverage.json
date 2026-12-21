@@ -353,6 +353,8 @@
         "courses.spec.ts :: course list plus opens the localized creation page",
         "courses.spec.ts :: course group move modal cancels and retries one enrollment assignment",
         "courses.spec.ts :: course groups accept a student drag onto a collapsed group",
+        "courses.spec.ts :: course actions close on outside tap without saving in reduced motion",
+        "courses.spec.ts :: mobile course roster demonstrates and handles physical swipes",
         "courses.spec.ts :: course management updates an enrollment despite a legacy student status",
         "courses.spec.ts :: course roster modes focus the table and save a group across searches",
         "courses.spec.ts :: course row Edit opens the course sections and saves a rename in Arabic",

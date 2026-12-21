@@ -79,7 +79,9 @@
   background: var(--dark-primary);
   color: white;
 }
-:root[data-theme='dark'] .course-students-table input[role='switch']:checked::before {
+:root[data-theme='dark']
+  :is(.course-students-table, .course-mobile-roster)
+  input[role='switch']:checked::before {
   background: var(--dark-primary);
 }
 :root[data-theme='dark'] .primary:hover,
@@ -275,7 +277,9 @@
 :root[data-theme='dark'] .home-tool-actions button {
   border-color: var(--dark-control-border);
 }
-:root[data-theme='dark'] .course-students-table input[role='switch']:not(:checked)::before {
+:root[data-theme='dark']
+  :is(.course-students-table, .course-mobile-roster)
+  input[role='switch']:not(:checked)::before {
   background: var(--dark-control-border);
 }
 

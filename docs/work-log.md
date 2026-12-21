@@ -3717,6 +3717,22 @@ Made the teacher heading toggle only its student rows, rounded the group corners
 
 Merged b484b55 to resolve the shared work-log conflict. Preserved both entries and checked the combined table tests. Six focused synthetic browser cases passed across desktop and emulated mobile for teacher toggles and the Courses header. No physical device testing.
 
+### 2026-12-21 Asia/Damascus — Mobile course roster
+
+Implemented the requested chevron accordion, physical right swipe to enroll, selectable left action and opening tutorial. Kept desktop tables and accessible course controls. Recorded an Arabic walkthrough with synthetic data for review before PR creation. With pinned Bun 1.3.0, npm run verify passed on a clean copy of the changes. The UI suite passed 513 tests and skipped 10. Its one mobile enrollment failure passed on rerun after replacing the immediate checkbox assertion with a tap and a wait for saved state. Focused gesture and enrollment tests passed. No physical device or live provider checks. PR and deployment held for video review.
+
+### 2026-12-21 Asia/Damascus — Continuous mobile roster
+
+Removed the requested spacing between student rows. The list shares one outline with a single divider between students. Added an edge alignment assertion. Nine focused browser tests passed, with the mobile gesture case skipped on desktop. Recorded the Arabic layout with synthetic data on an emulated phone. No live checks or PR.
+
+### 2026-12-21 Asia/Damascus — Inline teacher selector
+
+Moved the mobile course teacher dropdown beside its label and bounded its width. Added a 320px alignment and touch-height check. Eleven focused browser checks passed, with the mobile gesture case skipped on desktop. Recorded the Arabic flow in emulated Chromium with synthetic data. No live or physical-device checks. PR held for video review.
+
+### 2026-12-21 Asia/Damascus — Reveal course actions
+
+Replaced direct two-way swipes and the picker with a left swipe revealing labeled enrollment, book receipt and teacher actions. A separate tap activates a button. Right swipe, outside tap and Escape close the controls. Kept the accordion and level pencil. Updated the opening animation and reduced-motion behavior. Thirteen focused browser cases passed, one desktop case skipped. The 320px touch test passed three repeated runs with a deliberate drag after Chromium suppressed clicks following a fast fling. Recorded the Arabic flow using synthetic data on an emulated phone. No physical device or live checks. PR held for video review.
+
 ## 2026-12-21 (Asia/Damascus) — Arabic enrollment questions and feedback review
 
 Investigated missing ratings and conversational follow-ups. A read-only live preview found the matching rating pattern after the previous run. Left the two-day schedule and cursor intact. Excluded Arabic enrollment adjectives from write detection and clarified course membership and short follow-ups in the shared assistant instructions. No additional transcript storage.
@@ -3724,3 +3740,7 @@ Investigated missing ratings and conversational follow-ups. A read-only live pre
 Both new synthetic tests failed with the old matcher. All 67 Rust agent tests and 13 collector tests passed with the fix. Provider wording remains unverified. The first npm verification reached an unrelated Better Auth type error with Bun 1.4.5. The full npm run verify passed with project Bun 1.3.0.
 
 The pre-push history scan flagged literal PEM parser delimiters in a local T3 checkpoint. Scoped the exception to that exact historical fingerprint and reran the scan.
+
+### 2026-12-21 Asia/Damascus — Roster integration
+
+After video review, integrated 183bae0 for publication. Preserved both work-log entries and kept the incoming tracked scanner configuration, with the original local file backed up outside the work tree. The feature passed npm run verify and 13 focused browser cases. Classified the two connected gesture tests in the offline coverage inventory. npm run verify:release passed, including the full browser suite and security scans. Deployment pending CI.
