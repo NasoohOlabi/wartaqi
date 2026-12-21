@@ -3762,3 +3762,9 @@ The isolated assistant and consent run passed 28 browser cases and the chat and 
 For ranks 3, 6, 8, 12–14 and 21–24, retain the loaded notebook across Messages, follow parent pages, protect edits during updates and restore public assets after cache eviction. Require a saved snapshot for supported offline edits, retain observations through retries and keep conflicts visible. Account and course administration still require a connection. Localize interactive weekday details, check distinct single-axis chart downloads, wrap course badges and style transient save notices.
 
 All 30 production-image outage cases passed on synthetic Chromium phone fixtures after checking snapshot readiness and observing delivery before readback. The 38 focused navigation cases and 12 chart cases passed. The first combined browser run found navigation regressions. Focused reruns covered those fixes. A follow-up restored single-line desktop phone links and six more desktop and mobile cases passed. Physical device behavior remains unverified.
+
+### 2026-12-21 Asia/Damascus — Benchmark coverage and release checks
+
+For ranks 1–5, 7, 10 and 26, added matched memory and staff-tab workloads, parallel outage checks with isolated cases, report validation and worker cleanup. Added Rust advisory checks, accessible-name lint, a live asset verifier, incremental TypeScript caches and Windows verification instructions.
+
+Both the three-worker audit and its independent validator passed 30 of 30 phone cases. The navigation workload completed in English and Arabic on desktop, portrait and landscape. All 25 Node checks passed. Warm TypeScript checks fell from 1.48 to 0.14 seconds in five isolated runs. The Docker lab was stopped and volumes preserved. CI and production behavior remain to be checked.

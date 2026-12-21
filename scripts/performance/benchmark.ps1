@@ -45,18 +45,18 @@ function Get-Fingerprint($Files) {
 $fixtureFingerprint = Get-Fingerprint @('scripts/performance/fixture.sql', 'scripts/performance/prepare.ps1' | ForEach-Object { Get-Item -LiteralPath (Join-Path $snapshot $_) })
 $schemaFingerprint = Get-Fingerprint @(Get-ChildItem -LiteralPath (Join-Path $snapshot 'railway'), (Join-Path $snapshot 'neon') -Filter '*.sql' | Sort-Object FullName)
 $sourceFingerprint = Get-Fingerprint @(Get-ChildItem -LiteralPath $snapshot -File -Recurse)
-$workloadPaths = @('scripts/performance/benchmark.ps1', 'scripts/performance/benchmark-harness.Dockerfile', 'scripts/performance/benchmark-rust.Dockerfile', 'scripts/performance/benchmark-python.Dockerfile', 'scripts/performance/run.ps1', 'scripts/performance/prepare.ps1', 'scripts/performance/fixture.sql', 'scripts/performance/journey.mjs', 'scripts/performance/audit.mjs', 'scripts/performance/stress.mjs', 'scripts/performance/meter.mjs', 'scripts/performance/resources.mjs')
+$workloadPaths = @('scripts/performance/benchmark.ps1', 'scripts/performance/benchmark-harness.Dockerfile', 'scripts/performance/benchmark-rust.Dockerfile', 'scripts/performance/benchmark-python.Dockerfile', 'scripts/performance/run.ps1', 'scripts/performance/prepare.ps1', 'scripts/performance/fixture.sql', 'scripts/performance/journey.mjs', 'scripts/performance/audit.mjs', 'scripts/performance/staff-tabs.mjs', 'scripts/performance/staff-tabs-metrics.mjs', 'scripts/performance/stress.mjs', 'scripts/performance/meter.mjs', 'scripts/performance/resources.mjs')
 $workloadFingerprint = Get-Fingerprint @($workloadPaths | ForEach-Object { Get-Item -LiteralPath (Join-Path $snapshot $_) })
 $lockText = [IO.File]::ReadAllText((Join-Path $snapshot 'bun.lock'))
 $playwrightMatch = [regex]::Match($lockText, '"@playwright/test@([^" ]+)"')
 if (!$playwrightMatch.Success) { throw 'Could not determine Playwright version from bun.lock.' }
 $manifest = [ordered]@{
     label = $Label; commit = (git rev-parse HEAD); branch = (git branch --show-current)
-    dirty = [bool](git status --porcelain); profile = $Profile; protocol = 'wartaq-benchmark-v2'
+    dirty = [bool](git status --porcelain); profile = $Profile; protocol = 'wartaq-benchmark-v3'
     host = [ordered]@{ computer = [Environment]::MachineName; os = [Environment]::OSVersion.VersionString; docker = (docker version --format '{{.Server.Version}}'); resources = (docker info --format '{{.OperatingSystem}};{{.NCPU}};{{.MemTotal}}'); chromium = ('playwright-' + $playwrightMatch.Groups[1].Value + ';revision-unavailable') }
     fixtureFingerprint = $fixtureFingerprint; schemaFingerprint = $schemaFingerprint; workloadFingerprint = $workloadFingerprint; sourceFingerprint = $sourceFingerprint; stages = @(); disk = $null; dependencyVolume = $null; log = "$Label-run.log"
 }
-$planned = @('image', 'harness-image', 'dependencies', 'build', 'verify', 'workspace-sync', 'fixtures', 'sql-fixtures', 'audit', 'hplus', 'source-consistency')
+$planned = @('image', 'harness-image', 'dependencies', 'build', 'verify', 'workspace-sync', 'fixtures', 'sql-fixtures', 'audit', 'staff-tabs', 'hplus', 'source-consistency')
 if ($Profile -eq 'full') { $planned += @('e2e', 'rust-parity', 'rust-endpoints', 'agent-fixtures', 'python-image', 'python-fixtures', 'rust-image', 'rust-sync', 'rust-telegram', 'stress', 'hplus-dashboard', 'hplus-warm', 'hplus-admin', 'lan', 'lan-preparation') }
 $manifest.stages = @($planned | ForEach-Object { [ordered]@{ name = $_; status = 'skipped'; seconds = 0 } })
 function Save-Manifest { [IO.File]::WriteAllText($manifestPath, ($manifest | ConvertTo-Json -Depth 8)) }
@@ -133,6 +133,7 @@ try {
         if ($prepared) {
             $null = Stage 'sql-fixtures' { Docker-Check exec wartaq-perf-db createdb -U postgres compact_test; Docker-Check cp tests 'wartaq-perf-db:/tmp/tests'; Docker-Check cp neon 'wartaq-perf-db:/tmp/neon'; Docker-Check exec wartaq-perf-db psql -U postgres -d compact_test -v ON_ERROR_STOP=1 -f /tmp/tests/compact-attendance.sql }
             $null = Stage 'audit' { & ./scripts/performance/run.ps1 -Image $image -Label "$Label-audit" -Mode audit } "$Label-audit-audit.json"
+            $null = Stage 'staff-tabs' { & ./scripts/performance/run.ps1 -Image $image -Label $Label -Mode staff-tabs -Fixture large } "$Label-staff-tabs.json"
             $null = Stage 'hplus' { & ./scripts/performance/run.ps1 -Image $image -Label "$Label-hplus" -Mode hplus -IsolateDatabase } "$Label-hplus-hplus.json"
             if ($Profile -eq 'full') {
                 $null = Stage 'stress' { & ./scripts/performance/run.ps1 -Image $image -Label "$Label-stress" -Mode stress -Fixture large -IsolateDatabase } "$Label-stress-stress.json"

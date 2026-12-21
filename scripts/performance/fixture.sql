@@ -111,5 +111,23 @@ SELECT pg_temp.fixture_id('reversal-' || id::text), teacher_id, student_id, acto
 FROM events WHERE payload->>'kind' = 'attendance' AND sequence % 41 = 0
 ORDER BY sequence;
 
+SELECT to_regclass('public.direct_messages') IS NOT NULL AS has_direct_messages \gset
+\if :has_direct_messages
+INSERT INTO direct_messages (id, staff_subject, student_subject, author_subject, sender_name, body)
+SELECT pg_temp.fixture_id('staff-tabs-message'), staff, student, student,
+       'Fixture learner 0001', 'Synthetic inbox message for staff navigation measurements.'
+FROM (SELECT pg_temp.fixture_id('staff-login-0') AS staff,
+             pg_temp.fixture_id('student-login-1') AS student) ids;
+\endif
+
+SELECT to_regclass('public.assistant_chats') IS NOT NULL AS has_assistant_chats \gset
+\if :has_assistant_chats
+INSERT INTO assistant_chats (id, owner_user_id, owner_account_id, access_fingerprint, title, context)
+SELECT pg_temp.fixture_id('staff-tabs-chat'), staff, staff::text,
+       sha256(convert_to(format('[1,"administrator","%s",true,true]', pg_temp.fixture_id('teacher-0')), 'UTF8')),
+       'Fixture navigation chat', '{}'::jsonb
+FROM (SELECT pg_temp.fixture_id('staff-login-0') AS staff) ids;
+\endif
+
 COMMIT;
 VACUUM (ANALYZE);

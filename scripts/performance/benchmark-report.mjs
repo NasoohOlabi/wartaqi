@@ -1,4 +1,4 @@
-export const reportVersion = 1
+export const reportVersion = 2
 
 const groups = [
   [
@@ -103,6 +103,46 @@ function chart(rows, unit, divisor, showBaseline) {
     .join('')}</ul>`
 }
 
+function staffTabTable(rows) {
+  const format = (value) => (Number.isFinite(value) ? number.format(value) : 'Unavailable')
+  return `<div class="table-scroll"><table>
+    <thead><tr><th>Transition</th><th>Timed / attempted</th><th>p50 / p95 (ms)</th><th>Max movement (px)</th><th>Skeleton / loading / blank</th><th>API reads</th><th>Nav slot changes</th></tr></thead>
+    <tbody>${rows
+      .map(
+        (row) => `<tr><th scope="row">${escape(row.transition)}</th>
+      <td>${row.timed} / ${row.attempted}</td><td>${format(row.p50Ms)} / ${format(row.p95Ms)}</td>
+      <td>${format(row.maxMovementPx)}</td><td>${row.skeletonFlashes} / ${row.loadingFlashes} / ${row.blankFlashes}</td>
+      <td>${row.reads}</td><td>${row.navSlotChanges}</td></tr>`,
+      )
+      .join('')}</tbody>
+  </table></div>`
+}
+
+function staffTabSection(report, rawFile, baseline) {
+  if (!report) return ''
+  return `<section class="panel staff-tabs"><h2>Staff tab switching</h2>
+    <p>Administrator, ${report.activeStudents} synthetic students, Chromium on a local Docker network. <a href="${escape(rawFile)}">Raw observations</a></p>
+    ${staffTabTable(report.summary)}
+    ${baseline ? `<details><summary>Baseline totals</summary>${staffTabTable(baseline.summary)}</details>` : ''}
+    ${report.configurations
+      .map(
+        ({ device, language, viewport, summary, error }) => `
+      <details><summary>${escape(device)} ${escape(language)} (${viewport.width} × ${viewport.height})${error ? ' · failed' : ''}</summary>
+      ${error ? `<p>${escape(error)}</p>` : ''}
+      ${staffTabTable(summary)}
+      ${report.screenshots
+        .filter((image) => image.device === device && image.language === language)
+        .map(
+          ({ file, screen }) => `<p><a href="${escape(file)}">${escape(screen)} screenshot</a></p>`,
+        )
+        .join('')}
+      </details>`,
+      )
+      .join('')}
+    <p class="meta">Timing starts at the trusted browser click or tap. Movement is the largest change of any shared tab edge in CSS pixels. A nav slot changes when a tab moves more than 1 px between the start and end of a transition or when its box is unavailable.</p>
+  </section>`
+}
+
 export function renderReport(card, baselineMetrics, notes) {
   const { label, manifest, metrics, comparison } = card
   const stages = manifest.stages ?? []
@@ -125,6 +165,11 @@ export function renderReport(card, baselineMetrics, notes) {
     name: `${name} (${status})`,
     current: status === 'skipped' ? null : seconds,
   }))
+  const staffTabRows = staffTabSection(
+    metrics.staffTabs,
+    stages.find(({ name }) => name === 'staff-tabs')?.report,
+    showBaseline ? baselineMetrics.staffTabs : null,
+  )
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -157,6 +202,11 @@ export function renderReport(card, baselineMetrics, notes) {
     .delta { font-size: .85rem; font-variant-numeric: tabular-nums; }
     details { margin: 1rem 0; }
     summary { margin-bottom: .65rem; cursor: pointer; }
+    .staff-tabs { margin-top: 16px; }
+    .table-scroll { overflow-x: auto; }
+    .staff-tabs table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+    .staff-tabs :is(th, td) { padding: .45rem .6rem; border-bottom: 1px solid var(--line); text-align: end; }
+    .staff-tabs th:first-child { text-align: start; }
     @media (max-width: 440px) { main { margin: 12px auto; } .panel { padding: 10px; } }
   </style>
 </head>
@@ -168,6 +218,7 @@ export function renderReport(card, baselineMetrics, notes) {
   <nav aria-label="Run files"><a href="${escape(label)}-card.md">Markdown card</a><a href="${escape(label)}-card.json">Metrics JSON</a><a href="${escape(label)}-benchmark.json">Run manifest</a></nav>
   ${comparison ? `<p>Baseline <strong>${escape(comparison.baseline)}</strong> at <code>${escape(comparison.baselineCommit ?? 'unavailable')}</code>. ${showBaseline ? 'Δ shows current minus baseline.' : `Comparison unavailable because ${escape(comparison.reasons.join(', '))} differ or are missing.`}${comparison.schemaChanged ? ' Database migrations differ.' : ''}</p>` : ''}
   <div class="grid">${charts.join('')}</div>
+  ${staffTabRows}
   <details><summary>Stage coverage and duration (s)</summary>${chart(stageRows, 'seconds', 1, false)}</details>
   <details><summary>Measurement notes</summary><p>${escape(notes)}</p></details>
 </main></body>
