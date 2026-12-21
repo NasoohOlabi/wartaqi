@@ -3660,3 +3660,9 @@ Resolved the course verification guide and work log conflicts. Kept the Edit and
 The owner requested a pencil without visible Edit text. Course rows now use the shared icon button with a localized tooltip and accessible name. Clarified the familiar-action rule and added a regression check for the pencil and empty button text.
 
 All four synthetic English and Arabic editor cases passed on desktop and emulated phones, including 320, 390 and 430px widths. Inspected the Arabic phone screenshot. Physical devices and live edits were not tested.
+
+## 2026-12-21 13:00 Asia/Damascus — Prevent text-button regressions
+
+The owner requested a retrospective and durable guidance. Consolidation dropped the existing pencil. The briefs omitted its appearance and the role/name test accepted visible text. The action rule now covers delegation and review. Course Add, course Edit and student Edit share an icon-only browser assertion.
+
+Seven focused checks passed with one platform skip. A synthetic button with a pencil plus visible Edit text failed the assertion as intended. No runtime change in this follow-up.
