@@ -9,13 +9,26 @@
 }
 
 .course-swipe-track {
-  position: relative;
+  --course-swipe-width: min(100%, 11rem);
+  --course-swipe-rest: 0px;
+  display: grid;
   overflow: clip;
-  background: var(--dark-card, white);
+  background: var(--dark-active, #edf5f5);
+  touch-action: pan-y pinch-zoom;
+}
+
+.course-swipe-track[data-revealed] {
+  --course-swipe-rest: calc(-1 * var(--course-swipe-width));
+}
+
+.course-swipe-header,
+.course-swipe-actions {
+  grid-area: 1 / 1;
 }
 
 .course-swipe-header {
   position: relative;
+  z-index: 1;
   display: grid;
   align-items: center;
   gap: 0.5rem;
@@ -26,13 +39,18 @@
   background: var(--dark-card, white);
   color: inherit;
   text-align: start;
-  touch-action: pan-y pinch-zoom;
   user-select: none;
-  transform: translateX(clamp(max(-44%, -8.5rem), var(--course-swipe-offset), min(44%, 8.5rem)));
+  transform: translateX(
+    clamp(
+      calc(-1 * var(--course-swipe-width)),
+      calc(var(--course-swipe-rest) + var(--course-swipe-drag)),
+      0px
+    )
+  );
   transition: transform 160ms ease-out;
 }
 
-.course-swipe-header[data-dragging] {
+.course-swipe-track[data-dragging] .course-swipe-header {
   transition: none;
 }
 
@@ -48,51 +66,89 @@
   border-block-start: 1px solid var(--dark-border, #dce9e8);
 }
 
-.course-swipe-label {
-  position: absolute;
-  inset-block: 0;
+.course-swipe-actions {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(44px, 1fr));
+  align-content: center;
+  justify-self: right;
+  gap: 0.25rem;
+  inline-size: var(--course-swipe-width);
+  padding: 0.25rem;
+  visibility: hidden;
+  transition: visibility 0s linear 160ms;
+}
+
+.course-swipe-track:is([data-dragging], [data-revealed], [data-demo]) .course-swipe-actions {
+  visibility: visible;
+  transition: none;
+}
+
+.course-swipe-actions button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.1875rem;
+  min-inline-size: 44px;
+  min-block-size: 44px;
+  padding-block: 0.125rem;
+  color: inherit;
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1.15;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.course-swipe-actions button:disabled {
+  cursor: default;
+}
+
+.course-swipe-actions button:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -2px;
+  border-radius: 0.375rem;
+}
+
+.course-swipe-action-icon {
   display: grid;
   place-items: center;
-  inline-size: min(44%, 8.5rem);
-  padding-inline: 0.5rem;
-  color: white;
-  font-size: 0.875rem;
-  font-weight: 600;
-  text-align: center;
-  pointer-events: none;
-}
-
-.course-swipe-label-right {
-  left: 0;
+  inline-size: 44px;
+  block-size: 44px;
+  border-radius: 50%;
   background: #18624e;
+  color: white;
 }
 
-.course-swipe-label-left {
-  right: 0;
+.course-swipe-actions button:nth-child(2) .course-swipe-action-icon {
   background: #155773;
+}
+
+.course-swipe-actions button:nth-child(3) .course-swipe-action-icon {
+  background: #674092;
 }
 
 @media (prefers-reduced-motion: no-preference) {
   .course-swipe-track[data-demo] .course-swipe-header {
-    animation: course-swipe-demo 2.4s ease-in-out;
+    animation: course-swipe-demo 1.8s ease-in-out;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .course-swipe-header,
+  .course-swipe-actions {
+    transition: none;
   }
 }
 
 @keyframes course-swipe-demo {
   0%,
-  16%,
-  51%,
+  15%,
   100% {
     transform: translateX(0);
   }
 
-  28%,
-  39% {
-    transform: translateX(min(44%, 8.5rem));
-  }
-
-  64%,
-  82% {
-    transform: translateX(max(-44%, -8.5rem));
+  45%,
+  72% {
+    transform: translateX(calc(-1 * var(--course-swipe-width)));
   }
 }

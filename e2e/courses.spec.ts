@@ -1553,6 +1553,32 @@ test('course management updates an enrollment despite a legacy student status', 
   expect(students[0].active).toBe(false)
 })
 
+test('course actions close on outside tap without saving in reduced motion', async ({ page }) => {
+  const { enrollments } = await setupCourses(page)
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.goto(`/?page=app&view=courses&courseView=students&course=${courseA}`)
+  const header = courseStudentHeader(page, 'New Student')
+  await expect(header).toHaveCSS('animation-name', 'none')
+  const box = await header.boundingBox()
+  if (!box) throw new Error('Expected the mobile student row')
+  const y = box.y + box.height / 2
+  await page.mouse.move(box.x + box.width - 12, y)
+  await page.mouse.down()
+  await page.mouse.move(box.x + 8, y, { steps: 12 })
+  await page.mouse.up()
+  const actions = page.locator('.course-swipe-actions').getByRole('button')
+  await expect(actions).toHaveText(['Enroll', 'Give book', 'Teacher'])
+  for (const action of await actions.all()) {
+    const bounds = await action.boundingBox()
+    expect(bounds?.width).toBeGreaterThanOrEqual(44)
+    expect(bounds?.height).toBeGreaterThanOrEqual(44)
+  }
+  await page.getByRole('heading', { name: /Manage students/ }).click()
+  await expect(actions).toHaveCount(0)
+  expect(enrollments).toHaveLength(2)
+})
+
 test('mobile course roster demonstrates and handles physical swipes', async ({
   page,
 }, testInfo) => {
@@ -1583,8 +1609,11 @@ test('mobile course roster demonstrates and handles physical swipes', async ({
   const currentStudent = courseStudentHeader(page, 'Synthetic Student')
   const tutorial = roster.locator('.course-swipe-track[data-demo]')
   await expect(tutorial).toHaveCount(1)
-  await expect(tutorial.locator('button')).toHaveCSS('animation-name', 'course-swipe-demo')
-  await expect(tutorial.locator('.course-swipe-label')).toHaveCount(2)
+  await expect(tutorial.locator('.course-swipe-header')).toHaveCSS(
+    'animation-name',
+    'course-swipe-demo',
+  )
+  await expect(tutorial.locator('.course-swipe-actions button')).toHaveCount(3)
   await expect(tutorial).toHaveCount(0, { timeout: 5_000 })
   const rows = roster.locator('.course-swipe-row')
   const edges = await rows.evaluateAll((items) => items.map((item) => item.getBoundingClientRect()))
@@ -1620,9 +1649,9 @@ test('mobile course roster demonstrates and handles physical swipes', async ({
   const touch = await page.context().newCDPSession(page)
   const swipe = async (target: Locator, dx: number, dy = 0) => {
     await target.evaluate((row) => row.scrollIntoView({ block: 'center', behavior: 'instant' }))
-    const box = await target.boundingBox()
+    const box = await rows.filter({ has: target }).boundingBox()
     if (!box) throw new Error('Expected the swipe header in the viewport')
-    const x = Math.round(box.x + box.width / 2)
+    const x = Math.round(box.x + (dx > 0 ? 16 : box.width / 2))
     const y = Math.round(box.y + box.height / 2)
     await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] })
     for (const fraction of [0.25, 0.5, 0.75, 1]) {
@@ -1631,11 +1660,32 @@ test('mobile course roster demonstrates and handles physical swipes', async ({
         touchPoints: [{ x: Math.round(x + fraction * dx), y: Math.round(y + fraction * dy) }],
       })
     }
+    // Let a horizontal drag settle before release so Chromium does not treat it as a fling.
+    if (!dy) await page.waitForTimeout(150)
     await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
-    await expect(target).toHaveCSS('transform', 'matrix(1, 0, 0, 1, 0, 0)')
+    await target.evaluate(async (header) => {
+      await new Promise(requestAnimationFrame)
+      await Promise.all(header.getAnimations().map((animation) => animation.finished))
+    })
   }
 
+  const actions = roster.locator('.course-swipe-actions').getByRole('button')
+  await expect(page.getByRole('combobox', { name: 'إجراء السحب لليسار' })).toHaveCount(0)
+  await swipe(newStudent, -105)
+  await expect(actions).toHaveText(['تسجيل', 'تسليم الكتاب', 'المعلم'])
+  await expect(actions.nth(1)).toBeDisabled()
   await swipe(newStudent, 105)
+  await expect(actions).toHaveCount(0)
+  await swipe(newStudent, -105)
+  await expect(actions).toHaveCount(3)
+  await swipe(currentStudent, -105)
+  await expect(actions).toHaveCount(3)
+  await expect(actions.first()).toBeDisabled()
+  await page.keyboard.press('Escape')
+  await expect(actions).toHaveCount(0)
+  expect(writes).toEqual([])
+  await swipe(newStudent, -105)
+  await actions.first().tap()
   await expect(savedToast).toBeVisible()
   await expect(newStudent).toHaveAttribute('aria-expanded', 'false')
   expect(enrollments.find((entry) => entry.studentId === secondStudentId)).toMatchObject({
@@ -1648,27 +1698,14 @@ test('mobile course roster demonstrates and handles physical swipes', async ({
   await expect(membership).toBeChecked()
   await expect(membership).toBeEnabled()
   await newStudent.tap()
-  await swipe(newStudent, 105)
-  await expect(newStudent).toHaveAttribute('aria-expanded', 'false')
-  expect(writes).toEqual(['membership'])
-
-  const action = page.getByRole('combobox', { name: 'إجراء السحب لليسار' })
-  await action.selectOption('book')
-  const bookSaved = page.waitForResponse('**/api/admin/enrollments/handbook')
   await swipe(currentStudent, -105)
+  const bookSaved = page.waitForResponse('**/api/admin/enrollments/handbook')
+  await actions.nth(1).tap()
   expect((await bookSaved).ok()).toBe(true)
   expect(enrollments[0]).toMatchObject({ active: true, handbookReceived: true, level: '' })
-
-  await action.selectOption('level')
   await swipe(currentStudent, -105)
-  const dialog = page.getByRole('dialog')
-  await expect(dialog.getByRole('textbox', { name: 'مستوى الدورة' })).toBeFocused()
-  await page.keyboard.press('Escape')
-  await expect(dialog).toBeHidden()
-  expect(enrollments[0].level).toBe('')
-
-  await action.selectOption('teacher')
-  await swipe(currentStudent, -105)
+  await expect(actions.nth(1)).toBeDisabled()
+  await actions.last().tap()
   const teacher = page.getByRole('combobox', { name: 'المعلم: Synthetic Student' })
   await expect(teacher).toBeFocused()
   expect(writes).toEqual(['membership', 'handbook'])

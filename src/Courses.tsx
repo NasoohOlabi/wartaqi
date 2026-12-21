@@ -59,7 +59,6 @@ import { studentDisplayNames } from './studentDisplayName'
 type Board = ReturnType<typeof neonAdminBoardSchema.parse>
 
 type Draft = { id?: string; teacherId?: string }
-type SwipeAction = 'book' | 'level' | 'teacher'
 
 const mobileCourseRoster = '(max-width: 700px)'
 
@@ -361,7 +360,6 @@ function CourseLevelEditor({
   ar,
   disabled,
   save,
-  triggerRef,
   iconOnly = false,
 }: {
   entry: Enrollment
@@ -369,7 +367,6 @@ function CourseLevelEditor({
   ar: boolean
   disabled: boolean
   save: (value: Extract<EnrollmentAssignment, { kind: 'level' }>) => void
-  triggerRef?: React.Ref<HTMLButtonElement>
   iconOnly?: boolean
 }) {
   const [original, setOriginal] = useState<{ level: string }>()
@@ -381,7 +378,6 @@ function CourseLevelEditor({
   return (
     <>
       <button
-        ref={triggerRef}
         type="button"
         className={
           iconOnly
@@ -616,10 +612,10 @@ export function Courses({
   const [pendingMembership, setPendingMembership] = useState<Record<string, boolean>>({})
   const mobileRoster = useMobileCourseRoster()
   const [expandedStudent, setExpandedStudent] = useState<string>()
-  const [swipeAction, setSwipeAction] = useState<SwipeAction>('book')
-  const [dismissedTutorial, setDismissedTutorial] = useState<string>()
-  const swipeLevelTrigger = useRef<HTMLButtonElement>(null)
-  const swipeTeacherTrigger = useRef<HTMLSelectElement>(null)
+  const [revealedStudent, setRevealedStudent] = useState<string>()
+  const [rosterTutorialCourse, setRosterTutorialCourse] = useState<string>()
+  const [tutorialStudent, setTutorialStudent] = useState<string | null>()
+  const teacherSelectRef = useRef<HTMLSelectElement>(null)
   const writeQueue = useRef<Promise<void>>(Promise.resolve())
   const readbackQueue = useRef<Promise<void>>(Promise.resolve())
   const pendingSaves = useRef(0)
@@ -825,10 +821,22 @@ export function Courses({
     return entry ? [entry.id] : []
   })
   const retries = Object.values(failedSaves)
-  const swipeLabels: Record<SwipeAction, string> = {
-    book: ar ? 'تسجيل استلام الكتاب' : 'Mark handbook received',
-    level: ar ? 'تعديل مستوى الدورة' : 'Edit course level',
-    teacher: ar ? 'تعيين معلّم' : 'Assign teacher',
+  const mobileRosterCourse =
+    mobileRoster && query.courseView === 'students' ? course?.id : undefined
+  const firstRosterStudent = membershipTable.rows[0]?.studentId
+  if (rosterTutorialCourse !== mobileRosterCourse) {
+    setRosterTutorialCourse(mobileRosterCourse)
+    setRevealedStudent(undefined)
+    setTutorialStudent(mobileRosterCourse && !offline ? firstRosterStudent : undefined)
+  } else if (
+    mobileRosterCourse &&
+    !offline &&
+    tutorialStudent === undefined &&
+    firstRosterStudent
+  ) {
+    setTutorialStudent(firstRosterStudent)
+  } else if (tutorialStudent && tutorialStudent !== firstRosterStudent) {
+    setTutorialStudent(null)
   }
 
   function renderStudentRoster(course: Course) {
@@ -838,19 +846,7 @@ export function Courses({
     const enrolledLabel = ar ? 'مسجل' : 'Enrolled'
     const handbookLabel = ar ? 'استلم الكتاب' : 'Handbook received'
     const noTeacher = ar ? 'بلا معلم' : 'No teacher'
-    const rightLabel = ar ? 'تسجيل الطالب' : 'Enroll student'
-    const pickerLabel = ar ? 'إجراء السحب لليسار' : 'Left swipe action'
     const entries = new Map(courseEntries.map((item) => [item.studentId, item]))
-    const canSwipeLeft = (entry?: Enrollment) =>
-      swipeAction === 'teacher' ||
-      (Boolean(entry) && (swipeAction === 'level' || !entry?.handbookReceived))
-    const tutorialStudent =
-      mobileRoster && !offline && dismissedTutorial !== course.id && !query.q
-        ? membershipTable.rows.find((student) => {
-            const entry = entries.get(student.studentId)
-            return !entry?.active || canSwipeLeft(entry)
-          })?.studentId
-        : undefined
     const rows = membershipTable.rows.map((student) => {
       const entry = entries.get(student.studentId)
       const draftKey = `${course.id}:${student.studentId}`
@@ -947,7 +943,6 @@ export function Courses({
           ar={ar}
           disabled={!canWrite}
           iconOnly={mobileRoster}
-          triggerRef={mobileRoster && expanded ? swipeLevelTrigger : undefined}
           save={(value) => {
             const path = '/api/admin/enrollments/assignment'
             const key = `level:${draftKey}`
@@ -968,7 +963,7 @@ export function Courses({
       )
       const teacherSelect = (
         <select
-          ref={mobileRoster && expanded ? swipeTeacherTrigger : undefined}
+          ref={mobileRoster && expanded ? teacherSelectRef : undefined}
           aria-label={`${teacherLabel}: ${name}`}
           value={draft.teacherId}
           disabled={offline || (busy && !entry)}
@@ -1022,22 +1017,16 @@ export function Courses({
             '—')
           : noTeacher
         const toggle = () => {
-          setDismissedTutorial(course.id)
+          setTutorialStudent(null)
+          setRevealedStudent(undefined)
           setExpandedStudent(expanded ? undefined : draftKey)
         }
-        const runLeft = () => {
-          setDismissedTutorial(course.id)
-          if (swipeAction === 'book') {
-            saveHandbook(true)
-            return
-          }
-          flushSync(() => setExpandedStudent(draftKey))
-          if (swipeAction === 'level') {
-            swipeLevelTrigger.current?.focus()
-            swipeLevelTrigger.current?.click()
-            return
-          }
-          const select = swipeTeacherTrigger.current
+        const openTeacher = () => {
+          flushSync(() => {
+            setRevealedStudent(undefined)
+            setExpandedStudent(draftKey)
+          })
+          const select = teacherSelectRef.current
           select?.focus()
           try {
             select?.showPicker?.()
@@ -1050,18 +1039,43 @@ export function Courses({
             key={draftKey}
             expanded={expanded}
             onToggle={toggle}
-            onRight={
-              canWrite && !active
-                ? () => {
-                    setDismissedTutorial(course.id)
-                    saveMembership(true)
-                  }
-                : undefined
-            }
-            onLeft={canWrite && canSwipeLeft(entry) ? runLeft : undefined}
-            rightLabel={rightLabel}
-            leftLabel={swipeLabels[swipeAction]}
-            tutorial={student.studentId === tutorialStudent}
+            revealed={revealedStudent === draftKey}
+            onRevealChange={(open) => {
+              setTutorialStudent(null)
+              setRevealedStudent((current) =>
+                open ? draftKey : current === draftKey ? undefined : current,
+              )
+            }}
+            actions={[
+              {
+                label: ar ? 'تسجيل' : 'Enroll',
+                onClick:
+                  canWrite && !active
+                    ? () => {
+                        setRevealedStudent(undefined)
+                        saveMembership(true)
+                      }
+                    : undefined,
+              },
+              {
+                label: ar ? 'تسليم الكتاب' : 'Give book',
+                onClick:
+                  canWrite && entry && !entry.handbookReceived
+                    ? () => {
+                        setRevealedStudent(undefined)
+                        saveHandbook(true)
+                      }
+                    : undefined,
+              },
+              {
+                label: teacherLabel,
+                onClick:
+                  canWrite && board && (board.teachers.length || draft.teacherId)
+                    ? openTeacher
+                    : undefined,
+              },
+            ]}
+            tutorial={!offline && student.studentId === tutorialStudent}
             details={
               <div className="course-mobile-details">
                 {studentLink(ar ? 'فتح معلومات الطالب' : 'Open student')}
@@ -1179,28 +1193,9 @@ export function Courses({
     })
 
     return mobileRoster ? (
-      <>
-        <label className="course-mobile-swipe-picker">
-          {pickerLabel}
-          <select
-            aria-label={pickerLabel}
-            value={swipeAction}
-            onChange={(event) => {
-              setDismissedTutorial(course.id)
-              setSwipeAction(event.target.value as SwipeAction)
-            }}
-          >
-            {Object.entries(swipeLabels).map(([value, label]) => (
-              <option key={value} value={value}>
-                {label}
-              </option>
-            ))}
-          </select>
-        </label>
-        <div className="course-mobile-roster" role="region" aria-label={regionLabel}>
-          {rows}
-        </div>
-      </>
+      <div className="course-mobile-roster" role="region" aria-label={regionLabel}>
+        {rows}
+      </div>
     ) : (
       <div className="role-table-scroll" role="region" aria-label={regionLabel} tabIndex={0}>
         <table

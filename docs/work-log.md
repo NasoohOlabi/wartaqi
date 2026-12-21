@@ -3728,3 +3728,7 @@ Removed the requested spacing between student rows. The list shares one outline 
 ### 2026-12-21 Asia/Damascus — Inline teacher selector
 
 Moved the mobile course teacher dropdown beside its label and bounded its width. Added a 320px alignment and touch-height check. Eleven focused browser checks passed, with the mobile gesture case skipped on desktop. Recorded the Arabic flow in emulated Chromium with synthetic data. No live or physical-device checks. PR held for video review.
+
+### 2026-12-21 Asia/Damascus — Reveal course actions
+
+Replaced direct two-way swipes and the picker with a left swipe revealing labeled enrollment, book receipt and teacher actions. A separate tap activates a button. Right swipe, outside tap and Escape close the controls. Kept the accordion and level pencil. Updated the opening animation and reduced-motion behavior. Thirteen focused browser cases passed, one desktop case skipped. The 320px touch test passed three repeated runs with a deliberate drag after Chromium suppressed clicks following a fast fling. Recorded the Arabic flow using synthetic data on an emulated phone. No physical device or live checks. PR held for video review.
