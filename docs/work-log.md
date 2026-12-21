@@ -3782,3 +3782,7 @@ Across three paired synthetic runs per CPU quota, median idle web RSS fell from 
 ### 2026-12-21 Asia/Damascus — Check icon targets after cached views refresh
 
 The desktop Arabic navigation test observed a detached Back control while the cached view refreshed. The shared helper now polls for a measurable control with both dimensions at least 44 pixels, retaining the existing accessible-name, title, icon and empty-text requirements. All 20 focused repetitions passed across desktop, mobile, English and Arabic.
+
+### 2026-12-21 Asia/Damascus — Release verification for the first 26 Ashbal changes
+
+After integrating main through 3bd0a412, npm run verify:release passed at c077927b with 214 unit tests, 25 Node checks, 536 browser cases and clean history and dependency checks. Optional fixtures and viewport exclusions accounted for 27 unit and 10 browser skips. No benchmark containers or task preview listeners remained. CI, private migration 040, deployment and live verification of the new images are pending.
