@@ -12,7 +12,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{any, get},
 };
-use deadpool_postgres::{Manager, Pool, Runtime};
+use deadpool_postgres::{Manager, Pool, QueueMode, Runtime};
 use futures_util::StreamExt;
 use serde_json::{Value, json};
 use tokio::sync::OnceCell;
@@ -94,6 +94,8 @@ pub(crate) fn create(
         .options("-c statement_timeout=15000");
     let pool = Pool::builder(Manager::new(db, NoTls))
         .max_size(5)
+        // Prefer a warm connection so occasional reads let the others expire.
+        .queue_mode(QueueMode::Lifo)
         .wait_timeout(Some(Duration::from_secs(10)))
         .runtime(Runtime::Tokio1)
         .build()?;
@@ -439,6 +441,7 @@ async fn notebook_slice(
     grant: &access::Grant,
     query: &str,
 ) -> Result<Option<staff_reads::NotebookSlice>, Error> {
+    use staff_reads::NotebookFocus;
     let mut view = None;
     let mut date = None;
     let mut course = None;
@@ -514,33 +517,40 @@ async fn notebook_slice(
                 .map_err(Error::Other)?;
             (
                 focused.events,
-                json!({"kind":"session","recordedEnrollmentIds":focused.recorded_enrollment_ids}),
+                NotebookFocus::Session {
+                    recorded_enrollment_ids: focused.recorded_enrollment_ids,
+                },
             )
         }
         Scope::Summary(course, all_courses) => {
             let summary = notebook_summary::summary(tx, grant, course, all_courses)
                 .await
                 .map_err(Error::Other)?;
-            (Vec::new(), json!({"kind":view.as_ref(),"summary":summary}))
+            let focus = if all_courses {
+                NotebookFocus::Register { summary }
+            } else {
+                NotebookFocus::Summary { summary }
+            };
+            (Vec::new(), focus)
         }
         Scope::Student(student) => {
             let events = notebook_student::events(tx, grant, student)
                 .await
                 .map_err(Error::Other)?;
             let session_dates = notebook_student::peer_session_dates(tx, student).await?;
-            (
-                events,
-                json!({"kind":"student","sessionDates":session_dates}),
-            )
+            (events, NotebookFocus::Student { session_dates })
         }
-        Scope::Catalog => (Vec::new(), json!({"kind":"catalog"})),
+        Scope::Catalog => (Vec::new(), NotebookFocus::Catalog),
         Scope::History(course, student, before) => {
             let page = notebook_history::history(tx, grant, course, student, before)
                 .await
                 .map_err(Error::Other)?;
             (
                 page.events,
-                json!({"kind":"history","reversedIds":page.reversed_ids,"nextBefore":page.next_before}),
+                NotebookFocus::History {
+                    reversed_ids: page.reversed_ids,
+                    next_before: page.next_before,
+                },
             )
         }
     };

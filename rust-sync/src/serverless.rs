@@ -6,7 +6,7 @@ use tokio::{sync::watch, time::Instant};
 
 use crate::{assistant, listen, message_push::Push, messages::Hints, production_db};
 
-const IDLE_TIMEOUT: Duration = Duration::from_secs(60);
+pub(crate) const IDLE_TIMEOUT: Duration = Duration::from_secs(60);
 
 pub(crate) fn enabled() -> bool {
     env::var("WARTAQI_SERVERLESS").as_deref() == Ok("true")
@@ -87,14 +87,6 @@ pub(crate) async fn maintain_on_request(
             database_due = Some(at + production_db::CLEANUP_INTERVAL);
             production_db::cleanup(&pool).await;
         }
-    }
-}
-
-pub(crate) async fn close_idle_connections(pool: Pool) {
-    loop {
-        tokio::time::sleep(IDLE_TIMEOUT).await;
-        // Retaining pool entries is local. Dropping an idle entry closes its connection.
-        pool.retain(|_, metrics| metrics.last_used() < IDLE_TIMEOUT);
     }
 }
 

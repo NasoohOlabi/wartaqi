@@ -3744,3 +3744,9 @@ The pre-push history scan flagged literal PEM parser delimiters in a local T3 ch
 ### 2026-12-21 Asia/Damascus — Roster integration
 
 After video review, integrated 183bae0 for publication. Preserved both work-log entries and kept the incoming tracked scanner configuration, with the original local file backed up outside the work tree. The feature passed npm run verify and 13 focused browser cases. Classified the two connected gesture tests in the offline coverage inventory. npm run verify:release passed, including the full browser suite and security scans. Deployment pending CI.
+
+### 2026-12-21 Asia/Damascus — Notebook efficiency and Rust dependencies
+
+The owner requested the first 26 items from the two-week Ashbal comparison. For ranks 1, 7 and 9, indexed notebook summaries and direct response encoding reduce allocations. Idle pool maintenance preserves serverless behavior. Legacy writes validate referenced IDs and still return the expected full response. Updated locked dependencies for the RustSec gate, including Web Push and SQLite compatibility tests.
+
+All 89 web tests passed against synthetic PostgreSQL 17. Agent and Telegram suites passed 70 and 35 cases respectively. All three audits passed with an unmaintained chrono warning. A cached-runtime control pair matched, then all 24 reads matched between 56cd8f9 and the candidate. At one CPU after 20 seconds idle, RSS measured 56,364 and 13,964 KiB respectively in one local pair. This is not a production estimate. The regular Docker build hit registry errors. The comparison used the repository's cached runtime and matching base digest. Local idle connections closed and reopened. Socket transport checks timed out on both reference and candidate backends in a separate Windows fixture. Live sleep remains unverified.

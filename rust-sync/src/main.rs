@@ -327,6 +327,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let listener = tokio::net::TcpListener::bind(("0.0.0.0", port)).await?;
     let address = listener.local_addr()?;
     let mut background = tokio::task::JoinSet::new();
+    if production || serverless {
+        let idle = if serverless {
+            serverless::IDLE_TIMEOUT
+        } else {
+            Duration::from_secs(120)
+        };
+        background.spawn(production_db::maintain_pool(pool.clone(), idle, production));
+    }
     let activity = if serverless {
         let (activity, requests) = tokio::sync::watch::channel(None);
         background.spawn(serverless::listen_on_demand(
@@ -342,7 +350,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             requests,
             push,
         ));
-        background.spawn(serverless::close_idle_connections(pool.clone()));
         Some(activity)
     } else {
         let io = io.clone();

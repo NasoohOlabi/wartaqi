@@ -1,6 +1,6 @@
 use super::*;
 use futures_util::FutureExt;
-use web_push_native::p256::{SecretKey, elliptic_curve::sec1::ToEncodedPoint};
+use web_push_native::p256::{SecretKey, elliptic_curve::sec1::ToSec1Point};
 
 #[tokio::test]
 async fn serverless_push_waits_for_a_signal_when_the_queue_is_empty() {
@@ -60,7 +60,7 @@ fn encrypts_the_sender_and_message_preview_with_the_browser_key_and_vapid() {
         subscription: Subscription {
             endpoint: "https://web.push.apple.com/fixture".to_owned(),
             keys: Keys {
-                p256dh: URL_SAFE_NO_PAD.encode(receiver.public_key().to_encoded_point(false)),
+                p256dh: URL_SAFE_NO_PAD.encode(receiver.public_key().to_sec1_point(false)),
                 auth: URL_SAFE_NO_PAD.encode(auth),
             },
         },
@@ -229,7 +229,7 @@ async fn subscribe_learner(tx: &Transaction<'_>, course_id: Option<&str>) -> Tes
         "subscription": {
             "endpoint": format!("https://fcm.googleapis.com/fcm/send/{subject}"),
             "keys": {
-                "p256dh": URL_SAFE_NO_PAD.encode(receiver.public_key().to_encoded_point(false)),
+                "p256dh": URL_SAFE_NO_PAD.encode(receiver.public_key().to_sec1_point(false)),
                 "auth": URL_SAFE_NO_PAD.encode([3; 16]),
             }
         },

@@ -79,10 +79,10 @@ async fn sync_scope(
     let teacher = grant.id();
     let admin = grant.is_admin();
     // Match the snapshot lock order: students, enrollments, then courses.
-    tx.query("SELECT id FROM students WHERE id::text = ANY($1) AND ($2 OR teacher_id=$3::text::uuid) ORDER BY name,id FOR SHARE", &[&students, &admin, &teacher]).await?;
-    let rows = tx.query("SELECT ce.id::text, ce.student_id::text, ce.course_id::text, ce.active FROM course_enrollments ce JOIN students s ON s.id=ce.student_id WHERE ce.id::text = ANY($1) AND s.id::text = ANY($2) AND ($3 OR s.teacher_id=$4::text::uuid) ORDER BY ce.id FOR SHARE OF ce", &[&enrollments, &students, &admin, &teacher]).await?;
+    tx.query("SELECT id FROM students WHERE id = ANY($1::text[]::uuid[]) AND ($2 OR teacher_id=$3::text::uuid) ORDER BY name,id FOR SHARE", &[&students, &admin, &teacher]).await?;
+    let rows = tx.query("SELECT ce.id::text, ce.student_id::text, ce.course_id::text, ce.active FROM course_enrollments ce JOIN students s ON s.id=ce.student_id WHERE ce.id = ANY($1::text[]::uuid[]) AND s.id = ANY($2::text[]::uuid[]) AND ($3 OR s.teacher_id=$4::text::uuid) ORDER BY ce.id FOR SHARE OF ce", &[&enrollments, &students, &admin, &teacher]).await?;
     let courses: Vec<String> = rows.iter().map(|r| r.get(2)).collect();
-    let open: HashSet<String> = tx.query("SELECT id::text, open FROM courses WHERE id::text = ANY($1) ORDER BY btrim(name) COLLATE \"en-US-x-icu\", id FOR SHARE", &[&courses]).await?.iter().filter(|r| r.get::<_, bool>(1)).map(|r| r.get(0)).collect();
+    let open: HashSet<String> = tx.query("SELECT id::text, open FROM courses WHERE id = ANY($1::text[]::uuid[]) ORDER BY btrim(name) COLLATE \"en-US-x-icu\", id FOR SHARE", &[&courses]).await?.iter().filter(|r| r.get::<_, bool>(1)).map(|r| r.get(0)).collect();
     Ok(rows
         .iter()
         .filter(|r| r.get::<_, bool>(3) && open.contains(&r.get::<_, String>(2)))
@@ -338,7 +338,6 @@ pub(crate) async fn apply(
         let mut outcomes = Vec::new();
         for (event, record) in parsed.iter().zip(records) {
             let p = &event["payload"];
-            let current = sync_version(tx, p).await?;
             let edit_time = record.get("editTime").and_then(Value::as_str);
             if !scope.contains(&(
                 p["studentId"].as_str().unwrap().to_owned(),
@@ -347,6 +346,7 @@ pub(crate) async fn apply(
                 outcomes.push(json!({"id":event["id"],"kind":"forbidden","current":null}));
                 continue;
             }
+            let current = sync_version(tx, p).await?;
             let id = event["id"].as_str().unwrap();
             let exists = tx
                 .query_opt("SELECT 1 FROM events WHERE id=$1::text::uuid", &[&id])
@@ -387,12 +387,19 @@ pub(crate) async fn apply(
         &[],
     )
     .await?;
-    let snap = crate::staff_reads::snapshot(tx, grant, false)
-        .await
-        .map_err(Error::Other)?;
     if parsed.iter().any(|event| event["actor"] != grant.name()) {
         return Err(Error::Forbidden);
     }
+    let event_ids: Vec<_> = parsed
+        .iter()
+        .flat_map(|event| {
+            std::iter::once(event["id"].as_str().unwrap())
+                .chain(event["payload"]["targetId"].as_str())
+        })
+        .collect();
+    let snap = crate::staff_reads::append_scope(tx, grant, &event_ids)
+        .await
+        .map_err(Error::Other)?;
     for event in &parsed {
         if !snap["events"]
             .as_array()
@@ -436,10 +443,117 @@ pub(crate) async fn apply(
         }
     }
     if grant.can_read() {
-        crate::staff_reads::snapshot(tx, grant, true)
+        crate::staff_reads::snapshot(tx, grant)
             .await
             .map_err(Error::Other)
     } else {
         Ok(json!({"saved":parsed.len()}))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn legacy_append_loads_only_requested_events_and_preserves_scoped_snapshot() {
+        let Ok(url) = std::env::var("TEST_RAILWAY_DATABASE_URL") else {
+            return;
+        };
+        let (mut client, connection) = tokio_postgres::connect(&url, tokio_postgres::NoTls)
+            .await
+            .unwrap();
+        tokio::spawn(async move { connection.await.unwrap() });
+        let tx = client.transaction().await.unwrap();
+        let fixture = tx
+            .query_one(
+                "SELECT ARRAY(SELECT gen_random_uuid()::text FROM generate_series(1,7))",
+                &[],
+            )
+            .await
+            .unwrap();
+        let ids: Vec<String> = fixture.get(0);
+        let [
+            teacher,
+            assigned,
+            unassigned,
+            visible,
+            requested,
+            hidden,
+            reversal,
+        ]: &[String; 7] = ids.as_slice().try_into().unwrap();
+        tx.execute(
+            "INSERT INTO teachers (id, auth_user_id, name, access_mode)
+             VALUES ($1::text::uuid, $1, 'Fixture teacher', 'read_write')",
+            &[teacher],
+        )
+        .await
+        .unwrap();
+        tx.execute(
+            "INSERT INTO app_accounts (auth_user_id, role, teacher_id)
+             VALUES ($1, 'teacher', $1::text::uuid)",
+            &[teacher],
+        )
+        .await
+        .unwrap();
+        tx.execute(
+            "INSERT INTO students (id, name, teacher_id)
+             VALUES ($1::text::uuid, 'Fixture assigned', $2::text::uuid),
+                    ($3::text::uuid, 'Fixture unassigned', NULL)",
+            &[assigned, teacher, unassigned],
+        )
+        .await
+        .unwrap();
+        for (id, student) in [
+            (visible, assigned),
+            (requested, assigned),
+            (hidden, unassigned),
+        ] {
+            let note = json!({
+                "kind": "note", "studentId": student, "date": "2026-03-01",
+                "text": "Fixture note", "tags": ["test"],
+            });
+            tx.execute(
+                "INSERT INTO events (id, teacher_id, student_id, actor, client_time, payload)
+                 VALUES ($1::text::uuid, $2::text::uuid, $3::text::uuid, 'Fixture teacher', now(), $4)",
+                &[id, teacher, student, &note],
+            ).await.unwrap();
+        }
+        let grant = crate::access::load(&tx, teacher).await.unwrap().unwrap();
+        let matched = crate::staff_reads::append_scope(&tx, &grant, &[requested, hidden])
+            .await
+            .unwrap();
+        assert_eq!(matched["events"].as_array().unwrap().len(), 1);
+        assert_eq!(matched["events"][0]["id"], *requested);
+
+        let correction = |target: &str| {
+            json!({"events": [{
+                "id": reversal,
+                "actor": "Fixture teacher",
+                "clientTime": "2026-03-01T10:00:00Z",
+                "receivedAt": "",
+                "payload": {"kind":"reversal","targetId":target,"reason":"Fixture correction"},
+            }]})
+        };
+        assert!(matches!(
+            apply(&tx, "/api/events", teacher, &grant, correction(hidden)).await,
+            Err(Error::Forbidden),
+        ));
+        for _ in 0..2 {
+            let response = apply(&tx, "/api/events", teacher, &grant, correction(requested))
+                .await
+                .unwrap();
+            let ids: Vec<_> = response["events"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|event| event["id"].as_str().unwrap())
+                .collect();
+            assert_eq!(
+                ids,
+                [visible.as_str(), requested.as_str(), reversal.as_str()]
+            );
+        }
+        tx.rollback().await.unwrap();
     }
 }
