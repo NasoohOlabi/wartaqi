@@ -967,6 +967,19 @@ test('course list plus opens the localized creation page', async ({ page }) => {
     await page.reload()
     const button = page.getByRole('button', { name, exact: true })
     await expectIconOnlyAction(button, name, 'plus')
+    const viewport = page.viewportSize()!
+    for (const width of [320, 400, viewport.width]) {
+      await page.setViewportSize({ ...viewport, width })
+      const toolbar = page.locator('.table-toolbar').filter({ has: button })
+      const heading = await toolbar.getByRole('heading', { level: 1 }).boundingBox()
+      const plus = await button.boundingBox()
+      expect(
+        heading && plus && Math.abs(heading.y + heading.height / 2 - plus.y - plus.height / 2),
+      ).toBeLessThan(2)
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+      ).toBe(true)
+    }
     await button.click()
     await expect(page.getByRole('heading', { level: 1 })).toHaveText(name)
   }

@@ -1095,13 +1095,14 @@ test('course list controls share the heading row at the opposite edge', async ({
       const heading = await title.boundingBox()
       const createButton = await create.boundingBox()
       if (!heading || !createButton) throw new Error('Courses heading or Create course is hidden')
-      for (const trigger of [filter, sort]) {
+      for (const trigger of [create, filter, sort]) {
         const button = await trigger.boundingBox()
         if (!button) throw new Error('Course table control is hidden')
         expect(button.width).toBeGreaterThanOrEqual(44)
         expect(button.height).toBeGreaterThanOrEqual(44)
         expect(button.y).toBeLessThan(heading.y + heading.height)
-        expect(button.y + button.height).toBeLessThanOrEqual(createButton.y)
+        expect(button.y + button.height).toBeGreaterThan(heading.y)
+        expect(button.y).toBeCloseTo(createButton.y, 0)
         if (ar) expect(button.x + button.width).toBeLessThanOrEqual(heading.x)
         else expect(button.x).toBeGreaterThanOrEqual(heading.x + heading.width)
       }

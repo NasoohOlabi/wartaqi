@@ -3701,6 +3701,18 @@ Requested both summary charts fit without horizontal scrolling. Sized bars to sh
 
 Merged main into PR #344 and retained both work logs. npm run verify and the branch history scan passed in a clean clone. The shared checkout history scan flagged an unrelated commit outside this branch.
 
+### 2026-12-21 13:06 Asia/Damascus
+
+Moved Create course into the Courses toolbar to remove its separate row. Four focused Playwright cases passed with synthetic data, including English and Arabic alignment and overflow at 320px, 400px, desktop and emulated mobile widths. Physical devices and deployment remain unchecked.
+
+### 2026-12-21 14:38 Asia/Damascus
+
+Reproduced both CI failures caused by the old separate-row expectation. The table test now checks Create, Sort and Filter against the same heading row. All 18 focused runs passed across desktop and emulated mobile, including three repeats of the homepage check per project. The intermittent mobile sign-in target failure did not reproduce locally.
+
 ## 2026-12-21 (Asia/Damascus) � Collapsible attendance groups
 
 Made the teacher heading toggle only its student rows, rounded the group corners and rails, and kept flat search independent of collapsed groups. New course or date opens all groups. Four synthetic desktop and mobile cases passed in English and Arabic, including keyboard reopening, saved marks and search restoration. Inspected the Arabic phone rendering. No physical device or live account used. Local verification uses one installed Better Auth core copy and excludes the previously verified parser false positive in an unrelated local checkpoint.
+
+### 2026-12-21 Asia/Damascus � PR #347 integration
+
+Merged b484b55 to resolve the shared work-log conflict. Preserved both entries and checked the combined table tests. Six focused synthetic browser cases passed across desktop and emulated mobile for teacher toggles and the Courses header. No physical device testing.

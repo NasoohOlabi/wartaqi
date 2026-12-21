@@ -1,6 +1,6 @@
 # Courses and enrollment
 
-Verify each row shows a pencil with no visible Edit text, a localized tooltip and accessible name, and a 44px minimum target. Check that the Create course plus button has a localized tooltip and accessible name and opens the creation page on desktop and phones in both languages.
+Verify each row shows a pencil with no visible Edit text, a localized tooltip and accessible name, and a 44px minimum target. Check that the Create course plus button shares the heading row with Sort and Filter, has a localized tooltip and accessible name and opens the creation page on desktop and phones in both languages.
 
 In English and Arabic, check that each course row has one **Edit** button on wide and narrow lists. Both Edit and the course name open Students. Check all five tabs and reload Course name from its saved URL. Rename the course and confirm the heading and saved list show the new name after reload.
 
