@@ -1013,6 +1013,21 @@ for (const language of ['en', 'ar']) {
       })
     }
 
+    const toggle = list.getByRole('button', { name: new RegExp(teacherNames[0]) })
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    expect((await toggle.boundingBox())?.height).toBeGreaterThanOrEqual(44)
+    if (mobile) await toggle.tap()
+    else await toggle.click()
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    await expect(row(names[0])).toBeHidden()
+    await assertControls(names[1])
+    if (mobile && ar) {
+      await list.screenshot({
+        path: '.artifacts/verification/attendance-collapsed-ar.png',
+        scale: 'css',
+      })
+    }
+
     await search.fill(ar ? 'عمر' : 'Zulu')
     await expect(groups).toHaveCount(0)
     const resultNames = ar ? names : [names[0]]
@@ -1040,6 +1055,11 @@ for (const language of ['en', 'ar']) {
     }
     await search.clear()
     await expect(groups.first()).toBeVisible()
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    await expect(row(names[0])).toBeHidden()
+    await toggle.press('Enter')
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    await assertControls(names[0])
     await toolbar.getByRole('button', { name: ar ? 'خيارات الفرز' : 'Sort options' }).click()
     const sort = page.getByRole('dialog', { name: ar ? 'خيارات الفرز' : 'Sort options' })
     await expect(sort.locator('.sort-pill-label')).toHaveText(ar ? 'المعلم' : 'Teacher')

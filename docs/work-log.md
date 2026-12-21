@@ -3708,3 +3708,11 @@ Moved Create course into the Courses toolbar to remove its separate row. Four fo
 ### 2026-12-21 14:38 Asia/Damascus
 
 Reproduced both CI failures caused by the old separate-row expectation. The table test now checks Create, Sort and Filter against the same heading row. All 18 focused runs passed across desktop and emulated mobile, including three repeats of the homepage check per project. The intermittent mobile sign-in target failure did not reproduce locally.
+
+## 2026-12-21 (Asia/Damascus) — Collapsible attendance groups
+
+Made the teacher heading toggle only its student rows, rounded the group corners and rails, and kept flat search independent of collapsed groups. New course or date opens all groups. Four synthetic desktop and mobile cases passed in English and Arabic, including keyboard reopening, saved marks and search restoration. Inspected the Arabic phone rendering. No physical device or live account used. Local verification uses one installed Better Auth core copy and excludes the previously verified parser false positive in an unrelated local checkpoint.
+
+### 2026-12-21 Asia/Damascus — PR #347 integration
+
+Merged b484b55 to resolve the shared work-log conflict. Preserved both entries and checked the combined table tests. Six focused synthetic browser cases passed across desktop and emulated mobile for teacher toggles and the Courses header. No physical device testing.
