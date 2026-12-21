@@ -244,6 +244,15 @@ test('offline teacher edits reach a second signed-in student over live sync', as
       await confirm.click()
       const confirmation = await submitted
       expect(confirmation.status()).toBe(200)
+      const decisionRating = assistant
+        .locator('.site-assistant-message')
+        .filter({ hasText: 'Request submitted.' })
+        .getByRole('button', { name: 'Unhelpful answer', exact: true })
+      const ratedDecision = teacher.waitForResponse(
+        (response) => new URL(response.url()).pathname === '/api/assistant/quality',
+      )
+      await decisionRating.click()
+      expect((await ratedDecision).ok()).toBe(true)
       await expect(student.getByRole('cell', { name: 'excused', exact: true })).toBeVisible({
         timeout: 12000,
       })
@@ -259,6 +268,7 @@ test('offline teacher edits reach a second signed-in student over live sync', as
       await expect(assistant.locator('time[datetime="2026-11-18"]')).toHaveText('2026-11-18')
       await teacher.reload()
       await resume.click()
+      await expect(decisionRating).toHaveAttribute('aria-pressed', 'true')
       await expect(session.getByRole('row', { name: /Sync Student/ })).toContainText('Excused')
       await expect(assistant.getByRole('button', { name: 'Confirm change' })).toHaveCount(0)
       const history = await staff.request.post('/api/assistant/chats', {

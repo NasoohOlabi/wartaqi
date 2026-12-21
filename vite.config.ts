@@ -51,64 +51,7 @@ const index = new URL('index.html', scope).href
 const maskableIconAlias = new URL('pwa-maskable-512.png', scope).href
 const sharedIcon = new URL('pwa-512.png', scope).href
 const appNavigationKeys = new Set(${JSON.stringify(appViewQueryKeys)})
-self.addEventListener('install', (event) => {
-  event.waitUntil(caches.open(cacheName).then((cache) => cache.addAll(urls)).then(() => self.skipWaiting()))
-})
-self.addEventListener('activate', (event) => {
-  event.waitUntil((async () => {
-    const previous = (await caches.keys()).filter((key) => key.startsWith(prefix) && key !== cacheName)
-    let keptPrevious = false
-    for (const key of previous.reverse()) {
-      // addAll is atomic. The shell's presence proves this generation finished precaching.
-      if (!keptPrevious && await (await caches.open(key)).match(index, { ignoreVary: true })) {
-        keptPrevious = true
-      } else {
-        await caches.delete(key)
-      }
-    }
-    await self.clients.claim()
-  })())
-})
-self.addEventListener('fetch', (event) => {
-  const request = event.request
-  const url = new URL(request.url)
-  if (request.method !== 'GET' || url.origin !== scope.origin || request.headers.has('Authorization')) return
-  if (request.mode === 'navigate') {
-    const safeQuery = !url.search ||
-      (url.searchParams.size === 1 && url.searchParams.get('page') === 'home') ||
-      (url.searchParams.getAll('page').length === 1 && url.searchParams.get('page') === 'app' &&
-        [...url.searchParams.keys()].every((key) => appNavigationKeys.has(key)))
-    if (!safeQuery || (url.pathname !== scope.pathname && url.pathname !== new URL('index.html', scope).pathname)) return
-    event.respondWith((async () => {
-      const cache = await caches.open(cacheName)
-      const controller = new AbortController()
-      const timeout = setTimeout(() => controller.abort(), 1000)
-      try {
-        const response = await fetch(request, { signal: controller.signal, cache: 'no-cache' })
-        return response.status >= 500 ? (await cache.match(index)) ?? response : response
-      } catch (error) {
-        return (await cache.match(index)) || Promise.reject(error)
-      } finally {
-        clearTimeout(timeout)
-      }
-    })())
-    return
-  }
-  const cacheKey = url.href === maskableIconAlias ? sharedIcon : request
-  if (!url.search && (url.href === maskableIconAlias || urls.includes(url.href) || url.pathname.startsWith(new URL('assets/', scope).pathname))) {
-    event.respondWith((async () => {
-      // Precached static files are identical across Origin and Accept-Encoding variants.
-      const current = await (await caches.open(cacheName)).match(cacheKey, { ignoreVary: true })
-      if (current) return current
-      const previous = (await caches.keys()).filter((key) => key.startsWith(prefix) && key !== cacheName)
-      for (const key of previous) {
-        const cached = await (await caches.open(key)).match(request, { ignoreVary: true })
-        if (cached) return cached
-      }
-      return fetch(request)
-    })())
-  }
-})
+${readFileSync(new URL('./src/serviceWorker.js', import.meta.url), 'utf8')}
 ${pushWorker}
 `
       const version = hash.update(worker).digest('hex').slice(0, 16)

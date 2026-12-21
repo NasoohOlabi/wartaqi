@@ -1,5 +1,17 @@
 # Halaqa verification features
 
+## Checks across screens
+
+Follow the [workspace navigation and update checks](workspace-navigation.md) for deep links, successful saves and section changes.
+
+Use synthetic accounts on desktop and phone in English and Arabic. Check the following transitions in both directions. Keep familiar actions icon-only with a localized accessible name and tooltip, no visible label and a target of at least 44 by 44 pixels.
+
+- Switch from Attendance to Messages and back while a read is delayed. Keep the course, date and unsent marks. Check the request count and watch for a blank frame or an unexpected tab movement. Open a nested page by URL and check that Back reaches its parent. Check browser history separately.
+- For each entry, exit and successful save, check whether a waiting service worker can activate safely. Test with an unfinished edit, a pending write and a failed public asset download. Reopen offline and reconnect from the same grant, then switch accounts and check isolation.
+- Open the profile menu by keyboard, switch accounts and dismiss with Escape. Check focus and saved account visibility offline. Change two independent profile fields, save one and check the other draft. Confirm transient errors clear while unresolved conflicts remain actionable.
+- Send a message with the keyboard open and check the last bubble stays readable. Review an assistant proposal in Arabic, change the interface language and verify the decision text and feedback action. Check missing cache data separately from a measured zero.
+- Reveal each weekday by touch and keyboard. Export a trend and a breakdown and check their filenames and axes. Keep group exports distinct. At 320 pixels, check long course badges and ensure the document never scrolls horizontally.
+
 The public homepage, sign-in and notebook screens have no development-release banner. `e2e/home.spec.ts` checks its absence in English/Arabic across page transitions and mobile overflow.
 
 The signed-out course homepage shows the supplied mosque class photo in its hero. Verify the left doorway is cropped out and the speaker and audience stay in frame. `e2e/home.spec.ts` checks that the image loads, fits the viewport in Arabic and English, and is absent from the sign-in screen.

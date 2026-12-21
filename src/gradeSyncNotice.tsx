@@ -24,7 +24,7 @@ export function GradeSyncNotice({ userId, confirmed }: { userId: string; confirm
     if (!scope || scope.generation !== generation) return
     function accepted(event: Event) {
       if (!(event instanceof CustomEvent) || event.detail !== generation) return
-      add({ id: 'course-saved', type: 'success', title: ar ? 'تم الحفظ' : 'Saved' })
+      add({ id: 'course-saved', type: 'course-saved', title: ar ? 'تم الحفظ' : 'Saved' })
     }
     const sync = () => replayGrades(scope).catch(() => setErrorGeneration(scope.generation))
     const unsubscribe = subscribeGradeQueue(() => void sync())
@@ -61,7 +61,11 @@ export function GradeSyncNotice({ userId, confirmed }: { userId: string; confirm
         </p>
       )}
       {items.length + recovered.length > 0 && (
-        <aside className="grid gap-2" aria-label={ar ? 'مزامنة الدرجات' : 'Grade sync'}>
+        <aside
+          data-grade-pending=""
+          className="grid gap-2"
+          aria-label={ar ? 'مزامنة الدرجات' : 'Grade sync'}
+        >
           {items.some(({ outcome }) => !outcome) && (
             <p role="status">
               {ar

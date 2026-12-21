@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { attendanceScopeKey, makeEvent, projectEvents, statusSchema } from '../shared/ledger'
+import { makeEvent, projectEvents, statusSchema } from '../shared/ledger'
 import { neonSnapshotSchema, type NeonSnapshot } from '../shared/neon'
 import {
   offlineProfileOperationSchema,
@@ -97,6 +97,7 @@ type QueueMetadata = { scope?: QueueScope; quarantined?: true }
 function openDatabase(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     const request = indexedDB.open('halaqa-offline-attendance', 2)
+    let blocked = false
     request.onupgradeneeded = () => {
       if (!request.result.objectStoreNames.contains('rosters'))
         request.result.createObjectStore('rosters')
@@ -107,9 +108,19 @@ function openDatabase(): Promise<IDBDatabase> {
       if (!request.result.objectStoreNames.contains('studentPending'))
         request.result.createObjectStore('studentPending')
     }
-    request.onsuccess = () => resolve(request.result)
+    request.onsuccess = () => {
+      if (blocked) {
+        request.result.close()
+        return
+      }
+      request.result.onversionchange = () => request.result.close()
+      resolve(request.result)
+    }
     request.onerror = () => reject(request.error)
-    request.onblocked = () => reject(new Error('Offline storage is blocked by another tab.'))
+    request.onblocked = () => {
+      blocked = true
+      reject(new Error('Offline storage is blocked by another tab.'))
+    }
   })
 }
 
@@ -686,9 +697,14 @@ function replaceSnapshotIfCurrent(
     request.onsuccess = () => {
       const stored = revisionOf(request.result)
       const matches = observed.key === key ? stored === observed.revision : stored === 0
-      if (!matches || snapshotKey(userId) !== key) return
+      if (!matches || snapshotKey(userId) !== key || !canReadSnapshot(userId, key)) return
       const next = snapshotForReplace(snapshot, userId, key, sinceGeneration)
-      snapshots.put({ ...next, revision: stored + 1 }, key)
+      try {
+        snapshots.put({ ...next, revision: stored + 1 }, key)
+      } catch {
+        tx.abort()
+        return
+      }
       const obsolete = snapshots.openKeyCursor()
       obsolete.onsuccess = () => {
         const cursor = obsolete.result
@@ -1046,40 +1062,6 @@ export async function listPendingStudent(
         .map((item) => pendingStudentSchema.parse(item))
     : []
 }
-export async function queueStudentOperation(
-  userId: string,
-  operation: StudentOperation,
-  cacheKey = snapshotKey(userId),
-) {
-  const scope = requireQueueScope(userId, cacheKey)
-  const value = pendingStudentSchema.parse({ operation, outcome: null })
-  await transaction<void>('studentPending', 'readwrite', (store, done) => {
-    const request = store.get(userId)
-    request.onsuccess = () => {
-      if (!isQueueScopeCurrent(userId, cacheKey, scope)) {
-        store.transaction.abort()
-        return
-      }
-      const queue = studentQueueSchema.parse(request.result ?? [])
-      const studentId = value.operation.kind === 'contact' ? value.operation.studentId : null
-      const previous = studentId
-        ? queue.findLast(
-            (entry) =>
-              belongsToQueue(entry, scope) &&
-              entry.operation.kind === 'contact' &&
-              entry.operation.studentId === studentId,
-          )
-        : undefined
-      const operation =
-        value.operation.kind === 'contact' && previous?.operation.kind === 'contact'
-          ? { ...value.operation, expectedWhatsapp: previous.operation.whatsapp }
-          : value.operation
-      store.put([...queue, { ...value, operation, scope }], userId)
-      done()
-    }
-  })
-  notifyQueueChanged()
-}
 export async function recordStudentOutcome(
   userId: string,
   outcome: StudentOutcome,
@@ -1273,7 +1255,7 @@ export async function queueNotebookOperations(
   userId: string,
   attendance: Omit<PendingAttendance, 'outcome'>[],
   students: StudentOperation[],
-  previousTapSnapshotKey?: string,
+  followsLocalTap: boolean,
   cacheKey = snapshotKey(userId),
 ) {
   const queueScope = requireQueueScope(userId, cacheKey)
@@ -1284,66 +1266,99 @@ export async function queueNotebookOperations(
   const db = await openDatabase()
   try {
     await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(['pending', 'studentPending', 'snapshots'], 'readwrite')
-      const markStore = tx.objectStore('pending')
-      // An earlier tap can move from pending to the saved snapshot before this write.
-      const snapshotRequest =
-        marks.length && previousTapSnapshotKey === cacheKey
-          ? tx.objectStore('snapshots').get(previousTapSnapshotKey)
-          : null
-      const queueMarks = (snapshot: OfflineSnapshot | null) => {
-        const markRequest = markStore.get(userId)
-        markRequest.onsuccess = () => {
-          if (!isQueueScopeCurrent(userId, cacheKey, queueScope)) {
-            tx.abort()
-            return
-          }
-          const queue = attendanceQueueSchema.parse(markRequest.result ?? [])
-          const versions = snapshot?.notebook
-            ? projectEvents(snapshot.notebook.events).attendanceVersions
-            : undefined
-          for (const item of marks) {
-            const previous = queue.findLast(
-              (entry) =>
-                belongsToQueue(entry, queueScope) && attendanceKey(entry) === attendanceKey(item),
-            )
-            const payload = item.event.payload
-            const scope = attendanceScopeKey(payload)
-            const currentId = versions
-              ? versions.get(scope)?.event.id
-              : snapshot?.attendance.find((entry) => attendanceScopeKey(entry) === scope)?.eventId
-            queue.push({
-              ...item,
-              expectedEventId:
-                previous?.event.id ?? (snapshot ? (currentId ?? null) : item.expectedEventId),
-              ...(previous ? { expectedRevision: undefined } : {}),
-              scope: queueScope,
-            })
-          }
-          markStore.put(queue, userId)
-        }
+      const tx = db.transaction(['pending', 'studentPending', 'snapshots'], 'readwrite', {
+        durability: 'strict',
+      })
+      const snapshots = tx.objectStore('snapshots')
+      const snapshotRequest = snapshots.get(cacheKey)
+      let missingSnapshot = false
+      const needSnapshot = () => {
+        missingSnapshot = true
+        tx.abort()
       }
-      if (snapshotRequest)
-        snapshotRequest.onsuccess = () =>
-          queueMarks(offlineSnapshotSchema.safeParse(snapshotRequest.result).data ?? null)
-      else queueMarks(null)
-      const studentStore = tx.objectStore('studentPending')
-      const studentRequest = studentStore.get(userId)
-      studentRequest.onsuccess = () => {
+      const putOperations = () => {
         if (!isQueueScopeCurrent(userId, cacheKey, queueScope)) {
           tx.abort()
           return
         }
-        const queue = studentQueueSchema.parse(studentRequest.result ?? [])
-        queue.push(...operations.map((operation) => ({ ...operation, scope: queueScope })))
-        studentStore.put(queue, userId)
+        if (marks.length) queueMarks()
+        if (operations.length) queueStudents()
+        function queueMarks() {
+          const markStore = tx.objectStore('pending')
+          const markRequest = markStore.get(userId)
+          markRequest.onsuccess = () => {
+            if (!isQueueScopeCurrent(userId, cacheKey, queueScope)) {
+              tx.abort()
+              return
+            }
+            const queue = attendanceQueueSchema.parse(markRequest.result ?? [])
+            const recentlyCommitted = followsLocalTap
+              ? committedOverlay(userId, 0, cacheKey).attendance
+              : []
+            for (const item of marks) {
+              const sameMark = (entry: PendingAttendance) =>
+                attendanceKey(entry) === attendanceKey(item)
+              const previous = followsLocalTap
+                ? queue.findLast((entry) => belongsToQueue(entry, queueScope) && sameMark(entry))
+                : undefined
+              // Only a known local predecessor can advance the observation.
+              const committed = recentlyCommitted.findLast(sameMark)
+              queue.push({
+                ...item,
+                expectedEventId: previous?.event.id ?? committed?.event.id ?? item.expectedEventId,
+                ...(previous || committed ? { expectedRevision: undefined } : {}),
+                scope: queueScope,
+              })
+            }
+            markStore.put(queue, userId)
+          }
+        }
+        function queueStudents() {
+          const studentStore = tx.objectStore('studentPending')
+          const studentRequest = studentStore.get(userId)
+          studentRequest.onsuccess = () => {
+            if (!isQueueScopeCurrent(userId, cacheKey, queueScope)) {
+              tx.abort()
+              return
+            }
+            const queue = studentQueueSchema.parse(studentRequest.result ?? [])
+            queue.push(...operations.map((operation) => ({ ...operation, scope: queueScope })))
+            studentStore.put(queue, userId)
+          }
+        }
+      }
+      const prepared = (value: unknown) =>
+        z.object({ students: z.array(z.unknown()), courses: z.array(z.unknown()) }).safeParse(value)
+          .success
+      snapshotRequest.onsuccess = () => {
+        if (prepared(snapshotRequest.result)) {
+          putOperations()
+        } else if (cacheKey !== userId && canReadSnapshot(userId, userId)) {
+          // A matching legacy lease can migrate its prepared data with the edit.
+          const legacy = snapshots.get(userId)
+          legacy.onsuccess = () => {
+            if (!canReadSnapshot(userId, userId) || !prepared(legacy.result)) {
+              needSnapshot()
+              return
+            }
+            snapshots.put(legacy.result, cacheKey)
+            putOperations()
+          }
+        } else needSnapshot()
       }
       tx.oncomplete = () => resolve()
       tx.onerror = () => reject(tx.error)
-      tx.onabort = () => reject(tx.error ?? new Error('Offline storage transaction aborted.'))
+      tx.onabort = () =>
+        reject(
+          missingSnapshot
+            ? new UnpreparedOfflineNotebook()
+            : (tx.error ?? new Error('Offline storage transaction aborted.')),
+        )
     })
   } finally {
     db.close()
   }
   notifyQueueChanged()
 }
+
+export class UnpreparedOfflineNotebook extends Error {}

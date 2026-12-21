@@ -663,7 +663,7 @@ export function Courses({
         onSuccess?.()
         addToast({
           id: 'course-saved',
-          type: 'success',
+          type: 'course-saved',
           title: ar ? 'تم الحفظ' : 'Saved',
           actionProps: options?.undo
             ? {
@@ -716,7 +716,7 @@ export function Courses({
       student: '',
       ...(settingsShortcut && !courseView ? { settingsSection: 'courses' } : {}),
     }
-    if (settingsCourseList && !query.courseView && courseView) openChildView(values)
+    if (!query.courseView && courseView) openChildView(values)
     else setQuery(values, true)
   }
   const back = courseListBack(ar, { clearStudentFilters: true })
@@ -2309,6 +2309,21 @@ function GradePage({
                                         className="decision-history-actor"
                                         dir="auto"
                                         href={`?${new URLSearchParams({ page: 'app', view: 'settings', account: actor.authUserId })}`}
+                                        onClick={(event) => {
+                                          if (
+                                            event.button !== 0 ||
+                                            event.metaKey ||
+                                            event.ctrlKey ||
+                                            event.shiftKey ||
+                                            event.altKey
+                                          )
+                                            return
+                                          event.preventDefault()
+                                          openChildView({
+                                            view: 'settings',
+                                            account: actor.authUserId,
+                                          })
+                                        }}
                                       >
                                         {accountProfileLabel(actor)}
                                       </a>

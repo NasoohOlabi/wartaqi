@@ -1223,6 +1223,8 @@ test('grade sorting is numeric, keeps drafts, and ignores stale filters', async 
   await expect(names).toHaveText(['Charlie', 'Alpha', 'Zulu', 'Delta', 'Echo'])
   await page.goto('/?page=app&view=courses')
   await page.goBack()
+  await expect(page.locator('.dashboard')).toBeVisible()
+  await page.goBack()
   await expect(names).toHaveCount(5)
   await mkdir('.artifacts/verification', { recursive: true })
   await page.screenshot({

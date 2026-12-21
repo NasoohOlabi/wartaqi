@@ -43,7 +43,7 @@ function subscribe(callback: () => void) {
   return () => window.removeEventListener('popstate', callback)
 }
 export function useQueryState() {
-  const search = useSyncExternalStore(subscribe, () => window.location.search)
+  const search = useSyncExternalStore(subscribe, workspaceSearch)
   const query = sanitizedSearch(search)
   const explicitTab = tabSchema.safeParse(query.get('tab')).data
   const view =
@@ -114,6 +114,7 @@ const messageKeys = new Set([
   'page',
   'view',
   'login',
+  'course',
   'messageCourse',
   'messageGroup',
   'messagePeer',
@@ -132,6 +133,11 @@ export const messagesInbox = {
 function sanitizeMessageNavigation(query: URLSearchParams) {
   if (query.get('view') === 'messages') {
     for (const key of [...query.keys()]) if (!messageKeys.has(key)) query.delete(key)
+    if (
+      !z.union([z.uuid(), z.literal('none'), z.literal('all')]).safeParse(query.get('course'))
+        .success
+    )
+      query.delete('course')
     const peer = messagePeerSchema.safeParse(query.get('messagePeer')).data
     if (peer) {
       query.set('messagePeer', peer.toLowerCase())
@@ -190,6 +196,70 @@ function sanitizeSettingsNavigation(query: URLSearchParams) {
     !['courses', 'add-student', 'edit-student', 'student'].includes(view ?? '')
   )
     query.delete('settingsSection')
+}
+
+function workspaceParent(query: URLSearchParams) {
+  const view = query.get('view') ?? 'notebook'
+  const tab = query.get('tab')
+  const courseView = query.get('courseView')
+  const section = query.get('settingsSection')
+  function parent(values: Record<string, string>) {
+    const next = new URLSearchParams(query)
+    for (const [key, value] of Object.entries(values)) {
+      if (value) next.set(key, value)
+      else next.delete(key)
+    }
+    return sanitizedSearch(next.toString())
+  }
+  const dashboard = () => parent({ ...settingsReset, view: 'notebook', inviteMessage: '' })
+  const settings = () => parent(settingsDestination('hub'))
+  const notebook = (tab: string) =>
+    parent({ view: 'notebook', tab, student: '', courseView: '', before: '' })
+  const directory = (settingsSection: string) =>
+    parent({ view: 'settings', settingsSection, account: '', student: '', inviteMessage: '' })
+
+  switch (view) {
+    case 'notebook':
+      if (tab === 'history') return settings()
+      if (tab === 'summary' || tab === 'charts') return notebook('attendance')
+      return tab === 'attendance' || tab === 'roster' ? dashboard() : undefined
+    case 'settings':
+    case 'administration':
+      if (query.has('account') && courseView === 'grades' && query.has('course'))
+        return parent({ view: 'courses', account: '' })
+      if (query.has('account')) return directory('accounts')
+      if (query.has('student')) return directory('students')
+      return isSettingsHub(query) ? dashboard() : settings()
+    case 'courses':
+      if (courseView && section !== 'hub')
+        return parent({ courseView: '', course: '', student: '', q: '', group: '', before: '' })
+      return section === 'hub' || section === 'courses' ? settings() : dashboard()
+    case 'student':
+      return courseView === 'students' || courseView === 'grades'
+        ? parent({ view: 'courses', student: '' })
+        : notebook(tab || 'roster')
+    case 'add-student':
+      if (courseView === 'students' && query.has('course')) return parent({ view: 'courses' })
+      if (section === 'hub') return settings()
+      if (section === 'students') return directory('students')
+      return notebook(tab ?? '')
+    case 'edit-student':
+      return parent({ view: 'student' })
+    case 'history':
+    case 'telegram':
+      return settings()
+    case 'invitation-message':
+      return directory('accounts')
+    case 'messages':
+      return ['messagePeer', 'messageGroup', 'messageView'].some((key) => query.has(key))
+        ? parent(messagesInbox)
+        : dashboard()
+    case 'changes':
+    case 'profile':
+      return notebook(tab ?? '')
+    default:
+      return undefined
+  }
 }
 
 const settingsDestinations = {
@@ -294,16 +364,114 @@ export function queryHref(values: Record<string, string>) {
   return window.location.pathname + (search ? `?${search}` : '')
 }
 
+function workspaceChain(query: URLSearchParams) {
+  const chain = [query]
+  for (let parent = workspaceParent(query); parent; parent = workspaceParent(parent))
+    chain.unshift(parent)
+  const course = query.get('course')
+  if (course && chain.length > 1 && !chain[0].has('course')) chain[0].set('course', course)
+  return chain
+}
+
+function workspaceDepth() {
+  const depth = window.history.state?.workspaceDepth
+  return Number.isSafeInteger(depth) && depth >= 0 ? depth : undefined
+}
+
+function isCourseDetail(query: URLSearchParams) {
+  return (
+    query.get('view') === 'courses' &&
+    query.has('courseView') &&
+    query.get('settingsSection') !== 'hub'
+  )
+}
+
+function writeWorkspaceEntry(query: URLSearchParams, depth: number, push: boolean, hash = '') {
+  window.history[push ? 'pushState' : 'replaceState'](
+    {
+      workspaceDepth: depth,
+      workspaceChild: depth > 0,
+      settingsHubDepth: isSettingsChild(query) ? 1 : undefined,
+      courseListDepth: isCourseDetail(query) ? 1 : undefined,
+    },
+    '',
+    window.location.pathname + (query.size ? '?' + query.toString() : '') + hash,
+  )
+}
+
+export function initializeWorkspaceHistory() {
+  const query = sanitizedSearch(window.location.search)
+  if (query.get('page') !== 'app' || workspaceDepth() !== undefined) return
+  const hash = window.location.hash
+  workspaceChain(query).forEach((entry, depth, chain) =>
+    writeWorkspaceEntry(entry, depth, depth > 0, depth === chain.length - 1 ? hash : ''),
+  )
+}
+
+let sectionTraversal: string | undefined
+let queuedSection: (() => void) | undefined
+
+function workspaceSearch() {
+  return sectionTraversal ?? window.location.search
+}
+
+export function navigateWorkspaceTab(values: Record<string, string>, reload = false) {
+  if (sectionTraversal !== undefined) {
+    queuedSection = () => navigateWorkspaceTab(values)
+    return
+  }
+  const href = queryHref(values)
+  if (href === window.location.pathname + window.location.search) return
+  const destination = new URL(href, window.location.href).searchParams
+  if (destination.get('page') !== 'app') {
+    setQuery(values, true)
+    return
+  }
+  initializeWorkspaceHistory()
+  const depth = workspaceDepth() ?? 0
+  const chain = workspaceChain(destination)
+  const finish = (replaceSibling = false) => {
+    if (replaceSibling) writeWorkspaceEntry(destination, 1, false)
+    else if (chain.length === 1) writeWorkspaceEntry(destination, 0, false)
+    else chain.slice(1).forEach((entry, index) => writeWorkspaceEntry(entry, index + 1, true))
+    if (reload && !queuedSection) window.location.reload()
+    else {
+      window.dispatchEvent(new PopStateEvent('popstate'))
+      window.scrollTo(0, 0)
+    }
+  }
+  if (depth <= 1 && (depth === 0 || chain.length === 2)) {
+    finish(depth === 1)
+    return
+  }
+  // Keep the current screen visible until the history cursor reaches Dashboard.
+  sectionTraversal = window.location.search
+  const onParent = (event: PopStateEvent) => {
+    if (!event.isTrusted) return
+    window.removeEventListener('popstate', onParent, true)
+    sectionTraversal = undefined
+    finish()
+    const queued = queuedSection
+    queuedSection = undefined
+    queued?.()
+  }
+  window.addEventListener('popstate', onParent, true)
+  window.history.go(-depth)
+}
+
 function writeQuery(values: Record<string, string>, push: boolean, child = false) {
+  if (sectionTraversal !== undefined) return
   const href = queryHref(values)
   const current = window.location.pathname + window.location.search + window.location.hash
   if (href === current) return
+  if (push) initializeWorkspaceHistory()
   const previous = window.history.state
+  const depth = workspaceDepth()
   const previousDepth = previous?.settingsHubDepth
+  const source = sanitizedSearch(window.location.search)
+  const destination = new URL(href, window.location.href).searchParams
   let settingsHubDepth: number | undefined
   if (child || previousDepth) {
-    const source = sanitizedSearch(window.location.search)
-    const destination = new URL(href, window.location.href).searchParams
     // Skip intermediate course tabs when returning to the filtered Settings page.
     if (isSettingsChild(destination)) {
       if (push && child && isSettingsHub(source)) settingsHubDepth = 1
@@ -311,13 +479,24 @@ function writeQuery(values: Record<string, string>, push: boolean, child = false
         settingsHubDepth = previousDepth + Number(push)
     }
   }
+  let courseListDepth: number | undefined
+  if (isCourseDetail(destination) && source.get('view') === 'courses') {
+    if (push && child && !source.has('courseView')) courseListDepth = 1
+    else if (isCourseDetail(source) && previous?.courseListDepth)
+      courseListDepth = previous.courseListDepth + Number(push)
+  }
   const state = push
-    ? child || settingsHubDepth
-      ? { workspaceChild: child, settingsHubDepth }
+    ? child || settingsHubDepth || depth !== undefined
+      ? {
+          workspaceChild: child,
+          settingsHubDepth,
+          courseListDepth,
+          workspaceDepth: (depth ?? 0) + 1,
+        }
       : null
-    : previousDepth === settingsHubDepth
+    : previousDepth === settingsHubDepth && previous?.courseListDepth === courseListDepth
       ? previous
-      : { ...previous, settingsHubDepth }
+      : { ...previous, settingsHubDepth, courseListDepth }
   window.history[push ? 'pushState' : 'replaceState'](state, '', href)
   window.dispatchEvent(new PopStateEvent('popstate'))
   if (push) window.scrollTo(0, 0)
@@ -332,6 +511,7 @@ export function openChildView(values: Record<string, string>) {
 }
 
 export function returnToParent(fallback: Record<string, string>) {
+  if (sectionTraversal !== undefined) return
   if (window.history.state?.workspaceChild === true) window.history.back()
   else setQuery(fallback)
 }
@@ -341,6 +521,7 @@ export function backToSettings(ar: boolean) {
     label: ar ? 'العودة إلى الإعدادات' : 'Back to settings',
     onClick: () => {
       const depth = window.history.state?.settingsHubDepth
+      if (sectionTraversal !== undefined) return
       if (Number.isSafeInteger(depth) && depth > 0) window.history.go(-depth)
       else setQuery(settingsDestination('hub'))
     },
@@ -353,6 +534,12 @@ export function courseListBack(ar: boolean, { clearStudentFilters = false } = {}
   return {
     label: ar ? 'كل الدورات' : 'All courses',
     onClick: () => {
+      if (sectionTraversal !== undefined) return
+      const depth = window.history.state?.courseListDepth
+      if (Number.isSafeInteger(depth) && depth > 0) {
+        window.history.go(-depth)
+        return
+      }
       const values = {
         view: 'courses',
         courseView: '',
@@ -360,8 +547,7 @@ export function courseListBack(ar: boolean, { clearStudentFilters = false } = {}
         q: '',
         ...(clearStudentFilters ? { group: '', student: '' } : {}),
       }
-      if (section === 'courses') returnToParent(values)
-      else setQuery(values, true)
+      returnToParent(values)
     },
   }
 }
@@ -427,21 +613,26 @@ export function useCoursePreference(
   return { ready, defaultCourse, chooseDefault }
 }
 
-export function navigateNotebook(
+export function notebookDestination(
   tab: Tab,
   defaultCourse: string | undefined,
   values: Record<string, string> = {},
 ) {
-  setQuery(
-    {
-      ...values,
-      view: 'notebook',
-      settingsSection: '',
-      tab,
-      course: defaultCourse === undefined ? '' : defaultCourse || 'none',
-    },
-    true,
-  )
+  return {
+    ...values,
+    view: 'notebook',
+    settingsSection: '',
+    tab,
+    course: defaultCourse === undefined ? '' : defaultCourse || 'none',
+  }
+}
+
+export function navigateNotebook(
+  tab: Tab,
+  defaultCourse: string | undefined,
+  values?: Record<string, string>,
+) {
+  navigateWorkspaceTab(notebookDestination(tab, defaultCourse, values))
 }
 
 const accountGroupingSchema = z.enum(['role', 'status'])
@@ -557,7 +748,7 @@ function readTableStates(search: string) {
   }
 }
 export function useTableQuery(id: string) {
-  const search = useSyncExternalStore(subscribe, () => window.location.search)
+  const search = useSyncExternalStore(subscribe, workspaceSearch)
   return readTableStates(search)[id] ?? emptyTableState
 }
 export function setTableQuery(id: string, state: TableState) {

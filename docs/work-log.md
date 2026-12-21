@@ -3756,3 +3756,9 @@ All 89 web tests passed against synthetic PostgreSQL 17. Agent and Telegram suit
 For ranks 11, 15–20 and 25, added cached-input totals and estimated spend, localized proposal decisions and feedback, Telegram sign-in and scoped contact handling, consent copy, a shared chat composer, compact account switching and separate profile save forms. Migration 040 is additive and must precede deployment. Prices are estimates for metered requests.
 
 The isolated assistant and consent run passed 28 browser cases and the chat and profile run passed 105 with four skips. One expired-session assertion passed on rerun. The combined build passed npm run verify. A disposable migration replay and Rust suites passed. No live Telegram or inference requests were sent.
+
+### 2026-12-21 Asia/Damascus — Retain workspace state and recover queued edits
+
+For ranks 3, 6, 8, 12–14 and 21–24, retain the loaded notebook across Messages, follow parent pages, protect edits during updates and restore public assets after cache eviction. Require a saved snapshot for supported offline edits, retain observations through retries and keep conflicts visible. Account and course administration still require a connection. Localize interactive weekday details, check distinct single-axis chart downloads, wrap course badges and style transient save notices.
+
+All 30 production-image outage cases passed on synthetic Chromium phone fixtures after checking snapshot readiness and observing delivery before readback. The 38 focused navigation cases and 12 chart cases passed. The first combined browser run found navigation regressions. Focused reruns covered those fixes. A follow-up restored single-line desktop phone links and six more desktop and mobile cases passed. Physical device behavior remains unverified.

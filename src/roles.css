@@ -351,6 +351,15 @@
 .toast-item[data-type='success'] {
   --toast-accent: var(--dark-present, #087c70);
 }
+.toast-item[data-type='course-saved'] {
+  --toast-accent: var(--dark-active, #625d30);
+  color: var(--dark-text, #fff);
+  background: var(--toast-accent);
+  border-color: var(--dark-border, #625d30);
+}
+.toast-item[data-type='course-saved'] .toast-icon {
+  color: inherit;
+}
 .toast-item[data-type='warning'] {
   --toast-accent: var(--dark-excused, #99520a);
 }
