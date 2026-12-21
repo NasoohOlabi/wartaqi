@@ -3620,6 +3620,10 @@ Reproduced SQLSTATE 40001 twice on disposable PostgreSQL 17. A retry also failed
 
 Six stress runs passed during 1,084 concurrent edit transactions. All 186 Rust tests, 15 optimized API checks and the signed-in English and Arabic browser flow passed. `npm run verify` and `npm run verify:release` passed with 200 Vitest passes, 13 quality checks and 502 browser passes (27 Vitest and 10 browser skips). Tests used synthetic data. Live model output, Telegram delivery and Google Sheets writes remain untested. Deployment evidence follows in the delivery PR.
 
+## 2026-12-21 11:47 Asia/Damascus — Course Back arrow
+
+Replaced the course editor and sibling pages' text return button with the shared directional Back control. Preserved localized destination names and navigation. Desktop and mobile Chromium passed the English and Arabic course return tests, including direction and target size. Offline inventory passed. Physical devices and live deployment remain unverified.
+
 ### 2026-12-21 11:51 Asia/Damascus
 
 Replaced the requested Courses list creation label with the shared plus button. Preserved localized names, tooltips and navigation. Four focused Playwright cases passed on desktop and emulated mobile, including Arabic and English target sizes and creation retries. Live deployment and physical devices remain unverified.
