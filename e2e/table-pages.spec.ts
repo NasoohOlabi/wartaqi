@@ -465,7 +465,10 @@ test('wide student details align profile fields, attendance and notes', async ({
     const attendance = details.getByRole('button', {
       name: ar ? 'تسجيل الحضور' : 'Take attendance',
     })
-    const note = details.getByRole('button', { name: ar ? 'إضافة ملاحظة' : 'Add note' })
+    const note = details.getByRole('button', {
+      name: ar ? 'إضافة ملاحظة' : 'Add note',
+      exact: true,
+    })
     const history = details.getByRole('region', {
       name: ar ? 'سجل الحضور' : 'Attendance history',
     })
@@ -726,7 +729,9 @@ test('compact roster opens by student name and sorts from its toolbar', async ({
       ar ? 'matrix(-1, 0, 0, 1, 0, 0)' : 'none',
     )
     const history = details.getByRole('region', { name: ar ? 'سجل الحضور' : 'Attendance history' })
-    const addNote = details.getByRole('button', { name: ar ? 'إضافة ملاحظة' : 'Add note' })
+    const addNote = details
+      .getByRole('region', { name: ar ? 'معلومات الطالب' : 'Student information' })
+      .getByRole('button', { name: ar ? 'إضافة ملاحظة لليوم' : 'Add a note for today' })
     await expect(name).toHaveText('Zulu Family')
     await expect(level).toHaveText(ar ? 'المستوى 1' : 'Level 1')
     await expect(chat).toHaveAttribute('href', 'https://wa.me/963912345678')
@@ -806,7 +811,8 @@ test('compact roster opens by student name and sorts from its toolbar', async ({
         expect(bounds.y + bounds.height).toBeGreaterThan(dialBounds.y)
       }
       expect(addNoteBounds.height).toBeGreaterThanOrEqual(44)
-      expect(addNoteBounds.y).toBeGreaterThan(profileBounds.y + profileBounds.height)
+      expect(addNoteBounds.y).toBeGreaterThan(dialBounds.y + dialBounds.height)
+      await expect(addNote).toBeInViewport({ ratio: 1 })
       expect(historyBounds.y).toBeGreaterThan(addNoteBounds.y + addNoteBounds.height)
       expect(await history.evaluate((element) => element.scrollWidth)).toBeLessThanOrEqual(
         historyBounds.width + 1,
@@ -945,12 +951,11 @@ for (const language of ['en', 'ar']) {
       const correction = row(name).getByRole('button', {
         name: `${ar ? 'تصحيح العلامة' : 'Correct this mark'}: ${name}`,
       })
-      for (const control of [present, correction]) {
-        await expect(control).toBeEnabled()
-        const bounds = await control.boundingBox()
-        expect(bounds?.width).toBeGreaterThanOrEqual(44)
-        expect(bounds?.height).toBeGreaterThanOrEqual(44)
-      }
+      await expect(correction).toHaveCount(0)
+      await expect(present).toBeEnabled()
+      const bounds = await present.boundingBox()
+      expect(bounds?.width).toBeGreaterThanOrEqual(44)
+      expect(bounds?.height).toBeGreaterThanOrEqual(44)
       await expect(present).toHaveAttribute('aria-pressed', 'true')
     }
 

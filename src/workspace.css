@@ -592,9 +592,6 @@
   border-radius: 50%;
   background: var(--attendance-track);
 }
-.attendance-correct-button:hover:not(:disabled) {
-  background: #0000000d;
-}
 .attendance-excused-cue,
 .attendance-absent-cue {
   display: block;
@@ -625,9 +622,6 @@
 }
 :root[data-theme='dark'] .attendance-row-controls button:focus-visible {
   outline-color: var(--dark-accent);
-}
-:root[data-theme='dark'] .attendance-correct-button:hover:not(:disabled) {
-  background: var(--dark-active);
 }
 .roster-table th:not(:first-child),
 .roster-table td:not(:first-child) {

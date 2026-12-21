@@ -21,7 +21,7 @@ test('attendance controls stay inline and the phone date has room for its value'
     name: `${ar ? 'الحضور للطالب' : 'Attendance for'} Omar`,
   })
   const date = page.getByLabel(ar ? 'تاريخ الجلسة' : 'Session date')
-  await expect(correction).toBeVisible()
+  await expect(correction).toHaveCount(0)
   const present = group.getByRole('button', { name: ar ? 'حاضر' : 'present', exact: true })
   await expect(group.getByRole('button')).toHaveCount(1)
   await expect(present).toHaveAttribute('aria-pressed', 'true')
@@ -33,15 +33,8 @@ test('attendance controls stay inline and the phone date has room for its value'
   for (const width of [320, 390, 430, 1280]) {
     await page.setViewportSize({ width, height: 800 })
     const marks = await group.boundingBox()
-    const pencil = await correction.boundingBox()
     const unmarkedBox = await unmarked.boundingBox()
-    if (!marks || !pencil || !unmarkedBox) throw new Error('Expected visible attendance controls')
-    expect(pencil.y + pencil.height / 2).toBeCloseTo(marks.y + marks.height / 2)
-    expect(pencil.width).toBeGreaterThanOrEqual(44)
-    expect(pencil.height).toBeGreaterThanOrEqual(44)
-    expect(ar ? pencil.x : marks.x).toBeGreaterThanOrEqual(
-      ar ? marks.x + marks.width : pencil.x + pencil.width,
-    )
+    if (!marks || !unmarkedBox) throw new Error('Expected visible attendance controls')
     expect(marks.x).toBeCloseTo(unmarkedBox.x)
     expect(marks.x).toBeGreaterThanOrEqual(0)
     expect(marks.x + marks.width).toBeLessThanOrEqual(width)
@@ -64,10 +57,6 @@ test('attendance controls stay inline and the phone date has room for its value'
   else await date.click()
   await expect(date.and(page.locator(':open'))).toBeVisible()
   await page.keyboard.press('Escape')
-  await correction.click()
-  await expect(page.getByRole('dialog', { name: `${correctionLabel} · ${student}` })).toBeVisible()
-  await page.keyboard.press('Escape')
-  await expect(correction).toBeFocused()
 })
 
 test('session search composes with attendance controls', async ({ page }, testInfo) => {

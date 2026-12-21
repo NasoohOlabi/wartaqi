@@ -58,6 +58,7 @@ import {
   returnToParent,
   setQuery,
   setTableQuery,
+  today,
   useAttendanceSortPreference,
   useRosterSearch,
   useCoursePreference,
@@ -1013,6 +1014,7 @@ function Notebook({
         )}
         {query.view === 'student' && (
           <StudentDetails
+            key={query.student}
             student={ledger.roster.find((student) => student.studentId === query.student)}
             projectedNotes={baseProjection.notes}
             allAttendance={overviewAttendance}
@@ -1179,14 +1181,7 @@ function Notebook({
                 projected={projected}
                 effectiveMarks={sessionAttendance}
                 disabled={disabled}
-                saveError={
-                  ledger.error || ledger.storageBlocked
-                    ? errorMessage(ledger.error || ledger.storageBlocked)
-                    : ''
-                }
                 date={query.date}
-                save={ledger.save}
-                canCorrect={administrator && !ledger.offline}
                 onOpenStudent={openStudent}
               />
             )}
@@ -1319,7 +1314,7 @@ function StudentDetails({
   const [editing, setEditing] = useState(false)
   const [note, setNote] = useState('')
   const [tags, setTags] = useState('')
-  const [addingNote, setAddingNote] = useState(false)
+  const [noteEditor, setNoteEditor] = useState<{ date: string; inOverview: boolean } | null>(null)
   const [saving, setSaving] = useState(false)
   const memberships = enrollments.filter((entry) => entry.studentId === student?.studentId)
   const courseMembership = memberships.find((entry) => entry.courseId === courseId)
@@ -1370,7 +1365,7 @@ function StudentDetails({
   for (const { value } of detailRecords) counts[value.status]++
   const sessionRecords = detailRecords.filter(({ value }) => value.date === date)
   const notes = projectedNotes.filter(({ value }) => value.studentId === student.studentId)
-  const suggestedTags = addingNote
+  const suggestedTags = noteEditor
     ? enteredNoteTags(projectedNotes.flatMap(({ value }) => value.tags).join(', ')).sort((a, b) =>
         a.localeCompare(b, language),
       )
@@ -1387,6 +1382,88 @@ function StudentDetails({
   const editInSettings = administrator && !offline
   const editLabel = ar ? 'تعديل الطالب' : 'Edit student'
   const historyLabel = ar ? 'سجل الحضور' : 'Attendance history'
+  const noteForm = noteEditor && (
+    <form
+      className="role-editor mt-3"
+      onSubmit={async (event) => {
+        event.preventDefault()
+        if (!canWrite || saving || !note.trim()) return
+        setSaving(true)
+        if (
+          await save([
+            {
+              kind: 'note',
+              studentId: student.studentId,
+              date: noteEditor.date,
+              tags: normalizedNoteTags(tags),
+              text: note,
+            },
+          ])
+        ) {
+          setNote('')
+          setTags('')
+          setNoteEditor(null)
+        }
+        setSaving(false)
+      }}
+    >
+      <p className="muted">
+        {ar ? 'تاريخ الملاحظة' : 'Note date'}{' '}
+        <time dateTime={noteEditor.date}>{noteEditor.date}</time>
+      </p>
+      <label>
+        {t('Note')}
+        <textarea
+          autoFocus
+          required
+          maxLength={10000}
+          value={note}
+          onChange={(event) => setNote(event.target.value)}
+        />
+      </label>
+      <label>
+        {t('Tags, separated by commas')}
+        <input value={tags} onChange={(event) => setTags(event.target.value)} />
+      </label>
+      {!!suggestedTags.length && (
+        <div className="mt-2 mb-3 flex flex-wrap gap-2">
+          {suggestedTags.map((tag) => {
+            const selected = selectedTags.includes(tag)
+            return (
+              <button
+                key={tag}
+                type="button"
+                className={`${selected ? 'primary' : 'secondary'} min-w-11 max-w-full rounded-full px-3 text-sm`}
+                aria-label={ar ? `تبديل الوسم ${tag}` : `Toggle tag ${tag}`}
+                aria-pressed={selected}
+                onClick={() =>
+                  setTags(
+                    (selected
+                      ? selectedTags.filter((value) => value !== tag)
+                      : [...selectedTags, tag]
+                    ).join(', '),
+                  )
+                }
+              >
+                <bdi>{tag}</bdi>
+              </button>
+            )
+          })}
+        </div>
+      )}
+      <button className="primary" disabled={!canWrite || saving || !note.trim()}>
+        {t('Save note')}
+      </button>
+      <button
+        type="button"
+        className="secondary"
+        disabled={saving}
+        onClick={() => setNoteEditor(null)}
+      >
+        {t('Cancel')}
+      </button>
+    </form>
+  )
   return (
     <div className="student-details">
       <section className="panel student-details-overview" aria-labelledby="student-details-title">
@@ -1463,7 +1540,7 @@ function StudentDetails({
             cancel={() => setEditing(false)}
           />
         )}
-        <div className="student-detail-profile">
+        <div className="student-detail-profile @min-[62rem]:grid @min-[62rem]:grid-cols-[minmax(0,1fr)_auto] @min-[62rem]:gap-x-5">
           <div className="student-detail-top">
             <strong className="student-detail-name">
               <bdi>
@@ -1552,7 +1629,18 @@ function StudentDetails({
               )}
             </div>
           </div>
+          {canWrite && (
+            <button
+              className="primary mt-3 inline-flex min-h-11 items-center gap-2 @min-[62rem]:col-start-2 @min-[62rem]:row-span-2 @min-[62rem]:row-start-1 @min-[62rem]:mt-0 @min-[62rem]:self-center"
+              disabled={saving}
+              onClick={() => setNoteEditor({ date: today(), inOverview: true })}
+            >
+              <StickyNote className="shrink-0" size={18} aria-hidden="true" />
+              {ar ? 'إضافة ملاحظة لليوم' : 'Add a note for today'}
+            </button>
+          )}
         </div>
+        {noteEditor?.inOverview && noteForm}
       </section>
       <div className="student-details-activity">
         <section
@@ -1695,85 +1783,15 @@ function StudentDetails({
             {canWrite && (
               <button
                 className="secondary inline-flex min-h-11 items-center gap-2"
-                onClick={() => setAddingNote(true)}
+                disabled={saving}
+                onClick={() => setNoteEditor({ date, inOverview: false })}
               >
                 <StickyNote className="shrink-0" size={18} aria-hidden="true" />
                 {t('Add note')}
               </button>
             )}
           </header>
-          {addingNote && (
-            <form
-              className="role-editor"
-              onSubmit={async (event) => {
-                event.preventDefault()
-                if (!canWrite || saving || !note.trim()) return
-                setSaving(true)
-                if (
-                  await save([
-                    {
-                      kind: 'note',
-                      studentId: student.studentId,
-                      date,
-                      tags: normalizedNoteTags(tags),
-                      text: note,
-                    },
-                  ])
-                ) {
-                  setNote('')
-                  setTags('')
-                  setAddingNote(false)
-                }
-                setSaving(false)
-              }}
-            >
-              <label>
-                {t('Note')}
-                <textarea
-                  required
-                  maxLength={10000}
-                  value={note}
-                  onChange={(event) => setNote(event.target.value)}
-                />
-              </label>
-              <label>
-                {t('Tags, separated by commas')}
-                <input value={tags} onChange={(event) => setTags(event.target.value)} />
-              </label>
-              {!!suggestedTags.length && (
-                <div className="mt-2 mb-3 flex flex-wrap gap-2">
-                  {suggestedTags.map((tag) => {
-                    const selected = selectedTags.includes(tag)
-                    return (
-                      <button
-                        key={tag}
-                        type="button"
-                        className={`${selected ? 'primary' : 'secondary'} min-w-11 max-w-full rounded-full px-3 text-sm`}
-                        aria-label={ar ? `تبديل الوسم ${tag}` : `Toggle tag ${tag}`}
-                        aria-pressed={selected}
-                        onClick={() =>
-                          setTags(
-                            (selected
-                              ? selectedTags.filter((value) => value !== tag)
-                              : [...selectedTags, tag]
-                            ).join(', '),
-                          )
-                        }
-                      >
-                        <bdi>{tag}</bdi>
-                      </button>
-                    )
-                  })}
-                </div>
-              )}
-              <button className="primary" disabled={!canWrite || saving || !note.trim()}>
-                {t('Save note')}
-              </button>
-              <button type="button" className="secondary" onClick={() => setAddingNote(false)}>
-                {t('Cancel')}
-              </button>
-            </form>
-          )}
+          {noteEditor && !noteEditor.inOverview && noteForm}
           {notes.length ? (
             <ul className="student-detail-notes" aria-labelledby="student-notes-title">
               {notes.map(({ event, value }) => (
@@ -1796,7 +1814,9 @@ function StudentDetails({
               ))}
             </ul>
           ) : (
-            !addingNote && <p className="muted">{ar ? 'لا توجد ملاحظات' : 'No student notes'}</p>
+            (!noteEditor || noteEditor.inOverview) && (
+              <p className="muted">{ar ? 'لا توجد ملاحظات' : 'No student notes'}</p>
+            )
           )}
         </section>
         <section className="panel student-details-history">
@@ -1898,13 +1918,10 @@ function AttendanceView({
   projected,
   effectiveMarks,
   date,
-  save,
   enrollments,
   courseSelected,
   courseName,
   disabled,
-  saveError,
-  canCorrect,
   onOpenStudent,
 }: {
   userId: string
@@ -1913,10 +1930,8 @@ function AttendanceView({
   onMark: (studentId: string, status: Status | null) => Promise<boolean>
   enrollmentSearch: AttendanceEnrollmentSearchState
   confirmAttendanceDate: () => Promise<boolean>
-  canCorrect: boolean
   onOpenStudent: (studentId: string, element: HTMLElement) => void
   disabled: boolean
-  saveError: string
   courseSelected: boolean
   courseName?: string
   enrollments: import('../shared/neon').Enrollment[]
@@ -1924,7 +1939,6 @@ function AttendanceView({
   effectiveMarks: AttendanceRecord[]
   projected: Projection
   date: string
-  save: Save
 }) {
   const { t, language } = useLanguage()
   const ar = language === 'ar'
@@ -1938,9 +1952,6 @@ function AttendanceView({
     Partial<Record<string, { status: Status; filterStatus: Status | null; exiting: boolean }>>
   >({})
   const rowHolds = useRef(new Map<string, { timer: number | undefined }>())
-  const [correction, setCorrection] = useState<{ id: string; name: string } | null>(null)
-  const [reason, setReason] = useState('')
-  const correctionDialog = useRef<HTMLDialogElement>(null)
   const searchInput = useRef<HTMLInputElement>(null)
   const previousSearch = useRef(searchQuery)
   useLayoutEffect(() => {
@@ -1952,10 +1963,6 @@ function AttendanceView({
   if (rowScope.date !== date || rowScope.unmarked !== query.unmarked) {
     setRowScope({ date, unmarked: query.unmarked })
     setRetainedRows({})
-    if (rowScope.date !== date) {
-      setCorrection(null)
-      setReason('')
-    }
   }
   const current = new Map(
     projected.attendance
@@ -2086,62 +2093,6 @@ function AttendanceView({
   }))
   return (
     <section className="panel attendance-session">
-      <dialog
-        key={date}
-        ref={correctionDialog}
-        className="grade-dialog rounded-xl wrap-anywhere"
-        aria-labelledby="correct-attendance-title"
-        onClose={() => {
-          setCorrection(null)
-          setReason('')
-        }}
-      >
-        {correction && (
-          <form
-            className="grid gap-3"
-            onSubmit={async (event) => {
-              event.preventDefault()
-              if (
-                canCorrect &&
-                !disabled &&
-                (await confirmAttendanceDate()) &&
-                (await save([{ kind: 'reversal', targetId: correction.id, reason: reason.trim() }]))
-              )
-                correctionDialog.current?.close()
-            }}
-          >
-            <h2 id="correct-attendance-title" className="title">
-              {language === 'ar' ? 'تصحيح العلامة' : 'Correct this mark'} ·{' '}
-              <bdi>{correction.name}</bdi>
-            </h2>
-            <p className="muted">
-              <bdi>{courseName}</bdi> · <time dateTime={date}>{date}</time>
-            </p>
-            <label>
-              {t('Reason')}
-              <input
-                required
-                maxLength={1000}
-                value={reason}
-                onChange={(event) => setReason(event.target.value)}
-              />
-            </label>
-            {saveError && <p role="alert">{saveError}</p>}
-            <div className="flex flex-wrap gap-2">
-              <button className="primary" disabled={disabled || !canCorrect || !reason.trim()}>
-                {t('Append correction')}
-              </button>
-              <button
-                className="secondary"
-                type="button"
-                onClick={() => correctionDialog.current?.close()}
-              >
-                {t('Cancel')}
-              </button>
-            </div>
-          </form>
-        )}
-      </dialog>
       <TableToolbar
         model={candidates.length ? attendanceTable : undefined}
         registration={{
@@ -2209,23 +2160,12 @@ function AttendanceView({
               roster={roster}
               searching={searching}
               exitingRows={exitingRows}
-              canCorrect={canCorrect}
               disabled={disabled}
               onOpenStudent={(studentId, trigger) => {
                 recordChoice(studentId)
                 onOpenStudent(studentId, trigger)
               }}
               onMark={(id, status) => void markRow(id, status)}
-              onCorrect={(id) => {
-                const record = projected.attendance.find(
-                  ({ value }) => value.date === date && value.studentId === id,
-                )
-                const student = visible.find((item) => item.studentId === id)
-                if (record && student) {
-                  setCorrection({ id: record.event.id, name: studentLabel(student) })
-                  correctionDialog.current?.showModal()
-                }
-              }}
             />
           </DirectionProvider>
           {!visible.length &&

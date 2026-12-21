@@ -229,9 +229,19 @@ test('individual marks persist across student navigation and can be corrected', 
   ).toHaveAccessibleName('present')
   await expect(page.getByRole('button', { name: /Save attendance/ })).toHaveCount(0)
   await expect(page.getByText('Changes saved.')).toBeVisible()
-  await omarRow.getByRole('button', { name: 'Correct this mark: Omar', exact: true }).click()
+  const attendanceUrl = page.url()
+  await openNotebookHistory(page)
+  await clickRecordAction(
+    page
+      .locator('li')
+      .filter({ hasText: /Omar.*excused/i })
+      .first(),
+    'Undo',
+  )
   await page.getByLabel('Reason', { exact: true }).fill('Wrong student selected')
   await page.getByRole('button', { name: 'Append correction' }).click()
+  await expect(page.getByText('Correction: Wrong student selected')).toBeVisible()
+  await page.goto(attendanceUrl)
   await expect(excusedCue).toHaveCount(0)
   await expect(omarMarks.getByRole('button', { pressed: true })).toHaveAccessibleName('present')
 })

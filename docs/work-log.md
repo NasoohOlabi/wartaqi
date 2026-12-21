@@ -3623,3 +3623,7 @@ Six stress runs passed during 1,084 concurrent edit transactions. All 186 Rust t
 ## 2026-12-21 (Asia/Damascus) � Teacher colors in attendance
 
 Implemented the requested grouped roster and compact search using tinted teacher headings, a shared level and exception indicators. Cached an OKLab palette that prioritizes adjacent separation. Captured synthetic Arabic Vite screenshots for review. Verified 64 colors and contrast. Browser suite passed 498 initially with 10 skips and all six failures passed after updating keyboard expectations and rebuilding in verification mode. Local type checking required removing a duplicate identical installed Better Auth core copy. No live data or physical devices used. Held publication for design feedback.
+
+## 2026-12-21 (Asia/Damascus) � Simplify attendance actions
+
+Removed the correction pencil and reserved space from attendance rows. History retains corrections. Student information now offers a dated note for today alongside the existing session-date workflow. Updated the feature map and tested date selection, correction, search and layout. Browser run had 505 passes, 10 skips and one desktop layout failure that passed after rebuilding with the final wide layout. Synthetic browsers only, no live or physical-device checks. Local review branch.

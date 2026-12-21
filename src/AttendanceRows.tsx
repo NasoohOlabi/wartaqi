@@ -1,6 +1,6 @@
 ﻿import { Popover } from '@base-ui/react/popover'
 import { Toggle } from '@base-ui/react/toggle'
-import { Check, Pencil, TriangleAlert } from 'lucide-react'
+import { Check, TriangleAlert } from 'lucide-react'
 import { useLayoutEffect, useRef, type CSSProperties, type ReactNode } from 'react'
 import type { Status } from '../shared/ledger'
 import { teacherColors } from './teacherColors'
@@ -73,21 +73,17 @@ export function AttendanceRows({
   rows,
   roster,
   searching,
-  canCorrect,
   disabled,
   onOpenStudent,
   onMark,
-  onCorrect,
   exitingRows,
 }: {
   rows: StudentRow[]
   roster: RosterEntry[]
   searching: boolean
-  canCorrect: boolean
   disabled?: boolean
   onOpenStudent: (id: string, element: HTMLElement) => void
   onMark: (id: string, status: 'present' | null) => void
-  onCorrect: (id: string) => void
   exitingRows?: ReadonlySet<string>
 }) {
   const { t, language } = useLanguage()
@@ -96,7 +92,6 @@ export function AttendanceRows({
   const levelLabel = ar ? 'المستوى' : 'Level'
   const attendanceLabel = ar ? 'الحضور' : 'Attendance'
   const unassignedLabel = ar ? 'بلا معلّم' : 'Unassigned'
-  const correctionLabel = ar ? 'تصحيح العلامة' : 'Correct this mark'
   const teacherName = (entry: RosterEntry) =>
     entry.teacherName || (entry.teacherId ? teacherLabel : unassignedLabel)
 
@@ -211,19 +206,6 @@ export function AttendanceRows({
         <td>
           <div className="attendance-cell">
             <div className="attendance-row-controls">
-              {canCorrect && row.saved && (
-                <button
-                  type="button"
-                  className="attendance-correct-button"
-                  aria-label={`${correctionLabel}: ${row.name}`}
-                  title={correctionLabel}
-                  aria-haspopup="dialog"
-                  disabled={disabled}
-                  onClick={() => onCorrect(row.id)}
-                >
-                  <Pencil size={16} aria-hidden="true" />
-                </button>
-              )}
               <div role="group" aria-label={`${t('Attendance for')} ${row.name}`}>
                 <Toggle
                   className="attendance-present"
@@ -253,7 +235,7 @@ export function AttendanceRows({
       <table className={`attendance-table${searching ? ' attendance-table-search' : ''}`}>
         <colgroup>
           <col />
-          <col className={canCorrect ? 'attendance-marks-correctable' : 'attendance-marks'} />
+          <col className="attendance-marks" />
         </colgroup>
         <thead>
           <tr>

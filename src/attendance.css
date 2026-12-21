@@ -50,9 +50,6 @@
 .attendance-table .attendance-marks {
   width: calc(44px + 0.75rem);
 }
-.attendance-table .attendance-marks-correctable {
-  width: calc(92px + 0.75rem);
-}
 .attendance-table :is(td, th) {
   padding: 0;
 }
