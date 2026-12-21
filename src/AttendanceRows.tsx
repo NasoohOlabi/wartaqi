@@ -1,7 +1,7 @@
 ﻿import { Popover } from '@base-ui/react/popover'
 import { Toggle } from '@base-ui/react/toggle'
-import { Check, TriangleAlert } from 'lucide-react'
-import { useLayoutEffect, useRef, type CSSProperties, type ReactNode } from 'react'
+import { Check, ChevronDown, TriangleAlert } from 'lucide-react'
+import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import type { Status } from '../shared/ledger'
 import { teacherColors } from './teacherColors'
 import { useLanguage } from './useLanguage'
@@ -87,6 +87,7 @@ export function AttendanceRows({
   exitingRows?: ReadonlySet<string>
 }) {
   const { t, language } = useLanguage()
+  const [collapsedTeachers, setCollapsedTeachers] = useState<ReadonlySet<string>>(() => new Set())
   const ar = language === 'ar'
   const teacherLabel = ar ? 'المعلّم' : 'Teacher'
   const levelLabel = ar ? 'المستوى' : 'Level'
@@ -252,6 +253,12 @@ export function AttendanceRows({
         ) : (
           [...groups].map(([key, students]) => {
             const teacher = students[0]
+            const name = teacherName(teacher)
+            const expanded = !collapsedTeachers.has(key)
+            const collapseLabel = ar ? 'طيّ المجموعة' : 'Collapse group'
+            const expandLabel = ar ? 'توسيع المجموعة' : 'Expand group'
+            const action = expanded ? collapseLabel : expandLabel
+            const label = `${action}: ${name}`
             const ranked = [...(levels.get(key) ?? [])].sort((a, b) => b[1] - a[1])
             const [leading, runnerUp] = ranked
             const usualLevel = leading && leading[1] !== runnerUp?.[1] ? leading[0] : undefined
@@ -259,20 +266,36 @@ export function AttendanceRows({
               <tbody key={key} style={colorStyle(teacher.teacherId)}>
                 <tr className="attendance-teacher-heading">
                   <th scope="rowgroup" colSpan={2}>
-                    <div className="attendance-teacher-heading-content">
-                      <bdi>{teacherName(teacher)}</bdi>
+                    <button
+                      type="button"
+                      className="attendance-teacher-heading-content"
+                      aria-expanded={expanded}
+                      aria-label={usualLevel ? `${label}, ${levelLabel}: ${usualLevel}` : label}
+                      title={label}
+                      onClick={() =>
+                        setCollapsedTeachers((previous) => {
+                          const next = new Set(previous)
+                          if (next.has(key)) next.delete(key)
+                          else next.add(key)
+                          return next
+                        })
+                      }
+                    >
+                      <bdi>{name}</bdi>
                       {usualLevel && (
                         <span className="attendance-group-level">
                           <span className="sr-only">{levelLabel}: </span>
                           <bdi>{usualLevel}</bdi>
                         </span>
                       )}
-                    </div>
+                      <ChevronDown size={16} aria-hidden="true" />
+                    </button>
                   </th>
                 </tr>
-                {students.map((row) =>
-                  renderRow(row, ranked.length > 1 && row.level !== usualLevel),
-                )}
+                {expanded &&
+                  students.map((row) =>
+                    renderRow(row, ranked.length > 1 && row.level !== usualLevel),
+                  )}
               </tbody>
             )
           })

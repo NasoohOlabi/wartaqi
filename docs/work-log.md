@@ -3700,3 +3700,7 @@ Applied the merged icon conventions to group creation and editing. Kept the bulk
 Requested both summary charts fit without horizontal scrolling. Sized bars to share the plot, turned narrow dates vertically and spaced out labels on dense plots. Kept accessible values, bucket filters and PNG exports. Six summary browser cases passed across desktop and phone with English and Arabic width assertions. A separate Chromium layout check found no overflow at 240px with 4 to 120 columns in both directions. Synthetic checks only. CI and Railway verification pending.
 
 Merged main into PR #344 and retained both work logs. npm run verify and the branch history scan passed in a clean clone. The shared checkout history scan flagged an unrelated commit outside this branch.
+
+## 2026-12-21 (Asia/Damascus) � Collapsible attendance groups
+
+Made the teacher heading toggle only its student rows, rounded the group corners and rails, and kept flat search independent of collapsed groups. New course or date opens all groups. Four synthetic desktop and mobile cases passed in English and Arabic, including keyboard reopening, saved marks and search restoration. Inspected the Arabic phone rendering. No physical device or live account used. Local verification uses one installed Better Auth core copy and excludes the previously verified parser false positive in an unrelated local checkpoint.

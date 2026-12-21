@@ -40,12 +40,17 @@
   --attendance-roster-divider: #e4ebec;
   --attendance-warning-ink: #8a4c10;
   --attendance-warning-tint: #fff3d6;
+  --attendance-group-radius: 0.875rem;
+  --attendance-rail-offset: 4px;
 
   width: 100%;
   table-layout: fixed;
   border-collapse: separate;
   border-spacing: 0;
   text-align: start;
+}
+.attendance-table:dir(rtl) {
+  --attendance-rail-offset: -4px;
 }
 .attendance-table .attendance-marks {
   width: calc(44px + 0.75rem);
@@ -54,36 +59,82 @@
   padding: 0;
 }
 .attendance-table tbody td {
-  border-block-end: 1px solid var(--attendance-roster-divider);
+  --attendance-row-divider: inset 0 -1px var(--attendance-roster-divider);
+
   background: var(--attendance-row-surface);
+  box-shadow: var(--attendance-row-divider);
+}
+.attendance-table tbody tr:last-child td {
+  --attendance-row-divider: inset 0 0 transparent;
 }
 .attendance-table tbody td:first-child,
-.attendance-teacher-heading th {
-  border-inline-start: 4px solid var(--attendance-teacher-ink);
+.attendance-teacher-heading-content {
+  --attendance-rail: inset var(--attendance-rail-offset) 0 var(--attendance-teacher-ink);
 }
 .attendance-table tbody td:first-child {
-  padding-inline-start: 0.5rem;
+  padding-inline-start: calc(0.5rem + 4px);
+  box-shadow: var(--attendance-rail), var(--attendance-row-divider);
 }
 .attendance-table tbody td:last-child {
   padding-inline-end: 0.5rem;
 }
+.attendance-table tbody tr:last-child td:first-child {
+  border-end-start-radius: var(--attendance-group-radius);
+}
+.attendance-table tbody tr:last-child td:last-child {
+  border-end-end-radius: var(--attendance-group-radius);
+}
+.attendance-table-search tbody tr:first-child td:first-child {
+  border-start-start-radius: var(--attendance-group-radius);
+}
+.attendance-table-search tbody tr:first-child td:last-child {
+  border-start-end-radius: var(--attendance-group-radius);
+}
 .attendance-teacher-heading th {
-  padding: 0.25rem 0.5rem;
-  background: var(--attendance-teacher-tint);
   color: var(--attendance-teacher-text, var(--attendance-teacher-ink));
   text-align: start;
   font-size: 0.875rem;
   font-weight: 700;
 }
 .attendance-table tbody + tbody .attendance-teacher-heading th {
-  border-block-start: 0.375rem solid var(--attendance-row-surface);
+  padding-block-start: 0.375rem;
 }
 .attendance-teacher-heading-content {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, auto) auto 1fr;
   align-items: center;
-  flex-wrap: wrap;
+  justify-items: start;
   gap: 0.375rem;
+  inline-size: 100%;
+  min-block-size: 44px;
+  padding: 0.25rem 0.5rem;
+  padding-inline-start: calc(0.5rem + 4px);
+  border-start-start-radius: var(--attendance-group-radius);
+  border-start-end-radius: var(--attendance-group-radius);
+  background: var(--attendance-teacher-tint);
+  box-shadow: var(--attendance-rail);
+  color: inherit;
+  font: inherit;
+  text-align: start;
   overflow-wrap: anywhere;
+}
+.attendance-teacher-heading:only-child .attendance-teacher-heading-content {
+  border-end-start-radius: var(--attendance-group-radius);
+  border-end-end-radius: var(--attendance-group-radius);
+}
+.attendance-teacher-heading-content:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -4px;
+}
+.attendance-teacher-heading-content > svg {
+  grid-column: -2 / -1;
+  justify-self: end;
+}
+.attendance-teacher-heading-content[aria-expanded='false'] > svg {
+  transform: rotate(-90deg);
+}
+.attendance-teacher-heading-content:dir(rtl)[aria-expanded='false'] > svg {
+  transform: rotate(90deg);
 }
 .attendance-group-level {
   min-inline-size: 1.5rem;
@@ -174,11 +225,14 @@
 :root[data-theme='dark'] .attendance-table :is(tr, tbody) {
   --attendance-teacher-text: color-mix(in srgb, var(--attendance-teacher-ink) 35%, white);
 }
-:root[data-theme='dark'] .attendance-teacher-heading th {
+:root[data-theme='dark'] .attendance-teacher-heading-content {
   background: color-mix(in srgb, var(--attendance-teacher-tint) 14%, var(--dark-card));
 }
 
 @media (prefers-reduced-motion: no-preference) {
+  .attendance-teacher-heading-content > svg {
+    transition: transform 160ms ease;
+  }
   .attendance-table .attendance-cell {
     display: grid;
     grid-template-rows: 1fr;
