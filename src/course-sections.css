@@ -73,8 +73,13 @@
 
 .course-mobile-roster {
   display: grid;
-  gap: 0.5rem;
   min-width: 0;
+}
+
+.course-mobile-roster:not(:empty) {
+  overflow: clip;
+  border: 1px solid var(--dark-border, #dce9e8);
+  border-radius: 0.75rem;
 }
 
 .course-mobile-summary {

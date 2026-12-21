@@ -3720,3 +3720,7 @@ Merged b484b55 to resolve the shared work-log conflict. Preserved both entries a
 ### 2026-12-21 Asia/Damascus — Mobile course roster
 
 Implemented the requested chevron accordion, physical right swipe to enroll, selectable left action and opening tutorial. Kept desktop tables and accessible course controls. Recorded an Arabic walkthrough with synthetic data for review before PR creation. With pinned Bun 1.3.0, npm run verify passed on a clean copy of the changes. The UI suite passed 513 tests and skipped 10. Its one mobile enrollment failure passed on rerun after replacing the immediate checkbox assertion with a tap and a wait for saved state. Focused gesture and enrollment tests passed. No physical device or live provider checks. PR and deployment held for video review.
+
+### 2026-12-21 Asia/Damascus — Continuous mobile roster
+
+Removed the requested spacing between student rows. The list shares one outline with a single divider between students. Added an edge alignment assertion. Nine focused browser tests passed, with the mobile gesture case skipped on desktop. Recorded the Arabic layout with synthetic data on an emulated phone. No live checks or PR.

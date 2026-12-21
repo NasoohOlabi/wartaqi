@@ -1,21 +1,17 @@
 .course-swipe-row {
   min-inline-size: 0;
-  border: 1px solid var(--dark-border, #dce9e8);
-  border-radius: 0.75rem;
   background: var(--dark-card, white);
   color: var(--dark-text, #164e56);
+}
+
+.course-swipe-row + .course-swipe-row {
+  border-block-start: 1px solid var(--dark-border, #dce9e8);
 }
 
 .course-swipe-track {
   position: relative;
   overflow: clip;
-  border-radius: inherit;
   background: var(--dark-card, white);
-}
-
-.course-swipe-row:has(.course-swipe-header[aria-expanded='true']) .course-swipe-track {
-  border-end-start-radius: 0;
-  border-end-end-radius: 0;
 }
 
 .course-swipe-header {
