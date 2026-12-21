@@ -3666,3 +3666,9 @@ Removed the correction pencil and reserved space from attendance rows. History r
 ## 2026-12-21 (Asia/Damascus) � Publish attendance changes
 
 Owner requested push and deployment. Integrated main through 0494e81, retained both work logs, removed obsolete column styles and updated the offline coverage inventory for grouped attendance and today's note. Prior focused browser checks passed. Release verification and Railway deployment tracked with the PR.
+
+## 2026-12-21 (Asia/Damascus) — Group attendance images
+
+The owner requested named attendance images, editable groups, and a visible bulk download without progress bars. Charts now opens on one named register. Staff can group by teacher or level, move selections, edit titles, hide names per group, share a PNG or download all populated groups together. Group edits last while this chart workspace is open and do not change course data.
+
+Verification passed locally with npm run verify and six focused desktop and phone browser cases, including Arabic at 320px, course scope, teacher and level groups, privacy, bulk moves, matching PNG and ZIP bytes and simulated sharing. Shortened English column headings after the visual check. The release suite runs in a clean clone because an unrelated local checkpoint contains PEM delimiter strings flagged by the history scanner. No physical share target, live data or deployment verified at commit time.

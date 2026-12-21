@@ -64,6 +64,8 @@ async function openSummary(
     { id: enrollInactive, courseId: courseA, studentId: secondId, active: false },
   ].map((entry) => ({
     ...entry,
+    teacherId: entry.id === enrollA ? teacherId : null,
+    teacherName: entry.id === enrollA ? 'Course teacher' : null,
     level: '',
     practical: null,
     theory: null,
@@ -141,7 +143,12 @@ async function openSummary(
         group: 'A',
         active: true,
       })
-      enrollments.push({ ...enrollments[0], id: `41000000-0000-4000-8000-${suffix}`, studentId })
+      enrollments.push({
+        ...enrollments[0],
+        level: 'Advanced',
+        id: `41000000-0000-4000-8000-${suffix}`,
+        studentId,
+      })
       if (i <= 5) {
         for (let day = 1; day <= 4; day++) {
           events.push(
@@ -180,11 +187,17 @@ async function openSummary(
       },
     }),
   )
+  let firstNotebook = true
   await page.route('**/api/**', (route) => {
     const url = new URL(route.request().url())
     if (url.pathname.startsWith('/api/auth/')) return route.fallback()
     if (url.pathname === '/api/me') return route.fulfill({ json: { account: teacher } })
-    if (tab === 'charts' && url.pathname === '/api/notebook') {
+    if (
+      tab === 'charts' &&
+      url.pathname === '/api/notebook' &&
+      (firstNotebook || url.searchParams.has('focusView'))
+    ) {
+      firstNotebook = false
       expect(url.searchParams.get('focusView')).toBe('summary')
       expect(url.searchParams.get('focusCourse')).toBe(courseA)
       return route.fulfill({
@@ -329,6 +342,20 @@ test('a direct Charts link uses the focused all-date attendance summary', async 
   await expect(data).toContainText('2/3')
   await expect(data).toContainText('0/1')
   await expect(page.getByRole('link', { name: 'Download chart 1 as PNG' })).toBeVisible()
+  await page.getByRole('button', { name: 'Group by teacher' }).click()
+  const group = page.getByRole('combobox', { name: 'Group', exact: true })
+  await expect(group.locator('option')).toHaveCount(2)
+  await expect(group).toContainText('Course teacher')
+  await expect(group).toContainText('Unassigned')
+  await expect(data.getByRole('listitem')).toHaveCount(1)
+  await page.getByRole('button', { name: 'Edit group' }).click()
+  await page.getByLabel('Group name', { exact: true }).fill('Morning')
+  await page.getByLabel('Chart title').fill('Monday attendance')
+  await page.getByLabel('Show student names').uncheck()
+  await expect(data).not.toContainText(/Synthetic Student|Former Student/)
+  await expect(data).toContainText('Student 1')
+  await group.selectOption({ index: 1 })
+  await expect(data).toContainText(/Synthetic Student|Former Student/)
 })
 
 test('read-only teacher opens all attendance charts and downloads or shares any image', async ({
@@ -361,22 +388,19 @@ test('read-only teacher opens all attendance charts and downloads or shares any 
   await expect(page).toHaveURL(new RegExp(`tab=charts.*course=${courseA}`))
   const charts = page.getByRole('img', { name: /Attendance chart/i })
   const data = page.getByRole('list', { name: 'Chart data' })
-  await expect(charts).toHaveCount(4)
-  await expect(data).toHaveCount(4)
-  await expect(data.first()).toContainText('42.9%')
-  await expect(data.first()).toContainText('2/7')
-  await expect(data.first()).toContainText('0/1')
-  await expect(data.last()).toContainText('Student 24')
-  await expect(data.last()).toContainText('0/7')
-  for (const list of await data.all())
-    await expect(list).not.toContainText(/Former Student|Synthetic Student|Peer \d+/)
-  await expect(page.getByLabel('Highlight one student by name')).toHaveCount(0)
-  await expect(page.getByRole('checkbox', { name: 'Show all names' })).toHaveCount(0)
+  await expect(charts).toHaveCount(1)
+  await expect(data.getByRole('listitem')).toHaveCount(24)
+  for (const value of ['42.9%', '2/7', '0/1', '0/7', 'Synthetic Student', 'Peer 24'])
+    await expect(data).toContainText(value)
   await page.reload()
   await expect(chartsTab).toHaveAttribute('aria-current', 'page')
-  await expect(charts).toHaveCount(4)
-  const downloadLinks = page.getByRole('link', { name: /Download chart \d+ as PNG/ })
-  await expect(downloadLinks).toHaveCount(4)
+  await page.getByRole('button', { name: 'Group by level' }).click()
+  const group = page.getByRole('combobox', { name: 'Group', exact: true })
+  await expect(group.locator('option')).toHaveCount(2)
+  await group.selectOption({ index: 1 })
+  await expect(charts).toHaveCount(1)
+  const downloadLinks = page.getByRole('link', { name: 'Download chart 2 as PNG' })
+  await expect(downloadLinks).toHaveCount(1)
   for (const link of await downloadLinks.all()) {
     const box = await link.boundingBox()
     expect(box?.width).toBeGreaterThanOrEqual(44)
@@ -387,7 +411,7 @@ test('read-only teacher opens all attendance charts and downloads or shares any 
     fullPage: true,
   })
   const downloadEvent = page.waitForEvent('download')
-  await page.getByRole('link', { name: 'Download chart 4 as PNG' }).click()
+  await page.getByRole('link', { name: 'Download chart 2 as PNG' }).click()
   const download = await downloadEvent
   expect(download.suggestedFilename()).toMatch(/\.png$/)
   const path = `.artifacts/verification/group-attendance-${testInfo.project.name}.png`
@@ -406,11 +430,11 @@ test('read-only teacher opens all attendance charts and downloads or shares any 
   const archivePath = await archive.path()
   if (!archivePath) throw new Error('Missing ZIP download')
   const images = Object.values(unzipSync(await readFile(archivePath)))
-  expect(images).toHaveLength(4)
-  expect(Buffer.from(images[3]).equals(png)).toBe(true)
+  expect(images).toHaveLength(2)
+  expect(Buffer.from(images[1]).equals(png)).toBe(true)
   for (const image of images)
     expect(Buffer.from(image.subarray(0, 8)).toString('hex')).toBe('89504e470d0a1a0a')
-  const share = page.getByRole('button', { name: 'Share chart 4' })
+  const share = page.getByRole('button', { name: 'Share chart 2' })
   await share.click()
   await expect(page.locator('body')).toHaveAttribute(
     'data-shared-image',
@@ -421,5 +445,14 @@ test('read-only teacher opens all attendance charts and downloads or shares any 
   })
   await share.click()
   await expect(page.getByRole('alert')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Add group' }).click()
+  await page.getByLabel('Group name', { exact: true }).fill('Evening')
+  await page.getByRole('button', { name: 'Move students', exact: true }).click()
+  await page.getByRole('checkbox', { name: 'Peer 03' }).check()
+  await page.getByRole('checkbox', { name: 'Peer 04' }).check()
+  await page.getByRole('button', { name: 'Move selected students' }).click()
+  await expect(data.getByRole('listitem')).toHaveCount(2)
+  await expect(data).toContainText('Peer 03')
+  await expect(data).toContainText('Peer 04')
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
 })
