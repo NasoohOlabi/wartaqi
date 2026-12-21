@@ -3655,6 +3655,18 @@ The verify gate passed with 200 tests and 27 skips after deduplicating identical
 
 Resolved the course verification guide and work log conflicts. Kept the Edit and Groups path and the legacy enrollment regression case. Updated course navigation instructions. Offline coverage passed. The merged course, export and Settings browser tests passed 67 cases with one skip using synthetic data on desktop and phone. No live provider changes were made.
 
+## 2026-12-21 (Asia/Damascus) � Teacher colors in attendance
+
+Implemented the requested grouped roster and compact search using tinted teacher headings, a shared level and exception indicators. Cached an OKLab palette that prioritizes adjacent separation. Captured synthetic Arabic Vite screenshots for review. Verified 64 colors and contrast. Browser suite passed 498 initially with 10 skips and all six failures passed after updating keyboard expectations and rebuilding in verification mode. Local type checking required removing a duplicate identical installed Better Auth core copy. No live data or physical devices used. Held publication for design feedback.
+
+## 2026-12-21 (Asia/Damascus) � Simplify attendance actions
+
+Removed the correction pencil and reserved space from attendance rows. History retains corrections. Student information now offers a dated note for today alongside the existing session-date workflow. Updated the feature map and tested date selection, correction, search and layout. Browser run had 505 passes, 10 skips and one desktop layout failure that passed after rebuilding with the final wide layout. Synthetic browsers only, no live or physical-device checks. Local review branch.
+
+## 2026-12-21 (Asia/Damascus) � Publish attendance changes
+
+Owner requested push and deployment. Integrated main through 0494e81, retained both work logs, removed obsolete column styles and updated the offline coverage inventory for grouped attendance and today's note. Prior focused browser checks passed. Release verification and Railway deployment tracked with the PR.
+
 ## 2026-12-21 12:55 Asia/Damascus — Icon-only course editing
 
 The owner requested a pencil without visible Edit text. Course rows now use the shared icon button with a localized tooltip and accessible name. Clarified the familiar-action rule and added a regression check for the pencil and empty button text.
@@ -3666,3 +3678,5 @@ All four synthetic English and Arabic editor cases passed on desktop and emulate
 The owner requested a retrospective and durable guidance. Consolidation dropped the existing pencil. The briefs omitted its appearance and the role/name test accepted visible text. The action rule now covers delegation and review. Course Add, course Edit and student Edit share an icon-only browser assertion.
 
 Seven focused checks passed with one platform skip. A synthetic button with a pencil plus visible Edit text failed the assertion as intended. No runtime change in this follow-up.
+
+2026-12-21 13:17 Asia/Damascus — Resolved the PR #343 work-log conflict with #342, preserving both histories. Seven synthetic course and student icon cases passed with one platform skip. Live edits remain untested.

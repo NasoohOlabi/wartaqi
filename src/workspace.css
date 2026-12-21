@@ -566,12 +566,6 @@
     align-content: center;
   }
 }
-.roster-attendance-column {
-  width: 7rem;
-}
-.roster-attendance-correction-column {
-  width: calc(92px + 1.6rem);
-}
 .attendance-row-controls {
   display: flex;
   align-items: center;
@@ -594,9 +588,6 @@
   border: 1px solid var(--attendance-divider);
   border-radius: 50%;
   background: var(--attendance-track);
-}
-.attendance-correct-button:hover:not(:disabled) {
-  background: #0000000d;
 }
 .attendance-excused-cue,
 .attendance-absent-cue {
@@ -628,9 +619,6 @@
 }
 :root[data-theme='dark'] .attendance-row-controls button:focus-visible {
   outline-color: var(--dark-accent);
-}
-:root[data-theme='dark'] .attendance-correct-button:hover:not(:disabled) {
-  background: var(--dark-active);
 }
 .roster-table th:not(:first-child),
 .roster-table td:not(:first-child) {
@@ -1450,145 +1438,6 @@ button.student-calendar-day {
   overflow-wrap: anywhere;
 }
 
-.attendance-teacher-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.15rem;
-  padding: 0.15rem 0.3rem;
-  border-radius: 0.3rem;
-  color: #205692;
-  background: #e4edfa;
-  font-size: 0.75rem;
-  font-weight: 700;
-}
-.attendance-teacher-badge bdi {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-.attendance-teacher-1 {
-  color: #17654e;
-  background: #e0f2e8;
-}
-.attendance-teacher-2 {
-  color: #8b4520;
-  background: #fbe9db;
-}
-.attendance-teacher-3 {
-  color: #713f89;
-  background: #f0e5f6;
-}
-.attendance-teacher-4 {
-  color: #8b374d;
-  background: #fae4e9;
-}
-.attendance-teacher-5 {
-  color: #52611d;
-  background: #edf2dc;
-}
-.attendance-teacher-none {
-  color: #536368;
-  background: #e9eeee;
-}
-.attendance-mobile-badge,
-.attendance-teacher-positioner {
-  display: none;
-}
-@media (max-width: 64rem) {
-  .attendance-teacher-positioner:not([data-anchor-hidden]) {
-    display: block;
-    z-index: 45;
-  }
-  .attendance-table.mobile-record-table tbody tr {
-    grid-template-columns: minmax(0, 1fr) 44px;
-    gap: 0.25rem;
-    align-items: center;
-    padding: 0.15rem;
-  }
-  .attendance-table.mobile-record-table:has(.roster-attendance-correction-column) tbody tr {
-    grid-template-columns: minmax(0, 1fr) 92px;
-  }
-  .attendance-table.mobile-record-table tbody td::before {
-    display: none;
-  }
-  .attendance-table.mobile-record-table tbody td:first-child {
-    grid-column: 1;
-  }
-  .attendance-table.mobile-record-table tbody td:nth-child(2),
-  .attendance-table.mobile-record-table tbody td:nth-child(3) {
-    display: none;
-  }
-  .role-table.attendance-table.mobile-record-table tbody td:last-child {
-    grid-column: 2;
-  }
-  .attendance-table .attendance-cell {
-    min-width: 0;
-  }
-  .attendance-table .record-title {
-    container-type: inline-size;
-  }
-  .attendance-table .record-title .attendance-cell {
-    display: flex;
-    align-items: center;
-    gap: 0.2rem;
-  }
-  .attendance-table .record-title .attendance-cell > div {
-    min-width: 0;
-    flex: 1;
-  }
-  .attendance-table .student-name-link {
-    white-space: normal;
-    overflow-wrap: anywhere;
-    text-align: start;
-    font-size: 0.875rem;
-    line-height: 1.25;
-  }
-  .attendance-mobile-badge {
-    display: flex;
-    flex: none;
-    align-items: center;
-    justify-content: center;
-    min-width: 44px;
-    max-width: 45%;
-  }
-  .attendance-badge-trigger {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 0.125rem;
-    min-width: 44px;
-    min-height: 44px;
-    max-width: min(100%, 7rem);
-    padding: 0;
-    border: 0;
-    background: transparent;
-    cursor: pointer;
-  }
-  .attendance-badge-trigger .attendance-teacher-badge {
-    max-width: 100%;
-  }
-  .attendance-teacher-inline {
-    display: none;
-    min-width: 0;
-    max-width: 100%;
-    overflow: hidden;
-    font-size: 0.75rem;
-    font-weight: 400;
-    line-height: 1.25;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  @container (min-width: 10rem) {
-    .attendance-teacher-inline {
-      display: block;
-    }
-    @media (width < 600px) {
-      .attendance-mobile-badge {
-        width: 45%;
-      }
-    }
-  }
-}
 @media (max-width: 700px) {
   .workspace .attendance-session {
     margin-inline: -0.625rem;
@@ -1625,23 +1474,5 @@ button.student-calendar-day {
     margin: 0;
     padding: 0;
     opacity: 0;
-  }
-}
-
-.attendance-teacher-popup {
-  max-width: min(18rem, calc(100vw - 1rem));
-  overflow-wrap: anywhere;
-  padding: 0.4rem 0.6rem;
-  border-radius: 0.35rem;
-  background: #263a40;
-  color: white;
-  font-size: 0.8rem;
-  box-shadow: 0 2px 8px #0003;
-}
-@media (min-width: 600px) and (max-width: 64rem) {
-  .attendance-badge-trigger {
-    flex-direction: row;
-    gap: 0.25rem;
-    max-width: 100%;
   }
 }
