@@ -445,16 +445,11 @@
 .course-list-table td:nth-child(3) {
   text-align: end;
 }
-.course-list-edit {
-  min-width: 44px;
-  min-height: 44px;
-  padding-inline: 0.5rem;
-}
 
 @media (max-width: 40rem) {
   .course-list-table tr {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(4rem, 25%) 4.25rem;
+    grid-template-columns: minmax(0, 1fr) minmax(4rem, 25%) 3.25rem;
   }
   .course-list-table th,
   .course-list-table td {

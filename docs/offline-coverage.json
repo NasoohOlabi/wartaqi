@@ -401,7 +401,8 @@
         "table-controls.spec.ts :: attendance shows and removes active filter chips in ar",
         "table-controls.spec.ts :: attendance shows and removes active filter chips in en",
         "table-controls.spec.ts :: table filtering preserves marks on hidden students",
-        "table-pages.spec.ts :: compact attendance shows teachers on badges and inline when space allows",
+        "table-pages.spec.ts :: attendance groups teachers and keeps color and controls in flat search in ar",
+        "table-pages.spec.ts :: attendance groups teachers and keeps color and controls in flat search in en",
         "table-pages.spec.ts :: compact roster opens by student name and sorts from its toolbar",
         "table-pages.spec.ts :: course list controls share the heading row at the opposite edge",
         "table-pages.spec.ts :: every staff table column sorts and filters without writes",
@@ -469,6 +470,7 @@
         "wrong-date.spec.ts :: main Attendance opens on the Damascus day while dated routes keep their dates",
         "wrong-date.spec.ts :: a different date is announced in full and cancellation leaves marks untouched",
         "wrong-date.spec.ts :: profile Excused and the correction form confirm the inherited session date",
+        "wrong-date.spec.ts :: student profile can save a note for Damascus today or for the selected session",
         "wrong-date.spec.ts :: date approval expires after switching course or day and after backgrounding"
       ]
     },
