@@ -255,17 +255,7 @@ export function AttendanceCharts({
                 ))}
               </select>
             </label>
-            <div
-              className={courseTeachers ? 'grid grid-cols-3 gap-1.5' : 'grid grid-cols-2 gap-1.5'}
-            >
-              <button
-                className="secondary inline-flex min-w-0 items-center justify-center gap-1 px-1 text-sm leading-tight"
-                type="button"
-                onClick={addGroup}
-              >
-                <Plus className="hidden shrink-0 min-[390px]:block" size={16} aria-hidden="true" />
-                {ar ? 'إضافة مجموعة' : 'Add group'}
-              </button>
+            <div className={courseTeachers ? 'grid grid-cols-2 gap-1.5' : 'grid gap-1.5'}>
               <button
                 className="secondary min-w-0 px-1 text-sm leading-tight"
                 type="button"
@@ -310,10 +300,21 @@ export function AttendanceCharts({
                 </div>
               </div>
             )}
-            <div className="attendance-chart-editor grid grid-cols-2 gap-x-2 border-t">
+            <div className="attendance-chart-editor flex items-center gap-1 border-t">
               <button
-                className="inline-flex items-center gap-2 rounded-md px-1 text-start text-sm font-semibold hover:underline"
+                className="icon-button size-11 shrink-0"
                 type="button"
+                onClick={addGroup}
+                aria-label={ar ? 'إضافة مجموعة' : 'Add group'}
+                title={ar ? 'إضافة مجموعة' : 'Add group'}
+              >
+                <Plus size={19} aria-hidden="true" />
+              </button>
+              <button
+                className="icon-button size-11 shrink-0"
+                type="button"
+                aria-label={ar ? 'تعديل المجموعة' : 'Edit group'}
+                title={ar ? 'تعديل المجموعة' : 'Edit group'}
                 aria-expanded={editor === 'edit'}
                 onClick={() => {
                   setRegroup(null)
@@ -321,7 +322,6 @@ export function AttendanceCharts({
                 }}
               >
                 <Pencil size={16} aria-hidden="true" />
-                {ar ? 'تعديل المجموعة' : 'Edit group'}
               </button>
               <button
                 className="inline-flex items-center gap-2 rounded-md px-1 text-start text-sm font-semibold hover:underline"

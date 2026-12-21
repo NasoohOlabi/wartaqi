@@ -3690,3 +3690,7 @@ Seven focused checks passed with one platform skip. A synthetic button with a pe
 ## 2026-12-21 (Asia/Damascus) — Chart release checks
 
 Release verification passed for 22623f9 with 513 browser cases passing and nine skipped. Integrated the course pencil change and preserved both log entries for PR #345. Railway verification remains pending.
+
+## 2026-12-21 (Asia/Damascus) - Chart action integration
+
+Applied the merged icon conventions to group creation and editing. Kept the bulk ZIP action labelled for discoverability. All six focused browser checks passed on desktop and phone, including icon and target checks. Live deployment pending.

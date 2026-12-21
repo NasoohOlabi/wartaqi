@@ -1,3 +1,4 @@
+import { expectIconOnlyAction } from './recordActions'
 import { clickAccountAction } from './profileActions'
 import { expect, test, type Page } from '@playwright/test'
 import { mkdir, readFile } from 'node:fs/promises'
@@ -348,6 +349,11 @@ test('a direct Charts link uses the focused all-date attendance summary', async 
   await expect(group).toContainText('Course teacher')
   await expect(group).toContainText('Unassigned')
   await expect(data.getByRole('listitem')).toHaveCount(1)
+  await expectIconOnlyAction(
+    page.getByRole('button', { name: 'Edit group' }),
+    'Edit group',
+    'pencil',
+  )
   await page.getByRole('button', { name: 'Edit group' }).click()
   await page.getByLabel('Group name', { exact: true }).fill('Morning')
   await page.getByLabel('Chart title').fill('Monday attendance')
@@ -445,6 +451,7 @@ test('read-only teacher opens all attendance charts and downloads or shares any 
   })
   await share.click()
   await expect(page.getByRole('alert')).toHaveCount(0)
+  await expectIconOnlyAction(page.getByRole('button', { name: 'Add group' }), 'Add group', 'plus')
   await page.getByRole('button', { name: 'Add group' }).click()
   await page.getByLabel('Group name', { exact: true }).fill('Evening')
   await page.getByRole('button', { name: 'Move students', exact: true }).click()
