@@ -68,7 +68,7 @@ Level columns follow the page language. Values align right in Arabic and left in
 
 Migration `neon/005-active-enrollments.sql` adds an active membership flag, defaulting existing enrollments to active, without deleting data. Backup versions 4 and later preserve that flag; versions 1–3 remain supported without silently hiding inactive memberships. Test against a disposable database first; synthetic tests do not verify the live provider.
 
-Administrators can manually close and reopen a course from the course list. Manual closure can proceed with incomplete grades. Closed courses remain in the management list. Notebook selectors omit them unless the course is the saved default or the course currently being viewed; a previously saved course URL can still show history and corrections, while new attendance is rejected. Reopening permits attendance again. Notes remain student-scoped.
+Administrators can manually close and reopen a course from the **Course name** tab. Manual closure can proceed with incomplete grades. Closed courses remain in the management list. Notebook selectors omit them unless the course is the saved default or the course currently being viewed; a previously saved course URL can still show history and corrections, while new attendance is rejected. Reopening permits attendance again. Notes remain student-scoped.
 
 Administrators can still edit scores and performance notes for a closed course. A grade edit leaves the course closed and does not rerun level promotion. This applies to immediate saves and grade edits replayed after reconnecting.
 
@@ -80,7 +80,7 @@ Apply `npm run db:migrate` through `neon/006-closed-courses.sql` before deployme
 
 Manage students records **Handbook received** independently for each existing enrollment. It defaults to false and survives withdrawal, re-enrollment, level and grade changes.
 
-Open a course name to manage its students. Within a course, switch between Students, Grades, and History. Course row actions appear as named icons on wide lists and in the three-dot menu on narrow lists. A right-click or long press on the course row background opens the same menu. Select an action explicitly to apply it. Scrolling cancels a long press.
+Choose **Edit** or the course name to open **Students**. Switch tabs to manage **Groups**, **Grades** or **History**. In **Course name**, enter a new name and choose **Save course**. This tab also lets you make an open course the default, close a course or reopen it.
 
 On Grades, each course has independent minimum attendance (default 70%), practical passing grade (default 80), and theory passing grade (default 80). Both saved scores must meet their own threshold and attendance must meet its threshold. Attendance is Present divided by Present + Absent + Excused. Dates with no surviving course marks are excluded. Without records, attendance is unavailable and results are pending. Corrections and legacy early/late marks follow the normal event projection. Save thresholds and each row separately. The Grades page enables Close course only after every active enrollment has both grades saved and all grade and threshold drafts are saved. Inactive memberships remain visible and do not prevent closure. Manual close/reopen on the course list remains independent of grading.
 
