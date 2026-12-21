@@ -668,6 +668,57 @@ async fn account_information_cannot_ground_student_attendance() -> Result<()> {
     Ok(())
 }
 
+#[test]
+fn enrollment_questions_are_reads_even_with_arabic_diacritics() {
+    for question in [
+        "ليان مسجّل في دورة ٦؟",
+        "هل الطالب مسجل؟",
+        "هل هي مُسَجَّلة؟",
+        "Is the student enrolled?",
+    ] {
+        assert!(!requests_write(question), "{question}");
+    }
+    assert!(requests_write("سجّل غياب الطالب المسجل"));
+}
+
+#[tokio::test]
+async fn enrollment_answer_survives_write_guard_and_followup_reloads_subject() -> Result<()> {
+    let question = "Demo Student مسجّل في Demo Course؟";
+    let answer = "نعم، الطالب مسجّل في الدورة.";
+    let mut steps = Vec::new();
+    for (lookup, details) in [("lookup1", "details1"), ("lookup2", "details2")] {
+        steps.push(vec![response_call(
+            lookup,
+            "find_students",
+            r#"{"query":"Demo"}"#,
+        )]);
+        steps.push(vec![response_call(
+            details,
+            "get_student_details",
+            &json!({"studentId":STUDENT}).to_string(),
+        )]);
+        steps.push(vec![response_text(answer)]);
+    }
+    let (agent, requests, server) = scripted_responses(steps).await?;
+    let backend = FakeBackend::new(&["find_students", "get_student_details"]);
+    let mut context = Context::default();
+    for text in [question, "هي يمكن أن تنشط؟"] {
+        let (reply, observation) = agent
+            .respond_observed(&backend, text, Language::Ar, &mut context)
+            .await?;
+        assert!(matches!(reply, Reply::Answer(value) if value == answer));
+        assert!(!observation.features.iter().any(|f| f == "write_requested"));
+        context = serde_json::from_slice(&serde_json::to_vec(&context)?)?;
+    }
+    assert!(
+        requests.lock().unwrap()[3]["input"]
+            .to_string()
+            .contains(question)
+    );
+    server.abort();
+    Ok(())
+}
+
 #[tokio::test]
 async fn student_attendance_record_is_a_read_in_both_languages() -> Result<()> {
     let backend = FakeBackend::new(&["get_my_attendance"]);

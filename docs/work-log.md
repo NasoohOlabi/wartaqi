@@ -3716,3 +3716,11 @@ Made the teacher heading toggle only its student rows, rounded the group corners
 ### 2026-12-21 Asia/Damascus — PR #347 integration
 
 Merged b484b55 to resolve the shared work-log conflict. Preserved both entries and checked the combined table tests. Six focused synthetic browser cases passed across desktop and emulated mobile for teacher toggles and the Courses header. No physical device testing.
+
+## 2026-12-21 (Asia/Damascus) — Arabic enrollment questions and feedback review
+
+Investigated missing ratings and conversational follow-ups. A read-only live preview found the matching rating pattern after the previous run. Left the two-day schedule and cursor intact. Excluded Arabic enrollment adjectives from write detection and clarified course membership and short follow-ups in the shared assistant instructions. No additional transcript storage.
+
+Both new synthetic tests failed with the old matcher. All 67 Rust agent tests and 13 collector tests passed with the fix. Provider wording remains unverified. The first npm verification reached an unrelated Better Auth type error with Bun 1.4.5. The full npm run verify passed with project Bun 1.3.0.
+
+The pre-push history scan flagged literal PEM parser delimiters in a local T3 checkpoint. Scoped the exception to that exact historical fingerprint and reran the scan.
