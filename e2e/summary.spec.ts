@@ -8,6 +8,11 @@ import { unzipSync } from 'fflate'
 test.use({ trace: 'off' })
 
 async function expectSummaryLayout(page: Page, ar: boolean, wide: boolean) {
+  const plots = page.locator('.summary-chart-area [role="region"]')
+  await expect(plots).toHaveCount(2)
+  for (const plot of await plots.all()) {
+    expect(await plot.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true)
+  }
   const sessions = await page
     .getByRole('region', { name: ar ? 'الغياب حسب الجلسة' : 'Absences by session' })
     .boundingBox()
