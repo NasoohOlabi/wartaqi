@@ -3704,3 +3704,7 @@ Merged main into PR #344 and retained both work logs. npm run verify and the bra
 ### 2026-12-21 13:06 Asia/Damascus
 
 Moved Create course into the Courses toolbar to remove its separate row. Four focused Playwright cases passed with synthetic data, including English and Arabic alignment and overflow at 320px, 400px, desktop and emulated mobile widths. Physical devices and deployment remain unchecked.
+
+### 2026-12-21 14:38 Asia/Damascus
+
+Reproduced both CI failures caused by the old separate-row expectation. The table test now checks Create, Sort and Filter against the same heading row. All 18 focused runs passed across desktop and emulated mobile, including three repeats of the homepage check per project. The intermittent mobile sign-in target failure did not reproduce locally.
