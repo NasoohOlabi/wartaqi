@@ -94,7 +94,7 @@
     },
     {
       "id": "deployment-sync.spec.ts :: a notebook keeps its URL and saved state when the first precache fails",
-      "evidence": "After an HTTP error rejects the first precache, the old shell still opens offline. Reconnection activates a distinct repaired version with the same URL and saved state. An offline reload keeps the repaired shell, preserves the last complete cache and its assets, and does not repeat the Arabic update toast."
+      "evidence": "After a failed precache, the old notebook still opens offline. Reconnection activates the repaired worker without interrupting the loaded notebook. Reloading keeps its URL and saved state and shows one Arabic update toast. A further offline reload keeps the repaired shell and preserves the last complete cache and its assets."
     },
     {
       "id": "wrong-date.spec.ts :: cancelled historical attendance stays out of the offline queue",

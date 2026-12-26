@@ -322,12 +322,6 @@ export const scenarios = [
           }
           if (mode === 'lost-reply') {
             await verify.poll(() => fault.state.firstStatus).toBe(200)
-            await open(page, changes)
-            const retry = button(page, 'Sync now')
-            await verify(retry.or(exact(page, 'No changes waiting to sync.'))).toBeVisible()
-            if (await retry.isVisible()) await retry.click()
-            await verify.poll(() => fault.state.attempts).toBeGreaterThanOrEqual(2)
-            verify(fault.state.samePayload).toBe(true)
           }
           if (mode === 'broken-socket') {
             // HTTP delivery must finish with the workspace socket still blocked.
@@ -342,6 +336,12 @@ export const scenarios = [
           }
           await beforeReconnect()
           await waitForSync(page, verify)
+          if (mode === 'lost-reply') {
+            // Opening My changes drains the queue. An automatic retry can remove
+            // Sync now between locating it and clicking it.
+            await verify.poll(() => fault.state.attempts).toBeGreaterThanOrEqual(2)
+            verify(fault.state.samePayload).toBe(true)
+          }
           const statuses = mode === 'late-reply' ? ['present', null] : ['present']
           await independent('teacher', async (reader) => {
             const response = await reader.request.get('/api/notebook', {
@@ -375,6 +375,8 @@ export const scenarios = [
     id: `student-${kind}-write`,
     role: 'teacher',
     modes,
+    // Measure the profile editor's one-second budget without competing Chromium workers.
+    runAlone: kind === 'profile',
     persist: true,
     requirement: `a ${kind} edit is durable and independently visible to authorized staff after sync`,
     flow({ open, value, independent, waitForSync, meter }) {
@@ -385,6 +387,8 @@ export const scenarios = [
         async prepare(page, verify) {
           await open(page, profile)
           await verify(heading(page, 'Student information')).toBeVisible()
+          if (kind === 'profile')
+            await verify(page.getByRole('button', { name: /^Edit (student|phone)$/ })).toBeEnabled()
         },
         async exercise(page, verify) {
           if (kind === 'note') {

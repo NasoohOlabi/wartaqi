@@ -79,6 +79,8 @@ test('a notebook keeps its URL and saved state when the first precache fails', a
   const url = `${deployment.origin}/?page=app&tab=attendance&date=2026-11-18&course=${courseId}`
   await page.goto(url)
   await controlled(page)
+  const student = page.getByText('Omar', { exact: true })
+  await expect(student).toBeVisible()
   await expect.poll(() => deployment.counts.connections).toBe(1)
   await page.evaluate(async () => {
     localStorage.setItem('deployment-fixture-pending', 'saved')
@@ -110,11 +112,32 @@ test('a notebook keeps its URL and saved state when the first precache fails', a
   await expect(page).toHaveURL(url)
   expect(deployment.counts.navigations).toBe(1)
 
+  // A loaded notebook defers automatic reloads to protect edits. Observe the
+  // replacement controller separately from loading the repaired shell.
+  await expect(student).toBeVisible()
+  await page.evaluate(() => {
+    navigator.serviceWorker.addEventListener(
+      'controllerchange',
+      () => {
+        document.documentElement.dataset.workerChanged = 'true'
+      },
+      { once: true },
+    )
+  })
   const { connections, workerRequests } = deployment.counts
   deployment.deploy()
   await context.setOffline(false)
   await expect.poll(() => deployment.counts.connections).toBeGreaterThan(connections)
   await expect.poll(() => deployment.counts.workerRequests).toBeGreaterThan(workerRequests)
+  await expect(page.locator('html')).toHaveAttribute('data-worker-changed', 'true', {
+    timeout: 15000,
+  })
+  await expect
+    .poll(() => page.evaluate(() => navigator.serviceWorker.controller?.state))
+    .toBe('activated')
+  await expect(version(page)).toHaveAttribute('content', deployment.initialVersion)
+  await expect(page).toHaveURL(url)
+  await page.reload()
   await expect(version(page)).toHaveAttribute('content', deployment.nextVersion, { timeout: 15000 })
   await expect(page.getByText('تم تحديث التطبيق', { exact: true })).toBeVisible()
   await expect(page).toHaveURL(url)
