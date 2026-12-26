@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest-runner'
-import { courseAttendance } from '../shared/courseGrading'
+import { courseAttendance, courseAttendanceRatios } from '../shared/courseGrading'
 import { effectiveAttendance } from '../shared/effectiveAttendance'
 import { makeEvent, projectEvents, type LedgerEvent } from '../shared/ledger'
 import { enrollmentSchema } from '../shared/neon'
@@ -39,6 +39,20 @@ function mark(
 
 const reverse = (event: LedgerEvent) =>
   makeEvent('Teacher', { kind: 'reversal', targetId: event.id, reason: 'Correction' })
+
+test('grade ratios follow effective attendance by enrollment, including zero and missing results', () => {
+  const other = { ...member(crypto.randomUUID()), studentId: first.studentId }
+  const events = [mark(first, 'early'), mark(first, 'excused', earlier), mark(other, 'present')]
+  const entries = [first, second, other]
+  const records = effectiveAttendance(projectEvents(events).attendance, entries, students)
+  const ratio = courseAttendanceRatios(records)
+  expect(entries.map(ratio)).toEqual([50, 0, 100])
+  expect(entries.map(ratio)).toEqual(entries.map((entry) => courseAttendance(records, entry).ratio))
+  expect(ratio(member())).toBeNull()
+  const corrected = projectEvents([...events, reverse(events[0])])
+  expect(courseAttendanceRatios(corrected.attendance)(first)).toBe(0)
+  expect(ratio(first)).toBe(50)
+})
 
 test('historical and current course dates affect ratios without creating events', () => {
   const events = [mark(first, 'early'), mark(second, 'present', earlier)]

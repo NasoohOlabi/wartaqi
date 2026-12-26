@@ -3852,3 +3852,11 @@ With the audit cleanup applied on top of `bab59e5`, `npm run verify:release` pas
 Removed unused selectors, a type alias and a label wrapper. Shared the attendance display, offline edit preparation and locking, route lists, Telegram worker credential checks, private Rust responses and repeated test setup. Retained dynamically generated selectors, compatibility behavior and the separate write payloads.
 
 The combined release run above included the database-backed two-browser sync case. The focused offline suite on the earlier base passed 50 with two database-dependent cases skipped. Rust formatting passed. The native tests and production image build run in hosted CI. Local checks do not establish live provider behavior.
+
+### 2026-12-26 22:30 Asia/Damascus — Speed up grade edits for long courses
+
+For the runtime 10× hunt, Grades now counts effective marks once per attendance snapshot and looks up each enrollment's percentage during display, sorting and filtering. Regression coverage checks inferred absences, excuses, historical marks, corrections, separate enrollments and missing results.
+
+In synthetic Chromium runs on `bab59e5e`, one Present mark per date established sessions for 480 active members. The median of seven note edits after two warm-ups, measured from input dispatch to the next animation frame, fell from 1,038.9 to 83.1 ms across 240 dates (12.5×). With 120 dates it fell from 653.3 to 96.8 ms on desktop and from 2,789.8 to 644 ms at 390px with 4× CPU slowdown, 150 ms API delay and a disconnect before editing. A 48-member, 24-date course stayed near one frame. These results cover simulated conditions and do not establish live or physical-device performance.
+
+The full single-worker browser run passed 581 cases and skipped 10. Its mobile course-preference timeout passed on an unchanged isolated retry. After updating to `a7267c9e`, all 24 focused desktop and phone cases passed. The default Bun 1.4.5 install duplicated Better Auth types. A clean frozen install with pinned Bun 1.3.0 fixed verification without changing the lockfile. `npm run verify` passed with 225 application tests, 28 skipped and 28 script tests passing. No deployment or merge requested.
