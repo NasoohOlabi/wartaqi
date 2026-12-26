@@ -15,7 +15,7 @@ integration(
     if (!url) throw new Error('Disposable database required')
     const admin = new Pool({ connectionString: url })
     const names = Array.from(
-      { length: 19 },
+      { length: 20 },
       () => `transfer_${crypto.randomUUID().replaceAll('-', '')}`,
     )
     const pools: Pool[] = []
@@ -265,6 +265,22 @@ integration(
       ])
       run('compare', files[16], urls[0], false)
       run('export', files[17], urls[0])
+      await source.query('ALTER TABLE students ADD COLUMN personal_phone text')
+      run('export', resolve(directory, 'partial-contacts.json'), urls[0], false)
+      await migrate(source, 'neon/042-student-contact-phones.sql')
+      await migrate(source, 'neon/042-student-contact-phones.sql')
+      run('compare', files[17], urls[0])
+      // Change only a field that the old backup cannot see, without also changing its edit version.
+      await source.query('ALTER TABLE students DISABLE TRIGGER wartaq_edit_version')
+      await source.query("UPDATE students SET other_phone_label = 'Home' WHERE id = $1", [student])
+      await source.query('ALTER TABLE students ENABLE TRIGGER wartaq_edit_version')
+      run('compare', files[17], urls[0], false)
+      await source.query(
+        `UPDATE students SET personal_phone = '01001', father_phone = '01002',
+         mother_phone = '01003', other_phone = '01004' WHERE id = $1`,
+        [student],
+      )
+      run('export', files[18], urls[0])
       for (let index = 0; index < targets.length; index++) {
         await migrate(targets[index], 'neon/003-courses.sql')
         await migrate(targets[index], 'neon/004-student-names.sql')
@@ -317,6 +333,8 @@ integration(
         if (index >= 17) {
           run('import', files[index], urls[index + 1], false)
           await migrate(targets[index], 'neon/038-student-father-name.sql')
+          if (index === 18) run('import', files[index], urls[index + 1], false)
+          await migrate(targets[index], 'neon/042-student-contact-phones.sql')
         }
         run('import', files[index], urls[index + 1])
         run('compare', files[index], urls[index + 1])
@@ -329,7 +347,23 @@ integration(
                 .version,
           ),
         ),
-      ).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18])
+      ).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19])
+      expect(
+        (
+          await targets[18].query(
+            'SELECT personal_phone, father_phone, mother_phone, other_phone, other_phone_label FROM students WHERE id = $1',
+            [student],
+          )
+        ).rows,
+      ).toEqual([
+        {
+          personal_phone: '01001',
+          father_phone: '01002',
+          mother_phone: '01003',
+          other_phone: '01004',
+          other_phone_label: 'Home',
+        },
+      ])
       expect(
         (await targets[17].query('SELECT father_name FROM students WHERE id = $1', [student])).rows,
       ).toEqual([{ father_name: 'Synthetic father' }])
@@ -466,5 +500,6 @@ integration(
       await rm(directory, { recursive: true, force: true })
     }
   },
-  120000,
+  // Each legacy version starts several CLI processes, which is slower on Windows.
+  process.platform === 'win32' ? 300_000 : 120_000,
 )

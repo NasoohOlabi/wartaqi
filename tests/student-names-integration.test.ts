@@ -74,6 +74,7 @@ integration(title, { timeout: 30_000 }, async () => {
       'neon/026-temporary-password.sql',
       'neon/029-roster-accounts.sql',
       'neon/038-student-father-name.sql',
+      'neon/042-student-contact-phones.sql',
     ])
       await pool.query(await readFile(file, 'utf8'))
     const handler = createHandler(pool, async () => admin, ['https://app.example'])
@@ -103,8 +104,10 @@ integration(title, { timeout: 30_000 }, async () => {
       (await call({ ...fields, firstName: 'First', lastName: '', name: 'Other' })).status,
     ).toBe(400)
     expect((await call({ ...fields, firstName: 'x'.repeat(200), lastName: 'y' })).status).toBe(400)
+    const contact = { otherPhone: '01004', otherPhoneLabel: 'Sister' }
     expect(
-      (await call({ ...fields, firstName: '  First Middle ', lastName: ' Last  ' })).status,
+      (await call({ ...fields, firstName: '  First Middle ', lastName: ' Last  ', ...contact }))
+        .status,
     ).toBe(200)
     expect(
       (
@@ -170,7 +173,7 @@ integration(title, { timeout: 30_000 }, async () => {
     ).toBe(0)
     const backup = z
       .object({
-        version: z.literal(18),
+        version: z.literal(19),
         tables: z.array(
           z.object({
             name: z.string(),
@@ -183,7 +186,13 @@ integration(title, { timeout: 30_000 }, async () => {
       backup.tables
         .find((table) => table.name === 'public.students')
         ?.rows.find((row) => row.id === student),
-    ).toMatchObject({ first_name: 'First Middle', last_name: 'Last', teacher_id: null })
+    ).toMatchObject({
+      first_name: 'First Middle',
+      last_name: 'Last',
+      teacher_id: null,
+      other_phone: contact.otherPhone,
+      other_phone_label: contact.otherPhoneLabel,
+    })
     expect((await call({ ...fields, firstName: 'First Middle', lastName: 'Last' })).status).toBe(
       200,
     )
@@ -250,6 +259,7 @@ integration(title, { timeout: 30_000 }, async () => {
       firstName: 'Replacement Legacy Name',
       lastName: '',
       whatsapp: profile.whatsapp,
+      ...contact,
     })
     await pool.query(
       "UPDATE app_accounts SET role = 'student', teacher_id = NULL, student_id = $2 WHERE auth_user_id = $1",
@@ -264,6 +274,8 @@ integration(title, { timeout: 30_000 }, async () => {
       .passthrough()
       .parse(await ownResponse.json())
     expect(ownAttendance.student).not.toHaveProperty('whatsapp')
+    expect(ownAttendance.student).not.toHaveProperty('otherPhone')
+    expect(ownAttendance.student).not.toHaveProperty('otherPhoneLabel')
     expect(ownAttendance.student).not.toHaveProperty('firstName')
     expect(JSON.stringify(ownAttendance)).not.toContain(profile.whatsapp)
     expect(

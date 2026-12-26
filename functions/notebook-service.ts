@@ -51,6 +51,8 @@ import {
   neonStudentSchema,
   neonStudentAttendanceSchema,
   neonTeacherSchema,
+  studentContactPhoneFields,
+  studentContactPhoneSchema,
 } from '../shared/neon'
 import { attendanceScopeKey, eventSchema, projectEvents } from '../shared/ledger'
 import { offlineAttendanceSyncSchema } from '../shared/offlineAttendance'
@@ -78,6 +80,25 @@ const studentRow = z.object({
   name: z.string(),
   group_name: z.string(),
 })
+const studentContactPhoneColumns = {
+  personalPhone: 'personal_phone',
+  fatherPhone: 'father_phone',
+  motherPhone: 'mother_phone',
+  otherPhone: 'other_phone',
+  otherPhoneLabel: 'other_phone_label',
+}
+const selectStudentContactPhones = (prefix = '') =>
+  studentContactPhoneFields
+    .map((field) => `${prefix}${studentContactPhoneColumns[field]} AS "${field}"`)
+    .join(', ')
+
+function populatedContactPhones(student: z.infer<typeof studentContactPhoneSchema>) {
+  return Object.fromEntries(
+    studentContactPhoneFields.flatMap((field) =>
+      student[field] == null ? [] : [[field, student[field]]],
+    ),
+  )
+}
 const eventRow = z.object({
   id: z.uuid(),
   actor: z.string(),
@@ -222,12 +243,13 @@ async function snapshot(
         location: z.string().nullable().optional(),
         birth_year: z.number().int().nullable().optional(),
         father_name: z.string().nullable().optional(),
+        ...studentContactPhoneSchema.shape,
       }),
     )
     .parse(
       (
         await db.query(
-          `SELECT s.id, s.name, s.group_name, s.first_name, s.last_name, s.whatsapp, s.location, s.birth_year, s.father_name FROM students s WHERE ${scope} ORDER BY s.name, s.id FOR SHARE`,
+          `SELECT s.id, s.name, s.group_name, s.first_name, s.last_name, s.whatsapp, s.location, s.birth_year, s.father_name, ${selectStudentContactPhones('s.')} FROM students s WHERE ${scope} ORDER BY s.name, s.id FOR SHARE`,
           values,
         )
       ).rows,
@@ -244,6 +266,7 @@ async function snapshot(
       location: s.location ?? null,
       birthYear: s.birth_year ?? null,
       fatherName: s.father_name ?? null,
+      ...populatedContactPhones(s),
     }))
   const events = z
     .array(eventRow)
@@ -335,9 +358,13 @@ async function adminBoard(db: PoolClient) {
   ).rows
   const students = (
     await db.query(
-      'SELECT id AS "studentId", name, COALESCE(first_name, name) AS "firstName", COALESCE(last_name, \'\') AS "lastName", group_name AS "group", true AS active, teacher_id AS "teacherId", whatsapp, location, birth_year AS "birthYear", father_name AS "fatherName" FROM students ORDER BY name, id',
+      `SELECT id AS "studentId", name, COALESCE(first_name, name) AS "firstName", COALESCE(last_name, '') AS "lastName", group_name AS "group", true AS active, teacher_id AS "teacherId", whatsapp, location, birth_year AS "birthYear", father_name AS "fatherName", ${selectStudentContactPhones()} FROM students ORDER BY name, id`,
     )
-  ).rows
+  ).rows.map((row) => {
+    const fields = studentContactPhoneSchema.parse(row)
+    for (const field of studentContactPhoneFields) delete row[field]
+    return { ...row, ...populatedContactPhones(fields) }
+  })
   const pendingTeachers = (
     await db.query(`SELECT t.id, t.name, t.roster_phone AS phone FROM teachers t
       LEFT JOIN app_accounts a ON a.teacher_id = t.id
@@ -928,8 +955,12 @@ async function manage(db: PoolClient, path: string, body: unknown, subject: stri
     const father = student.fatherName || null
     const year = student.birthYear ?? null
     if (!stored) await validateStudentCreation(db, name, firstName, lastName, father, year)
+    const contacts = studentContactPhoneSchema.parse(student)
     await db.query(
-      `INSERT INTO students (id, teacher_id, name, group_name, first_name, last_name, whatsapp, location, birth_year, father_name) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $14)
+      `INSERT INTO students (id, teacher_id, name, group_name, first_name, last_name, whatsapp, location, birth_year, father_name,
+        ${studentContactPhoneFields.map((field) => studentContactPhoneColumns[field]).join(', ')})
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $14,
+        ${studentContactPhoneFields.map((field) => `$16::jsonb ->> '${field}'`).join(', ')})
       ON CONFLICT (id) DO UPDATE SET teacher_id = EXCLUDED.teacher_id, name = EXCLUDED.name,
         group_name = CASE WHEN $13 THEN EXCLUDED.group_name ELSE students.group_name END,
         first_name = CASE WHEN EXCLUDED.first_name IS NULL AND students.name = EXCLUDED.name THEN students.first_name ELSE EXCLUDED.first_name END,
@@ -937,7 +968,13 @@ async function manage(db: PoolClient, path: string, body: unknown, subject: stri
         whatsapp = CASE WHEN $10 THEN EXCLUDED.whatsapp ELSE students.whatsapp END,
         location = CASE WHEN $11 THEN EXCLUDED.location ELSE students.location END,
         birth_year = CASE WHEN $12 THEN EXCLUDED.birth_year ELSE students.birth_year END,
-        father_name = CASE WHEN $15 THEN EXCLUDED.father_name ELSE students.father_name END`,
+        father_name = CASE WHEN $15 THEN EXCLUDED.father_name ELSE students.father_name END,
+        ${studentContactPhoneFields
+          .map((field) => {
+            const column = studentContactPhoneColumns[field]
+            return `${column} = CASE WHEN $16 ? '${field}' THEN EXCLUDED.${column} ELSE students.${column} END`
+          })
+          .join(', ')}`,
       [
         student.studentId,
         student.teacherId,
@@ -954,6 +991,7 @@ async function manage(db: PoolClient, path: string, body: unknown, subject: stri
         expectedGroup !== undefined,
         father,
         student.fatherName !== undefined,
+        contacts,
       ],
     )
     await reconcileRosterAccount(

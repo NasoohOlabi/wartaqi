@@ -88,13 +88,29 @@ export function useQueryState() {
     messageCourse: query.get('messageCourse') ?? '',
     messageGroup: query.get('messageGroup') ?? '',
     messagePeer: query.get('messagePeer') ?? '',
-    messageView: z.literal('new').safeParse(query.get('messageView')).data ?? '',
+    messageView: z.enum(['new', 'whatsapp']).safeParse(query.get('messageView')).data ?? '',
+    waPage: waPages.safeParse(query.get('waPage')).data ?? '',
+    waStudent: z.uuid().safeParse(query.get('waStudent')).data ?? '',
+    waCourse: z.uuid().safeParse(query.get('waCourse')).data ?? '',
+    waDate: z.iso.date().safeParse(query.get('waDate')).data ?? '',
+    waTask: waTasks.safeParse(query.get('waTask')).data ?? '',
     courseScope:
       z.union([z.uuid(), z.literal('none'), z.literal('all')]).safeParse(query.get('course'))
         .data ?? '',
     courseView:
       z
-        .enum(['create', 'edit', 'students', 'groups', 'grades', 'history'])
+        .enum([
+          'create',
+          'edit',
+          'students',
+          'groups',
+          'grades',
+          'history',
+          'whatsapp',
+          'whatsapp-groups',
+          'whatsapp-diff',
+          'whatsapp-invites',
+        ])
         .safeParse(query.get('courseView')).data ?? '',
     studentMode:
       z.enum(['all', 'groups', 'books']).safeParse(query.get('studentMode')).data ?? 'all',
@@ -109,6 +125,18 @@ export function useQueryState() {
   }
 }
 // Invitation receipts and sign-in stay in the URL and are absent from the service worker allowlist.
+const waKeys = ['waPage', 'waTask', 'waStudent', 'waCourse', 'waDate']
+const waPages = z.enum([
+  'new',
+  'contact',
+  'absences',
+  'history',
+  'tasks',
+  'announcement',
+  'community',
+  'conversations',
+])
+const waTasks = z.union([z.iso.date(), z.enum(['general', 'invite', 'announcement'])])
 const allowedKeys = new Set<string>([...appViewQueryKeys, 'inviteMessage', 'login'])
 const messageKeys = new Set([
   'page',
@@ -129,8 +157,39 @@ export const messagesInbox = {
   messageView: '',
   q: '',
 }
+export const whatsAppInbox = {
+  ...messagesInbox,
+  messageView: 'whatsapp',
+  waPage: '',
+  waStudent: '',
+  waTask: '',
+}
 
 function sanitizeMessageNavigation(query: URLSearchParams) {
+  if (
+    query.get('view') === 'messages' &&
+    query.get('messageView') === 'whatsapp' &&
+    !messagePeerSchema.safeParse(query.get('messagePeer')).success &&
+    !(
+      z.uuid().safeParse(query.get('messageCourse')).success &&
+      messageGroupSchema.safeParse(query.get('messageGroup')).success
+    )
+  ) {
+    const keys = new Set(['page', 'view', 'login', 'messageView', ...waKeys])
+    for (const key of [...query.keys()]) if (!keys.has(key)) query.delete(key)
+    if (!waPages.safeParse(query.get('waPage')).success) query.delete('waPage')
+    for (const key of ['waCourse', 'waStudent']) {
+      const id = z.uuid().safeParse(query.get(key)).data
+      if (id) query.set(key, id.toLowerCase())
+      else query.delete(key)
+    }
+    if (!z.iso.date().safeParse(query.get('waDate')).success) query.delete('waDate')
+    if (query.get('waPage') !== 'contact') query.delete('waStudent')
+    if (!query.has('waStudent') || !waTasks.safeParse(query.get('waTask')).success)
+      query.delete('waTask')
+    return
+  }
+  for (const key of waKeys) query.delete(key)
   if (query.get('view') === 'messages') {
     for (const key of [...query.keys()]) if (!messageKeys.has(key)) query.delete(key)
     if (
@@ -251,6 +310,7 @@ function workspaceParent(query: URLSearchParams) {
     case 'invitation-message':
       return directory('accounts')
     case 'messages':
+      if (query.has('waPage')) return parent(whatsAppInbox)
       return ['messagePeer', 'messageGroup', 'messageView'].some((key) => query.has(key))
         ? parent(messagesInbox)
         : dashboard()
@@ -265,6 +325,10 @@ function workspaceParent(query: URLSearchParams) {
 const settingsDestinations = {
   hub: { view: 'settings', settingsSection: 'hub' },
   groups: { view: 'courses', settingsSection: 'hub', courseView: 'groups' },
+  whatsapp: { view: 'courses', settingsSection: 'hub', courseView: 'whatsapp' },
+  'whatsapp-groups': { view: 'courses', settingsSection: 'hub', courseView: 'whatsapp-groups' },
+  'whatsapp-diff': { view: 'courses', settingsSection: 'hub', courseView: 'whatsapp-diff' },
+  'whatsapp-invites': { view: 'courses', settingsSection: 'hub', courseView: 'whatsapp-invites' },
   'manage-students': { view: 'courses', settingsSection: 'hub', courseView: 'students' },
   grades: { view: 'courses', settingsSection: 'hub', courseView: 'grades' },
   'edit-course': { view: 'courses', settingsSection: 'hub', courseView: 'edit' },

@@ -36,3 +36,9 @@
 !rust-telegram/src/**
 !telegram/
 !telegram/Dockerfile
+!rust-whatsapp/
+!rust-whatsapp/Cargo.toml
+!rust-whatsapp/Cargo.lock
+!rust-whatsapp/src/
+!rust-whatsapp/src/**
+!rust-whatsapp/Dockerfile

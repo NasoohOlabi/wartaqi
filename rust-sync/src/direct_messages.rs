@@ -13,6 +13,10 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio_postgres::{IsolationLevel, Row, Transaction};
 
+#[path = "direct_messages/whatsapp.rs"]
+mod whatsapp;
+pub(super) use whatsapp::start_dispatch as whatsapp_dispatch;
+
 const MESSAGE_COLUMNS: &str = "id::text, sequence, author_subject::text, body,
   to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS created_at";
 const CURRENT_SENDER_NAME: &str = r#"COALESCE((SELECT NULLIF(u.name, '') FROM neon_auth."user" u
@@ -20,6 +24,7 @@ const CURRENT_SENDER_NAME: &str = r#"COALESCE((SELECT NULLIF(u.name, '') FROM ne
 
 pub(super) fn routes() -> Router<App> {
     Router::new()
+        .merge(whatsapp::routes())
         .route("/api/messages/direct/rooms", get(rooms))
         .route("/api/messages/direct/contacts", get(contacts))
         .route("/api/messages/direct/target", get(target))

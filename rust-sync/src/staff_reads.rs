@@ -3,6 +3,7 @@ use crate::ledger::{
     InvalidData, NOTEBOOK_EVENT_PAYLOAD, VISIBLE_LEDGER_EVENT, decode_event, iso_datetime, js_trim,
     valid_uuid, write_notebook_event,
 };
+use crate::roster_admin::CONTACT_PHONE_FIELDS;
 use futures_util::TryStreamExt;
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -11,6 +12,20 @@ use std::io::{BufWriter, Write};
 use tokio_postgres::{Row, Transaction};
 
 type Error = Box<dyn std::error::Error + Send + Sync>;
+
+const CONTACT_PHONE_JSON: &str = " || jsonb_strip_nulls(jsonb_build_object(
+    'personalPhone',s.personal_phone,'fatherPhone',s.father_phone,'motherPhone',s.mother_phone,
+    'otherPhone',s.other_phone,'otherPhoneLabel',s.other_phone_label))";
+
+pub(crate) fn redact_contact_phones(snapshot: &mut Value) {
+    if let Some(students) = snapshot.get_mut("students").and_then(Value::as_array_mut) {
+        for student in students.iter_mut().filter_map(Value::as_object_mut) {
+            for (field, _) in CONTACT_PHONE_FIELDS {
+                student.remove(field);
+            }
+        }
+    }
+}
 
 pub(crate) struct NotebookSlice {
     pub(crate) events: Vec<Value>,
@@ -298,8 +313,13 @@ fn snapshot_queries(
     } else {
         "s.teacher_id = $1::text::uuid"
     };
+    let contacts = if usage == SnapshotUse::Tool {
+        ""
+    } else {
+        CONTACT_PHONE_JSON
+    };
     let students = format!(
-        "SELECT jsonb_build_object('kind','student','studentId',s.id::text,'name',s.name,'group',s.group_name,'active',true,'firstName',COALESCE(s.first_name,s.name),'lastName',COALESCE(s.last_name,''),'whatsapp',s.whatsapp,'location',s.location,'birthYear',s.birth_year,'fatherName',s.father_name) FROM students s WHERE {scope} ORDER BY s.name,s.id{}",
+        "SELECT jsonb_build_object('kind','student','studentId',s.id::text,'name',s.name,'group',s.group_name,'active',true,'firstName',COALESCE(s.first_name,s.name),'lastName',COALESCE(s.last_name,''),'whatsapp',s.whatsapp,'location',s.location,'birthYear',s.birth_year,'fatherName',s.father_name){contacts} FROM students s WHERE {scope} ORDER BY s.name,s.id{}",
         if lock_students { " FOR SHARE" } else { "" }
     );
     let event_payload = if usage == SnapshotUse::Stream {
@@ -358,7 +378,7 @@ fn snapshot_queries(
 pub(crate) async fn admin_board(tx: &Transaction<'_>) -> Result<Value, Error> {
     let mut accounts = tx.query("SELECT jsonb_build_object('authUserId',u.id::text,'profileName',u.name,'name',COALESCE(t.name,s.name,u.name,''),'verifiedPhone',a.verified_phone,'role',a.role,'active',COALESCE(a.active,false),'expiresAt',CASE WHEN a.expires_at IS NULL THEN NULL ELSE to_char(a.expires_at AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') END,'teacherId',a.teacher_id::text,'studentId',a.student_id::text) FROM neon_auth.\"user\" u LEFT JOIN app_accounts a ON a.auth_user_id=u.id::text LEFT JOIN teachers t ON t.id=a.teacher_id LEFT JOIN students s ON s.id=a.student_id ORDER BY u.id", &[]).await?.iter().map(object).collect::<Vec<_>>();
     let mut teachers = tx.query("SELECT jsonb_build_object('teacherId',t.id::text,'name',t.name,'active',COALESCE((t.active AND a.role='teacher' AND a.active AND (t.expires_at IS NULL OR t.expires_at>now()) AND (a.expires_at IS NULL OR a.expires_at>now())),false)) FROM teachers t LEFT JOIN app_accounts a ON a.teacher_id=t.id WHERE a.role='teacher' OR EXISTS (SELECT 1 FROM students s WHERE s.teacher_id=t.id) ORDER BY t.name,t.id", &[]).await?.iter().map(object).collect::<Vec<_>>();
-    let mut students = tx.query("SELECT jsonb_build_object('studentId',id::text,'name',name,'firstName',COALESCE(first_name,name),'lastName',COALESCE(last_name,''),'group',group_name,'active',true,'teacherId',teacher_id::text,'whatsapp',whatsapp,'location',location,'birthYear',birth_year,'fatherName',father_name) FROM students ORDER BY name,id", &[]).await?.iter().map(object).collect::<Vec<_>>();
+    let mut students = tx.query(&format!("SELECT jsonb_build_object('studentId',id::text,'name',name,'firstName',COALESCE(first_name,name),'lastName',COALESCE(last_name,''),'group',group_name,'active',true,'teacherId',teacher_id::text,'whatsapp',whatsapp,'location',location,'birthYear',birth_year,'fatherName',father_name){CONTACT_PHONE_JSON} FROM students s ORDER BY name,id"), &[]).await?.iter().map(object).collect::<Vec<_>>();
     let pending_teachers = tx
         .query(
             "SELECT jsonb_build_object('id',t.id::text,'name',t.name,'phone',t.roster_phone)
@@ -425,6 +445,17 @@ fn nullable_int(value: &Value, key: &str) -> Result<(), Error> {
         Err(invalid())
     }
 }
+fn normalize_contact_phones(student: &mut Value) -> Result<(), Error> {
+    for (field, max) in CONTACT_PHONE_FIELDS {
+        if student.get(field).is_some() {
+            string(student, field, 0, max, true)?;
+            if student[field] == "" {
+                student.as_object_mut().ok_or_else(invalid)?.remove(field);
+            }
+        }
+    }
+    Ok(())
+}
 fn percent(value: &Value, key: &str, nullable: bool) -> Result<(), Error> {
     let v = value.get(key).ok_or_else(invalid)?;
     if (nullable && v.is_null()) || v.as_f64().is_some_and(|n| (0.0..=100.0).contains(&n)) {
@@ -449,6 +480,7 @@ fn snapshot_shapes(
         nullable_string(s, "location", usize::MAX, false)?;
         nullable_int(s, "birthYear")?;
         nullable_string(s, "fatherName", usize::MAX, false)?;
+        normalize_contact_phones(s)?;
     }
     for c in courses {
         uuid(c, "id", false)?;
@@ -540,6 +572,7 @@ fn admin_shapes(
         nullable_string(s, "location", usize::MAX, false)?;
         nullable_int(s, "birthYear")?;
         nullable_string(s, "fatherName", usize::MAX, false)?;
+        normalize_contact_phones(s)?;
     }
     Ok(())
 }

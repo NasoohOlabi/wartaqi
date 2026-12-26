@@ -3,6 +3,23 @@ import { invitationProfileSchema } from './invitations'
 import { eventSchema, statusSchema } from './ledger'
 import { studentBirthYearSchema, studentFatherNameSchema } from './studentIdentity'
 
+const optionalContactText = (max: number) =>
+  z
+    .string()
+    .trim()
+    .max(max)
+    .nullable()
+    .transform((value) => value || null)
+    .optional()
+export const studentContactPhoneSchema = z.object({
+  personalPhone: optionalContactText(40),
+  fatherPhone: optionalContactText(40),
+  motherPhone: optionalContactText(40),
+  otherPhone: optionalContactText(40),
+  otherPhoneLabel: optionalContactText(60),
+})
+export const studentContactPhoneFields = studentContactPhoneSchema.keyof().options
+
 export const neonTeacherSchema = z.object({
   role: z.enum(['teacher', 'administrator']).default('teacher'),
   invitationProfile: invitationProfileSchema.optional(),
@@ -24,6 +41,7 @@ export const neonStudentSchema = z.object({
   whatsapp: z.string().trim().max(40).nullable().optional(),
   location: z.string().nullable().optional(),
   birthYear: z.number().int().nullable().optional(),
+  ...studentContactPhoneSchema.shape,
 })
 const teacherStudentFieldsSchema = z.strictObject({
   firstName: z.string().trim().min(1).max(200),
@@ -229,24 +247,38 @@ const legacyAdminStudentSchema = z.strictObject({
   ...studentFields,
   name: z.string().trim().min(1).max(200),
 })
-const namedAdminStudentSchema = z
-  .strictObject({
-    ...studentFields,
-    firstName: z.string().trim().min(1).max(200),
-    lastName: z.string().trim().max(200),
-  })
-  .refine(
-    ({ firstName, lastName }) => [firstName, lastName].filter(Boolean).join(' ').length <= 200,
-  )
-export const neonAdminStudentSchema = z.union([legacyAdminStudentSchema, namedAdminStudentSchema])
+const studentNamePartsSchema = z.strictObject({
+  ...studentFields,
+  firstName: z.string().trim().min(1).max(200),
+  lastName: z.string().trim().max(200),
+})
+const validStudentName = ({ firstName, lastName }: { firstName: string; lastName: string }) =>
+  [firstName, lastName].filter(Boolean).join(' ').length <= 200
+export const legacyNeonAdminStudentSchema = z.union([
+  legacyAdminStudentSchema,
+  studentNamePartsSchema.refine(validStudentName),
+])
+const legacyNamedStudentWithContacts = legacyAdminStudentSchema.extend(
+  studentContactPhoneSchema.shape,
+)
+const splitNamedStudentWithContacts = studentNamePartsSchema
+  .extend(studentContactPhoneSchema.shape)
+  .refine(validStudentName)
+export const neonAdminStudentSchema = z.union([
+  legacyNamedStudentWithContacts,
+  splitNamedStudentWithContacts,
+])
 const expectedGroupField = { expectedGroup: z.string().optional() }
 export const neonAdminStudentWriteSchema = z.union([
-  legacyAdminStudentSchema.extend(expectedGroupField),
-  namedAdminStudentSchema.safeExtend(expectedGroupField),
+  legacyNamedStudentWithContacts.extend(expectedGroupField),
+  splitNamedStudentWithContacts.safeExtend(expectedGroupField),
 ])
 export const neonAdminStudentEnrollSchema = z.strictObject({
   student: neonAdminStudentSchema,
   enrollment: enrollmentMembershipSchema.omit({ studentId: true, active: true }),
+})
+export const legacyNeonAdminStudentEnrollSchema = neonAdminStudentEnrollSchema.extend({
+  student: legacyNeonAdminStudentSchema,
 })
 export const neonAdminStudentEnrollmentsSchema = z
   .strictObject({
@@ -291,6 +323,7 @@ export const neonAdminBoardSchema = z.object({
       whatsapp: z.string().nullable().default(null),
       location: z.string().nullable().default(null),
       birthYear: z.number().int().nullable().default(null),
+      ...studentContactPhoneSchema.shape,
     }),
   ),
 })

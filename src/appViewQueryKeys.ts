@@ -18,6 +18,11 @@ export const appViewQueryKeys = [
   'messageGroup',
   'messagePeer',
   'messageView',
+  'waPage',
+  'waTask',
+  'waStudent',
+  'waCourse',
+  'waDate',
   'studentMode',
   'all', // Legacy roster links can still load the cached shell.
   'missing',

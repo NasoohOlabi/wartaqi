@@ -27,7 +27,7 @@ async function expectSettingsLayout(navigation: Locator) {
       return { left, right, top, bottom, width, height, viewport: innerWidth }
     }),
   )
-  expect(boxes).toHaveLength(5)
+  expect(boxes).toHaveLength(9)
   for (const [index, box] of boxes.entries()) {
     expect(box.width).toBeGreaterThanOrEqual(44)
     expect(box.height).toBeGreaterThanOrEqual(44)

@@ -13,6 +13,8 @@ import {
   X,
 } from 'lucide-react'
 import {
+  lazy,
+  Suspense,
   useCallback,
   useContext,
   useEffect,
@@ -20,6 +22,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type SetStateAction,
 } from 'react'
 import { createTextFilter, matchesText } from '../../shared/studentSearch'
@@ -32,10 +35,12 @@ import {
   setQuery,
   useCoursePreference,
   useQueryState,
+  whatsAppInbox,
 } from '../queryState'
 import { subscribeWorkspaceChanges } from '../syncStream'
 import { useLanguage, type Language } from '../useLanguage'
 import { WorkspaceNavigation, type WorkspaceBack } from '../WorkspaceNavigation'
+import { WorkspaceBackButton } from '../WorkspaceBackButton'
 import { WorkspacePageHeader } from '../WorkspacePageHeader'
 import { StaffLedgerContext } from '../staffReplicaContext'
 import { deferPwaReload } from '../pwa'
@@ -61,6 +66,18 @@ import { InboxAssistant } from './InboxAssistant'
 import { PushPreferences } from './PushPreferences'
 import { watchChatViewport } from './useChatViewport'
 import './messages.css'
+import './outreach.css'
+
+const WhatsApp = lazy(() => import('./WhatsApp'))
+
+function subscribeOnline(update: () => void) {
+  window.addEventListener('online', update)
+  window.addEventListener('offline', update)
+  return () => {
+    window.removeEventListener('online', update)
+    window.removeEventListener('offline', update)
+  }
+}
 
 type ChatData<Value> = { kind: 'loading' | 'failed' | 'denied' } | { kind: 'ready'; value: Value }
 type ChatQuery<Value> = { data: ChatData<Value>; refresh: () => void }
@@ -104,7 +121,8 @@ export default function MessagesPage({
 }) {
   const { language, t } = useLanguage()
   const ar = language === 'ar'
-  const { messageCourse, messageGroup, messagePeer, messageView, q } = useQueryState()
+  const { messageCourse, messageGroup, messagePeer, messageView, q, waPage, course } =
+    useQueryState()
   const ledger = useContext(StaffLedgerContext)
   const preference = useCoursePreference(
     ledger ? userId : undefined,
@@ -124,8 +142,13 @@ export default function MessagesPage({
   const chatOpen = Boolean(selection && !cached)
   const canStartChat = canWrite && (role === 'teacher' || role === 'administrator')
   const newChat = canStartChat && messageView === 'new'
+  const whatsapp = messageView === 'whatsapp'
+  const online = useSyncExternalStore(subscribeOnline, () => navigator.onLine)
+  const whatsappConnected = online && !cached && !ledger?.offline
+  const openCourse = (id: string) =>
+    ledger?.courses.some((entry) => entry.id === id && entry.open) ? id : ''
   const desktop = useMediaQuery('(min-width: 64rem)')
-  const loadLists = !cached && !newChat && (!chatOpen || desktop)
+  const loadLists = !whatsapp && !cached && !newChat && (!chatOpen || desktop)
   // An open course room also needs its course metadata on narrow screens.
   const courses = useChatData(userId, readRooms, loadLists || (chatOpen && !messagePeer))
   const direct = useChatData(userId, readDirectRooms, loadLists)
@@ -144,8 +167,28 @@ export default function MessagesPage({
   )
   const back = {
     label: messageCourse ? (ar ? 'كل المحادثات' : 'All conversations') : ar ? 'رجوع' : 'Back',
-    onClick: () => returnToParent(messagesInbox),
+    onClick: () => returnToParent(whatsapp ? whatsAppInbox : messagesInbox),
   }
+  const channels = canStartChat && whatsappConnected && (!whatsapp || !waPage) && (
+    <nav className="wa-channels" aria-label={ar ? 'قناة الرسائل' : 'Message channel'}>
+      <button
+        type="button"
+        aria-current={!whatsapp ? 'page' : undefined}
+        onClick={() => setQuery(messagesInbox)}
+      >
+        {ar ? 'وارتق' : 'Wartaq'}
+      </button>
+      <button
+        type="button"
+        aria-current={whatsapp ? 'page' : undefined}
+        onClick={() => {
+          if (!whatsapp) setQuery({ ...whatsAppInbox, waCourse: openCourse(course) })
+        }}
+      >
+        {ar ? 'واتساب' : 'WhatsApp'}
+      </button>
+    </nav>
+  )
 
   useEffect(() => deferPwaReload(), [])
 
@@ -162,24 +205,67 @@ export default function MessagesPage({
       <WorkspaceNavigation
         administrator={role === 'administrator'}
         student={role === 'student'}
-        offline={cached?.offline || ledger?.offline}
+        offline={cached?.offline || ledger?.offline || (whatsapp && !online)}
         defaultCourse={preference.defaultCourse || undefined}
         deferUpdate={Boolean(cached || localDraft)}
         profile={profile}
         leave={signOut}
-        back={!chatOpen && (selection || newChat) ? back : undefined}
+        back={!chatOpen && (selection || newChat || (whatsapp && waPage)) ? back : undefined}
       />
-      <main id="main-content" tabIndex={-1} className="workspace-main">
+      <main id="main-content" tabIndex={-1} className="workspace-main messages-main">
         <div
           className="messages-page"
           data-chat-open={chatOpen || undefined}
-          data-inbox={(!cached && !selection && !newChat) || undefined}
+          data-inbox={(!whatsapp && !cached && !selection && !newChat) || undefined}
+          data-whatsapp={whatsapp ? waPage || 'home' : undefined}
         >
-          {cached ? (
+          {whatsapp ? (
+            <>
+              <WorkspacePageHeader
+                title={ar ? 'الرسائل' : 'Messages'}
+                parent={waPage && <WorkspaceBackButton {...back} />}
+              />
+              {channels}
+              {!whatsappConnected ? (
+                <>
+                  <p role="status">
+                    {cached && !cached.offline
+                      ? t('Checking your access…')
+                      : ar
+                        ? 'اتصل بوارتق لفتح الرسائل.'
+                        : 'Connect to Wartaq to open messages.'}
+                  </p>
+                  {cached?.offline && (
+                    <button className="secondary" type="button" onClick={cached.reconnect}>
+                      {t('Try again')}
+                    </button>
+                  )}
+                </>
+              ) : canStartChat ? (
+                <Suspense fallback={<p role="status">{t('Loading records…')}</p>}>
+                  <WhatsApp
+                    key={userId}
+                    userId={userId}
+                    admin={role === 'administrator'}
+                    preferred={openCourse(preference.defaultCourse)}
+                    ar={ar}
+                  />
+                </Suspense>
+              ) : (
+                <p role="status">
+                  {ar
+                    ? 'واتساب غير متاح لهذا الحساب.'
+                    : 'WhatsApp is unavailable for this account.'}
+                </p>
+              )}
+            </>
+          ) : cached ? (
             <>
               <WorkspacePageHeader title={ar ? 'الرسائل' : 'Messages'} />
               {/* Keep an existing dialog's uncertain-write warning while offline. */}
-              {!selection && !newChat && <InboxAssistant profile={profile} role={role} />}
+              {!selection && !newChat && (
+                <InboxAssistant key="assistant" profile={profile} role={role} />
+              )}
               <p role="status">
                 {cached.offline
                   ? ar
@@ -253,7 +339,8 @@ export default function MessagesPage({
                   )
                 }
               />
-              <InboxAssistant profile={profile} role={role} />
+              {channels}
+              <InboxAssistant key="assistant" profile={profile} role={role} />
               <ConversationSearch search={q} />
               <div className="message-inbox-list">
                 <ConversationList

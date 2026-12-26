@@ -128,6 +128,7 @@ function viewQueryValue(key: (typeof appViewQueryKeys)[number]) {
     case 'settingsSection':
       return 'students'
     case 'date':
+    case 'waDate':
     case 'from':
     case 'to':
       return '2026-11-18'
@@ -140,12 +141,18 @@ function viewQueryValue(key: (typeof appViewQueryKeys)[number]) {
       return 'synthetic'
     case 'course':
     case 'messageCourse':
+    case 'waStudent':
+    case 'waCourse':
     case 'messagePeer':
       return courseId
     case 'messageGroup':
       return 'announcements'
     case 'messageView':
       return 'new'
+    case 'waPage':
+      return 'contact'
+    case 'waTask':
+      return 'general'
     case 'courseView':
       return 'students'
     case 'studentMode':
@@ -393,6 +400,11 @@ test('recognized view keys open the cached shell offline and private navigation 
     'messageGroup',
     'messagePeer',
     'messageView',
+    'waPage',
+    'waTask',
+    'waStudent',
+    'waCourse',
+    'waDate',
     'studentMode',
     'all',
     'missing',
@@ -410,7 +422,7 @@ test('recognized view keys open the cached shell offline and private navigation 
   expect(workerSource).not.toContain('"login"')
   for (const key of appViewQueryKeys) expect(workerSource).toContain(JSON.stringify(key))
   const joint = `?${appViewQueryKeys
-    .filter((key) => !['messageCourse', 'messageGroup', 'messagePeer', 'messageView'].includes(key))
+    .filter((key) => !key.startsWith('wa') && !key.startsWith('message'))
     .map((key) => `${key}=${viewQueryValue(key)}`)
     .join('&')}`
   const views = [
@@ -421,6 +433,7 @@ test('recognized view keys open the cached shell offline and private navigation 
     `?page=app&view=messages&messageCourse=${viewQueryValue('messageCourse')}&messageGroup=${viewQueryValue('messageGroup')}`,
     `?page=app&view=messages&messagePeer=${viewQueryValue('messagePeer')}`,
     `?page=app&view=messages&messageView=${viewQueryValue('messageView')}`,
+    `?page=app&view=messages&messageView=whatsapp&waPage=contact&waStudent=${courseId}&waCourse=${courseId}&waTask=general&waDate=2026-11-18`,
     joint,
     '?page=app#access=synthetic-private-token',
   ]

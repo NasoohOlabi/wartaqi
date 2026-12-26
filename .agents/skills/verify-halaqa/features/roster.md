@@ -1,5 +1,7 @@
 # Student roster
 
+Use `e2e/student-contact-phones.spec.ts` to check administrator changes to additional student and family numbers in both languages and the staff profile dial links. Check blank values and clearing. Only administrators can save phone changes. The primary roster phone retains its existing sign-in behavior. See [WhatsApp checks](messaging.md).
+
 ## Sub-features
 
 Run `e2e/identity-invitations.spec.ts` with the PostgreSQL identity tests. Check a matching student outside the visible roster, required father's name, birth year on matching names and rejection of an exact duplicate. Keep the course, phone and level through retries. Verify the optional course on a new and replacement teacher link. Closed, missing and mismatched links leave the browser default alone.

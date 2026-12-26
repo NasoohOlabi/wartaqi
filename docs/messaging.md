@@ -1,5 +1,7 @@
 # Messages
 
+Teachers and administrators can open [WhatsApp](whatsapp-operations.md) from Messages to review consent, prepare follow-ups and record outcomes. The Community tools use a separate private worker. Organization conversations require a configured sender. These tools are online only.
+
 Open **Messages** from the app navigation. Each available course has an **Announcements** room and one or more teacher-group chats. Students can read announcements for their active enrollments and post to the group assigned on each enrollment. Students without an assigned teacher use **Unassigned**. Teachers can post announcements for courses with an active group of their own. Administrators can post course-wide announcements and use all groups. Closing a course keeps authorized history available and closes the composer.
 
 In **Messages**, select **Site assistant** to resume your latest private chat. The history icon opens [your saved chats](assistant.md) and the compose icon beside it starts a new assistant chat. These questions stay separate from announcements, course groups and direct messages.

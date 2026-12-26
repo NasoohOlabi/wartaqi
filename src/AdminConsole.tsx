@@ -3,6 +3,8 @@ import { AccountsDirectory } from './AccountsDirectory'
 import { LevelInput } from './level'
 import { formatLevel } from './levelFormat'
 import { PhoneNumber } from './PhoneNumber'
+import { StudentContactPhones } from './StudentContactPhones'
+import { studentContactPhoneChanges, studentContactPhoneValues } from './studentContactPhoneValues'
 import { TableHeader, TableToolbar } from './DataTable'
 import { useDataTable } from './useDataTable'
 import { ChevronDown, Copy, Pencil, Plus, RefreshCw, UserRoundPlus } from 'lucide-react'
@@ -1139,7 +1141,10 @@ function StudentForm({
   const [nameError, setNameError] = useState<'required' | 'length' | ''>('')
   const [initialGroup] = useState(student?.group)
   const [group, setGroup] = useState(initialGroup ?? '')
-  const [whatsapp, setWhatsapp] = useState(student?.whatsapp ?? '')
+  const [initialWhatsapp] = useState(student?.whatsapp ?? '')
+  const [whatsapp, setWhatsapp] = useState(initialWhatsapp)
+  const [initialContactPhones] = useState(() => studentContactPhoneValues(student))
+  const [contactPhones, setContactPhones] = useState(initialContactPhones)
   const [location, setLocation] = useState(student?.location ?? '')
   const identity = useStudentIdentity(student)
   const [teacherId, setTeacherId] = useState(student?.teacherId ?? '')
@@ -1183,7 +1188,11 @@ function StudentForm({
             initialGroup !== undefined && group.trim() !== initialGroup.trim()
               ? initialGroup
               : undefined,
-          whatsapp: whatsapp || null,
+          whatsapp:
+            !student || whatsapp.trim() !== initialWhatsapp.trim()
+              ? whatsapp.trim() || null
+              : undefined,
+          ...studentContactPhoneChanges(contactPhones, initialContactPhones),
           location: location || null,
           teacherId: student ? teacherId || null : null,
         })
@@ -1280,6 +1289,12 @@ function StudentForm({
           </label>
         )}
       </div>
+      <StudentContactPhones
+        phones={contactPhones}
+        onChange={setContactPhones}
+        ar={ar}
+        readOnly={busy}
+      />
       {!student && (
         <fieldset className="mt-4 min-w-0">
           <legend>{ar ? 'الدورات (اختياري)' : 'Courses (optional)'}</legend>

@@ -37,6 +37,9 @@ const WRITE_PATHS: &[&str] = &[
     "/api/admin/courses/status",
     "/api/admin/students",
     "/api/admin/students/enroll",
+    "/api/admin/whatsapp",
+    "/api/admin/whatsapp/contact",
+    "/api/admin/google-contact",
     "/api/admin/teachers/create",
     "/api/admin/teachers/phone",
     "/api/admin/enrollments",
@@ -624,6 +627,7 @@ async fn authorized(
         path,
         "/api/admin/students"
             | "/api/admin/students/enroll"
+            | "/api/admin/whatsapp/contact"
             | "/api/admin/teachers/create"
             | "/api/admin/teachers/phone"
     );
@@ -775,7 +779,30 @@ async fn authorized(
                 return Err(Error::Forbidden);
             }
             let input = input?;
-            if path == crate::attendance_enrollment::PATH {
+            if matches!(
+                path,
+                "/api/admin/whatsapp" | "/api/admin/whatsapp/contact" | "/api/admin/google-contact"
+            ) {
+                if grant.requires_setup() || grant.temporary_password() {
+                    return Err(Error::Forbidden);
+                }
+                if parts.uri.query().is_some() {
+                    return Err(Error::Invalid);
+                }
+            }
+            if path == "/api/admin/google-contact" {
+                let (contact, name) = crate::google_contacts::prepare(&tx, input).await?;
+                tx.commit().await?;
+                drop(client);
+                let result = crate::google_contacts::create(contact, name)
+                    .await
+                    .unwrap_or_else(|| json!({"saved":false}));
+                return Ok(json_reply(StatusCode::OK, result));
+            } else if path == "/api/admin/whatsapp/contact" {
+                crate::whatsapp_contact::assign(&tx, input).await?
+            } else if path == "/api/admin/whatsapp" {
+                crate::whatsapp::apply(&tx, &subject, input).await?
+            } else if path == crate::attendance_enrollment::PATH {
                 crate::attendance_enrollment::save(&tx, &grant, input).await?
             } else if admin_accounts::PATHS.contains(&path) {
                 admin_accounts::apply(

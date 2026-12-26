@@ -4,7 +4,8 @@ import { useState } from 'react'
 import type { Attendance } from '../shared/ledger'
 import type { NeonRosterStudent } from '../shared/neon'
 import { useLanguage } from './useLanguage'
-import { setQuery, today } from './queryState'
+import { openChildView, setQuery, today, whatsAppInbox } from './queryState'
+import { WhatsAppIcon } from './PhoneNumber'
 import { shiftIsoDate } from './dateStep'
 import { studentDisplayNames } from './studentDisplayName'
 import {
@@ -113,6 +114,7 @@ export function NotebookDashboard({
   date,
   canAdd,
   canRecord,
+  whatsAppCourse,
   onAttendance,
   onAdd,
   onStudent,
@@ -125,6 +127,7 @@ export function NotebookDashboard({
   date: string
   canAdd: boolean
   canRecord: boolean
+  whatsAppCourse?: string
   onAttendance: (unmarked?: boolean) => void
   onAdd: () => void
   onStudent: (studentId: string, trigger: HTMLElement) => void
@@ -135,6 +138,7 @@ export function NotebookDashboard({
   const { language, t } = useLanguage()
   const ar = language === 'ar'
   const addStudentLabel = t('Add student')
+  const reviewAbsences = ar ? 'مراجعة الغياب عبر واتساب' : 'Review absences in WhatsApp'
   const studentLabel = studentDisplayNames(projected.students)
   const [showAll, setShowAll] = useState(false)
   const [selected, setSelected] = useState<{
@@ -256,6 +260,24 @@ export function NotebookDashboard({
                 ? '\u062a\u0633\u062c\u064a\u0644 \u0627\u0644\u062d\u0636\u0648\u0631'
                 : 'Take attendance'}
           </button>
+          {whatsAppCourse && dates.length > 0 && (
+            <button
+              type="button"
+              className="secondary dashboard-whatsapp-action"
+              aria-label={reviewAbsences}
+              title={reviewAbsences}
+              onClick={() =>
+                openChildView({
+                  ...whatsAppInbox,
+                  waPage: 'absences',
+                  waDate: date,
+                  waCourse: whatsAppCourse,
+                })
+              }
+            >
+              <WhatsAppIcon />
+            </button>
+          )}
           {canAdd && (
             <button
               className="secondary inline-flex size-11 shrink-0 items-center justify-center p-0"

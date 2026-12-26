@@ -23,9 +23,10 @@ import {
   neonAdminDisableSchema,
   neonAdminGrantSchema,
   neonAdminPasswordResetSchema,
-  neonAdminStudentEnrollSchema,
-  neonAdminStudentSchema,
+  legacyNeonAdminStudentEnrollSchema,
+  legacyNeonAdminStudentSchema,
   neonSnapshotSchema,
+  studentContactPhoneFields,
   type NeonAccount,
 } from '../shared/neon'
 import { offlineAttendanceRecordSchema } from '../shared/offlineAttendance'
@@ -121,12 +122,32 @@ export type McpOperation = {
 
 export function registerMcpTools(
   server: McpServer,
-  call: (operation: McpOperation) => Promise<Response>,
+  request: (operation: McpOperation) => Promise<Response>,
   scopes: readonly string[],
   account: NeonAccount,
   identity: { userId: string },
   origin: string,
 ) {
+  const call = async (operation: McpOperation) => {
+    const response = await request(operation)
+    if (
+      !response.ok ||
+      !response.headers.get('content-type')?.startsWith('application/json') ||
+      !(
+        operation.path.startsWith('/api/admin') ||
+        operation.path === '/api/notebook' ||
+        operation.path === '/api/events'
+      )
+    )
+      return response
+    const payload = await response.clone().json()
+    if (!Array.isArray(payload?.students)) return response
+    for (const student of payload.students) {
+      if (typeof student !== 'object' || !student) continue
+      for (const field of studentContactPhoneFields) delete student[field]
+    }
+    return Response.json(payload, { status: response.status })
+  }
   const read = scopes.includes('mcp:read')
   const write = scopes.includes('mcp:write')
   const ready =
@@ -459,13 +480,13 @@ export function registerMcpTools(
     'save_student',
     'Create or update a roster student.',
     '/api/admin/students',
-    neonAdminStudentSchema,
+    legacyNeonAdminStudentSchema,
   )
   post(
     'create_student_in_course',
     'Atomically create a roster student and enrollment with stable IDs. The enrollment records the student’s initial level.',
     '/api/admin/students/enroll',
-    neonAdminStudentEnrollSchema,
+    legacyNeonAdminStudentEnrollSchema,
   )
   post(
     'save_course',

@@ -12,3 +12,10 @@ regex = '''#access=[A-Za-z0-9_-]{80,}'''
 id = "sheetdb-global-url"
 description = "Global account credentials embedded in URL"
 regex = '''https://sheetdb\.io/api/v1/[A-Za-z0-9_-]+/[A-Za-z0-9_-]{20,}/(?:list|create|delete)'''
+
+[[allowlists]]
+description = "Adjacent public libcrux package names in the WhatsApp Cargo lockfile"
+condition = "AND"
+paths = ['''^rust-whatsapp/Cargo\.lock$''']
+regexTarget = "match"
+regexes = ['''libcrux-secrets",\s*"libcrux-sha3''']
