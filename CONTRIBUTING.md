@@ -15,7 +15,7 @@ GitHub Actions runs the core checks, production web image smoke tests, native da
 
 Core checks build the Telegram image and run its Rust tests when the worker, either shared crate, Docker build inputs, or the validation workflow change. Changes to the MCP tool catalog, the Node storage compatibility fixture, or its tooling also run the Rust tests. A manual Validation run, a missing or all-zero base, and a full or path diff that fails keep both steps enabled. Update the path lists in `.github/workflows/ci.yml` when adding build or test inputs outside these crates. Native checks also run the standalone `rust-agent` tests. Keep the agent, web and Telegram lockfiles current when changing shared dependencies.
 
-The production web build installs Bun dependencies before copying application source. Rust builds third-party dependencies in a layer keyed by the Cargo manifests and lockfile, then compiles the web and shared crates from the current checkout. The asset build compresses independent files in parallel with the same Brotli and gzip settings.
+The production web build installs Bun dependencies before copying application source. Rust builds third-party dependencies in a layer keyed by the Cargo manifests and lockfile, then compiles the web and shared crates from the current checkout. The production image and offline jobs import the same BuildKit cache. Only the image job on a push to main exports layers. A cold cache still builds the full Dockerfile. The offline job prepares only its large fixture while installing headless Chromium. The asset build compresses independent files in parallel with the same Brotli and gzip settings.
 
 ## Atomic Git work
 

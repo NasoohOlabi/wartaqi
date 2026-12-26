@@ -1,6 +1,6 @@
 param(
     [int]$ThroughMigration = [int]::MaxValue,
-    [ValidateSet('all', 'audit')][string]$Fixture = 'all'
+    [ValidateSet('all', 'large', 'audit')][string]$Fixture = 'all'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -10,9 +10,13 @@ $labNetwork = 'wartaq-perf-lab'
 $fixtures = @()
 if ($Fixture -eq 'all') {
     $fixtures += @{ name = 'wartaq_perf_small'; students = 48; days = 24; courses = 8; enrolled = 48; slots = 2 }
+}
+if ($Fixture -in 'all', 'large') {
     $fixtures += @{ name = 'wartaq_perf'; students = 480; days = 120; courses = 8; enrolled = 480; slots = 2 }
 }
-$fixtures += @{ name = 'wartaq_perf_audit'; students = 134; assignedStudents = 52; days = 10; courses = 2; openCourses = 1; enrolled = 74; slots = 1 }
+if ($Fixture -in 'all', 'audit') {
+    $fixtures += @{ name = 'wartaq_perf_audit'; students = 134; assignedStudents = 52; days = 10; courses = 2; openCourses = 1; enrolled = 74; slots = 1 }
+}
 
 function Invoke-LabDocker {
     & docker @args
