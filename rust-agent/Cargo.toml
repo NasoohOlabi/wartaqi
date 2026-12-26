@@ -7,7 +7,7 @@ edition = "2024"
 test-support = []
 
 [dependencies]
-ammonia = "4.2.6"
+ammonia = "4.2.7"
 base64 = "0.22"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 html5ever = "0.40"
