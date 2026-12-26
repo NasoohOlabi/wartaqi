@@ -1,0 +1,20 @@
+name: Build the production web image
+description: Load wartaq-web into Docker using shared GitHub Actions build layers
+inputs:
+  update-cache:
+    description: Allow the production image job to refresh shared layers on main
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+    - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+      env:
+        DOCKER_BUILD_RECORD_UPLOAD: 'false'
+      with:
+        context: .
+        load: true
+        tags: wartaq-web
+        cache-from: type=gha,scope=wartaq-web,timeout=1m
+        # Only one writer. Keep intermediate Rust dependencies when source changes.
+        cache-to: ${{ inputs.update-cache == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' && 'type=gha,scope=wartaq-web,mode=max,ignore-error=true,timeout=2m' || '' }}

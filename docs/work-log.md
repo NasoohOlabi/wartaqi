@@ -3818,3 +3818,9 @@ All 74 agent tests and 99 web tests passed with synthetic Sheets and disposable 
 The owner requested faster required checks and separately reviewable PRs. The review covered 441 Validation runs in 30 days. The three independent proposals expand the Playwright matrix, move conditional Telegram work out of Core, and reuse web build layers across image checks. Each PR carries this shared review entry. Only the changes in its diff apply.
 
 Playwright discovery matched all 558 desktop and phone cases exactly across nine shards. Each proposal uses actionlint and the repository verification gate before push. Hosted estimates use first-attempt job timings and exclude queue delays. The public repository pays no standard Linux runner fees. Cache hit rates, runner contention and the combined wall time need hosted confirmation. Merges and deployment await owner approval.
+
+### 2026-12-26 Asia/Damascus — Merge CI changes on free runners
+
+The owner approved all three merges on standard GitHub runners. The browser split landed as `ec3f73cd` after 18 checks passed. The slowest shard ran for 177 seconds against a historical median of 307 seconds, but one shard queued for 536 seconds. Parallel Telegram checks landed as `f5331533` after 20 checks passed on the updated base.
+
+The web cache PR passed all 30 outage cases on its first run. Updated the branch with both preceding changes and checked the combined workflows with actionlint. The required check must run again on the current base. A main push is needed to populate the cache before measuring warm builds. Deployment and the end-to-end speedup remain unconfirmed.

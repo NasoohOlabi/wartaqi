@@ -23,16 +23,19 @@ jobs:
         with:
           bun-version: 1.3.0
       - run: bun install --frozen-lockfile
-      - name: Install Chromium and its Ubuntu dependencies
+      - uses: ./.github/actions/build-web
+      - name: Prepare the large fixture and headless Chromium in parallel
+        shell: bash
         run: |
           sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources
-          bun x --no-install playwright install --with-deps chromium
-      - run: docker build -t wartaqi-offline .
-      - name: Prepare disposable fixtures
-        shell: pwsh
-        run: ./scripts/performance/prepare.ps1
+          pwsh -NoProfile -File ./scripts/performance/prepare.ps1 -Fixture large &
+          fixture_pid=$!
+          status=0
+          bun x --no-install playwright install --with-deps --only-shell chromium || status=1
+          wait "$fixture_pid" || status=1
+          exit "$status"
       - name: Run and gate the complete outage matrix
-        run: node scripts/performance/offline-parallel.mjs wartaqi-offline ci 3 wartaq-perf 48617 gate
+        run: node scripts/performance/offline-parallel.mjs wartaq-web ci 3 wartaq-perf 48617 gate
       - name: Validate the published report
         if: ${{ !cancelled() }}
         run: node scripts/check-outage-results.mjs .artifacts/performance/ci-summary.json

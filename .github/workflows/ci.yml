@@ -217,7 +217,11 @@ jobs:
           --health-retries 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: docker build -t wartaq-web .
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/build-web
+        with:
+          update-cache: 'true'
       - name: Serve React, notebook APIs and OAuth from the Rust executable
         env:
           DATABASE_URL: postgres://postgres@127.0.0.1:5432/notebook_test
