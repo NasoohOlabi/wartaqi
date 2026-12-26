@@ -448,8 +448,7 @@ test('stalled session check times out and can recover', async ({ page }) => {
   release()
 })
 
-test('account retry ignores stale denial and notebook waits for its snapshot', async ({ page }) => {
-  test.setTimeout(45000)
+function teacherSession() {
   const user = users[0]
   const now = new Date().toISOString()
   const teacher = {
@@ -478,6 +477,12 @@ test('account retry ignores stale denial and notebook waits for its snapshot', a
       updatedAt: now,
     },
   }
+  return { user, teacher, session }
+}
+
+test('account retry ignores stale denial and notebook waits for its snapshot', async ({ page }) => {
+  test.setTimeout(45000)
+  const { user, teacher, session } = teacherSession()
   let releaseAccount = () => {}
   let releaseNotebook = () => {}
   const accountHeld = new Promise<void>((resolve) => {
@@ -539,34 +544,7 @@ test('account retry ignores stale denial and notebook waits for its snapshot', a
 })
 
 async function mockTeacher(page: Page, post: () => Promise<void>) {
-  const user = users[0]
-  const now = new Date().toISOString()
-  const session = {
-    user: {
-      id: user.id,
-      name: user.name,
-      email: user.email,
-      emailVerified: true,
-      createdAt: now,
-      updatedAt: now,
-    },
-    session: {
-      id: 'synthetic-session',
-      userId: user.id,
-      token: 'synthetic-token',
-      expiresAt: new Date(Date.now() + 3600000).toISOString(),
-      createdAt: now,
-      updatedAt: now,
-    },
-  }
-  const teacher = {
-    role: 'teacher',
-    id: user.id,
-    name: user.name,
-    canRead: true,
-    canWrite: true,
-    expiresAt: null,
-  }
+  const { user, teacher, session } = teacherSession()
   const events: LedgerEvent[] = []
   await page.route(`${auth}/**`, (route) => route.fulfill({ json: session }))
   await page.route(`${api}/**`, async (route) => {

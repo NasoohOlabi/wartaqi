@@ -1,4 +1,4 @@
-import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
+import { createHash, createHmac, randomBytes } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import type { Server as HttpServer } from 'node:http'
 import { extname } from 'node:path'
@@ -22,7 +22,7 @@ import {
   telegramTeacherGrantBinding,
 } from '../shared/telegram-grants'
 import { diagnostics } from './diagnostics'
-import { ingestTelegramConversation } from './telegramConversations'
+import { ingestTelegramConversation, isTelegramWorker } from './telegramConversations'
 import { telegramConversationIngestPath } from '../shared/telegram-conversations'
 import { createMcpHandler } from './mcp'
 import {
@@ -410,14 +410,7 @@ const mcp = createMcpHandler(
 )
 
 async function telegramTeacherMcp(request: Request) {
-  const secret = config.TELEGRAM_WORKER_SECRET
-  const supplied = request.headers.get('authorization') ?? ''
-  const expected = `Bearer ${secret ?? ''}`
-  if (
-    !secret ||
-    Buffer.byteLength(supplied) !== Buffer.byteLength(expected) ||
-    !timingSafeEqual(Buffer.from(supplied), Buffer.from(expected))
-  )
+  if (!isTelegramWorker(request, config.TELEGRAM_WORKER_SECRET))
     return new Response(null, { status: 401 })
   const token = request.headers.get('x-telegram-grant') ?? ''
   if (!/^[A-Za-z0-9_-]{43}$/.test(token)) return new Response(null, { status: 401 })
@@ -457,14 +450,7 @@ const oauthBrowserPaths = new Set([
 ])
 
 async function telegramStudent(request: Request) {
-  const secret = config.TELEGRAM_WORKER_SECRET
-  const supplied = request.headers.get('authorization') ?? ''
-  const expected = `Bearer ${secret ?? ''}`
-  if (
-    !secret ||
-    Buffer.byteLength(supplied) !== Buffer.byteLength(expected) ||
-    !timingSafeEqual(Buffer.from(supplied), Buffer.from(expected))
-  )
+  if (!isTelegramWorker(request, config.TELEGRAM_WORKER_SECRET))
     return new Response(null, { status: 401 })
   if (request.method !== 'POST') return new Response(null, { status: 405 })
   const input = z

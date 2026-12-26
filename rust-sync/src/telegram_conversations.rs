@@ -1,7 +1,7 @@
+use crate::api::{error, json_reply as response};
 use axum::{
-    Json,
     http::{HeaderMap, Method, StatusCode, Uri, header},
-    response::{IntoResponse, Response},
+    response::Response,
 };
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -70,20 +70,6 @@ fn redact(text: &str, limit: usize) -> String {
         .map(|unit| unit.unwrap_or('\u{fffd}'))
         .map(|c| if c == '\0' { '\u{fffd}' } else { c })
         .collect()
-}
-fn response(status: StatusCode, value: Value) -> Response {
-    (
-        status,
-        [
-            (header::CACHE_CONTROL, "no-store"),
-            (header::CONTENT_TYPE, "application/json;charset=utf-8"),
-        ],
-        Json(value),
-    )
-        .into_response()
-}
-fn error(status: StatusCode, message: &str) -> Response {
-    response(status, json!({"error": message}))
 }
 
 pub(crate) fn check_ingest(

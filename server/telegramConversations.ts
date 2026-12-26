@@ -16,19 +16,19 @@ export function pruneTelegramConversations(pool: Pool) {
   )
 }
 
+export function isTelegramWorker(request: Request, secret: string | undefined) {
+  if (!secret) return false
+  const supplied = Buffer.from(request.headers.get('authorization') ?? '')
+  const expected = Buffer.from(`Bearer ${secret}`)
+  return supplied.length === expected.length && timingSafeEqual(supplied, expected)
+}
+
 export async function ingestTelegramConversation(
   request: Request,
   pool: Pool,
   secret: string | undefined,
 ) {
-  const supplied = request.headers.get('authorization') ?? ''
-  const expected = `Bearer ${secret ?? ''}`
-  if (
-    !secret ||
-    Buffer.byteLength(supplied) !== Buffer.byteLength(expected) ||
-    !timingSafeEqual(Buffer.from(supplied), Buffer.from(expected))
-  )
-    return reply({ error: 'Unauthorized' }, 401)
+  if (!isTelegramWorker(request, secret)) return reply({ error: 'Unauthorized' }, 401)
   if (request.method !== 'POST') return reply({ error: 'Method not allowed' }, 405)
   if (
     request.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/json'

@@ -11,10 +11,8 @@ import { WorkspacePageHeader } from './WorkspacePageHeader'
 import { studentAttendanceReplica } from './roleReplica'
 import type { CachedAccess } from './offlineAccess'
 import { useRoleReplica } from './useRoleReplica'
-
-function attendanceRate(present: number, recorded: number) {
-  return `${((present / recorded) * 100).toFixed(1)}%`
-}
+import { AttendanceTotals } from './AttendanceTotals'
+import { attendanceRate } from './attendanceRate'
 
 export function StudentAttendance({
   userId,
@@ -126,32 +124,7 @@ export function StudentAttendance({
         {error && <p role="alert">{errorMessage(error)}</p>}
         {data && (
           <section className="panel student-details">
-            {recorded > 0 && (
-              <dl className="student-detail-fields student-detail-totals">
-                <div>
-                  <dt>{t('present')}</dt>
-                  <dd>{counts.present}</dd>
-                </div>
-                <div>
-                  <dt>{t('absent')}</dt>
-                  <dd>{counts.absent}</dd>
-                </div>
-                <div>
-                  <dt>{t('excused')}</dt>
-                  <dd>{counts.excused}</dd>
-                </div>
-                <div>
-                  <dt>{ar ? 'الجلسات المسجلة' : 'Recorded sessions'}</dt>
-                  <dd>{recorded}</dd>
-                </div>
-                <div>
-                  <dt>{ar ? 'نسبة الحضور' : 'Attendance rate'}</dt>
-                  <dd>
-                    <bdi>{attendanceRate(counts.present, recorded)}</bdi>
-                  </dd>
-                </div>
-              </dl>
-            )}
+            {recorded > 0 && <AttendanceTotals counts={counts} recorded={recorded} />}
             {courses.size > 1 && (
               <details className="mt-2">
                 <summary className="min-h-11 cursor-pointer py-3">

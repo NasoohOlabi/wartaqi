@@ -37,34 +37,7 @@ async function pendingEventIds(page: Page) {
 }
 
 async function storedEventIds(page: Page) {
-  return page.evaluate(async () => {
-    const grant = JSON.parse(localStorage.getItem('wartaq-local-grant') ?? 'null') as {
-      generation?: string
-      userId?: string
-    } | null
-    if (!grant?.userId || !grant.generation) return []
-    const key = JSON.stringify([grant.userId, grant.generation])
-    const snapshot = await new Promise<{
-      attendance?: { eventId?: string }[]
-      notebook?: { events?: { id?: string }[] }
-    } | null>((resolve, reject) => {
-      const request = indexedDB.open('halaqa-offline-attendance', 2)
-      request.onerror = () => reject(request.error)
-      request.onsuccess = () => {
-        const db = request.result
-        const get = db.transaction('snapshots', 'readonly').objectStore('snapshots').get(key)
-        get.onerror = () => reject(get.error)
-        get.onsuccess = () => {
-          db.close()
-          resolve(get.result ?? null)
-        }
-      }
-    })
-    return [
-      ...(snapshot?.notebook?.events ?? []).flatMap((event) => (event.id ? [event.id] : [])),
-      ...(snapshot?.attendance ?? []).flatMap((mark) => (mark.eventId ? [mark.eventId] : [])),
-    ]
-  })
+  return (await storedSnapshotFacts(page)).eventIds
 }
 
 async function storedSnapshotFacts(page: Page) {

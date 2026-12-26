@@ -120,7 +120,6 @@
 }
 :root[data-theme='dark'] .home-kicker,
 :root[data-theme='dark'] .role-heading > div > span,
-:root[data-theme='dark'] .role-manage,
 :root[data-theme='dark'] .table-sort-priority {
   color: var(--dark-accent);
 }
@@ -137,7 +136,6 @@
 :root[data-theme='dark'] .home-curriculum li::marker {
   color: var(--dark-accent);
 }
-:root[data-theme='dark'] .home-tool-actions button,
 :root[data-theme='dark'] .icon-button,
 :root[data-theme='dark'] .profile-panel button,
 :root[data-theme='dark'] .table-control-popup button,
@@ -273,8 +271,7 @@
 :root[data-theme='dark'] input:not([type='checkbox']),
 :root[data-theme='dark'] select,
 :root[data-theme='dark'] textarea,
-:root[data-theme='dark'] .home-sign-in,
-:root[data-theme='dark'] .home-tool-actions button {
+:root[data-theme='dark'] .home-sign-in {
   border-color: var(--dark-control-border);
 }
 :root[data-theme='dark']

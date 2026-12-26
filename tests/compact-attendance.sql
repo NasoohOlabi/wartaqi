@@ -26,8 +26,11 @@ SELECT '10000000-0000-4000-8000-000000000008', teacher_id, student_id, actor, cl
 FROM events WHERE id = '10000000-0000-4000-8000-000000000001';
 DO $$ BEGIN
   IF EXISTS (SELECT FROM events WHERE payload_packed) OR
-    EXISTS (SELECT FROM events e JOIN original o USING (id) WHERE e.sequence <> o.sequence OR e.payload <> o.payload) OR
-    EXISTS (SELECT FROM events WHERE wartaq_event_payload(payload, payload_packed, student_id, enrollment_id) <> payload) THEN
+    EXISTS (
+      SELECT FROM original o LEFT JOIN events e USING (id)
+      WHERE e.id IS NULL OR e.sequence IS DISTINCT FROM o.sequence OR e.payload IS DISTINCT FROM o.payload
+    ) OR
+    EXISTS (SELECT FROM events WHERE wartaq_event_payload(payload, payload_packed, student_id, enrollment_id) IS DISTINCT FROM payload) THEN
     RAISE EXCEPTION 'reader setup changed the legacy layout';
   END IF;
 END $$;
@@ -45,7 +48,11 @@ INSERT INTO events (id, teacher_id, student_id, actor, client_time, enrollment_i
 SELECT '10000000-0000-4000-8000-000000000007', teacher_id, student_id, actor, client_time, enrollment_id, original.payload
 FROM events JOIN original USING (id) WHERE id = '10000000-0000-4000-8000-000000000001';
 DO $$ BEGIN
-  IF EXISTS (SELECT FROM events e JOIN original o USING (id) WHERE e.sequence <> o.sequence OR wartaq_event_payload(e.payload, e.payload_packed, e.student_id, e.enrollment_id) <> o.payload) THEN RAISE EXCEPTION 'roundtrip changed'; END IF;
+  IF EXISTS (
+    SELECT FROM original o LEFT JOIN events e USING (id)
+    WHERE e.id IS NULL OR e.sequence IS DISTINCT FROM o.sequence
+      OR wartaq_event_payload(e.payload, e.payload_packed, e.student_id, e.enrollment_id) IS DISTINCT FROM o.payload
+  ) THEN RAISE EXCEPTION 'roundtrip changed'; END IF;
   IF (SELECT count(*) FROM events WHERE payload_packed) <> 4 THEN RAISE EXCEPTION 'wrong packed count'; END IF;
   IF NOT EXISTS (SELECT FROM events e JOIN original o USING (id) WHERE e.id = '10000000-0000-4000-8000-000000000001' AND wartaq_event_payload(e.payload, e.payload_packed, e.student_id, e.enrollment_id) = o.payload) THEN RAISE EXCEPTION 'same retry differs'; END IF;
   IF EXISTS (SELECT FROM events e JOIN original o USING (id) WHERE e.id = '10000000-0000-4000-8000-000000000001' AND wartaq_event_payload(e.payload, e.payload_packed, e.student_id, e.enrollment_id) = jsonb_set(o.payload, '{status}', '"absent"')) THEN RAISE EXCEPTION 'changed retry matched'; END IF;
@@ -62,6 +69,6 @@ COMMIT;
 DO $$ BEGIN
   IF EXISTS (
     SELECT FROM events e FULL JOIN canonical_before_rollback c USING (id)
-    WHERE e.id IS NULL OR c.id IS NULL OR e.sequence <> c.sequence OR e.payload <> c.payload OR e.payload_packed
+    WHERE e.id IS NULL OR c.id IS NULL OR e.sequence IS DISTINCT FROM c.sequence OR e.payload IS DISTINCT FROM c.payload OR e.payload_packed
   ) THEN RAISE EXCEPTION 'rollback changed legacy reads or a post-cutover event'; END IF;
 END $$;
