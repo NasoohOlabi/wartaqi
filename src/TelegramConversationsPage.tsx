@@ -127,31 +127,23 @@ export function TelegramConversationsPage({
       setError(false)
     },
   }
-  const settingsBack = backToSettings(ar)
+  const parent = selected ? back : backToSettings(ar)
+  function loadNextPage() {
+    if (selected) void loadTurns(selected, turns?.nextCursor ?? undefined)
+    else void loadList(conversations?.nextCursor ?? undefined)
+  }
 
   return (
     <div className="workspace">
-      <WorkspaceNavigation
-        administrator
-        profile={profile}
-        leave={signOut}
-        back={selected ? back : settingsBack}
-      />
+      <WorkspaceNavigation administrator profile={profile} leave={signOut} back={parent} />
       <main id="main-content" className="workspace-main" tabIndex={-1}>
         <WorkspacePageHeader
           title={ar ? 'محادثات تيليغرام' : 'Telegram conversations'}
-          parent={!selected && <WorkspaceBackButton {...settingsBack} />}
+          parent={<WorkspaceBackButton {...parent} />}
         />
         <section className="panel space-y-4" aria-busy={loading}>
           {selected ? (
             <>
-              <button
-                className="secondary workspace-page-back"
-                type="button"
-                onClick={back.onClick}
-              >
-                {back.label}
-              </button>
               <h2 className="title" ref={detailHeading} tabIndex={-1}>
                 {ar ? 'المحادثة' : 'Conversation'}
               </h2>
@@ -193,7 +185,7 @@ export function TelegramConversationsPage({
                   type="button"
                   className="secondary"
                   disabled={loading}
-                  onClick={() => void loadTurns(selected, turns.nextCursor || undefined)}
+                  onClick={loadNextPage}
                 >
                   {ar ? 'تحميل الرسائل الأقدم' : 'Load older messages'}
                 </button>
@@ -234,7 +226,7 @@ export function TelegramConversationsPage({
                   type="button"
                   className="secondary"
                   disabled={loading}
-                  onClick={() => void loadList(conversations.nextCursor || undefined)}
+                  onClick={loadNextPage}
                 >
                   {ar ? 'تحميل المزيد' : 'Load more'}
                 </button>
@@ -247,11 +239,7 @@ export function TelegramConversationsPage({
               {ar
                 ? 'تعذر تحميل المحادثات. حاول مرة أخرى.'
                 : 'Could not load conversations. Try again.'}{' '}
-              <button
-                type="button"
-                className="secondary"
-                onClick={() => (selected ? void loadTurns(selected) : void loadList())}
-              >
+              <button type="button" className="secondary" onClick={loadNextPage}>
                 {ar ? 'إعادة المحاولة' : 'Retry'}
               </button>
             </p>

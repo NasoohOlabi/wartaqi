@@ -295,7 +295,7 @@ integration(
         teacherId,
       ])
       await recovered
-      expect(hints.length).toBeGreaterThanOrEqual(6)
+      expect(hints.length).toBeGreaterThanOrEqual(6 + clients.length)
       expect(hints.slice(6).every((args) => args.length === 0)).toBe(true)
       const recoveredPid = await listenerId()
       expect(recoveredPid).toBeDefined()

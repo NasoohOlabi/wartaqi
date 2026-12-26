@@ -3840,3 +3840,9 @@ Prepared an isolated private Railway worker and persistent volume with the owner
 The hosted role test measured the five permanent Settings links while write access was still loading. Wait for all nine links before measuring the layout. CodeQL flagged the array membership check in Google consent. Compare each space-delimited scope by exact equality and cover lookalike domains, prefixed URLs and read-only grants.
 
 All 14 role and Settings browser checks passed on desktop and phone, along with three Google Contacts helper tests. The push gate runs `npm run verify` and the history scan. Hosted validation and live provider checks remain separate.
+
+### 2026-12-26 21:25 Asia/Damascus — Fix audit regressions and strengthen recovery checks
+
+The owner requested fixes for the audit findings and automatic merge when safe. Retry in Telegram diagnostics now reuses the next list or message cursor. Conversation details use the shared icon-only Back control. The attendance compaction rehearsal now rejects missing originals and null differences. The socket recovery assertion requires new hints from the recovered phase.
+
+With the audit cleanup applied on top of `bab59e5`, `npm run verify:release` passed using one browser worker and disposable PostgreSQL 17. There were 237 passing application tests, 15 skipped, 28 passing script tests and 583 passing browser cases with nine skipped. A server startup timeout on the first attempt cleared on an unchanged focused rerun and the full rerun. The English and Arabic Telegram tests exercise both retries and Back. The intact compaction and rollback rehearsal passed and deleting an unpacked original caused the expected failure. No production data was used. Hosted native checks and Railway verification remain pending.
