@@ -33,38 +33,6 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Check Telegram inputs
-        id: telegram
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
-        run: |
-          # PRs compare the tested merge commit with the base. Pushes compare the whole push.
-          # Manual runs, a missing or all-zero base, a failed full diff, and any path diff
-          # that is not clean keep the affected Telegram checks enabled.
-          image=true
-          tests=true
-          zero=0000000000000000000000000000000000000000
-          if [[ -n "$BASE_SHA" && "$BASE_SHA" != "$zero" ]]; then
-            set +e
-            git diff --quiet --no-renames "$BASE_SHA" HEAD
-            full_status=$?
-            git diff --quiet --no-renames "$BASE_SHA" HEAD -- \
-              rust-telegram rust-common rust-agent telegram/Dockerfile telegram/Dockerfile.dockerignore \
-              .dockerignore .github/workflows/ci.yml
-            image_status=$?
-            git diff --quiet --no-renames "$BASE_SHA" HEAD -- \
-              rust-sync/src/mcp_tool_catalog.json telegram/storage.ts package.json bun.lock patches \
-              'tsconfig*.json' bunfig.toml .npmrc .cargo Cargo.toml Cargo.lock 'rust-toolchain*'
-            test_status=$?
-            set -e
-            if [[ "$full_status" -le 1 && "$image_status" -eq 0 ]]; then
-              image=false
-              if [[ "$test_status" -eq 0 ]]; then
-                tests=false
-              fi
-            fi
-          fi
-          printf 'image=%s\ntests=%s\n' "$image" "$tests" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 24
@@ -98,12 +66,6 @@ jobs:
           "$RUNNER_TEMP/workbook-tests/bin/ruff" format --check .
           "$RUNNER_TEMP/workbook-tests/bin/python" -m unittest discover -s tests -p 'test_*.py'
       - run: npm run security:files
-      - name: Verify native Telegram polling, encrypted state and assistant
-        if: steps.telegram.outputs.tests == 'true'
-        run: cargo test --locked --manifest-path rust-telegram/Cargo.toml
-      - name: Build standalone Telegram worker
-        if: steps.telegram.outputs.image == 'true'
-        run: docker build -f telegram/Dockerfile .
 
       - name: Install Chromium for the real-server test
         run: |
@@ -113,6 +75,68 @@ jobs:
         env:
           TEST_RAILWAY_DATABASE_URL: postgres://postgres@127.0.0.1:5432/notebook_test
         run: npx playwright test e2e/workspace-sync.spec.ts --project=chromium --trace=off
+
+  telegram:
+    name: Telegram (${{ matrix.check }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        check: [tests, image]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check Telegram inputs
+        id: telegram
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          # PRs compare the tested merge commit with the base. Pushes compare the whole push.
+          # Manual runs, a missing or all-zero base, a failed full diff, and any path diff
+          # that is not clean keep the affected Telegram checks enabled.
+          image=true
+          tests=true
+          zero=0000000000000000000000000000000000000000
+          if [[ -n "$BASE_SHA" && "$BASE_SHA" != "$zero" ]]; then
+            set +e
+            git diff --quiet --no-renames "$BASE_SHA" HEAD
+            full_status=$?
+            git diff --quiet --no-renames "$BASE_SHA" HEAD -- \
+              rust-telegram rust-common rust-agent telegram/Dockerfile telegram/Dockerfile.dockerignore \
+              .dockerignore .github/workflows/ci.yml
+            image_status=$?
+            git diff --quiet --no-renames "$BASE_SHA" HEAD -- \
+              rust-sync/src/mcp_tool_catalog.json telegram/storage.ts package.json bun.lock patches \
+              'tsconfig*.json' bunfig.toml .npmrc .cargo Cargo.toml Cargo.lock 'rust-toolchain*'
+            test_status=$?
+            set -e
+            if [[ "$full_status" -le 1 && "$image_status" -eq 0 ]]; then
+              image=false
+              if [[ "$test_status" -eq 0 ]]; then
+                tests=false
+              fi
+            fi
+          fi
+          printf 'image=%s\ntests=%s\n' "$image" "$tests" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        if: matrix.check == 'tests' && steps.telegram.outputs.tests == 'true'
+        with:
+          node-version: 24
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        if: matrix.check == 'tests' && steps.telegram.outputs.tests == 'true'
+        with:
+          bun-version: 1.3.0
+      - run: bun install --frozen-lockfile
+        if: matrix.check == 'tests' && steps.telegram.outputs.tests == 'true'
+      - name: Verify native Telegram polling, encrypted state and assistant
+        if: matrix.check == 'tests' && steps.telegram.outputs.tests == 'true'
+        run: cargo test --locked --manifest-path rust-telegram/Cargo.toml
+      - name: Build standalone Telegram worker
+        if: matrix.check == 'image' && steps.telegram.outputs.image == 'true'
+        run: docker build -f telegram/Dockerfile .
 
   rust-advisories:
     name: Rust dependency advisories
@@ -255,7 +279,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -271,7 +295,7 @@ jobs:
         run: |
           # Chromium uses Ubuntu packages. Keep the unrelated runner feed out of apt update.
           sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources
-          npx playwright install --with-deps chromium
+          npx playwright install --with-deps --only-shell chromium
       - name: Run Playwright shard
         env:
           SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
@@ -290,12 +314,13 @@ jobs:
     name: Verify
     runs-on: ubuntu-latest
     timeout-minutes: 2
-    needs: [core, browser, web-image, native-data, rust-advisories, offline]
+    needs: [core, telegram, browser, web-image, native-data, rust-advisories, offline]
     if: ${{ always() }}
     steps:
       - name: Require all validation results
         env:
           CORE_RESULT: ${{ needs.core.result }}
+          TELEGRAM_RESULT: ${{ needs.telegram.result }}
           BROWSER_RESULT: ${{ needs.browser.result }}
           WEB_IMAGE_RESULT: ${{ needs['web-image'].result }}
           NATIVE_DATA_RESULT: ${{ needs['native-data'].result }}
@@ -305,6 +330,7 @@ jobs:
           printf 'Core checks: %s\nBrowser tests: %s\nWeb image: %s\nNative tests and rollback: %s\nRust advisories: %s\n' \
             "$CORE_RESULT" "$BROWSER_RESULT" "$WEB_IMAGE_RESULT" "$NATIVE_DATA_RESULT" "$RUST_ADVISORIES_RESULT"
           test "$CORE_RESULT" = success
+          test "$TELEGRAM_RESULT" = success
           test "$BROWSER_RESULT" = success
           test "$WEB_IMAGE_RESULT" = success
           test "$NATIVE_DATA_RESULT" = success
