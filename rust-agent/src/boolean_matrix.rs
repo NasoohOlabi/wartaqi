@@ -248,12 +248,55 @@ pub(crate) async fn confirm(
         return Ok(Confirmation::AccessChanged);
     }
     turn.current()?;
-    let _acknowledgement = sheets.set_checked(&token, &diff.changes).await;
-    // A provider can commit even if the acknowledgement is lost. Never retry
-    // an uncertain write. Verify the approved coordinates and their current keys.
-    let verified = sheets.read(&token).await?;
-    let readback = diff
-        .changes
+    let readback = write_and_verify(sheets, &token, &grid, &diff.changes).await?;
+    Ok(Confirmation::SheetReadback {
+        expected: plan.count,
+        verified: readback,
+        url: grid.url,
+    })
+}
+
+pub(crate) async fn sync(sheets: &Sheets, raw: Value) -> std::result::Result<usize, String> {
+    const PRESENT: &str = "present";
+    let source = matrix(&json!({"courseId":sheets.course_id()}), &raw)
+        .map_err(|_| "Invalid attendance source matrix")?;
+    if source.positive_value != PRESENT {
+        return Err("Invalid attendance source matrix".into());
+    }
+    let token = sheets
+        .token()
+        .await
+        .map_err(|_| "Sheets authorization failed")?;
+    let grid = sheets
+        .read(&token)
+        .await
+        .map_err(|_| "Sheets read failed")?;
+    let mut diff = compare(&source, &grid, PRESENT);
+    diff.changes.truncate(MAX_CHANGES);
+    let count = diff.changes.len();
+    if count == 0 {
+        return Ok(0);
+    }
+    let readback = write_and_verify(sheets, &token, &grid, &diff.changes)
+        .await
+        .map_err(|_| "Attendance Sheets readback failed")?;
+    if readback != count {
+        return Err("Attendance Sheets update could not be verified".into());
+    }
+    Ok(readback)
+}
+
+async fn write_and_verify(
+    sheets: &Sheets,
+    token: &str,
+    grid: &Grid,
+    changes: &[Position],
+) -> Result<usize> {
+    let _acknowledgement = sheets.set_checked(token, changes).await;
+    // The provider can commit even when the acknowledgement is lost.
+    // Verify the exact coordinates and their current keys before reporting success.
+    let verified = sheets.read(token).await?;
+    Ok(changes
         .iter()
         .filter(|pos| {
             let Some(row) = verified.rows.get(pos.row) else {
@@ -283,12 +326,7 @@ pub(crate) async fn confirm(
                     .exceptions
                     .contains(&(row.key.clone(), date.clone()))
         })
-        .count();
-    Ok(Confirmation::SheetReadback {
-        expected: plan.count,
-        verified: readback,
-        url: grid.url,
-    })
+        .count())
 }
 
 fn matrix(query: &Value, raw: &Value) -> Result<Matrix> {

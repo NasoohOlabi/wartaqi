@@ -117,6 +117,32 @@ pub(crate) struct Sheets {
     base_url: Url,
 }
 
+/// One-way export of saved course attendance to the configured worksheet.
+pub struct AttendanceSheetSync {
+    sheets: Sheets,
+}
+
+impl AttendanceSheetSync {
+    /// Load the existing Sheets target and service account configuration.
+    /// Return `None` if no target is configured.
+    pub fn from_env() -> std::result::Result<Option<Self>, String> {
+        Sheets::from_env()
+            .map(|sheets| sheets.map(|sheets| Self { sheets }))
+            .map_err(|_| "Invalid attendance Sheets configuration".into())
+    }
+
+    pub fn course_id(&self) -> &str {
+        self.sheets.course_id()
+    }
+
+    /// Check eligible boxes from an unwrapped `get_course_attendance_matrix` result.
+    /// Return the number of changes confirmed by worksheet readback.
+    /// Each call writes at most 1,000 boxes. Later calls pick up any remaining changes.
+    pub async fn sync(&self, matrix: Value) -> std::result::Result<usize, String> {
+        crate::boolean_matrix::sync(&self.sheets, matrix).await
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Serialize)]
 pub(crate) enum Cell {
     Invalid,

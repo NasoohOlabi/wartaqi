@@ -106,6 +106,8 @@ fn provider_grid() -> Value {
 struct Fixture {
     grid: Arc<Mutex<Value>>,
     writes: Arc<Mutex<Vec<Value>>>,
+    operations: Arc<Mutex<Vec<&'static str>>>,
+    reorder_after_write: Arc<AtomicBool>,
     public_key: Vec<u8>,
 }
 
@@ -166,6 +168,7 @@ async fn read_fixture(
         args["dataFilters"],
         json!([{"gridRange":{"sheetId":7}},{"gridRange":{"sheetId":8}}])
     );
+    state.operations.lock().unwrap().push("read");
     Json(state.grid.lock().unwrap().clone())
 }
 
@@ -175,16 +178,30 @@ async fn write_fixture(
     Json(args): Json<Value>,
 ) -> StatusCode {
     assert_eq!(headers["authorization"], "Bearer fixture_token");
-    assert_eq!(
-        args,
-        json!({"requests":[{"updateCells":{
-            "start":{"sheetId":7,"rowIndex":2,"columnIndex":2},
-            "rows":[{"values":[{"userEnteredValue":{"boolValue":true}}]}],
-            "fields":"userEnteredValue"
-        }}]})
-    );
+    state.operations.lock().unwrap().push("write");
+    let mut grid = state.grid.lock().unwrap();
+    let rows = grid["sheets"][0]["data"][0]["rowData"]
+        .as_array_mut()
+        .unwrap();
+    for request in args["requests"].as_array().unwrap() {
+        let start = &request["updateCells"]["start"];
+        let row = start["rowIndex"].as_u64().unwrap() as usize;
+        let column = start["columnIndex"].as_u64().unwrap() as usize;
+        assert_eq!(
+            *request,
+            json!({"updateCells":{
+                "start":{"sheetId":7,"rowIndex":row,"columnIndex":column},
+                "rows":[{"values":[{"userEnteredValue":{"boolValue":true}}]}],
+                "fields":"userEnteredValue"
+            }})
+        );
+        assert_eq!(rows[row]["values"][column], check(false));
+        rows[row]["values"][column] = check(true);
+    }
+    if state.reorder_after_write.load(Ordering::SeqCst) {
+        rows.swap(1, 2);
+    }
     state.writes.lock().unwrap().push(args);
-    state.grid.lock().unwrap()["sheets"][0]["data"][0]["rowData"][2]["values"][2] = check(true);
     StatusCode::BAD_GATEWAY
 }
 
@@ -227,7 +244,12 @@ async fn model_fixture(Json(request): Json<Value>) -> Json<Value> {
     )
 }
 
-async fn fixture() -> Result<(Agent, Fixture, tokio::task::JoinHandle<()>)> {
+async fn fixture() -> Result<(
+    Sheets,
+    Fixture,
+    std::net::SocketAddr,
+    tokio::task::JoinHandle<()>,
+)> {
     let generated = std::process::Command::new("node")
         .args(["-e", "process.stdout.write(require('node:crypto').generateKeyPairSync('rsa',{modulusLength:2048}).privateKey.export({type:'pkcs8',format:'pem'}))"])
         .output()?;
@@ -243,6 +265,8 @@ async fn fixture() -> Result<(Agent, Fixture, tokio::task::JoinHandle<()>)> {
     let fixture = Fixture {
         grid: Arc::new(Mutex::new(provider_grid())),
         writes: Arc::new(Mutex::new(Vec::new())),
+        operations: Arc::new(Mutex::new(Vec::new())),
+        reorder_after_write: Arc::new(AtomicBool::new(false)),
         public_key: credentials.key.public().as_ref().to_vec(),
     };
     let router = Router::new()
@@ -270,14 +294,14 @@ async fn fixture() -> Result<(Agent, Fixture, tokio::task::JoinHandle<()>)> {
         format!("http://{address}/token").parse()?,
         format!("http://{address}/v4/spreadsheets/").parse()?,
     )?;
-    let mut agent = Agent::with_openai_fixture(address, "synthetic")?;
-    agent.sheets = Some(Arc::new(sheets));
-    Ok((agent, fixture, task))
+    Ok((sheets, fixture, address, task))
 }
 
 #[tokio::test]
 async fn comparison_confirmation_and_live_readback() -> Result<()> {
-    let (agent, fixture, server) = fixture().await?;
+    let (sheets, fixture, address, server) = fixture().await?;
+    let mut agent = Agent::with_openai_fixture(address, "synthetic")?;
+    agent.sheets = Some(Arc::new(sheets));
     let source = Source {
         admin: true.into(),
         revised: false.into(),
@@ -383,6 +407,108 @@ async fn comparison_confirmation_and_live_readback() -> Result<()> {
         )
         .await?;
     assert!(matches!(outcome.reply, Reply::Answer(text) if text.contains("0 boxes to check")));
+    server.abort();
+    Ok(())
+}
+
+async fn saved_attendance() -> Result<Value> {
+    Source {
+        admin: true.into(),
+        revised: false.into(),
+    }
+    .call("get_course_attendance_matrix", json!({"courseId":COURSE}))
+    .await
+}
+
+#[tokio::test]
+async fn automatic_sync_checks_present_and_reads_back_without_chat() -> Result<()> {
+    let (sheets, fixture, _, server) = fixture().await?;
+    let sync = AttendanceSheetSync { sheets };
+    let matrix = saved_attendance().await?;
+    assert_eq!(sync.course_id(), COURSE);
+    assert_eq!(sync.sync(matrix.clone()).await?, 1);
+    // The failed acknowledgement must not cause another write. The next sync
+    // sees the saved checkbox and leaves the worksheet alone.
+    assert_eq!(sync.sync(matrix).await?, 0);
+    assert_eq!(
+        *fixture.operations.lock().unwrap(),
+        ["read", "write", "read", "read"]
+    );
+    let mut expected = provider_grid();
+    expected["sheets"][0]["data"][0]["rowData"][2]["values"][2] = check(true);
+    assert_eq!(*fixture.grid.lock().unwrap(), expected);
+    server.abort();
+    Ok(())
+}
+
+#[tokio::test]
+async fn automatic_sync_rejects_malformed_or_wrong_course_inputs() -> Result<()> {
+    let (sheets, fixture, _, server) = fixture().await?;
+    let sync = AttendanceSheetSync { sheets };
+    for (field, value) in [
+        ("rows", json!("private source detail")),
+        ("courseId", json!("10000000-0000-4000-8000-000000000002")),
+        ("positiveValue", json!("absent")),
+    ] {
+        let mut matrix = saved_attendance().await?;
+        matrix[field] = value;
+        assert_eq!(
+            sync.sync(matrix).await.unwrap_err(),
+            "Invalid attendance source matrix"
+        );
+    }
+    assert!(fixture.operations.lock().unwrap().is_empty());
+    server.abort();
+    Ok(())
+}
+
+#[tokio::test]
+async fn automatic_sync_requires_readback_at_the_same_row_and_date() -> Result<()> {
+    let (sheets, fixture, _, server) = fixture().await?;
+    let sync = AttendanceSheetSync { sheets };
+    fixture.reorder_after_write.store(true, Ordering::SeqCst);
+    assert_eq!(
+        sync.sync(saved_attendance().await?).await.unwrap_err(),
+        "Attendance Sheets update could not be verified"
+    );
+    assert_eq!(
+        *fixture.operations.lock().unwrap(),
+        ["read", "write", "read"]
+    );
+    server.abort();
+    Ok(())
+}
+
+#[tokio::test]
+async fn automatic_sync_replans_the_remaining_changes_each_pass() -> Result<()> {
+    let (sheets, fixture, _, server) = fixture().await?;
+    let sync = AttendanceSheetSync { sheets };
+    let mut matrix = saved_attendance().await?;
+    matrix["columns"] = json!([DAY, OTHER]);
+    let mut source_rows = Vec::new();
+    let mut worksheet_rows = vec![json!({"values":[strings("Given"),strings("Family"),
+        strings(DAY),strings(OTHER)]})];
+    for index in 0..501 {
+        let family = index.to_string();
+        source_rows.push(json!({"key":format!("Fixture {family}"),
+                "values":[["present","one"],["present","two"]]}));
+        worksheet_rows.push(
+            json!({"values":[strings("Fixture"),strings(&family),check(false),check(false)]}),
+        );
+    }
+    matrix["rows"] = json!(source_rows);
+    {
+        let mut grid = fixture.grid.lock().unwrap();
+        grid["sheets"][0]["properties"]["gridProperties"]["rowCount"] = json!(502);
+        grid["sheets"][0]["data"][0]["rowData"] = json!(worksheet_rows);
+    }
+    assert_eq!(sync.sync(matrix.clone()).await?, 1_000);
+    assert_eq!(sync.sync(matrix.clone()).await?, 2);
+    assert_eq!(sync.sync(matrix).await?, 0);
+    assert_eq!(
+        *fixture.operations.lock().unwrap(),
+        ["read", "write", "read", "read", "write", "read", "read"]
+    );
     server.abort();
     Ok(())
 }

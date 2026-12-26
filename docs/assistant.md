@@ -69,6 +69,14 @@ To propose a change, try **Mark Sync Student excused in Sync Course on 2026-11-1
 
 ## Google Sheets attendance
 
+### Automatic updates
+
+Enable `WARTAQ_SHEETS_AUTO_SYNC=true` on the Railway web service after checking the [configured course and worksheet](#enable-google-sheets). Leave it unset for manual updates only. The web server checks saved attendance in the background without a chat session, model call or button. Offline marks become eligible once they reach the server.
+
+The server checks missing Present boxes across recorded dates for active enrollments. Keep names and date headers unique and add new rows and date columns in the worksheet as needed. The same matching rules and exceptions described below apply. Clearing a box in Sheets while the app still says Present can cause it to be checked again. To undo a mistaken Present mark, correct it in the app first and then clear the box in Sheets. Sheet edits never change app records.
+
+### Manual comparison and updates
+
 Administrators can ask **Compare all attendance for Sync Course with Google Sheets** or **قارن حضور الدورة مع الشيت**. To review a proposed update, ask **Sync Sync Course attendance with Google Sheets** or **زامن حضور الدورة مع الشيت**. Include a date, an inclusive ISO date range, or ask for all recorded dates through today in Damascus. Check the workbook, tab, dates and counts before confirming. The same skill runs on the site and in Telegram when the service has inference and a configured worksheet.
 
 The comparison matches unique full names and live dates. It proposes checking plain unchecked boxes for saved Present marks. It counts Absent and Excused separately, preserves existing checks, and skips unmarked rows, ambiguous matches, formulas, protected cells and configured exceptions. The server checks for changes to the reviewed inputs before sending a sparse batch. It then reads the affected boxes and reports the verified count. If the result is uncertain or the plan is stale, check the sheet and request a new comparison.

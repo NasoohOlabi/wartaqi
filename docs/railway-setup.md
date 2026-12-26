@@ -14,6 +14,10 @@ Railway replaces Neon hosting, managed Auth and Postgres. The web container serv
 
 ## Deployment
 
+For [automatic attendance updates](assistant.md#automatic-updates), verify the existing Sheets destination and exceptions before enabling `WARTAQ_SHEETS_AUTO_SYNC=true` on the web service alone. The first pass includes historical dates. Expect a startup pass and a pass every five minutes during use. In serverless mode, completed API requests queue a follow-up pass. An unsuccessful pass gets one retry after 15 seconds (75 seconds for lock contention), then waits for activity. Idle instances can sleep.
+
+Check web logs for `Automatic attendance Sheets reconciliation complete` and the verified change count. A zero count can also mean there were no unique matches. For missing checks, compare the worksheet names and dates against the course using the manual comparison. To stop automatic updates, unset the flag and redeploy. Existing checks remain in the workbook. Use the workbook version history to review any changes before correcting them.
+
 Apply [migration 041](../neon/041-assistant-fixes.sql) after 040 in one private PostgreSQL transaction before deploying the website fix queue. It creates an empty administrator allowlist and an expiring queue. No account is enabled by migration. Follow [desktop pairing and revocation](t3-fixes.md) to enable an individual owner. A rollback can leave both tables in place with the desktop task disabled.
 
 Before deploying the cache-aware assistant, run [migration 040](../neon/040-assistant-cache.sql) after 039 on private Railway Postgres with `psql -X -1 -v ON_ERROR_STOP=1`. Verify that both new counters default to zero and that existing input and output totals are unchanged. Deploy the web service before the Telegram worker. The counters track only requests with provider cache data. Keep both columns during an application rollback so previously collected usage survives.

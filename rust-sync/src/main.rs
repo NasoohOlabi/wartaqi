@@ -42,6 +42,7 @@ mod roster_accounts;
 mod roster_admin;
 mod serverless;
 mod session_identity;
+mod sheets_reconciliation;
 mod staff_reads;
 mod student_identity;
 mod student_writes;
@@ -327,6 +328,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let listener = tokio::net::TcpListener::bind(("0.0.0.0", port)).await?;
     let address = listener.local_addr()?;
     let mut background = tokio::task::JoinSet::new();
+    let sheets_activity = sheets_reconciliation::configured().and_then(|sync| {
+        if serverless {
+            let (activity, requests) = tokio::sync::watch::channel(());
+            background.spawn(sheets_reconciliation::run(
+                pool.clone(),
+                sync,
+                Some(requests),
+            ));
+            Some(activity)
+        } else {
+            background.spawn(sheets_reconciliation::run(pool.clone(), sync, None));
+            None
+        }
+    });
     if production || serverless {
         let idle = if serverless {
             serverless::IDLE_TIMEOUT
@@ -504,6 +519,21 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         app = app.layer(middleware::from_fn(move |req, next: Next| {
             activity.send_replace(Some(tokio::time::Instant::now()));
             next.run(req)
+        }));
+    }
+    if let Some(activity) = sheets_activity {
+        app = app.layer(middleware::from_fn(move |req: Request, next: Next| {
+            let activity = activity.clone();
+            async move {
+                let path = req.uri().path();
+                let workspace_request = path.starts_with("/api/") || path == "/mcp";
+                let response = next.run(req).await;
+                if workspace_request {
+                    // A snapshot started before an attendance write commits can miss that write.
+                    activity.send_replace(());
+                }
+                response
+            }
         }));
     }
     let app = app.layer(middleware::from_fn(move |req, next| {
