@@ -1,5 +1,5 @@
+use crate::api::json_reply as reply;
 use axum::{
-    Json,
     body::to_bytes,
     extract::Request,
     http::{Method, StatusCode, header},
@@ -90,18 +90,6 @@ pub(crate) fn binding(fields: &[&str]) -> String {
             .expect("strings serialize")
             .as_bytes(),
     )
-}
-
-fn reply(status: StatusCode, value: Value) -> Response {
-    (
-        status,
-        [
-            (header::CACHE_CONTROL, "no-store"),
-            (header::CONTENT_TYPE, "application/json;charset=utf-8"),
-        ],
-        Json(value),
-    )
-        .into_response()
 }
 
 fn unavailable() -> Response {

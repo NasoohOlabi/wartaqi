@@ -72,7 +72,6 @@ export const preparedRosterSchema = z.object({
     }),
   ),
 })
-export type PreparedRoster = z.infer<typeof preparedRosterSchema>
 
 export const syncResponseSchema = offlineAttendanceResponseSchema
 export type AttendanceOutcome = z.infer<typeof offlineAttendanceOutcomeSchema>

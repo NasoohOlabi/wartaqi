@@ -354,11 +354,11 @@ async fn telegram_assistant_settings(State(state): State<Api>, request: Request)
     .await
 }
 
-fn error(status: StatusCode, message: &str) -> Response {
+pub(crate) fn error(status: StatusCode, message: &str) -> Response {
     json_reply(status, json!({ "error": message }))
 }
 
-fn json_reply(status: StatusCode, value: Value) -> Response {
+pub(crate) fn json_reply(status: StatusCode, value: Value) -> Response {
     (
         status,
         [

@@ -3846,3 +3846,9 @@ All 14 role and Settings browser checks passed on desktop and phone, along with 
 The owner requested fixes for the audit findings and automatic merge when safe. Retry in Telegram diagnostics now reuses the next list or message cursor. Conversation details use the shared icon-only Back control. The attendance compaction rehearsal now rejects missing originals and null differences. The socket recovery assertion requires new hints from the recovered phase.
 
 With the audit cleanup applied on top of `bab59e5`, `npm run verify:release` passed using one browser worker and disposable PostgreSQL 17. There were 237 passing application tests, 15 skipped, 28 passing script tests and 583 passing browser cases with nine skipped. A server startup timeout on the first attempt cleared on an unchanged focused rerun and the full rerun. The English and Arabic Telegram tests exercise both retries and Back. The intact compaction and rollback rehearsal passed and deleting an unpacked original caused the expected failure. No production data was used. Hosted native checks and Railway verification remain pending.
+
+### 2026-12-26 21:27 Asia/Damascus — Consolidate the audited code paths
+
+Removed unused selectors, a type alias and a label wrapper. Shared the attendance display, offline edit preparation and locking, route lists, Telegram worker credential checks, private Rust responses and repeated test setup. Retained dynamically generated selectors, compatibility behavior and the separate write payloads.
+
+The combined release run above included the database-backed two-browser sync case. The focused offline suite on the earlier base passed 50 with two database-dependent cases skipped. Rust formatting passed. The native tests and production image build run in hosted CI. Local checks do not establish live provider behavior.

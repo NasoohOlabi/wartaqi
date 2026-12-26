@@ -349,6 +349,30 @@ async fn poll(worker: &Worker, poller: &mut Poller<'_>) -> Result<()> {
 const WEBHOOK_SECRET: &str = "synthetic-webhook-secret_for-tests";
 const WEBHOOK_HEADER: &str = "X-Telegram-Bot-Api-Secret-Token";
 
+async fn attendance_choice(worker: &Worker, mock: &Fixtures) -> Result<String> {
+    worker
+        .auth
+        .store
+        .set("teacher:9", &json!("synthetic-teacher"), 0)?;
+    worker
+        .show(
+            PrivateChat {
+                id: ChatId(9),
+                user: 9,
+            },
+            Action::new("nb.roll")
+                .arg("courseId", COURSE)
+                .arg("date", "2026-11-23"),
+            Some("Synthetic Student"),
+            None,
+        )
+        .await?;
+    Ok(handle(
+        mock.last("SendMessage"),
+        "Synthetic Student \u{0645}\u{062d}\u{0645}\u{062f}",
+    ))
+}
+
 #[tokio::test]
 async fn webhook_authenticates_and_starts_without_polling() -> Result<()> {
     let mock = Arc::new(Fixtures::default());
@@ -457,27 +481,7 @@ async fn webhook_recovers_a_committed_attendance_callback_across_restart() -> Re
         Ok::<_, Box<dyn std::error::Error + Send + Sync>>(worker)
     };
     let worker = start_worker()?;
-    worker
-        .auth
-        .store
-        .set("teacher:9", &json!("synthetic-teacher"), 0)?;
-    worker
-        .show(
-            PrivateChat {
-                id: ChatId(9),
-                user: 9,
-            },
-            Action::new("nb.roll")
-                .arg("courseId", COURSE)
-                .arg("date", "2026-11-23"),
-            Some("Synthetic Student"),
-            None,
-        )
-        .await?;
-    let choice = handle(
-        mock.last("SendMessage"),
-        "Synthetic Student \u{0645}\u{062d}\u{0645}\u{062f}",
-    );
+    let choice = attendance_choice(&worker, &mock).await?;
     let callback = press(42, 9, 1, &choice);
     let ready = Arc::new(AtomicBool::new(true));
     let (http, http_task) = spawn(worker.router(ready.clone())).await?;
@@ -545,27 +549,7 @@ async fn attendance_recovers_before_dispatch_and_after_commit() -> Result<()> {
             .route("/api/telegram/teacher-mcp", post(mcp));
         let (url, task) = spawn(server.with_state(mock.clone())).await?;
         let worker = test_worker(&url, &url)?;
-        worker
-            .auth
-            .store
-            .set("teacher:9", &json!("synthetic-teacher"), 0)?;
-        worker
-            .show(
-                PrivateChat {
-                    id: ChatId(9),
-                    user: 9,
-                },
-                Action::new("nb.roll")
-                    .arg("courseId", COURSE)
-                    .arg("date", "2026-11-23"),
-                Some("Synthetic Student"),
-                None,
-            )
-            .await?;
-        let choice = handle(
-            mock.last("SendMessage"),
-            "Synthetic Student \u{0645}\u{062d}\u{0645}\u{062f}",
-        );
+        let choice = attendance_choice(&worker, &mock).await?;
         mock.update(press(42, 9, 1, &choice));
         let mut poller = Poller::new(&worker.telegram, &worker.auth.store);
         let (stall, method) = if after_commit {
@@ -615,27 +599,7 @@ async fn stalled_callback_ack_does_not_prevent_attendance_or_the_next_chat() -> 
         .route("/api/telegram/teacher-mcp", post(mcp));
     let (url, task) = spawn(server.with_state(mock.clone())).await?;
     let worker = test_worker(&url, &url)?;
-    worker
-        .auth
-        .store
-        .set("teacher:9", &json!("synthetic-teacher"), 0)?;
-    worker
-        .show(
-            PrivateChat {
-                id: ChatId(9),
-                user: 9,
-            },
-            Action::new("nb.roll")
-                .arg("courseId", COURSE)
-                .arg("date", "2026-11-23"),
-            Some("Synthetic Student"),
-            None,
-        )
-        .await?;
-    let choice = handle(
-        mock.last("SendMessage"),
-        "Synthetic Student \u{0645}\u{062d}\u{0645}\u{062f}",
-    );
+    let choice = attendance_choice(&worker, &mock).await?;
     mock.stall_callback_ack.store(true, Ordering::Relaxed);
     mock.update(press(1, 9, 1, &choice));
     mock.update(message(2, 10, "/help"));

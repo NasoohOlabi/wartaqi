@@ -527,11 +527,6 @@
   flex: none;
   white-space: nowrap;
 }
-@media (max-width: 700px) {
-  .settings-label {
-    display: none;
-  }
-}
 
 .roster-table {
   min-width: 36rem;

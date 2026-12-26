@@ -1,6 +1,8 @@
 import { DirectionProvider } from '@base-ui/react/direction-provider'
 import { Toggle } from '@base-ui/react/toggle'
 import { getSortedRowModel } from '@tanstack/react-table'
+import { AttendanceTotals } from './AttendanceTotals'
+import { attendanceRate } from './attendanceRate'
 import { RowActions } from './RowActions'
 import { LevelInput } from './level'
 import { formatLevel } from './levelFormat'
@@ -1806,34 +1808,7 @@ function StudentDetails({
               </table>
             </div>
           )}
-          <dl className="student-detail-fields student-detail-totals">
-            <div>
-              <dt>{t('present')}</dt>
-              <dd>{counts.present}</dd>
-            </div>
-            <div>
-              <dt>{t('absent')}</dt>
-              <dd>{counts.absent}</dd>
-            </div>
-            <div>
-              <dt>{t('excused')}</dt>
-              <dd>{counts.excused}</dd>
-            </div>
-            <div>
-              <dt>{ar ? 'الجلسات المسجلة' : 'Recorded sessions'}</dt>
-              <dd>{detailRecords.length}</dd>
-            </div>
-            <div>
-              <dt>{ar ? 'نسبة الحضور' : 'Attendance rate'}</dt>
-              <dd>
-                <bdi>
-                  {detailRecords.length
-                    ? `${((counts.present / detailRecords.length) * 100).toFixed(1)}%`
-                    : '—'}
-                </bdi>
-              </dd>
-            </div>
-          </dl>
+          <AttendanceTotals counts={counts} recorded={detailRecords.length} />
         </section>
         <section className="panel student-details-notes" aria-labelledby="student-notes-title">
           <header className="student-details-section-heading">
@@ -2355,11 +2330,7 @@ function RosterView({
       },
       filterText: (s) => {
         const count = attendanceCounts.get(s.studentId)
-        return count
-          ? `${((count.present / count.total) * 100).toFixed(1)}%`
-          : ar
-            ? 'غير مسجل'
-            : 'Not recorded'
+        return count ? attendanceRate(count.present, count.total) : ar ? 'غير مسجل' : 'Not recorded'
       },
     },
     {
@@ -2559,7 +2530,7 @@ function RosterView({
                     {count ? (
                       <>
                         <strong>
-                          <bdi>{((count.present / count.total) * 100).toFixed(1)}%</bdi>
+                          <bdi>{attendanceRate(count.present, count.total)}</bdi>
                         </strong>
                         <br />
                         <small

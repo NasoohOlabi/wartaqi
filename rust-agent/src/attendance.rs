@@ -74,20 +74,19 @@ impl Session {
         let session: Self = serde_json::from_value(raw.clone())?;
         if !schema::date(&session.date)
             || session.session.len() > 10_000
-            || session.session.iter().any(|row| !valid_name(&row.name))
+            || session
+                .session
+                .iter()
+                .any(|row| !tools::safe_label(&row.name))
             || session
                 .course
                 .as_ref()
-                .is_some_and(|course| !schema::uuid(&course.id) || !valid_name(&course.name))
+                .is_some_and(|course| !schema::uuid(&course.id) || !tools::safe_label(&course.name))
         {
             return Err("invalid attendance source".into());
         }
         Ok(session)
     }
-}
-
-fn valid_name(name: &str) -> bool {
-    tools::safe_label(name)
 }
 
 fn normalized(value: &str) -> String {
@@ -124,7 +123,7 @@ async fn courses(
     if courses.len() > 10_000
         || courses
             .iter()
-            .any(|course| !schema::uuid(&course.id) || !valid_name(&course.name))
+            .any(|course| !schema::uuid(&course.id) || !tools::safe_label(&course.name))
     {
         return Err("invalid course list".into());
     }
@@ -886,7 +885,7 @@ fn own_result(
             .attendance
             .iter()
             .filter_map(|row| row.course.as_deref())
-            .filter(|name| valid_name(name) && name_matches(name, query))
+            .filter(|name| tools::safe_label(name) && name_matches(name, query))
             .collect();
         if names.is_empty() && lookup.bare_course {
             return Ok(None);
@@ -902,7 +901,7 @@ fn own_result(
         data.attendance.retain(|row| {
             row.course
                 .as_deref()
-                .is_some_and(|name| valid_name(name) && name_matches(name, query))
+                .is_some_and(|name| tools::safe_label(name) && name_matches(name, query))
         });
     }
     if let Some(date) = &lookup.intent.date {
@@ -943,7 +942,7 @@ fn own_result(
         for row in data.attendance.into_iter().take(5) {
             let course = row
                 .course
-                .filter(|name| valid_name(name))
+                .filter(|name| tools::safe_label(name))
                 .map(|name| format!(" — {name}"))
                 .unwrap_or_default();
             lines.push(format!("{}{course}: {}", row.date, row.status.text(lang)));

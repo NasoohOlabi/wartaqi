@@ -1090,21 +1090,9 @@ export function useLedger(
         }
       }
       setError('')
-      await prepareForEdit(cacheKey, isCurrent)
-      await withPendingLock(key, async () => {
-        if (!isCurrent() || (!localGrant(neonUserId) && offlineAccess()?.userId !== neonUserId))
-          throw new Error('Offline access has expired or been withdrawn.')
-        if (localStorage.getItem(key))
-          throw new Error('Resolve the pending online batch before saving offline.')
-        try {
-          await queueWithSnapshot(cacheKey, isCurrent, () =>
-            queueNotebookOperations(neonUserId, marks, notes, observedMark === undefined, cacheKey),
-          )
-        } catch {
-          void loadOffline().catch(() => setOfflinePrepared(false))
-          throw new Error(offlineStorageError)
-        }
-      })
+      await queueOfflineEdit(cacheKey, isCurrent, () =>
+        queueNotebookOperations(neonUserId, marks, notes, observedMark === undefined, cacheKey),
+      )
       if (!isCurrent()) return true
       writeEpoch.current += 1
       window.clearTimeout(savedToastTimer.current)
@@ -1123,6 +1111,26 @@ export function useLedger(
     const snapshot =
       isCurrent() && (await getOfflineSnapshot(neonUserId, cacheKey).catch(() => null))
     if (!snapshot) throw new Error(offlineStorageError)
+  }
+
+  async function queueOfflineEdit(
+    cacheKey: string,
+    isCurrent: () => boolean,
+    queue: () => Promise<void>,
+  ) {
+    await prepareForEdit(cacheKey, isCurrent)
+    await withPendingLock(key, async () => {
+      if (!isCurrent() || (!localGrant(neonUserId) && offlineAccess()?.userId !== neonUserId))
+        throw new Error('Offline access has expired or been withdrawn.')
+      if (localStorage.getItem(key))
+        throw new Error('Resolve the pending online batch before saving offline.')
+      try {
+        await queueWithSnapshot(cacheKey, isCurrent, queue)
+      } catch {
+        void loadOffline().catch(() => setOfflinePrepared(false))
+        throw new Error(offlineStorageError)
+      }
+    })
   }
 
   async function queueWithSnapshot(
@@ -1200,21 +1208,9 @@ export function useLedger(
       changes: Object.fromEntries(changed.map((field) => [field, input[field]])),
     })
     try {
-      await prepareForEdit(cacheKey, isCurrent)
-      await withPendingLock(key, async () => {
-        if (!isCurrent() || (!localGrant(neonUserId) && offlineAccess()?.userId !== neonUserId))
-          throw new Error('Offline access has expired or been withdrawn.')
-        if (localStorage.getItem(key))
-          throw new Error('Resolve the pending online batch before saving offline.')
-        try {
-          await queueWithSnapshot(cacheKey, isCurrent, () =>
-            queueNotebookOperations(neonUserId, [], [operation], false, cacheKey),
-          )
-        } catch {
-          void loadOffline().catch(() => setOfflinePrepared(false))
-          throw new Error(offlineStorageError)
-        }
-      })
+      await queueOfflineEdit(cacheKey, isCurrent, () =>
+        queueNotebookOperations(neonUserId, [], [operation], false, cacheKey),
+      )
       if (!isCurrent()) return true
       writeEpoch.current += 1
       setError('')

@@ -1,6 +1,7 @@
+use crate::api::{error, json_reply as response};
 use crate::{access, credentials, ledger, session_identity, writes::Error};
 use axum::{
-    Json, Router,
+    Router,
     body::to_bytes,
     extract::{Request, State},
     http::{HeaderValue, Method, StatusCode, header},
@@ -32,20 +33,6 @@ pub(crate) fn router(
             secret,
             secure,
         })
-}
-fn response(status: StatusCode, value: Value) -> Response {
-    (
-        status,
-        [
-            (header::CACHE_CONTROL, "no-store"),
-            (header::CONTENT_TYPE, "application/json;charset=utf-8"),
-        ],
-        Json(value),
-    )
-        .into_response()
-}
-fn error(status: StatusCode, message: &str) -> Response {
-    response(status, json!({"error":message}))
 }
 fn unavailable() -> Response {
     error(StatusCode::INTERNAL_SERVER_ERROR, "Server error")
