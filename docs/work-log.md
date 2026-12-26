@@ -3834,3 +3834,9 @@ Applied migrations 042–045 on disposable PostgreSQL 17 and verified repeat app
 `npm run verify`, workflow validation, the history scan and dependency audit passed. The release run passed 581 browser cases and skipped 10. Its single failure was the mobile Attendance scroll check, which passed three consecutive isolated reruns and the Playwright `--last-failed` run. All 34 new WhatsApp, Community and roster contact cases passed in English and Arabic. The database-backed offline gate passed 67 cases with one duplicate mobile sync case skipped. The full release command exited on the scroll failure, so the remaining security steps ran separately.
 
 Prepared an isolated private Railway worker and persistent volume with the owner’s Community title in service settings. Production schema rollout, repository binding and exact deployment verification await hosted checks. No device was paired and no real messages or contacts were created. Live device behavior, Google consent, provider eligibility and delivery require separate verification. See [WhatsApp operations](whatsapp-operations.md) for activation and rollback.
+
+### 2026-12-26 Asia/Damascus — Resolve WhatsApp PR #359 checks
+
+The hosted role test measured the five permanent Settings links while write access was still loading. Wait for all nine links before measuring the layout. CodeQL flagged the array membership check in Google consent. Compare each space-delimited scope by exact equality and cover lookalike domains, prefixed URLs and read-only grants.
+
+All 14 role and Settings browser checks passed on desktop and phone, along with three Google Contacts helper tests. The push gate runs `npm run verify` and the history scan. Hosted validation and live provider checks remain separate.

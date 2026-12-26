@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { verifyWartaqiGoogleContactsTarget } from './connect-google-contacts.mjs'
+import { hasContactsScope, verifyWartaqiGoogleContactsTarget } from './connect-google-contacts.mjs'
 import { googleContactsClient } from './google-contacts-client.mjs'
 
 const desktop = {
@@ -9,6 +9,21 @@ const desktop = {
   token_uri: 'https://oauth2.googleapis.com/token',
   auth_uri: 'https://accounts.google.com/o/oauth2/auth',
 }
+
+test('requires a complete Google Contacts scope in the OAuth grant', () => {
+  const contacts = 'https://www.googleapis.com/auth/contacts'
+  assert.equal(hasContactsScope(contacts), true)
+  assert.equal(hasContactsScope(`openid ${contacts} email`), true)
+  for (const grant of [
+    '',
+    'openid email',
+    `${contacts}.readonly`,
+    `https://example.org/${contacts}`,
+    'https://www.googleapis.com.example.org/auth/contacts',
+  ]) {
+    assert.equal(hasContactsScope(grant), false)
+  }
+})
 
 test('accepts only a Google desktop client with the expected Google endpoints', () => {
   assert.deepEqual(googleContactsClient(JSON.stringify({ installed: desktop })), {

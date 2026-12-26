@@ -11,6 +11,10 @@ const environment = 'production'
 const target = ['--project', project, '--environment', environment, '--service', service]
 const scope = 'https://www.googleapis.com/auth/contacts'
 
+export function hasContactsScope(grantedScopes) {
+  return grantedScopes.split(' ').some((granted) => granted === scope)
+}
+
 export function verifyWartaqiGoogleContactsTarget(variables) {
   if (
     variables.RAILWAY_PROJECT_ID !== project ||
@@ -140,7 +144,7 @@ async function connect() {
         }),
       }),
     )
-  if (!token.scope.split(' ').includes(scope)) throw new Error('Contacts scope was not granted.')
+  if (!hasContactsScope(token.scope)) throw new Error('Contacts scope was not granted.')
 
   const { email } = z.object({ email_verified: z.literal(true), email: z.email() }).parse(
     await googleResponse('https://openidconnect.googleapis.com/v1/userinfo', {

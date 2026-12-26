@@ -21,7 +21,10 @@ test.beforeEach(({ baseURL }) => {
 })
 
 async function expectSettingsLayout(navigation: Locator) {
-  const boxes = await navigation.getByRole('link').evaluateAll((links) =>
+  // The four WhatsApp links appear after online write access is confirmed.
+  const links = navigation.getByRole('link')
+  await expect(links).toHaveCount(9)
+  const boxes = await links.evaluateAll((links) =>
     links.map((link) => {
       const { left, right, top, bottom, width, height } = link.getBoundingClientRect()
       return { left, right, top, bottom, width, height, viewport: innerWidth }
