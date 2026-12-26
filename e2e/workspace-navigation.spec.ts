@@ -76,6 +76,7 @@ for (const language of ['en', 'ar'] as const) {
       route.fulfill({ json: { publicKey: null } }),
     )
     await page.route('**/api/assistant/chats', (route) => route.fulfill({ json: { chats: [] } }))
+    await page.route('**/api/assistant/fixes', (route) => route.fulfill({ status: 403 }))
     let notebookReads = 0
     page.on('request', (request) => {
       if (new URL(request.url()).pathname === '/api/notebook') notebookReads++

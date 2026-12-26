@@ -14,6 +14,8 @@ Railway replaces Neon hosting, managed Auth and Postgres. The web container serv
 
 ## Deployment
 
+Apply [migration 041](../neon/041-assistant-fixes.sql) after 040 in one private PostgreSQL transaction before deploying the website fix queue. It creates an empty administrator allowlist and an expiring queue. No account is enabled by migration. Follow [desktop pairing and revocation](t3-fixes.md) to enable an individual owner. A rollback can leave both tables in place with the desktop task disabled.
+
 Before deploying the cache-aware assistant, run [migration 040](../neon/040-assistant-cache.sql) after 039 on private Railway Postgres with `psql -X -1 -v ON_ERROR_STOP=1`. Verify that both new counters default to zero and that existing input and output totals are unchanged. Deploy the web service before the Telegram worker. The counters track only requests with provider cache data. Keep both columns during an application rollback so previously collected usage survives.
 
 The web process retires unused pool connections without checking out a connection for maintenance. Verify idle behavior with traffic stopped, then verify the next health request succeeds. Exercise a long-running transaction separately. Use the paired notebook workload in [the benchmark guide](../scripts/performance/README.md) to compare response equality, memory and CPU with the same fixtures and CPU limits.

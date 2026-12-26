@@ -136,6 +136,7 @@ async function mockMessaging(
         },
       })
     if (pathname === '/api/device-accounts') return route.fulfill({ json: { accounts: [] } })
+    if (pathname === '/api/assistant/fixes') return route.fulfill({ status: 403 })
     if (pathname === '/api/assistant/chats') {
       expect(request.headers()['x-user-id']).toBe(userId)
       expect(request.postDataJSON()).toEqual({ action: 'list' })

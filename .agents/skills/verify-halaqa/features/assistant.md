@@ -2,6 +2,8 @@
 
 Use synthetic accounts and records. Keep traces off for real authentication. The model tests use fixture responses. Leave provider credentials out of the test environment.
 
+- Run the **T3 fix requests** cases in `e2e/assistant.spec.ts`. Check the hidden control for other accounts, keyboard return, Arabic and English 320px layout, manual preview, edits, single confirmation, cancellation, offline clearing, refresh after a lost reply and loss of permission. Neither opening the form nor typing `/fix` may send a chat transcript. The paired administrator sees a labelled Send to T3 action. Back, Edit, Cancel and Refresh are icon only. Apply 041 twice on disposable PostgreSQL and run the Rust assistant tests. Run `scripts/t3-fix-bridge.test.ps1` in Windows PowerShell for simulated desktop decisions. Never create a live coding task as a test.
+
 - Ask **بدي حضور ليان** and **Show me Layla's attendance** with a single enrollment, duplicate names, multiple courses and an empty date range. Check that a short clarification preserves the student's identity and refreshes the lookup. Compare Present, Absent, Excused, inferred absences and percentages with the effective records. Verify that students cannot read a peer's details and a second account cannot open a saved report.
 - Check the inline and expanded report in English and Arabic on desktop and at 320 px. Reload a saved report, expand older rows, copy the plain text, close with Escape and check focus. Try unsafe, malformed and oversized markup. Verify no script, navigation or network load, a readable text fallback and plain Telegram delivery. Run the signed-in Rust fixture with a disposable database and the quality parser tests to check that no report content reaches diagnostics.
 

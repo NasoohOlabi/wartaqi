@@ -3786,3 +3786,11 @@ The desktop Arabic navigation test observed a detached Back control while the ca
 ### 2026-12-21 Asia/Damascus — Release verification for the first 26 Ashbal changes
 
 After integrating main through 3bd0a412, npm run verify:release passed at c077927b with 214 unit tests, 25 Node checks, 536 browser cases and clean history and dependency checks. Optional fixtures and viewport exclusions accounted for 27 unit and 10 browser skips. No benchmark containers or task preview listeners remained. CI, private migration 040, deployment and live verification of the new images are pending.
+
+### 2026-12-26 Asia/Damascus — Launch reviewed Wartaqi fixes from the site
+
+The owner requested project-specific coding threads from the signed-in assistant. Send to T3 and the /fix shortcut open an editable brief outside model calls and chat history. Only a paired full administrator can preview and queue the exact text. The Windows worker checks the configured T3 project and asks for desktop approval. Claim and single-use launch authorization recheck the original session, grant and pairing. A thread gets a separate worktree and instructions to stop at a PR. These instructions depend on the coding agent respecting them within its existing project permissions.
+
+Applied migration 041 twice on disposable PostgreSQL. All 95 Rust web tests and 23 simulated bridge cases passed. The matching local CLI could list the project. Registered the limited interactive checker in a disabled state. After a successful rollback rehearsal, applied 041 privately and paired exactly one verified administrator. No real coding thread, paid model call or live approval was used for testing.
+
+Classified offline coverage, isolated the verification build and updated unpaired browser fixtures after an interrupted run. The release audit then flagged the existing transitive Hono pin. Refreshed only that lock entry to 4.13.26 with Bun and verified the frozen install. The full npm run verify:release rerun passed with 214 unit tests, 25 Node checks, 548 browser cases, clean history and no audit findings. Optional fixtures and viewport exclusions accounted for 27 unit and 10 browser skips. Removed the disposable database and verified the preview port closed. CI, exact revision deployment checks and desktop activation remain pending.

@@ -12,6 +12,17 @@ The site and Telegram call the same Rust `Agent::turn` for questions. It chooses
 
 The adapters authenticate the caller, load and save conversation state, and render replies. Both use the same tool policy and confirmation checks. A disabled Telegram assistant sends an unavailable notice and excludes private questions from fallback transcripts.
 
+## Send to T3
+
+Only a paired administrator sees **Send to T3** in the website assistant. Open it or type `/fix Keep the attendance date visible when scrolling on a phone` in the composer. This opens an editable draft. Write the problem and expected result in English or Arabic. Leave out names, contact information, private records, links, credentials and logs.
+
+1. Select **Review request**. Check the exact text that the coding agent will receive. You can edit it before queuing. The preview expires after five minutes.
+2. Select **Queue request** and keep your site session signed in. Use Refresh to check progress or Cancel while queued. Up to three requests can wait for 24 hours.
+3. Keep the paired Windows desktop unlocked with T3 Code open. When the desktop asks, check the text again and approve only a request you recognize. Closing the prompt or letting it time out declines the request.
+4. Look for **Wartaqi fix** in T3 Code. **Started** means the thread was created. Review its work and PR there. If a status is uncertain, check T3 before sending another request.
+
+The site sends the brief separately from the chat. The model, saved messages, ratings and Telegram cannot launch work. Fix requests expire from the website after seven days. The desktop thread has its own history. See [desktop pairing and access](t3-fixes.md).
+
 ## Saved chats on the website
 
 The site saves conversations to your Wartaq account. Reopen the assistant to continue the most recent active chat. **New chat** opens an empty conversation and leaves earlier chats in history. Unsent drafts are temporary. Earlier versions discarded web conversations when closed, so those chats cannot be recovered. Telegram has its own separate, short-lived context.

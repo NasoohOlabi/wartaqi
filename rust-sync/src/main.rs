@@ -363,6 +363,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut app = Router::new()
         .merge(routes)
         .merge(message_routes)
+        .merge(assistant::fixes::router(
+            pool.clone(),
+            &origin,
+            secret.clone(),
+        ))
         .merge(assistant_routes);
     let oauth_routes = oauth::router(
         pool.clone(),
