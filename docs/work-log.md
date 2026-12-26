@@ -3786,3 +3786,23 @@ The desktop Arabic navigation test observed a detached Back control while the ca
 ### 2026-12-21 Asia/Damascus — Release verification for the first 26 Ashbal changes
 
 After integrating main through 3bd0a412, npm run verify:release passed at c077927b with 214 unit tests, 25 Node checks, 536 browser cases and clean history and dependency checks. Optional fixtures and viewport exclusions accounted for 27 unit and 10 browser skips. No benchmark containers or task preview listeners remained. CI, private migration 040, deployment and live verification of the new images are pending.
+
+### 2026-12-26 Asia/Damascus — Launch reviewed Wartaqi fixes from the site
+
+The owner requested project-specific coding threads from the signed-in assistant. Send to T3 and the /fix shortcut open an editable brief outside model calls and chat history. Only a paired full administrator can preview and queue the exact text. The Windows worker checks the configured T3 project and asks for desktop approval. Claim and single-use launch authorization recheck the original session, grant and pairing. A thread gets a separate worktree and instructions to stop at a PR. These instructions depend on the coding agent respecting them within its existing project permissions.
+
+Applied migration 041 twice on disposable PostgreSQL. All 95 Rust web tests and 23 simulated bridge cases passed. The matching local CLI could list the project. Registered the limited interactive checker in a disabled state. After a successful rollback rehearsal, applied 041 privately and paired exactly one verified administrator. No real coding thread, paid model call or live approval was used for testing.
+
+Classified offline coverage, isolated the verification build and updated unpaired browser fixtures after an interrupted run. The release audit then flagged the existing transitive Hono pin. Refreshed only that lock entry to 4.13.26 with Bun and verified the frozen install. The full npm run verify:release rerun passed with 214 unit tests, 25 Node checks, 548 browser cases, clean history and no audit findings. Optional fixtures and viewport exclusions accounted for 27 unit and 10 browser skips. Removed the disposable database and verified the preview port closed. CI, exact revision deployment checks and desktop activation remain pending.
+
+### 2026-12-26 Asia/Damascus — Resolve the sanitizer advisory on PR #354
+
+The CI advisory job flagged Ammonia 4.2.6 in the shared assistant, web and Telegram lockfiles. Raised the shared minimum to 4.2.7 for [RUSTSEC-2026-0716](https://rustsec.org/advisories/RUSTSEC-2026-0716.html) and updated only that crate in all three lockfiles. Cargo-audit 0.23.0 passed on each lockfile with the existing nonblocking Chrono maintenance warning.
+
+All 70 agent, 35 Telegram and 95 web tests passed with the updated dependency. Removed the disposable PostgreSQL fixture. The full npm run verify:release gate passed with 214 unit tests, 25 Node checks and 548 browser cases. Optional fixtures and viewport exclusions accounted for 27 unit and 10 browser skips. Verified the preview port closed. No paid model calls or live coding tasks were used. Remote CI and deployment are pending.
+
+### 2026-12-26 Asia/Damascus — Stabilize PR #354 recovery checks
+
+The mobile deployment test expected an immediate reload even when a loaded notebook defers it. Wait for the notebook before disconnecting and after offline startup, verify activation without a forced navigation, then reload the same URL and verify the saved state, toast and caches. The lost-reply audit now observes automatic sync, identical retries and the final record instead of racing a disappearing Sync now button. Profile edits run with the existing isolated scenarios after checking editor availability. The one-second action budget and all 30 cases remain intact.
+
+All six deployment tests and ten focused repetitions passed. The database-backed offline suite passed 51 cases with one mobile exclusion. All 30 outage cases passed on the cached local runtime build. The profile edit took 257 ms and the lost reply produced two identical attempts and one mark. A worker warned about lingering resources before exiting. Verified task containers and listeners were gone and the named build volume remained. The release gate passed with 214 unit tests, 25 Node checks and 548 browser cases, with 27 optional unit and 10 browser skips. No application behavior changed. Hosted timings and deployment remain unverified.

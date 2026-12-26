@@ -1,5 +1,6 @@
 mod backend;
 mod chats;
+pub(crate) mod fixes;
 mod quality;
 mod settings;
 
@@ -383,32 +384,7 @@ fn response<T: Serialize>(result: HttpResult<T>) -> Response {
 }
 
 async fn handle_request(app: &App, request: Request) -> HttpResult<ApiOutput> {
-    let headers = request.headers();
-    if request.method() != Method::POST {
-        return Err(StatusCode::METHOD_NOT_ALLOWED);
-    }
-    if single(headers, header::ORIGIN).is_none_or(|value| value.as_bytes() != app.origin.as_bytes())
-        || !mcp_http::same_site(&app.origin, &request)
-        || (headers.contains_key("sec-fetch-site")
-            && single(headers, "sec-fetch-site").is_none_or(|site| site != "same-origin"))
-        || request.uri().query().is_some()
-    {
-        return Err(StatusCode::FORBIDDEN);
-    }
-    let media = single(headers, header::CONTENT_TYPE)
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.split(';').next())
-        .map(str::trim);
-    if media.is_none_or(|value| !value.eq_ignore_ascii_case("application/json")) {
-        return Err(StatusCode::UNSUPPORTED_MEDIA_TYPE);
-    }
-    let expected = single(headers, "x-user-id")
-        .and_then(|value| value.to_str().ok())
-        .filter(|value| ledger::valid_uuid(value))
-        .ok_or(StatusCode::UNAUTHORIZED)?
-        .to_owned();
-    let token = session_identity::token(headers, &app.secret, app.origin.starts_with("https://"))
-        .ok_or(StatusCode::UNAUTHORIZED)?;
+    let (expected, token) = browser_credentials(&app.origin, &app.secret, &request)?;
     let path = request.uri().path();
     let quality = path == "/api/assistant/quality";
     let settings = path == SETTINGS_PATH;
@@ -421,13 +397,7 @@ async fn handle_request(app: &App, request: Request) -> HttpResult<ApiOutput> {
     let _request_slot = semaphore
         .try_acquire()
         .map_err(|_| StatusCode::TOO_MANY_REQUESTS)?;
-    let body = timeout(
-        Duration::from_secs(5),
-        to_bytes(request.into_body(), BODY_LIMIT),
-    )
-    .await
-    .map_err(|_| StatusCode::REQUEST_TIMEOUT)?
-    .map_err(|_| StatusCode::PAYLOAD_TOO_LARGE)?;
+    let body = read_body(request, BODY_LIMIT).await?;
     if settings {
         let input = serde_json::from_slice(&body).map_err(|_| StatusCode::BAD_REQUEST)?;
         let identity = authenticate(app, token, &expected).await?;
@@ -474,6 +444,52 @@ async fn handle_request(app: &App, request: Request) -> HttpResult<ApiOutput> {
     handle_turn(app, &identity, input)
         .await
         .map(ApiOutput::Turn)
+}
+
+fn browser_credentials(
+    origin: &str,
+    secret: &str,
+    request: &Request,
+) -> HttpResult<(String, String)> {
+    let headers = request.headers();
+    if request.method() != Method::POST {
+        return Err(StatusCode::METHOD_NOT_ALLOWED);
+    }
+    if single(headers, header::ORIGIN).is_none_or(|value| value.as_bytes() != origin.as_bytes())
+        || !mcp_http::same_site(origin, request)
+        || (headers.contains_key("sec-fetch-site")
+            && single(headers, "sec-fetch-site").is_none_or(|site| site != "same-origin"))
+        || request.uri().query().is_some()
+    {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    require_json(headers)?;
+    let expected = single(headers, "x-user-id")
+        .and_then(|value| value.to_str().ok())
+        .filter(|value| ledger::valid_uuid(value))
+        .ok_or(StatusCode::UNAUTHORIZED)?
+        .to_owned();
+    let token = session_identity::token(headers, secret, origin.starts_with("https://"))
+        .ok_or(StatusCode::UNAUTHORIZED)?;
+    Ok((expected, token))
+}
+
+fn require_json(headers: &HeaderMap) -> HttpResult<()> {
+    let media = single(headers, header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.split(';').next())
+        .map(str::trim);
+    if media.is_none_or(|value| !value.eq_ignore_ascii_case("application/json")) {
+        return Err(StatusCode::UNSUPPORTED_MEDIA_TYPE);
+    }
+    Ok(())
+}
+
+async fn read_body(request: Request, limit: usize) -> HttpResult<axum::body::Bytes> {
+    timeout(Duration::from_secs(5), to_bytes(request.into_body(), limit))
+        .await
+        .map_err(|_| StatusCode::REQUEST_TIMEOUT)?
+        .map_err(|_| StatusCode::PAYLOAD_TOO_LARGE)
 }
 
 async fn authenticate(app: &App, token: String, expected: &str) -> HttpResult<BrowserSession> {
@@ -644,6 +660,7 @@ pub(crate) async fn cleanup(pool: &Pool) {
     if let Ok(db) = pool.get().await {
         let _ = db.execute(quality::EXPIRE_SQL, &[]).await;
         let _ = settings::expire(&**db).await;
+        fixes::cleanup(&db).await;
     }
 }
 

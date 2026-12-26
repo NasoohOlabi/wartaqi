@@ -1,6 +1,10 @@
 {
   "selected": [
     {
+      "id": "assistant.spec.ts :: T3 fix requests require refresh after uncertainty and clear when access changes",
+      "evidence": "Drops a confirmation reply and requires a manual refresh. Disconnecting clears the private panel and draft. On reconnect the owner must reopen it and the earlier confirmation is never replayed."
+    },
+    {
       "id": "enroll-from-attendance.spec.ts :: losing the connection hides the enrollment action",
       "evidence": "Searches for an eligible roster student as an administrator, disconnects and checks that enrollment is unavailable."
     },
@@ -90,7 +94,7 @@
     },
     {
       "id": "deployment-sync.spec.ts :: a notebook keeps its URL and saved state when the first precache fails",
-      "evidence": "After an HTTP error rejects the first precache, the old shell still opens offline. Reconnection activates a distinct repaired version with the same URL and saved state. An offline reload keeps the repaired shell, preserves the last complete cache and its assets, and does not repeat the Arabic update toast."
+      "evidence": "After a failed precache, the old notebook still opens offline. Reconnection activates the repaired worker without interrupting the loaded notebook. Reloading keeps its URL and saved state and shows one Arabic update toast. A further offline reload keeps the repaired shell and preserves the last complete cache and its assets."
     },
     {
       "id": "wrong-date.spec.ts :: cancelled historical attendance stays out of the offline queue",
@@ -120,6 +124,13 @@
   ],
   "excluded": [
     {
+      "kind": "online-hold",
+      "reason": "The owner control stays hidden during a held capability check and after denial.",
+      "tests": [
+        "assistant.spec.ts :: T3 fix requests stay hidden throughout a delayed capability denial"
+      ]
+    },
+    {
       "kind": "unasserted",
       "reason": "Connected checks cover administrator options, saved selections, usage display and role gating. Disconnection has a separate case.",
       "tests": [
@@ -144,6 +155,10 @@
       "kind": "unasserted",
       "reason": "These connected assistant cases cover access, rendering, downloads and approval decisions. Only the dedicated disconnection case exercises network loss.",
       "tests": [
+        "assistant.spec.ts :: T3 fix requests never probe the capability as teacher",
+        "assistant.spec.ts :: T3 fix requests never probe the capability as student",
+        "assistant.spec.ts :: T3 fix requests review, queue and cancel in en",
+        "assistant.spec.ts :: T3 fix requests review, queue and cancel in ar",
         "assistant.spec.ts :: saved chats can be found, resumed, organized and deleted in en",
         "assistant.spec.ts :: saved chats can be found, resumed, organized and deleted in ar",
         "assistant.spec.ts :: teacher previews, cancels and confirms once each",

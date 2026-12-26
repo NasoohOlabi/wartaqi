@@ -4,8 +4,47 @@ import type { Language } from './useLanguage'
 
 export const ASSISTANT_QUESTION_LIMIT = 1000
 export const ASSISTANT_CHAT_TITLE_LIMIT = 80
+export const ASSISTANT_FIX_BRIEF_MIN = 5
+export const ASSISTANT_FIX_BRIEF_LIMIT = 1000
 
 const assistantTimestamp = z.iso.datetime({ offset: true })
+const fixBriefSchema = z.string().refine((brief) => {
+  const length = Array.from(brief.trim()).length
+  return length >= ASSISTANT_FIX_BRIEF_MIN && length <= ASSISTANT_FIX_BRIEF_LIMIT
+})
+const fixId = z.uuid()
+const preparedFixSchema = z.object({ id: fixId, brief: fixBriefSchema })
+const fixListSchema = z.object({
+  requests: z.array(
+    preparedFixSchema.extend({
+      status: z.enum([
+        'queued',
+        'claimed',
+        'started',
+        'declined',
+        'failed',
+        'cancelled',
+        'expired',
+      ]),
+      createdAt: assistantTimestamp,
+      threadId: z.string().nullable(),
+    }),
+  ),
+})
+const fixActionSchema = z.discriminatedUnion('action', [
+  z.object({ action: z.literal('list') }),
+  z.object({ action: z.literal('prepare'), brief: fixBriefSchema }),
+  z.object({ action: z.literal('confirm'), id: fixId }),
+  z.object({ action: z.literal('cancel'), id: fixId }),
+])
+
+export type AssistantFixAction = z.infer<typeof fixActionSchema>
+export type AssistantFixRequest = z.infer<typeof fixListSchema>['requests'][number]
+export type PreparedAssistantFix = z.infer<typeof preparedFixSchema>
+
+export function isAssistantFixBrief(brief: string) {
+  return fixBriefSchema.safeParse(brief).success
+}
 const assistantRatingSchema = z.enum(['up', 'down']).nullable()
 const answerFeedback = {
   feedbackId: z.uuid().optional(),
@@ -234,6 +273,7 @@ async function postAssistant(
   path:
     | '/api/assistant'
     | '/api/assistant/chats'
+    | '/api/assistant/fixes'
     | '/api/assistant/quality'
     | '/api/assistant/settings',
   userId: string,
@@ -258,6 +298,20 @@ async function postAssistant(
   const result: unknown = await response.json()
   signal.throwIfAborted()
   return result
+}
+
+export async function requestAssistantFix(
+  userId: string,
+  action: AssistantFixAction,
+  signal: AbortSignal,
+) {
+  const data = await postAssistant(
+    '/api/assistant/fixes',
+    userId,
+    fixActionSchema.parse(action),
+    signal,
+  )
+  return action.action === 'prepare' ? preparedFixSchema.parse(data) : fixListSchema.parse(data)
 }
 
 export function assistantWorkbook(base64: string) {

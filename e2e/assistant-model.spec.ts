@@ -87,6 +87,7 @@ async function mockInbox(page: Page) {
   for (const path of ['rooms', 'direct/rooms'])
     await page.route(`**/api/messages/${path}`, (route) => route.fulfill({ json: { rooms: [] } }))
   await page.route('**/api/assistant/chats', (route) => route.fulfill({ json: { chats: [] } }))
+  await page.route('**/api/assistant/fixes', (route) => route.fulfill({ status: 403 }))
   await page.route('**/api/assistant/quality', (route) =>
     route.fulfill({
       json: {

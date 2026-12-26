@@ -7,6 +7,7 @@ import {
   MessageSquareText,
   PanelLeftOpen,
   PanelRightOpen,
+  Send,
   Sparkles,
   SquarePen,
   ThumbsDown,
@@ -15,6 +16,7 @@ import {
 } from 'lucide-react'
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { AssistantAnswer } from './AssistantAnswer'
+import { SiteAssistantFixes } from './SiteAssistantFixes'
 import { SiteAssistantHistory } from './SiteAssistantHistory'
 import { SiteAssistantQuality } from './SiteAssistantQuality'
 import {
@@ -32,12 +34,14 @@ import {
   type AssistantChatMessage,
   type AssistantRating,
 } from './siteAssistantApi'
+import { assistantFixCopy } from './siteAssistantFixCopy'
 import {
   assistantHistoryCopy,
   newestChatFirst,
   type AssistantHistoryError,
 } from './siteAssistantHistoryModel'
 import { useLanguage } from './useLanguage'
+import { useAssistantFixRequests } from './useAssistantFixRequests'
 import { ChatInput } from './messaging/ChatInput'
 import { useChatViewport } from './messaging/useChatViewport'
 import './siteAssistant.css'
@@ -195,6 +199,8 @@ export function AssistantDialog({
   const dialog = useRef<HTMLDialogElement>(null)
   const heading = useRef<HTMLHeadingElement>(null)
   const qualityTrigger = useRef<HTMLButtonElement>(null)
+  const fixTrigger = useRef<HTMLButtonElement>(null)
+  const fixReturnFocus = useRef<'launch' | 'composer' | null>(null)
   const focusQualityTrigger = useRef(false)
   const historyToggle = useRef<HTMLButtonElement>(null)
   const focusHistory = useRef(launchMode === 'history')
@@ -231,7 +237,11 @@ export function AssistantDialog({
   const [issue, setIssue] = useState<AssistantAction['action'] | 'limit' | null>(null)
   const [awayFromLatest, setAwayFromLatest] = useState(false)
   const [showQuality, setShowQuality] = useState(false)
+  const [fixCommandUnavailable, setFixCommandUnavailable] = useState(false)
   const qualityOpen = connected && role === 'administrator' && showQuality
+  const fixes = useAssistantFixRequests(userId, connected && role === 'administrator')
+  const fixLabels = assistantFixCopy[language]
+  const fixOpen = fixes.draft !== null
   const uncertain = issue === 'confirm'
   const syncRequired = historyError === 'stale' || historyError === 'changeError'
   const chatLocked = !connected || pending !== null || reviewing || uncertain || editing
@@ -364,6 +374,7 @@ export function AssistantDialog({
     setHistoryError(null)
     setMobileHistory(false)
     setShowQuality(false)
+    setFixCommandUnavailable(false)
     setIssue((previous) => (wasConfirming || previous === 'confirm' ? 'confirm' : null))
   }, [connected, resumeLatest])
 
@@ -373,6 +384,15 @@ export function AssistantDialog({
       focusQualityTrigger.current = false
     }
   }, [qualityOpen])
+
+  useLayoutEffect(() => {
+    if (fixOpen || !fixReturnFocus.current) return
+    const target =
+      fixReturnFocus.current === 'composer' ? questionInput.current : fixTrigger.current
+    const destination = target ?? heading.current
+    destination?.focus({ preventScroll: true })
+    fixReturnFocus.current = null
+  }, [fixOpen])
 
   useEffect(() => {
     // Populate history from the account whenever the connection is established.
@@ -668,6 +688,13 @@ export function AssistantDialog({
     setShowQuality(false)
   }
 
+  function openFixes(brief: string, origin: 'launch' | 'composer') {
+    if (chatLocked || !fixes.open(brief)) return false
+    fixReturnFocus.current = origin
+    setFixCommandUnavailable(false)
+    return true
+  }
+
   function download(workbook: Blob) {
     if (!connected || !navigator.onLine) return
     const url = URL.createObjectURL(workbook)
@@ -692,14 +719,15 @@ export function AssistantDialog({
       onCancel={(event) => {
         if (event.target !== event.currentTarget) return
         event.preventDefault()
-        if (qualityOpen) closeQuality()
+        if (fixOpen) fixes.close()
+        else if (qualityOpen) closeQuality()
         else if (phoneLayout() && mobileHistory) backToChat()
         else close()
       }}
     >
       <div
         className="site-assistant-board"
-        inert={qualityOpen}
+        inert={qualityOpen || fixOpen}
         data-desktop-history={connected && desktopHistory}
         data-mobile-history={connected && mobileHistory}
       >
@@ -798,7 +826,23 @@ export function AssistantDialog({
               <X size={21} aria-hidden="true" />
             </button>
           </header>
-          <p className="site-assistant-quality-disclosure">{labels.qualityDisclosure}</p>
+          {fixes.requests ? (
+            <div className="site-assistant-quality-disclosure site-assistant-fix-launch-row">
+              <p>{labels.qualityDisclosure}</p>
+              <button
+                ref={fixTrigger}
+                type="button"
+                className="site-assistant-fix-launch"
+                disabled={chatLocked}
+                onClick={() => openFixes('', 'launch')}
+              >
+                <Send size={16} aria-hidden="true" />
+                {fixLabels.title}
+              </button>
+            </div>
+          ) : (
+            <p className="site-assistant-quality-disclosure">{labels.qualityDisclosure}</p>
+          )}
           <div className="site-assistant-timeline">
             <div
               className="site-assistant-log"
@@ -994,6 +1038,12 @@ export function AssistantDialog({
               onSubmit={(event) => {
                 event.preventDefault()
                 const question = draft.trim()
+                const fix = /^\/fix(?:\s+([\s\S]*)|$)/iu.exec(question)
+                if (fix) {
+                  if (openFixes(fix[1] ?? '', 'composer')) setDraft('')
+                  else setFixCommandUnavailable(true)
+                  return
+                }
                 if (question.length > 0 && question.length <= ASSISTANT_QUESTION_LIMIT)
                   void send({ action: 'ask', question })
               }}
@@ -1004,7 +1054,10 @@ export function AssistantDialog({
                 label={labels.question}
                 placeholder={labels.placeholder}
                 value={draft}
-                onChange={setDraft}
+                onChange={(value) => {
+                  setFixCommandUnavailable(false)
+                  setDraft(value)
+                }}
                 sendLabel={labels.send}
                 sendDisabled={pending !== null || !draft.trim()}
                 onKeyDown={(event) => {
@@ -1025,6 +1078,7 @@ export function AssistantDialog({
                 maxLength={ASSISTANT_QUESTION_LIMIT}
                 readOnly={pending !== null}
               />
+              {fixCommandUnavailable && <p role="status">{fixLabels.commandUnavailable}</p>}
               <p className="site-assistant-compose-privacy">{historyLabels.privacy}</p>
             </form>
           )}
@@ -1033,6 +1087,7 @@ export function AssistantDialog({
       {qualityOpen && (
         <SiteAssistantQuality userId={userId} language={language} onBack={closeQuality} />
       )}
+      {fixOpen && <SiteAssistantFixes fixes={fixes} language={language} onBack={fixes.close} />}
     </dialog>
   )
 }

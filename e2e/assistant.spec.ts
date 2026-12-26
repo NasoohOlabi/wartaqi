@@ -1,7 +1,12 @@
 import { expect, test, type Page, type Route } from '@playwright/test'
 import { readFile } from 'node:fs/promises'
 import writeExcelFile from 'write-excel-file/universal'
-import type { AssistantChatMessage, AssistantRating } from '../src/siteAssistantApi'
+import type {
+  AssistantChatMessage,
+  AssistantFixAction,
+  AssistantFixRequest,
+  AssistantRating,
+} from '../src/siteAssistantApi'
 import { clickAccountAction } from './profileActions'
 import { chatFixture } from './assistantHistory'
 import { expectIconOnlyAction } from './recordActions'
@@ -40,6 +45,7 @@ async function mockSite(
   credentials = {},
   history?: (route: Route) => Promise<void>,
   quality?: (route: Route) => Promise<void>,
+  fixes?: (action: AssistantFixAction, route: Route) => Promise<void>,
 ) {
   const id = identities[role]
   const account = {
@@ -118,6 +124,12 @@ async function mockSite(
         expect(await request.headerValue('origin')).toBe(url.origin)
         if (quality) return quality(route)
         return route.fulfill({ status: 404 })
+      case '/api/assistant/fixes':
+        expect(request.method()).toBe('POST')
+        expect(url.search).toBe('')
+        expect(await request.headerValue('origin')).toBe(url.origin)
+        if (fixes) return fixes(request.postDataJSON() as AssistantFixAction, route)
+        return route.fulfill({ status: 403 })
       case '/api/assistant': {
         expect(request.method()).toBe('POST')
         expect(url.search).toBe('')
@@ -167,7 +179,8 @@ async function expectNoOverflow(page: Page) {
         const log = document.querySelector('.site-assistant-log')
         const history = document.querySelector('.site-assistant-history')
         const quality = document.querySelector('.site-assistant-quality-scroll')
-        return [document.documentElement, dialog, log, history, quality].every(
+        const fixes = document.querySelector('.site-assistant-fixes-scroll')
+        return [document.documentElement, dialog, log, history, quality, fixes].every(
           (element) => !element || element.scrollWidth <= element.clientWidth + 1,
         )
       }),
@@ -1282,3 +1295,286 @@ for (const [label, credentials] of [
     expect(calls).toEqual([])
   })
 }
+
+const fixId = '46000000-0000-4000-8000-000000000010'
+const fixDate = '2026-12-26T14:30:00Z'
+
+for (const role of ['teacher', 'student'] as const) {
+  test(`T3 fix requests never probe the capability as ${role}`, async ({ page }) => {
+    const fixCalls: AssistantFixAction[] = []
+    const calls = await mockSite(
+      page,
+      role,
+      (_call, route) => route.fulfill({ json: { kind: 'answer', text: 'Regular chat works.' } }),
+      {},
+      undefined,
+      undefined,
+      (action, route) => {
+        fixCalls.push(action)
+        return route.fulfill({ json: { requests: [] } })
+      },
+    )
+    await page.goto('/?page=app')
+    await signIn(page)
+    const dialog = await openAssistant(page)
+    await ask(page, 'Continue a regular chat')
+    await expect(dialog.getByText('Regular chat works.')).toBeVisible()
+    await ask(page, '/Fix Leave this as a local draft')
+    await expect(dialog.getByText('Send to T3 is unavailable for this session.')).toBeVisible()
+    await expect(dialog.getByRole('button', { name: 'Send to T3' })).toHaveCount(0)
+    expect(fixCalls).toEqual([])
+    expect(calls.map(({ action }) => action)).toEqual(['ask'])
+  })
+}
+
+test('T3 fix requests stay hidden throughout a delayed capability denial', async ({ page }) => {
+  const release = Promise.withResolvers<void>()
+  const fixCalls: AssistantFixAction[] = []
+  const calls = await mockSite(
+    page,
+    'administrator',
+    (_call, route) => route.fulfill({ json: { kind: 'answer', text: 'Regular chat works.' } }),
+    {},
+    undefined,
+    undefined,
+    async (action, route) => {
+      fixCalls.push(action)
+      await release.promise
+      return route.fulfill({ status: 403 })
+    },
+  )
+  await page.goto('/?page=app')
+  await expect(page.getByRole('button', { name: launcher, exact: true })).toHaveCount(0)
+  await signIn(page)
+  const dialog = await openAssistant(page)
+  const launch = dialog.getByRole('button', { name: 'Send to T3' })
+  try {
+    await expect.poll(() => fixCalls.slice()).toEqual([{ action: 'list' }])
+    await expect(launch).toHaveCount(0)
+    await ask(page, '/fix Leave this as a local draft')
+    await expect(dialog.getByText('Send to T3 is unavailable for this session.')).toBeVisible()
+    expect(calls).toEqual([])
+  } finally {
+    release.resolve()
+  }
+  await ask(page, 'Continue a regular chat')
+  await expect(dialog.getByText('Regular chat works.')).toBeVisible()
+  await expect(launch).toHaveCount(0)
+  expect(fixCalls).toEqual([{ action: 'list' }])
+})
+
+for (const language of ['en', 'ar'] as const) {
+  const ar = language === 'ar'
+  test(`T3 fix requests review, queue and cancel in ${language}`, async ({ page }, testInfo) => {
+    const label = ar ? 'إرسال إلى T3' : 'Send to T3'
+    const initialBrief = ar ? 'أصلح التفاف الأزرار' : 'Fix the action bar wrapping'
+    const brief = `${initialBrief}\n${ar ? 'حافظ على زر الرجوع ظاهرًا.' : 'Keep Back visible.'}`
+    const safeTextOnly = 'javascript:alert(1)'
+    const requests: AssistantFixRequest[] = [
+      {
+        id: '46000000-0000-4000-8000-000000000011',
+        brief: 'A prior synthetic request',
+        status: 'started',
+        createdAt: fixDate,
+        threadId: safeTextOnly,
+      },
+    ]
+    const fixCalls: AssistantFixAction[] = []
+    let prepared = ''
+    const calls = await mockSite(
+      page,
+      'administrator',
+      (_call, route) =>
+        route.fulfill({ json: { kind: 'answer', text: 'Synthetic private chat reply.' } }),
+      {},
+      undefined,
+      undefined,
+      (action, route) => {
+        fixCalls.push(action)
+        if (action.action === 'prepare') {
+          prepared = action.brief
+          return route.fulfill({ json: { id: fixId, brief: prepared } })
+        }
+        if (action.action === 'confirm') {
+          expect(action.id).toBe(fixId)
+          requests.unshift({
+            id: fixId,
+            brief: prepared,
+            createdAt: fixDate,
+            status: 'queued',
+            threadId: null,
+          })
+        }
+        if (action.action === 'cancel') {
+          expect(action.id).toBe(fixId)
+          requests[0].status = 'cancelled'
+        }
+        return route.fulfill({ json: { requests } })
+      },
+    )
+    if (testInfo.project.name === 'mobile') await page.setViewportSize({ width: 320, height: 680 })
+    await page.goto('/?page=app')
+    await signIn(page)
+    if (ar) await clickAccountAction(page, 'العربية')
+    const dialog = await openAssistant(page, ar)
+    await ask(page, 'Synthetic private chat question', ar)
+    await expect(dialog.getByText('Synthetic private chat reply.')).toBeVisible()
+    const launch = dialog.getByRole('button', { name: label, exact: true })
+    await expect(launch).toHaveText(label)
+    await launch.focus()
+    await page.keyboard.press('Enter')
+    const panel = dialog.getByRole('region', { name: label, exact: true })
+    const field = panel.getByRole('textbox', { name: ar ? 'وصف الإصلاح' : 'Fix brief' })
+    const back = ar ? 'العودة إلى المحادثة' : 'Back to chat'
+    const refresh = ar ? 'تحديث حالات الطلبات' : 'Refresh request status'
+    await expect(panel.getByRole('heading', { name: label, exact: true })).toBeFocused()
+    await expectIconOnlyAction(
+      panel.getByRole('button', { name: back }),
+      back,
+      ar ? 'arrow-right' : 'arrow-left',
+    )
+    await expectIconOnlyAction(panel.getByRole('button', { name: refresh }), refresh, 'refresh-cw')
+    await expect(field).toHaveValue('')
+    await expect(panel.getByText(safeTextOnly, { exact: true })).toBeVisible()
+    await expect(panel.getByRole('link')).toHaveCount(0)
+    await page.keyboard.press('Escape')
+    await expect(launch).toBeFocused()
+    await ask(page, `/fix ${initialBrief}`, ar)
+    await expect(field).toHaveValue(initialBrief)
+    expect(fixCalls).toEqual([{ action: 'list' }])
+    expect(calls.map(({ question }) => question)).toEqual(['Synthetic private chat question'])
+
+    const review = panel.getByRole('button', { name: ar ? 'مراجعة الطلب' : 'Review request' })
+    const queue = panel.getByRole('button', {
+      name: ar ? 'إضافة الطلب إلى قائمة الانتظار' : 'Queue request',
+    })
+    await field.fill('🙂'.repeat(4))
+    await expect(review).toBeDisabled()
+    await field.fill('أ'.repeat(1001))
+    await expect(review).toBeDisabled()
+    await field.fill('🙂'.repeat(1000))
+    await expect(review).toBeEnabled()
+    await field.fill(initialBrief)
+    await expect(queue).toHaveCount(0)
+    await review.click()
+    await expect(queue).toBeVisible()
+    await expect(field).toHaveCount(0)
+    const edit = ar ? 'تعديل الوصف' : 'Edit brief'
+    await expectIconOnlyAction(panel.getByRole('button', { name: edit }), edit, 'pencil')
+    await panel.getByRole('button', { name: edit }).click()
+    await expect(field).toBeFocused()
+    await field.fill(brief)
+    await review.click()
+    await expect(panel.getByText('Wartaqi', { exact: true })).toBeVisible()
+    await expect(panel.getByText(ar ? 'فرع منفصل' : 'Isolated branch')).toBeVisible()
+    await expect(panel.getByText(ar ? 'طلب دمج فقط' : 'Pull request only')).toBeVisible()
+    await expect(
+      panel.getByText(ar ? 'أكّد الطلب في تطبيق T3 على جهازك' : 'Confirm on your local T3 desktop'),
+    ).toBeVisible()
+    await expect
+      .poll(() => panel.locator('.site-assistant-fix-card .site-assistant-fix-brief').textContent())
+      .toBe(brief)
+    await expectNoOverflow(page)
+    expect(fixCalls).toEqual([
+      { action: 'list' },
+      { action: 'prepare', brief: initialBrief },
+      { action: 'prepare', brief },
+    ])
+
+    await queue.click()
+    const queued = panel.getByRole('listitem').filter({ hasText: initialBrief })
+    await expect(queued.getByText('Wartaqi fix 46000000', { exact: true })).toBeVisible()
+    await expect(queued.getByText(ar ? 'قيد الانتظار' : 'Queued', { exact: true })).toBeVisible()
+    const cancel = ar ? 'إلغاء الطلب قيد الانتظار' : 'Cancel queued request'
+    const cancelButton = queued.getByRole('button', { name: cancel })
+    await expectIconOnlyAction(cancelButton, cancel, 'x')
+    await cancelButton.click()
+    await expect(queued.getByText(ar ? 'أُلغي' : 'Cancelled', { exact: true })).toBeVisible()
+    await expect(cancelButton).toHaveCount(0)
+    await panel.getByRole('button', { name: refresh }).click()
+    await expect
+      .poll(() => fixCalls.slice(3))
+      .toEqual([
+        { action: 'confirm', id: fixId },
+        { action: 'cancel', id: fixId },
+        { action: 'list' },
+      ])
+    await expectNoOverflow(page)
+  })
+}
+
+test('T3 fix requests require refresh after uncertainty and clear when access changes', async ({
+  page,
+  context,
+}) => {
+  const brief = 'Keep the action bar accessible'
+  const fixCalls: AssistantFixAction[] = []
+  let allowed = true
+  let queued = false
+  await mockSite(
+    page,
+    'administrator',
+    (_call, route) => route.abort(),
+    {},
+    undefined,
+    undefined,
+    (action, route) => {
+      fixCalls.push(action)
+      if (!allowed) return route.fulfill({ status: 403 })
+      if (action.action === 'prepare') return route.fulfill({ json: { id: fixId, brief } })
+      if (action.action === 'confirm') {
+        queued = true
+        return route.abort('failed')
+      }
+      return route.fulfill({
+        json: {
+          requests: queued
+            ? [{ id: fixId, brief, createdAt: fixDate, status: 'queued', threadId: null }]
+            : [],
+        },
+      })
+    },
+  )
+  await page.goto('/?page=app')
+  await signIn(page)
+  const dialog = await openAssistant(page)
+  const launch = dialog.getByRole('button', { name: 'Send to T3' })
+  const panel = dialog.getByRole('region', { name: 'Send to T3' })
+  const field = panel.getByRole('textbox', { name: 'Fix brief' })
+  const review = panel.getByRole('button', { name: 'Review request' })
+  const refresh = panel.getByRole('button', { name: 'Refresh request status' })
+  await launch.click()
+  await field.fill(brief)
+  await review.click()
+  const queue = panel.getByRole('button', { name: 'Queue request' })
+  await queue.click()
+  await expect(panel.getByRole('status')).toContainText('The request status is uncertain.')
+  await expect(queue).toHaveCount(0)
+  await field.fill(brief)
+  await expect(review).toBeDisabled()
+  expect(fixCalls.map(({ action }) => action)).toEqual(['list', 'prepare', 'confirm'])
+  await refresh.click()
+  await expect(panel.getByText('Queued', { exact: true })).toBeVisible()
+  await expect(review).toBeEnabled()
+
+  await context.setOffline(true)
+  await expect(panel).toHaveCount(0)
+  await expect(launch).toHaveCount(0)
+  await expect(dialog.getByText(brief)).toHaveCount(0)
+  await context.setOffline(false)
+  await launch.click()
+  await expect(field).toHaveValue('')
+  await field.fill('Discard this local draft if the server withdraws access')
+  allowed = false
+  await refresh.click()
+  await expect(panel).toHaveCount(0)
+  await expect(launch).toHaveCount(0)
+  expect(fixCalls.map(({ action }) => action)).toEqual([
+    'list',
+    'prepare',
+    'confirm',
+    'list',
+    'list',
+    'list',
+  ])
+})
