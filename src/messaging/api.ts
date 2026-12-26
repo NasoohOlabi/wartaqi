@@ -20,30 +20,28 @@ import {
 export type ChatSession = { userId: string; signal: AbortSignal }
 
 export async function messagingRequest<Schema extends z.ZodType>(
-  session: ChatSession,
+  { userId, signal }: { userId: string; signal?: AbortSignal },
   path: string,
   schema: Schema,
   body?: unknown,
 ): Promise<z.output<Schema>> {
-  const headers = new Headers({ 'X-User-Id': session.userId })
+  const headers = new Headers({ 'X-User-Id': userId })
   if (body !== undefined && !(body instanceof FormData))
     headers.set('Content-Type', 'application/json')
+  const timeout = AbortSignal.timeout(body instanceof FormData ? 185_000 : 30_000)
   const response = await fetch(`/api/messages/${path}`, {
     method: body === undefined ? 'GET' : 'POST',
     headers,
     body: body instanceof FormData || body === undefined ? body : JSON.stringify(body),
     cache: 'no-store',
     credentials: 'same-origin',
-    signal: AbortSignal.any([
-      session.signal,
-      AbortSignal.timeout(body instanceof FormData ? 185_000 : 30_000),
-    ]),
+    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
   })
-  session.signal.throwIfAborted()
-  if (response.status === 401) window.dispatchEvent(new AccessDeniedEvent(session.userId, 401))
+  signal?.throwIfAborted()
+  if (response.status === 401) window.dispatchEvent(new AccessDeniedEvent(userId, 401))
   if (!response.ok) throw new NeonRequestError(response.status)
   const result = schema.parse(await response.json())
-  session.signal.throwIfAborted()
+  signal?.throwIfAborted()
   return result
 }
 

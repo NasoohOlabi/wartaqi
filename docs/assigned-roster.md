@@ -1,5 +1,7 @@
 # Assigned roster
 
+Administrators can add a personal number, a father's number, a mother's number and one other labelled number. Blank fields stay empty. Staff can dial saved numbers within their assigned roster. Only the primary WhatsApp field participates in roster sign-in. [WhatsApp outreach](whatsapp-operations.md) requires separate verification and opt-in per student and destination.
+
 Administrators maintain the complete student register, including historical students without a teacher assignment. Assignment controls Teacher access; it does not determine whether a student record is retained. Unassigned students display **Unassigned** in Settings and can be edited or assigned to an approved active Teacher later. Existing provisional or inactive assignments may be preserved while editing a profile; they cannot be newly assigned. Ignore the unmaintained old/former source flag and preserve stable IDs on roster updates. Keep real data outside Git and use the private CLI in [Railway setup](railway-setup.md) when importing.
 
 The server checks the authenticated role, active state, expiry and current assignment. Teachers can read and edit attendance, notebook notes and profile information for their assigned students. Reassignment changes access to the student's history. Grades and roster assignments require the Administrator role. Students receive only their own projected attendance. See [roles](roles.md).

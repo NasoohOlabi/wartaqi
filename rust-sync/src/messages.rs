@@ -98,6 +98,7 @@ pub(crate) fn router(
     shutdown: watch::Receiver<()>,
     push: Option<message_push::Push>,
 ) -> Router {
+    direct::whatsapp_dispatch(pool.clone(), shutdown.clone());
     Router::new()
         .route("/api/messages/rooms", get(rooms))
         .route("/api/messages/members", get(members))

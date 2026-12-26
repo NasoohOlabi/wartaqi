@@ -1,6 +1,38 @@
 {
   "selected": [
     {
+      "id": "whatsapp.spec.ts :: Switch courses inside WhatsApp Community en",
+      "evidence": "Switches to the linked course, disconnects and verifies the Community panel disappears."
+    },
+    {
+      "id": "whatsapp.spec.ts :: Switch courses inside WhatsApp Community ar",
+      "evidence": "Switches to the linked course, disconnects and verifies the Community panel disappears."
+    },
+    {
+      "id": "whatsapp.spec.ts :: Link a WhatsApp number from Messages en",
+      "evidence": "Uses the contact picker, goes offline and checks that the private panel disappears."
+    },
+    {
+      "id": "whatsapp.spec.ts :: Link a WhatsApp number from Messages ar",
+      "evidence": "Uses the contact picker, goes offline and checks that the private panel disappears."
+    },
+    {
+      "id": "whatsapp.spec.ts :: WhatsApp reviewed organization batch en",
+      "evidence": "Reviews organization delivery, then goes offline and checks that the organization panel disappears."
+    },
+    {
+      "id": "whatsapp.spec.ts :: WhatsApp reviewed organization batch ar",
+      "evidence": "Reviews organization delivery, then goes offline and checks that the organization panel disappears."
+    },
+    {
+      "id": "whatsapp.spec.ts :: WhatsApp handoff and outcome en",
+      "evidence": "Records a manual handoff and checks that disconnecting clears the private view."
+    },
+    {
+      "id": "whatsapp.spec.ts :: WhatsApp handoff and outcome ar",
+      "evidence": "Records a manual handoff and checks that disconnecting clears the private view."
+    },
+    {
       "id": "assistant.spec.ts :: T3 fix requests require refresh after uncertainty and clear when access changes",
       "evidence": "Drops a confirmation reply and requires a manual refresh. Disconnecting clears the private panel and draft. On reconnect the owner must reopen it and the earlier confirmation is never replayed."
     },
@@ -123,6 +155,21 @@
     }
   ],
   "excluded": [
+    {
+      "kind": "unasserted",
+      "reason": "Connected checks cover Community setup and comparison, shortcuts, editing family numbers and dial links. The Messages tests separately exercise loss of connectivity.",
+      "tests": [
+        "community.spec.ts :: WhatsApp comparison en",
+        "community.spec.ts :: WhatsApp comparison ar",
+        "community.spec.ts :: WhatsApp maps a subgroup and enrolls an outside contact with Google opt-in",
+        "whatsapp.spec.ts :: Dashboard and student shortcuts return to their source en",
+        "whatsapp.spec.ts :: Dashboard and student shortcuts return to their source ar",
+        "student-contact-phones.spec.ts :: administrator can save and clear additional student phone numbers in en",
+        "student-contact-phones.spec.ts :: administrator can save and clear additional student phone numbers in ar",
+        "student-contact-phones.spec.ts :: staff can dial family contacts from Student information in en",
+        "student-contact-phones.spec.ts :: staff can dial family contacts from Student information in ar"
+      ]
+    },
     {
       "kind": "online-hold",
       "reason": "The owner control stays hidden during a held capability check and after denial.",

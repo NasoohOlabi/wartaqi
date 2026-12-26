@@ -23,6 +23,11 @@ for (const file of files) {
     process.env.BETTER_AUTH_SECRET,
     process.env.OPENAI_API_KEY,
     process.env.TELEGRAM_WORKER_SECRET,
+    process.env.WA_ACCESS_TOKEN,
+    process.env.WA_APP_SECRET,
+    process.env.WA_VERIFY_TOKEN,
+    process.env.GOOGLE_CONTACTS_CLIENT_JSON,
+    process.env.GOOGLE_CONTACTS_REFRESH_TOKEN,
     process.env.MIGRATION_TARGET_DATABASE_URL,
   ])
     if (secret && text.includes(secret)) throw new Error(`Server credential found in ${file}`)

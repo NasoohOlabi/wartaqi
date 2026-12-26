@@ -29,6 +29,7 @@ import {
 } from './queryState'
 import { useLanguage } from './useLanguage'
 import { WorkspacePageHeader } from './WorkspacePageHeader'
+import { whatsAppPages } from './whatsAppPages'
 
 type SettingsItem = {
   destination: Parameters<typeof settingsDestination>[0]
@@ -151,7 +152,7 @@ export function SettingsHub({
       ]
     : []
 
-  const directory: { label: string; items: SettingsItem[] }[] = [
+  const directory: { label: string; items: SettingsItem[]; courseId?: string }[] = [
     {
       label: ar ? 'الأشخاص والصلاحيات' : 'People & access',
       items: [
@@ -197,6 +198,12 @@ export function SettingsHub({
       ],
     },
   ]
+  if (canWrite && !offline)
+    directory.unshift({
+      label: ar ? 'واتساب' : 'WhatsApp',
+      items: [...whatsAppPages(ar)],
+      courseId: course?.id,
+    })
 
   const searchLabel = ar ? 'البحث في الإعدادات' : 'Search settings'
   const clearLabel = ar ? 'مسح البحث' : 'Clear search'
@@ -211,7 +218,9 @@ export function SettingsHub({
   const matches = ({ label, description = '', aliases = [] }: SettingsItem) =>
     [label, description, ...aliases].some((text) => text && matchesText(text, searchTerm))
   const visibleCourseItems = searchTerm ? courseItems.filter(matches) : courseItems
-  const results = [...quickItems, ...directory.flatMap(({ items }) => items)].filter(matches)
+  const results = [{ items: quickItems, courseId: undefined }, ...directory].flatMap(
+    ({ items, courseId }) => items.filter(matches).map((item) => ({ item, courseId })),
+  )
   const showCoursePanel =
     visibleCourseItems.length > 0 ||
     matchesText(selectCourseLabel, searchTerm) ||
@@ -298,8 +307,8 @@ export function SettingsHub({
           {showCoursePanel && coursePanel}
           {results.length > 0 && (
             <div className="panel settings-hub-results-grid">
-              {results.map((item) => (
-                <SettingsLink key={item.destination} item={item} />
+              {results.map(({ item, courseId }) => (
+                <SettingsLink key={item.destination} item={item} courseId={courseId} />
               ))}
             </div>
           )}
@@ -328,11 +337,11 @@ export function SettingsHub({
               {ar ? 'دليل الإعدادات' : 'Settings directory'}
             </h2>
             <div className="settings-hub-directory-grid">
-              {directory.map(({ label, items }) => (
+              {directory.map(({ label, items, courseId }) => (
                 <div className="panel settings-hub-category" key={label}>
                   <h3>{label}</h3>
                   {items.map((item) => (
-                    <SettingsLink key={item.destination} item={item} />
+                    <SettingsLink key={item.destination} item={item} courseId={courseId} />
                   ))}
                 </div>
               ))}

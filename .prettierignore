@@ -7,4 +7,5 @@ rust-sync/target/
 rust-common/target/
 rust-agent/target/
 rust-telegram/target/
+rust-whatsapp/target/
 .husky/_/

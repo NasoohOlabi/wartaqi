@@ -376,7 +376,7 @@ async fn execute(
         .edit
         .as_ref()
         .map(|edit| (edit.time.as_str(), edit.id.as_str()));
-    let result = match (operation.method, path) {
+    let mut result = match (operation.method, path) {
         ("GET", "/api/me") if identity.telegram() => {
             json!({"account":grant.view(), "teacher":grant.view()})
         }
@@ -483,7 +483,12 @@ async fn execute(
         }
         ("POST", "/api/admin/students" | "/api/admin/students/enroll") if admin => {
             let body = input()?;
-            if body.get("expectedGroup").is_some() {
+            let student = body.get("student").unwrap_or(body);
+            if body.get("expectedGroup").is_some()
+                || roster_admin::CONTACT_PHONE_FIELDS
+                    .iter()
+                    .any(|(field, _)| student.get(*field).is_some())
+            {
                 return Err(Error::Invalid);
             }
             roster_admin::apply(&tx, path, body.clone()).await?
@@ -493,6 +498,10 @@ async fn execute(
         }
         _ => return Err(Error::Forbidden),
     };
+    staff_reads::redact_contact_phones(&mut result);
+    if let Some(board) = result.get_mut("admin") {
+        staff_reads::redact_contact_phones(board);
+    }
     if operation.method == "POST"
         && let Identity::Browser(session) = identity
         && session.authorize(&tx).await?.is_none()

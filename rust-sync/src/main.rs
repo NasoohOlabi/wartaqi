@@ -14,6 +14,7 @@ mod catalog;
 mod catalog_legacy;
 mod credentials;
 mod device_sessions;
+mod google_contacts;
 mod grade_sync;
 mod ledger;
 mod ledger_writes;
@@ -49,6 +50,8 @@ mod student_writes;
 mod telegram_conversations;
 mod telegram_student;
 mod telegram_teacher;
+mod whatsapp;
+mod whatsapp_contact;
 mod writes;
 
 use std::{env, path::PathBuf, sync::Arc, time::Duration};

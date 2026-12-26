@@ -18,6 +18,9 @@ export async function startRustBackend(
       // Integration fixtures must never send even synthetic records to a live provider.
       WARTAQ_AGENT_PROVIDER: 'none',
       OPENAI_API_KEY: undefined,
+      WA_DISPATCH: undefined,
+      WA_ACCESS_TOKEN: undefined,
+      GOOGLE_CONTACTS_REFRESH_TOKEN: undefined,
       PORT: publicWeb ? (fixtureOrigin.port ?? '0') : '0',
       BETTER_AUTH_URL: publicWeb ? workspaceOrigin : undefined,
       ...(publicWeb && { ASSET_DIR: 'dist' }),

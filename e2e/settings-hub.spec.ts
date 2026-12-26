@@ -58,7 +58,11 @@ for (const language of ['en', 'ar'] as const) {
     await expect(search).toHaveValue('')
     await expect(course).toHaveValue(eveningId)
     await expect(course.locator('option').last()).toContainText(t('closed', 'مغلقة'))
-    await expect(main.getByRole('link')).toHaveCount(12)
+    await expect(main.getByRole('link')).toHaveCount(16)
+    await expect(link(t('Compare membership', 'مقارنة العضوية'))).toHaveAttribute(
+      'href',
+      new RegExp(`course=${eveningId}`),
+    )
     for (const control of [search, course, ...(await main.getByRole('link').all())]) {
       const box = await control.boundingBox()
       expect(Math.min(box?.height ?? 0, box?.width ?? 0)).toBeGreaterThanOrEqual(44)

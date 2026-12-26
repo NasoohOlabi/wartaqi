@@ -27,6 +27,7 @@ pub(crate) async fn health(pool: &Pool) -> Response {
             .await?;
         db.query("SELECT roster_phone, roster_managed, wartaq_roster_phone(roster_phone) FROM teachers LIMIT 0", &[]).await?;
         db.query("SELECT father_name, public.wartaq_student_identity_conflict(name, first_name, last_name, father_name, birth_year) FROM public.students LIMIT 0", &[]).await?;
+        db.query("SELECT personal_phone, father_phone, mother_phone, other_phone, other_phone_label FROM public.students LIMIT 0", &[]).await?;
         db.query(
             "SELECT course_messages.poll, course_message_poll_votes.option_index, course_message_media.byte_length
              FROM public.course_message_rooms, public.course_messages, public.course_message_poll_votes,

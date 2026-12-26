@@ -675,6 +675,9 @@ export async function handle(request: Request): Promise<Response> {
       await pool.query(
         'SELECT father_name, public.wartaq_student_identity_conflict(name, first_name, last_name, father_name, birth_year) FROM public.students LIMIT 0',
       )
+      await pool.query(
+        'SELECT personal_phone, father_phone, mother_phone, other_phone, other_phone_label FROM public.students LIMIT 0',
+      )
       const assignment = await pool.query(
         "SELECT is_nullable FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'students' AND column_name = 'teacher_id'",
       )

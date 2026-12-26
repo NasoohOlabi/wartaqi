@@ -1,0 +1,152 @@
+.outreach .wa-bar,
+.outreach .wa-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.wa-channels {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  border-block-end: 1px solid var(--dark-border, #d6e5e9);
+}
+.wa-channels button {
+  min-height: 48px;
+  padding-inline: 1rem;
+  border: 0;
+  border-block-end: 3px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
+}
+.wa-channels [aria-current='page'] {
+  border-block-end-color: var(--dark-accent, #075e69);
+  font-weight: 700;
+}
+.messages-page[data-whatsapp] {
+  grid-template-columns: minmax(0, 1fr);
+  max-inline-size: 47rem;
+  margin-inline: auto;
+}
+.messages-page[data-whatsapp='community'] {
+  max-inline-size: none;
+}
+.wa-thread-heading {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.outreach,
+.wa-consent {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  max-width: 48rem;
+  overflow-wrap: anywhere;
+  padding-block-end: 20px;
+}
+.outreach:has(> .wa-page) {
+  max-width: none;
+}
+.outreach > .wa-page {
+  max-width: none;
+}
+.outreach .wa-bar {
+  justify-content: space-between;
+}
+.outreach .wa-bar > label {
+  flex: 1;
+}
+.outreach .wa-bar > button.primary {
+  align-self: flex-end;
+  min-height: 44px;
+  width: 44px;
+  padding: 0;
+}
+.outreach :is(select, input:not([type='checkbox']), textarea) {
+  display: block;
+  width: 100%;
+  margin-top: 4px;
+}
+.outreach :where(.panel) {
+  padding: 4px 10px;
+}
+.outreach .wa-item {
+  width: 100%;
+  min-height: 56px;
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 11px 6px;
+  background: transparent;
+  color: inherit;
+  text-align: start;
+  border: 0;
+  border-radius: 0;
+  white-space: normal;
+}
+.outreach .wa-item + .wa-item {
+  border-block-start: 1px solid var(--dark-border, #d6e5e9);
+}
+.outreach .wa-item span {
+  flex: 1;
+  min-width: 0;
+}
+.outreach .wa-item strong {
+  max-width: 42%;
+  font-size: 0.875rem;
+}
+.outreach small {
+  display: block;
+  color: var(--dark-muted, #526d76);
+  font-size: 0.875rem;
+}
+.outreach .wa-item:is(:hover, [aria-pressed='true']) {
+  background: var(--dark-raised, #edf5f5);
+}
+.outreach .wa-item[aria-pressed='true'] {
+  box-shadow: inset 0 0 0 2px var(--dark-accent, #075e69);
+}
+.outreach :is(label, button, summary, select):not(.icon-button) {
+  min-height: 44px;
+  min-width: 0;
+}
+.outreach :is(button.primary, a.primary) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-height: 48px;
+}
+.outreach :is(textarea) {
+  min-height: 96px;
+  resize: vertical;
+  line-height: 1.55;
+}
+.outreach summary {
+  cursor: pointer;
+  padding-block: 10px;
+}
+.wa-consent label:has(input) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.wa-consent input[type='checkbox'] {
+  width: 20px;
+  height: 20px;
+  flex: none;
+}
+.wa-consent {
+  gap: 6px;
+}
+[dir='rtl'] .wa-arrow {
+  transform: scaleX(-1);
+}
+@media (max-width: 480px) {
+  .wa-channels button {
+    flex: 1;
+  }
+}

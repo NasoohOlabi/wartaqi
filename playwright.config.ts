@@ -23,7 +23,7 @@ export default defineConfig({
       cookies: [],
       origins: [{ origin, localStorage: [{ name: 'halaqa-language-preference', value: 'en' }] }],
     },
-    trace: 'on',
+    trace: process.env.PLAYWRIGHT_RETAIN_FAILURES_ONLY === '1' ? 'retain-on-failure' : 'on',
     screenshot: 'only-on-failure',
   },
   projects: [

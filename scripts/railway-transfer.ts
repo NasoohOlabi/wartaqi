@@ -55,6 +55,13 @@ const gradeReceiptTable = {
   name: 'public.grade_sync_receipts',
   columns: ['request_id', 'fingerprint'],
 } as const
+const contactPhoneColumns = [
+  'personal_phone',
+  'father_phone',
+  'mother_phone',
+  'other_phone',
+  'other_phone_label',
+]
 type Version = Backup['version']
 function tablesFor(version: Version) {
   if (version < 3) return [...baseTables]
@@ -86,6 +93,7 @@ function columnsFor(
       'last_name',
       ...(version >= 6 ? ['whatsapp', 'location', 'birth_year'] : []),
       ...(version >= 18 ? ['father_name'] : []),
+      ...(version >= 19 ? contactPhoneColumns : []),
       ...editColumns,
     ]
   if (table.name === 'public.courses' && version >= 5)
@@ -130,6 +138,7 @@ const backupSchema = z.strictObject({
     z.literal(16),
     z.literal(17),
     z.literal(18),
+    z.literal(19),
   ]),
   createdAt: z.iso.datetime(),
   tables: z.array(z.strictObject({ name: z.string(), rows: z.array(rowSchema) })),
@@ -282,11 +291,13 @@ async function schemaVersion(db: PoolClient): Promise<Version> {
     (SELECT count(*)::int FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'students' AND column_name IN ('whatsapp', 'location', 'birth_year')) AS profile_columns,
     (SELECT count(*)::int FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'students' AND column_name = 'father_name') AS father_name_column,
     (SELECT count(*)::int FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'students' AND column_name = 'father_name' AND data_type = 'text' AND is_nullable = 'YES') AS father_name_field,
+    (SELECT count(*)::int FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'students' AND column_name = ANY($2::text[])) AS contact_phone_columns,
+    (SELECT count(*)::int FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'students' AND column_name = ANY($2::text[]) AND data_type = 'text' AND is_nullable = 'YES') AS contact_phone_fields,
     (SELECT count(*)::int FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'course_enrollments' AND column_name = 'handbook_received' AND data_type = 'boolean' AND is_nullable = 'NO' AND column_default = 'false') AS handbook,
     (SELECT count(*)::int FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'course_enrollments' AND column_name = 'handbook_received') AS handbook_column,
     (SELECT count(*)::int FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'courses' AND column_name IN ('attendance_minimum', 'practical_minimum', 'theory_minimum') AND data_type = 'double precision' AND is_nullable = 'NO') AS grading,
     (SELECT count(*)::int FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'courses' AND column_name IN ('attendance_minimum', 'practical_minimum', 'theory_minimum')) AS grading_columns`,
-    [invitationColumns],
+    [invitationColumns, contactPhoneColumns],
   )
   const {
     grade_receipts,
@@ -318,6 +329,8 @@ async function schemaVersion(db: PoolClient): Promise<Version> {
     profile_columns,
     father_name_column,
     father_name_field,
+    contact_phone_columns,
+    contact_phone_fields,
     handbook,
     handbook_column,
     grading,
@@ -353,6 +366,8 @@ async function schemaVersion(db: PoolClient): Promise<Version> {
       profile_columns: z.number(),
       father_name_column: z.number(),
       father_name_field: z.number(),
+      contact_phone_columns: z.number(),
+      contact_phone_fields: z.number(),
       handbook: z.number(),
       handbook_column: z.number(),
       grading: z.number(),
@@ -408,10 +423,15 @@ async function schemaVersion(db: PoolClient): Promise<Version> {
     throw new Error('Incomplete teacher roster migration')
   if (father_name_column !== father_name_field || (father_name_field && !teacher_roster_fields))
     throw new Error('Incomplete student father name migration')
+  if (
+    contact_phone_columns &&
+    (contact_phone_fields !== contactPhoneColumns.length || !father_name_field)
+  )
+    throw new Error('Incomplete student phone migration')
   if (invitation_columns > 0) {
     if (!enrollment_teacher || invitation_fields !== invitationColumns.length)
       throw new Error('Incomplete account invitation migration')
-    if (father_name_field) return 18
+    if (father_name_field) return contact_phone_fields ? 19 : 18
     if (teacher_roster_fields) return 17
     if (temporary_password) return 16
     return grade_receipts ? (editColumnCount ? 15 : 14) : verified_phone ? 13 : 12
@@ -604,6 +624,14 @@ async function main() {
       if (backup.version < 18 && targetVersion >= 18) {
         const names = await db.query('SELECT 1 FROM students WHERE father_name IS NOT NULL LIMIT 1')
         if (names.rowCount) throw new Error('Legacy backup cannot represent student father names')
+      }
+      if (backup.version < 19 && targetVersion >= 19) {
+        const populated = contactPhoneColumns
+          .map((column) => `${quote(column)} IS NOT NULL`)
+          .join(' OR ')
+        const phones = await db.query(`SELECT 1 FROM public.students WHERE ${populated} LIMIT 1`)
+        if (phones.rowCount)
+          throw new Error('Legacy backup cannot represent additional student phones')
       }
       const actual = await snapshot(db, backup.version)
       for (const [index, table] of backup.tables.entries()) {

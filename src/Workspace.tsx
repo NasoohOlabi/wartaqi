@@ -4,7 +4,8 @@ import { getSortedRowModel } from '@tanstack/react-table'
 import { RowActions } from './RowActions'
 import { LevelInput } from './level'
 import { formatLevel } from './levelFormat'
-import { PhoneNumber } from './PhoneNumber'
+import { PhoneNumber, WhatsAppIcon } from './PhoneNumber'
+import { StudentContactPhoneList } from './StudentContactPhones'
 import { courseContacts, downloadContacts } from './courseContacts'
 import { downloadRosterCsv, downloadRosterExcel, rosterRows } from './rosterExport'
 import { TableHeader, TableToolbar } from './DataTable'
@@ -63,6 +64,7 @@ import {
   useCoursePreference,
   useQueryState,
   useTableQuery,
+  whatsAppInbox,
 } from './queryState'
 import { AttendanceCharts } from './AttendanceCharts'
 import { SummaryAbsences, SummaryInsights } from './SummaryInsights'
@@ -1007,6 +1009,7 @@ function Notebook({
         )}
         {query.view === 'courses' && administrator && (!courseHistory || !selectedCourse) && (
           <Courses
+            canWrite={access.canWrite}
             cached={
               cached ??
               (ledger.offline ? { offline: true, reconnect: () => void refresh() } : undefined)
@@ -1072,6 +1075,11 @@ function Notebook({
                 date={query.date}
                 canAdd={administrator && !ledger.offline}
                 canRecord={!disabled && selectedCourse?.open === true}
+                whatsAppCourse={
+                  !cached && !ledger.offline && !disabled && selectedCourse?.open
+                    ? selectedCourse.id
+                    : undefined
+                }
                 onStudent={openStudent}
                 active={query.view === 'notebook'}
                 teacher={
@@ -1408,6 +1416,10 @@ function StudentDetails({
   const activeCourses = courses.filter((course) =>
     memberships.some((entry) => entry.courseId === course.id && entry.active),
   )
+  const followUpCourse =
+    (selectedCourse?.open && courseMembership?.active && selectedCourse.id) ||
+    activeCourses.find((course) => course.open)?.id
+  const followUpLabel = ar ? 'متابعة عبر واتساب' : 'Follow up in WhatsApp'
   const eligible = !courseId
     ? !memberships.length
     : courseMembership?.active && selectedCourse?.open
@@ -1653,6 +1665,27 @@ function StudentDetails({
                 <p className="muted">{ar ? 'لا يوجد' : 'None'}</p>
               )}
             </div>
+          </div>
+          <div className="student-detail-contact-actions">
+            <StudentContactPhoneList student={student} ar={ar} />
+            {canMessage && !offline && followUpCourse && (
+              <button
+                type="button"
+                className="secondary student-detail-follow-up"
+                aria-label={followUpLabel}
+                title={followUpLabel}
+                onClick={() =>
+                  openChildView({
+                    ...whatsAppInbox,
+                    waPage: 'contact',
+                    waStudent: student.studentId,
+                    waCourse: followUpCourse,
+                  })
+                }
+              >
+                <WhatsAppIcon />
+              </button>
+            )}
           </div>
           {canWrite && (
             <button

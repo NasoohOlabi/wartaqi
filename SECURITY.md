@@ -22,6 +22,10 @@ Course messages use the active course enrollment and teacher-group assignment on
 
 The frontend CSP permits three exact SHA-256 style hashes for dnd kit 0.5.3's feedback, grabbing cursor and selection rules. Arbitrary inline styles remain blocked. When upgrading dnd kit, regenerate hashes from its exact emitted style text and verify the actual dragged pill position under the production CSP; ordering alone does not prove the preview works. The synthetic table browser scenario asserts that visual geometry.
 
+## WhatsApp
+
+WhatsApp outreach uses a live staff session and an active course enrollment. Community commands, phone assignment, Google contact creation and contact verification require a writable administrator. Personal device credentials, pairing values, membership snapshots, invitation links, phone numbers, webhook payloads, verification queries and OAuth grants belong outside browser storage, logs and recorded tests. Use only synthetic fixtures in tests. Student and family contact fields on authorized roster snapshots follow the notebook's existing private storage policy. Do not copy provider credentials or linked sessions between installations. See [WhatsApp operations](docs/whatsapp-operations.md).
+
 ## MCP access
 
 The website stores assistant conversations in private PostgreSQL tables. A current signed session, the expected account, the site's origin and compatible access are required for every chat request. The server checks teacher assignments before returning saved text or resuming a conversation. History does not grant tool permissions. Old proposals cannot be executed from history. Never include chat transcripts in public bug reports or transfer private backups into test environments. The site does not store transcripts in browser storage or copy them into Telegram.

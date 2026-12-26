@@ -2,6 +2,8 @@ import { Toast } from '@base-ui/react/toast'
 import './course-sections.css'
 import { WorkspaceBackButton } from './WorkspaceBackButton'
 import { WorkspacePageHeader } from './WorkspacePageHeader'
+import { Community } from './Community'
+import { whatsAppPages } from './whatsAppPages'
 import { RowActions } from './RowActions'
 import { formatLevel } from './levelFormat'
 import { TableControls, TableHeader, TableToolbar } from './DataTable'
@@ -24,6 +26,7 @@ import {
   ChevronDown,
   Download,
   GripVertical,
+  MessageCircle,
   Pencil,
   Plus,
   Save,
@@ -569,6 +572,7 @@ export function CoursePageHeader({
 }
 
 export function Courses({
+  canWrite,
   userId,
   courses,
   enrollments,
@@ -579,6 +583,7 @@ export function Courses({
   chooseDefault,
   cached,
 }: {
+  canWrite: boolean
   userId: string
   courses: Course[]
   enrollments: Enrollment[]
@@ -596,6 +601,7 @@ export function Courses({
   const addStudentLabel = ar ? 'إضافة طالب جديد إلى هذه الدورة' : 'Add new student to this course'
   const query = useQueryState()
   const course = courses.find((item) => item.id === query.course)
+  const whatsAppPage = whatsAppPages(ar).find((item) => item.destination === query.courseView)
   const { data: board, error: boardError, refresh: refreshBoard } = useAdminBoardReplica()
   const offline = Boolean(cached)
   const offlineRef = useRef(offline)
@@ -721,7 +727,17 @@ export function Courses({
   }
   const back = courseListBack(ar, { clearStudentFilters: true })
   const courseEntries = enrollments.filter((item) => item.courseId === query.course)
+  const whatsappEnrollments = new Map(courseEntries.map((entry) => [entry.studentId, entry]))
   const boardStudents = board?.students
+  const whatsAppCatalog = new Map(
+    (board?.teachers ?? [])
+      .filter(({ active }) => active)
+      .map(({ teacherId, name }) => [teacherId, name]),
+  )
+  for (const { teacherId, teacherName } of courseEntries) {
+    if (teacherId && teacherName && !whatsAppCatalog.has(teacherId))
+      whatsAppCatalog.set(teacherId, teacherName)
+  }
   const studentLabel = useMemo(() => studentDisplayNames(boardStudents ?? []), [boardStudents])
   const showIdentityColumns = boardStudents?.some((student) => !!student.fatherName)
   const courseStudentSearch = useMemo(
@@ -1379,7 +1395,72 @@ export function Courses({
           </div>
         </>
       )}
-      {query.courseView && query.courseView !== 'create' && !course && (
+      {whatsAppPage && (
+        <div className="wa-page">
+          <WorkspacePageHeader
+            title={(ar ? 'واتساب · ' : 'WhatsApp · ') + whatsAppPage.label}
+            parent={<WorkspaceBackButton {...back} />}
+          />
+          {offline || !canWrite ? (
+            <p role="status">
+              {ar
+                ? 'يلزم اتصال بالإنترنت وصلاحية الإدارة.'
+                : 'An online administrator is required.'}
+            </p>
+          ) : (
+            <>
+              {(courses.length > 1 || !course) && (
+                <label className="wa-course">
+                  {ar ? 'الدورة' : 'Course'}
+                  <select
+                    value={course?.id ?? ''}
+                    onChange={(event) => {
+                      setQuery({ course: event.target.value })
+                    }}
+                  >
+                    <option value="" disabled>
+                      {ar ? 'اختر الدورة' : 'Choose a course'}
+                    </option>
+                    {courses.map(({ id, name }) => (
+                      <option key={id} value={id} dir="auto">
+                        {name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              {course && board && (
+                <Community
+                  key={course.id}
+                  canSwitchCourse={courses.length > 1}
+                  page={whatsAppPage.destination}
+                  ar={ar}
+                  courseId={course.id}
+                  userId={userId}
+                  entries={courseEntries.map(({ active, studentId, teacherId }) => ({
+                    active,
+                    studentId,
+                    groupId: teacherId,
+                  }))}
+                  students={board.students.map((student) => {
+                    const teacherId = whatsappEnrollments.get(student.studentId)?.teacherId
+                    return {
+                      ...student,
+                      groupName: (teacherId && whatsAppCatalog.get(teacherId)) || '',
+                    }
+                  })}
+                  catalog={whatsAppCatalog}
+                  refreshContacts={() => {
+                    void refreshBoard()
+                    void refreshAfterWrite()
+                  }}
+                />
+              )}
+            </>
+          )}
+        </div>
+      )}
+      {!whatsAppPage && query.courseView && query.courseView !== 'create' && !course && (
         <WorkspacePageHeader
           title={
             ar
@@ -1431,6 +1512,16 @@ export function Courses({
           {query.courseView === 'students' && (
             <>
               <div className="course-student-tools flex flex-wrap items-end gap-3">
+                {board && canWrite && !offline && (
+                  <button
+                    className="primary inline-flex min-h-11 items-center gap-2"
+                    type="button"
+                    onClick={() => openChildView({ courseView: 'whatsapp-diff' })}
+                  >
+                    <MessageCircle size={20} aria-hidden="true" />
+                    {ar ? 'واتساب' : 'WhatsApp'}
+                  </button>
+                )}
                 <label>
                   {ar ? 'طريقة العرض' : 'View'}
                   <select

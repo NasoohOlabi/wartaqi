@@ -1,5 +1,9 @@
 # Messaging
 
+Run `e2e/whatsapp.spec.ts`, `e2e/community.spec.ts` and `e2e/student-contact-phones.spec.ts` in English and Arabic on desktop and phone with synthetic identities. Check the dashboard absence icon, profile shortcut, Messages channel, course switcher and Back navigation. Check the icon-only compose, copy, assignment and refresh actions for localized names, titles and at least 44px targets. Verify an interrupted connection closes the private views. Check both themes and narrow layouts for overflow.
+
+Use synthetic pairing data only. Compare a mapped group with current enrollments, review shared and hidden contacts, assign an unknown number to an empty field, and test conflicts, enrollment and optional Google contact creation. Verify staff handoff, consent, outcome and organization batch review. Run the native web and worker tests with a migrated disposable PostgreSQL database and the messaging integration suite against the built Rust web executable. Distinguish provider doubles from live device linking or delivery. See [WhatsApp operations](../../../../docs/whatsapp-operations.md).
+
 - On the signed-in inbox, check **Open site assistant**, **Assistant chat history** and **New assistant chat** in English and Arabic on desktop and a 320px phone. Check that the newest active title is shown, saved transcript reads require deliberate selection, and a private assistant question never creates a room message or notification. Return to the same inbox. Check that search finds direct and archived rooms, Back restores the query and Clear restores the full list.
 
 - Open Messages as a student, teacher and administrator. Check group membership, Unassigned, course announcements, direct room links and closed-course history. Verify English and Arabic on desktop and a narrow phone layout.

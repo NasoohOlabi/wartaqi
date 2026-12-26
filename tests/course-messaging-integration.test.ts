@@ -6,10 +6,106 @@ import { expect, test, vi } from 'vitest-runner'
 import { z } from 'zod'
 import { signInLinkResponseSchema } from '../shared/invitations'
 import { membersSchema, sentMessageSchema, type DirectRoom } from '../src/messaging/contracts'
+import { outreach } from '../src/messaging/outreach'
 import { messagePage, messagingFixture, messagingRequest, sendResponse } from './messaging-fixture'
 
 const databaseUrl = process.env.TEST_RAILWAY_DATABASE_URL
 const integration = databaseUrl && process.env.TEST_RUST_WEB_BINARY ? test : test.skip
+
+integration(
+  'checks WhatsApp permissions and roster assignment on the shipped routes',
+  async () => {
+    if (!databaseUrl) throw new Error('Disposable database required')
+    const fixture = await messagingFixture(databaseUrl)
+    try {
+      const { origin, pool } = fixture
+      const admin = await fixture.staff('Administrator', 'administrator')
+      const teacher = await fixture.staff('Teacher', 'teacher')
+      const student = await fixture.student('Learner')
+      const course = await fixture.course('WhatsApp test')
+      await fixture.enroll(course, student.id, teacher.id)
+      const phone = '+12025550180'
+      const list = { action: 'list', course, day: '2026-01-02' }
+      const post = (actor: typeof admin, data: unknown) =>
+        messagingRequest(origin, actor, 'whatsapp', data)
+      const board = async (actor: typeof admin) => {
+        const response = await post(actor, list)
+        expect(response.status).toBe(200)
+        expect(response.headers.get('cache-control')).toContain('no-store')
+        return outreach.parse(await response.json())
+      }
+      const assign = (actor: typeof admin) =>
+        fetch(origin + '/api/admin/whatsapp/contact', {
+          method: 'POST',
+          headers: {
+            cookie: actor.cookie,
+            origin,
+            'x-user-id': actor.subject,
+            'content-type': 'application/json',
+          },
+          body: JSON.stringify({
+            courseId: course,
+            studentId: student.id,
+            field: 'fatherPhone',
+            phone,
+          }),
+        })
+      expect((await post(student, list)).status).toBe(403)
+      expect(
+        (
+          await messagingRequest(origin, admin, 'whatsapp', list, {
+            origin: 'https://other.invalid',
+          })
+        ).status,
+      ).toBe(403)
+      expect((await assign(teacher)).status).toBe(403)
+      expect((await assign(admin)).status).toBe(200)
+      // Teaching a course group alone never grants access to the student's contacts.
+      expect((await board(teacher)).people).toEqual([])
+      await pool.query('UPDATE students SET teacher_id=$1 WHERE id=$2', [teacher.id, student.id])
+      const contact = { course, student: student.id, field: 'father', phone }
+      const verify = {
+        ...contact,
+        action: 'verify',
+        topic: 'permission',
+        source: 'inPerson',
+        language: 'ar',
+        purposes: ['general'],
+        id: randomUUID(),
+      }
+      expect((await post(teacher, verify)).status).toBe(403)
+      expect((await post(admin, verify)).status).toBe(200)
+      const result = await board(teacher)
+      expect(result.managed).toBe(false)
+      expect(result.people).toMatchObject([
+        {
+          studentId: student.id,
+          groupId: teacher.id,
+          contacts: [{ phone, purposes: ['general'] }],
+        },
+      ])
+      const revision = result.people[0].contacts[0].revision
+      const handoff = {
+        ...contact,
+        topic: 'general',
+        action: 'handoff',
+        revision,
+        id: randomUUID(),
+      }
+      expect((await post(teacher, handoff)).status).toBe(200)
+      expect(await (await post(teacher, handoff)).json()).toEqual({ replayed: true })
+      await pool.query('UPDATE students SET father_phone=NULL WHERE id=$1', [student.id])
+      expect((await assign(admin)).status).toBe(200)
+      expect((await board(teacher)).people[0].contacts[0].purposes).toEqual([])
+      await pool.query('UPDATE students SET teacher_id=NULL WHERE id=$1', [student.id])
+      expect(await board(teacher)).toMatchObject({ people: [], activity: [] })
+      expect((await post(teacher, handoff)).status).toBe(403)
+    } finally {
+      await fixture.close()
+    }
+  },
+  30_000,
+)
 const roomList = z.object({
   rooms: z.array(
     z.object({
