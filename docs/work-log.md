@@ -3812,3 +3812,9 @@ All six deployment tests and ten focused repetitions passed. The database-backed
 The owner requested automatic app-to-Sheets attendance updates without chat or a button. Added an opt-in web worker using the configured course, existing matching rules and readback. It checks missing Present boxes only, preserves manual checks and exceptions, and pauses when serverless traffic stops. Documented operation and rollback.
 
 All 74 agent tests and 99 web tests passed with synthetic Sheets and disposable database coverage. A Windows file lock interrupted the first build. The retry passed npm run verify:release including npm run verify, browser tests and security checks. Production configuration matched the intended workbook and tab. Hosted CI, deployment and live readback remain pending.
+
+### 2026-12-26 Asia/Damascus — CI timing review
+
+The owner requested faster required checks and separately reviewable PRs. The review covered 441 Validation runs in 30 days. The three independent proposals expand the Playwright matrix, move conditional Telegram work out of Core, and reuse web build layers across image checks. Each PR carries this shared review entry. Only the changes in its diff apply.
+
+Playwright discovery matched all 558 desktop and phone cases exactly across nine shards. Each proposal uses actionlint and the repository verification gate before push. Hosted estimates use first-attempt job timings and exclude queue delays. The public repository pays no standard Linux runner fees. Cache hit rates, runner contention and the combined wall time need hosted confirmation. Merges and deployment await owner approval.
