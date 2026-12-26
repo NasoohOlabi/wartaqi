@@ -85,6 +85,69 @@ pub(crate) async fn tool_snapshot(tx: &Transaction<'_>, grant: &Grant) -> Result
     collect_snapshot(tx, grant, SnapshotUse::Tool, None).await
 }
 
+/// Internal snapshot for the configured Sheets course. Retain withdrawn memberships
+/// so their surviving marks can still establish course session dates.
+pub(crate) async fn course_attendance_snapshot(
+    tx: &Transaction<'_>,
+    course: &str,
+) -> Result<Value, Error> {
+    let Some(row) = tx
+        .query_opt(
+            "SELECT name FROM courses WHERE id = $1::text::uuid",
+            &[&course],
+        )
+        .await?
+    else {
+        return Err(InvalidData.into());
+    };
+    let name: &str = row.try_get(0)?;
+    let mut students = Vec::new();
+    let mut enrollments = Vec::new();
+    read_rows(
+        tx,
+        "SELECT ce.id::text, s.id::text, ce.active, COALESCE(s.first_name, s.name), COALESCE(s.last_name, '')
+         FROM course_enrollments ce JOIN students s ON s.id = ce.student_id
+         WHERE ce.course_id = $1::text::uuid ORDER BY ce.id",
+        &[&course],
+        |row| {
+            let student: &str = row.try_get(1)?;
+            students.push(json!({"studentId": student,
+                "firstName": js_trim(row.try_get(3)?), "lastName": js_trim(row.try_get(4)?)}));
+            enrollments.push(json!({"id": row.try_get::<_, &str>(0)?, "studentId": student,
+                "courseId": course, "active": row.try_get::<_, bool>(2)?}));
+            Ok(())
+        },
+    )
+    .await?;
+    let mut events = Vec::new();
+    read_rows(
+        tx,
+        r#"WITH course_marks AS (
+            SELECT e.* FROM course_enrollments ce
+            JOIN events e ON e.student_id = ce.student_id AND e.enrollment_id = ce.id
+            WHERE ce.course_id = $1::text::uuid AND e.payload->>'kind' = 'attendance'
+        )
+        SELECT e.id::text AS id, e.actor::text AS actor,
+            to_char(e.client_time AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS client_time,
+            to_char(e.received_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS received_at,
+            wartaq_event_payload(e.payload, e.payload_packed, e.student_id, e.enrollment_id) AS payload
+        FROM (
+            SELECT * FROM course_marks
+            UNION ALL
+            SELECT r.* FROM events r JOIN course_marks target ON r.payload->>'targetId' = target.id::text
+            WHERE r.payload->>'kind' = 'reversal'
+        ) e ORDER BY e.sequence"#,
+        &[&course],
+        |row| {
+            events.push(decode_event(row)?);
+            Ok(())
+        },
+    )
+    .await?;
+    Ok(json!({"courses": [{"id": course, "name": js_trim(name)}],
+        "students": students, "enrollments": enrollments, "events": events}))
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SnapshotUse {
     Stream,

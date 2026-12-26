@@ -25,6 +25,7 @@ pub use boolean_matrix::attendance_matrix_tool;
 pub use html::HTML_LIMIT;
 pub use observation::Observation;
 pub use openai::{OpenAiSelection, openai_options};
+pub use sheets::AttendanceSheetSync;
 
 use observation::{Recorder, Signal};
 use tools::{Allowed, Labels, Name};
