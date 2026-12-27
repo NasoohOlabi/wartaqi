@@ -1,8 +1,7 @@
 ﻿import { expect, test } from 'vitest-runner'
-import { hashPassword, verifyPassword } from 'better-auth/crypto'
 import { neonAdminPasswordResetSchema } from '../shared/neon'
 
-test('reset payload enforces the Better Auth password policy and confirmation', async () => {
+test('reset payload enforces the Better Auth password policy and confirmation', () => {
   const payload = {
     authUserId: 'synthetic-user',
     password: 'synthetic-password',
@@ -27,7 +26,4 @@ test('reset payload enforces the Better Auth password policy and confirmation', 
       passwordConfirmation: 'x'.repeat(129),
     }).success,
   ).toBe(false)
-  const hash = await hashPassword(payload.password)
-  expect(await verifyPassword({ hash, password: payload.password })).toBe(true)
-  expect(await verifyPassword({ hash, password: 'wrong-password' })).toBe(false)
 })

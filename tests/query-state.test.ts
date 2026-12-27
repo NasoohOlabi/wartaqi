@@ -9,14 +9,9 @@ import {
   viewLinkFrom,
 } from '../src/queryState'
 
-test('view URLs discard unknown parameters including bearer credentials', () => {
-  expect(sanitizedSearch('?tab=attendance&token=secret&access=private').toString()).toBe(
-    'tab=attendance',
-  )
-})
-
-test('view URLs discard the retired student status filter', () => {
-  expect(sanitizedSearch('?page=app&tab=roster&all=1').toString()).toBe('page=app&tab=roster')
+test('view URLs keep roster navigation and discard obsolete filters and credentials', () => {
+  const search = sanitizedSearch('?page=app&tab=roster&all=1&token=secret&access=private')
+  expect(search.toString()).toBe('page=app&tab=roster')
 })
 
 test('Messages preserves the inbox filter and removes it from room links', () => {

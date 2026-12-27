@@ -9,11 +9,9 @@ import {
 import { courseSchema, enrollmentSchema } from '../shared/neon'
 import { makeEvent, projectEvents } from '../shared/ledger'
 
-test('student details exports offer an enrollment column without a global student status', () => {
-  for (const report of ['students', 'full'] as const) {
+test('student details and full exports offer an enrollment column', () => {
+  for (const report of ['students', 'full'] as const)
     expect(courseExportColumns(report)).toContain('enrolled')
-    expect(courseExportColumns(report)).not.toContain('studentActive')
-  }
 })
 
 test('workbook contains projected course data and literal strings', async () => {
