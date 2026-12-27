@@ -3,6 +3,25 @@ import type { Course, Enrollment } from './neon'
 
 type AttendanceRows = { value: Attendance }[]
 
+function attendancePercent(present: number, total: number) {
+  return total ? (present / total) * 100 : null
+}
+
+export function courseAttendanceRatios(attendance: AttendanceRows) {
+  const counts = new Map<string, { present: number; total: number }>()
+  for (const { value } of attendance) {
+    if (!value.enrollmentId) continue
+    const count = counts.get(value.enrollmentId) ?? { present: 0, total: 0 }
+    count.total++
+    if (value.status === 'present') count.present++
+    counts.set(value.enrollmentId, count)
+  }
+  return (entry: Enrollment) => {
+    const count = counts.get(entry.id)
+    return count ? attendancePercent(count.present, count.total) : null
+  }
+}
+
 export function courseAttendance(attendance: AttendanceRows, entry: Enrollment) {
   const rows = attendance.filter(({ value }) => value.enrollmentId === entry.id)
   const present = rows.filter(({ value }) => value.status === 'present').length
@@ -13,7 +32,7 @@ export function courseAttendance(attendance: AttendanceRows, entry: Enrollment) 
     absent,
     excused,
     total: rows.length,
-    ratio: rows.length ? (present / rows.length) * 100 : null,
+    ratio: attendancePercent(present, rows.length),
   }
 }
 

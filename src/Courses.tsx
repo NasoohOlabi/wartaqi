@@ -40,7 +40,11 @@ import {
   type EnrollmentAssignment,
 } from '../shared/neon'
 import type { AttendanceRecord } from '../shared/effectiveAttendance'
-import { courseAttendance, missingCourseScores, savedGradeResult } from '../shared/courseGrading'
+import {
+  courseAttendanceRatios,
+  missingCourseScores,
+  savedGradeResult,
+} from '../shared/courseGrading'
 import { applyGradeChanges, gradeValuesSchema, type GradeValues } from '../shared/gradeSync'
 import { gradeAcceptedEvent, gradeScope, queueGradeEdit, useGradeQueue } from './gradeSync'
 import type { CachedAccess } from './offlineAccess'
@@ -1842,7 +1846,7 @@ function GradePage({
     if (settingsDirty || hasUnsavedDraft(entry) || gradePending(entry.id)) return 'pending'
     return savedGradeResult(course, entry, ratio)
   }
-  const attendanceRatio = (entry: Enrollment) => courseAttendance(attendance, entry).ratio
+  const attendanceRatio = useMemo(() => courseAttendanceRatios(attendance), [attendance])
   const resultLabel = (result: string) =>
     result === 'pending'
       ? ar
