@@ -3861,6 +3861,16 @@ In synthetic Chromium runs on `bab59e5e`, one Present mark per date established 
 
 The full single-worker browser run passed 581 cases and skipped 10. Its mobile course-preference timeout passed on an unchanged isolated retry. After updating to `a7267c9e`, all 24 focused desktop and phone cases passed. The default Bun 1.4.5 install duplicated Better Auth types. A clean frozen install with pinned Bun 1.3.0 fixed verification without changing the lockfile. `npm run verify` passed with 225 application tests, 28 skipped and 28 script tests passing. No deployment or merge requested.
 
+### 2026-12-26 Asia/Damascus — Reduce browser verification resource use
+
+The owner requested an audit of CPU, memory and compute bottlenecks in agent runs. After Windows paging failures, a previous full browser run passed with one worker. Default the online and offline Playwright suites to one worker on Windows and keep two elsewhere. Document the override. Skip Vite's gzip size estimates in verification builds across the nine browser shards. Production reporting stays enabled.
+
+On 2026-12-27 Asia/Damascus, updated to `19bf5961` and retained upstream trace handling. The interrupted `npm run verify` logged a failed synthetic Telegram navigation test at 5,549 ms, above the installed Vitest default of 5,000 ms. It passed unchanged in isolation in 126 ms. The original cause remains unconfirmed.
+
+With pinned Bun 1.3.0, direct checks confirmed one worker in both Windows suites and gzip reporting enabled only for production among the two modes checked. A verification build passed without gzip estimates. No CPU savings or peak memory reduction were measured. One worker can increase local elapsed time.
+
+On 2026-12-27 Asia/Damascus, all 21 checks passed on #363 at `92ab7a1a`, including all nine browser shards and the offline audit. Local verification passed with 225 application tests, 28 skipped and 28 script tests passing. The work log was the only conflict with #362. The combined head needs fresh CI.
+
 ### 2026-12-27 01:15 Asia/Damascus — Reuse active course lists in the student roster
 
 For the runtime 10× hunt, the roster builds each student's course list in catalog order when courses or enrollments change. Course badges, filtering and sorting now share that list. A new browser case covers active membership in a closed course, an inactive enrollment, badge order, filtering and absence of writes.
