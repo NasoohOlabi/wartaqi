@@ -86,7 +86,14 @@ for (const lang of ['en', 'ar'] as const) {
     await expect(page).toHaveURL(/date=2026-10-15/)
 
     await page.goto('/?page=app&view=student&student=' + learner.peerId)
-    await openWhatsApp(ar ? 'متابعة عبر واتساب' : 'Follow up in WhatsApp')
+    const meta = page.locator('.student-detail-meta')
+    await expect(meta.locator('.copy-view-link')).toHaveCSS('position', 'static')
+    const followUp = meta.getByRole('button', {
+      name: ar ? 'متابعة عبر واتساب' : 'Follow up in WhatsApp',
+    })
+    await expect(followUp).toHaveText(ar ? 'متابعة' : 'Follow up')
+    await expect(followUp.locator('.whatsapp-icon')).toHaveCount(0)
+    await followUp.click()
     await expect(page.getByRole('heading', { name: learner.peerName, exact: true })).toBeVisible()
     await back()
     await expect(

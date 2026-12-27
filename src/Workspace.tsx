@@ -5,7 +5,7 @@ import { attendanceRate } from './attendanceRate'
 import { RowActions } from './RowActions'
 import { LevelInput } from './level'
 import { formatLevel } from './levelFormat'
-import { PhoneNumber, WhatsAppIcon } from './PhoneNumber'
+import { PhoneNumber } from './PhoneNumber'
 import { StudentContactPhoneList } from './StudentContactPhones'
 import { courseContacts, downloadContacts } from './courseContacts'
 import { downloadRosterCsv, downloadRosterExcel, rosterRows } from './rosterExport'
@@ -197,7 +197,9 @@ export default function Workspace({ goHome }: { goHome: () => void }) {
           query.view === 'add-student' && query.courseView === 'students' ? query.course : ''
         const content = messageContent ?? cachedLiveContent ?? (
           <>
-            <CopyViewLink attendanceAccountId={account.role === 'student' ? undefined : userId} />
+            {query.view !== 'student' && (
+              <CopyViewLink attendanceAccountId={account.role === 'student' ? undefined : userId} />
+            )}
             {!cached && query.view === 'telegram' && account.role === 'administrator' ? (
               <TelegramConversationsPage
                 key={userId}
@@ -1683,7 +1685,7 @@ function StudentDetails({
               {canMessage && !offline && followUpCourse && (
                 <button
                   type="button"
-                  className="icon-button student-detail-follow-up"
+                  className="secondary student-detail-follow-up"
                   aria-label={followUpLabel}
                   title={followUpLabel}
                   onClick={() =>
@@ -1695,32 +1697,37 @@ function StudentDetails({
                     })
                   }
                 >
-                  <WhatsAppIcon />
+                  {ar ? 'متابعة' : 'Follow up'}
                 </button>
               )}
             </div>
-            <span className="student-detail-meta-item">
-              <MapPin size={14} aria-hidden="true" />
-              <span className="sr-only">
-                {ar ? '\u0627\u0644\u0645\u0646\u0637\u0642\u0629' : 'Location'}:{' '}
+            {student.location && (
+              <span className="student-detail-meta-item">
+                <MapPin size={14} aria-hidden="true" />
+                <span className="sr-only">
+                  {ar ? '\u0627\u0644\u0645\u0646\u0637\u0642\u0629' : 'Location'}:{' '}
+                </span>
+                <bdi>{student.location}</bdi>
               </span>
-              <bdi>{student.location || '\u2014'}</bdi>
-            </span>
+            )}
             {student.fatherName && (
               <span className="student-detail-meta-item">
                 {ar ? 'اسم الأب' : 'Father’s name'} <bdi>{student.fatherName}</bdi>
               </span>
             )}
-            <span className="student-detail-meta-item">
-              <Cake size={14} aria-hidden="true" />
-              <span className="sr-only">
-                {ar
-                  ? '\u0633\u0646\u0629 \u0627\u0644\u0645\u064a\u0644\u0627\u062f'
-                  : 'Birth year'}
-                :{' '}
+            {student.birthYear != null && (
+              <span className="student-detail-meta-item">
+                <Cake size={14} aria-hidden="true" />
+                <span className="sr-only">
+                  {ar
+                    ? '\u0633\u0646\u0629 \u0627\u0644\u0645\u064a\u0644\u0627\u062f'
+                    : 'Birth year'}
+                  :{' '}
+                </span>
+                <bdi>{student.birthYear}</bdi>
               </span>
-              <bdi>{student.birthYear ?? '\u2014'}</bdi>
-            </span>
+            )}
+            <CopyViewLink attendanceAccountId={userId} />
           </div>
           <div className="student-detail-contact-actions">
             <StudentContactPhoneList student={student} ar={ar} />
