@@ -600,6 +600,14 @@
   --attendance-divider: #879291;
   --attendance-selected-icon: #166534;
 
+  border: 0;
+  background: transparent;
+}
+.attendance-row-controls .attendance-present > span {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
   border: 1px solid var(--attendance-divider);
   border-radius: 50%;
   background: var(--attendance-track);
@@ -617,7 +625,7 @@
 .attendance-absent-cue {
   color: var(--dark-absent, #b91c1c);
 }
-.attendance-row-controls .attendance-present[aria-pressed='true'] {
+.attendance-row-controls .attendance-present[aria-pressed='true'] > span {
   color: var(--attendance-selected-icon);
   border-color: currentColor;
   background: color-mix(in srgb, currentColor 12%, var(--attendance-track));

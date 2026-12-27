@@ -85,7 +85,7 @@ test('dark attendance uses charcoal surfaces, a blue primary action and red abse
   const present = group.getByRole('button', { name: 'present', exact: true })
   const row = page.getByRole('row').filter({ has: group })
   const absent = row.getByText('absent', { exact: true })
-  await expect(present).toHaveCSS('background-color', 'rgb(45, 48, 50)')
+  await expect(present.locator('span')).toHaveCSS('background-color', 'rgb(45, 48, 50)')
   await expect(present).toHaveAttribute('aria-pressed', 'false')
   await expect(absent).toHaveCSS('color', 'rgb(239, 119, 119)')
   await present.focus()
