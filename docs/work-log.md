@@ -3932,3 +3932,9 @@ Local verification passed on the implementation worker. All four focused grouped
 The owner requested a compact student page with aligned actions and date-specific attendance changes. Grouped profile and calendar actions, moved history before notes, and added a dated Present, Absent and Excused radio group with a separate clear action. Writable course enrollments use the existing date confirmation and save queue. Read-only history retains its legend.
 
 Reviewed synthetic English and Arabic screenshots at 320, 390 and 1440px. Verification passed. The release run reached 586 browser passes and 10 skips with two failures in the same obsolete Excused toggle test. Updated that test to use the radio and clear controls and both desktop and mobile reruns passed. The live link required sign-in. No production records were edited. Physical devices, hosted checks and deployment remain unverified.
+
+## 2026-12-28 02:35 Asia/Damascus — Attendance row sizing
+
+Made birth years smaller and muted, aligned them with student names, and reduced the Present circle and check while keeping a 44px tap target. Updated browser checks for the visible indicator and button.
+
+Local verification passed. Eight focused desktop and phone cases passed across attendance, dark mode and grouped layouts including Arabic and English. Reviewed the synthetic Arabic phone screenshot. Full browser run and hosted checks pending. Physical devices and production unverified.
