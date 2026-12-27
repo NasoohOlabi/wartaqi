@@ -1062,9 +1062,13 @@ for (const language of ['en', 'ar']) {
     const missingYearName = ar ? 'يوسف النجار' : 'Delta Family'
     const missingYearRow = row(missingYearName).and(firstTeacher.getByRole('row'))
     await expect(missingYearRow.getByRole('cell').first()).toHaveText(missingYearName)
-    await expect(
-      namedStudent.getByRole('button', { name: ar ? 'حاضر' : 'present', exact: true }),
-    ).toHaveCSS('border-radius', '50%')
+    const presentMark = namedStudent.getByRole('button', {
+      name: ar ? 'حاضر' : 'present',
+      exact: true,
+    })
+    await expect(presentMark.locator('span')).toHaveCSS('border-radius', '50%')
+    await expect(presentMark).toHaveCSS('min-width', '44px')
+    await expect(presentMark).toHaveCSS('min-height', '44px')
 
     if (mobile && ar) {
       await mkdir('.artifacts/verification', { recursive: true })

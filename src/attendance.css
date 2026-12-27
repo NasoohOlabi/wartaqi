@@ -158,13 +158,14 @@
 }
 .attendance-name-with-year {
   display: inline-flex;
-  align-items: center;
+  align-items: baseline;
   max-inline-size: 100%;
   gap: 0.25rem;
 }
 .attendance-name-with-year > small {
   flex: none;
-  font-size: 0.75rem;
+  color: var(--dark-muted, #587178);
+  font-size: 0.6875rem;
 }
 .attendance-level-outlier {
   display: inline-flex;

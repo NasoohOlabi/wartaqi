@@ -235,7 +235,9 @@ export function AttendanceRows({
                   disabled={disabled}
                   onPressedChange={(pressed) => onMark(row.id, pressed ? 'present' : null)}
                 >
-                  {status === 'present' && <Check size={22} strokeWidth={2.5} aria-hidden="true" />}
+                  <span aria-hidden="true">
+                    {status === 'present' && <Check size={16} strokeWidth={2.5} />}
+                  </span>
                 </Toggle>
               </div>
             </div>
