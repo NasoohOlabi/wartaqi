@@ -341,8 +341,9 @@ test('session summary follows marks and date across roster filters', async ({ pa
     name: ar ? 'الحضور' : 'Attendance',
     exact: true,
   })
-  const excused = studentAttendance.getByRole('button', {
-    name: ar ? 'معذور' : 'excused',
+  const history = page.getByRole('region', { name: ar ? 'سجل الحضور' : 'Attendance history' })
+  const excused = history.getByRole('radio', {
+    name: labels.excused,
     exact: true,
   })
   const cue = samiraRow.getByText(ar ? 'معذور' : 'excused', { exact: true })
@@ -356,7 +357,7 @@ test('session summary follows marks and date across roster filters', async ({ pa
   await expect(studentAttendance.getByText('Synthetic course', { exact: true })).toBeVisible()
   await expect(studentAttendance.locator(`time[datetime="${sessionDate}"]`).first()).toBeVisible()
   await excused.click()
-  await expect(excused).toHaveAttribute('aria-pressed', 'true')
+  await expect(excused).toBeChecked()
   await page.goBack()
   await expect(attendance('Samira').getByRole('button', { pressed: true })).toHaveCount(0)
   await expect(cue).toBeVisible()
@@ -394,9 +395,11 @@ test('session summary follows marks and date across roster filters', async ({ pa
   await page.keyboard.press('Escape')
   await expect(cue).toBeVisible()
   await samira.click()
-  await expect(excused).toHaveAttribute('aria-pressed', 'true')
-  await excused.click()
-  await expect(excused).toHaveAttribute('aria-pressed', 'false')
+  await expect(excused).toBeChecked()
+  await history
+    .getByRole('button', { name: ar ? 'مسح علامة الحضور' : 'Clear attendance mark' })
+    .click()
+  await expect(excused).not.toBeChecked()
   await page.goBack()
   await expect(attendance('Samira')).toHaveCount(0)
   await expectCounts({ marked: 1, present: 1, absent: 2, excused: 0 })

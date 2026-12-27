@@ -776,10 +776,10 @@ test('successive marks queue individually while the first delivery is held', asy
     const row = page.getByRole('row').filter({ has: student })
     await student.click()
     const excused = page
-      .getByRole('region', { name: 'Attendance', exact: true })
-      .getByRole('button', { name: 'excused', exact: true })
+      .getByRole('region', { name: 'Attendance history', exact: true })
+      .getByRole('radio', { name: /^excused$/i })
     await excused.click()
-    await expect(excused).toHaveAttribute('aria-pressed', 'true')
+    await expect(excused).toBeChecked()
     await page.goBack()
     await expect(row.getByText('excused', { exact: true })).toBeVisible()
     await expect(page.getByRole('button', { name: 'My changes', exact: true })).toBeVisible()

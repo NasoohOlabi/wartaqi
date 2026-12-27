@@ -2,6 +2,8 @@
 
 ## Sub-features
 
+Open Student information from a dated session. In Attendance history, select another day and check that the radio group reflects its status. Cancel an earlier date change and verify that nothing was queued. Confirm a change and check the date, enrollment, calendar mark and totals. Check clearing a saved mark and read-only history. On English and Arabic phone and desktop layouts, check the icon-only actions beside their headings and the phone number, and the table switch beside month navigation.
+
 In grouped attendance on phone and desktop, check that a recorded birth year appears in smaller type immediately to the left of the student name in Arabic and English. Students without a year have no placeholder. Confirm the name still opens the correct profile.
 
 Run `e2e/summary-analytics.spec.ts` with `tests/summary-analytics.test.ts`. Check first, returning, repeat and streak counts, current regulars with recent absences, weekdays from the recorded dates and exact-day table filters including zero. Download totals, breakdown and distribution PNGs, compare the image contents and check that filtering leaves the full distribution intact.

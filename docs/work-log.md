@@ -3926,3 +3926,9 @@ Both timing sets used the same frozen install with Bun 1.4.5. After updating to 
 Show each available birth year in small type to the physical left of the student name. Keep the existing search labels, omit missing years and avoid repeating years for matching names.
 
 Local verification passed on the implementation worker. All four focused grouped attendance browser checks passed in English and Arabic on desktop and emulated phones. Reviewed the synthetic Arabic phone screenshot. Hosted checks, deployment and physical devices remain unverified.
+
+### 2026-12-27 20:35 Asia/Damascus — Edit attendance from the student calendar
+
+The owner requested a compact student page with aligned actions and date-specific attendance changes. Grouped profile and calendar actions, moved history before notes, and added a dated Present, Absent and Excused radio group with a separate clear action. Writable course enrollments use the existing date confirmation and save queue. Read-only history retains its legend.
+
+Reviewed synthetic English and Arabic screenshots at 320, 390 and 1440px. Verification passed. The release run reached 586 browser passes and 10 skips with two failures in the same obsolete Excused toggle test. Updated that test to use the radio and clear controls and both desktop and mobile reruns passed. The live link required sign-in. No production records were edited. Physical devices, hosted checks and deployment remain unverified.

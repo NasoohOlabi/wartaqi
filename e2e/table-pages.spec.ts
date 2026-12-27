@@ -535,14 +535,19 @@ test('wide student details align profile fields, attendance and notes', async ({
       name: ar ? 'سجل الحضور' : 'Attendance history',
     })
     const calendar = history.getByRole('table')
-    const recordedDates = calendar.locator('button time')
+    const recordedDates = calendar.locator('button:has(.student-calendar-mark) time')
     const day = (date: string) =>
       calendar.getByRole('button').filter({ has: page.locator(`time[datetime="${date}"]`) })
-    const selectedDay = history.getByRole('region')
+    const selectedDate = history.locator('.student-calendar-selection-heading time')
+    const choices = history.getByRole('radiogroup')
     const previousMonth = history.getByRole('button', {
       name: ar ? 'الشهر السابق' : 'Previous month',
     })
     const nextMonth = history.getByRole('button', { name: ar ? 'الشهر التالي' : 'Next month' })
+    const showTable = history.getByRole('button', { name: ar ? 'عرض الجدول' : 'Show table' })
+    const showCalendar = history.getByRole('button', {
+      name: ar ? 'عرض التقويم' : 'Show calendar',
+    })
     const results = details.locator('.student-course-results')
     await expect(
       results.getByRole('heading', {
@@ -570,8 +575,8 @@ test('wide student details align profile fields, attendance and notes', async ({
     const latestDay = day('2026-11-14')
     await expect(latestDay).toHaveAccessibleName(ar ? /غائب/ : /Absent/)
     await expect(latestDay).toHaveAttribute('aria-pressed', 'true')
-    await expect(selectedDay.getByText('Alpha course', { exact: true })).toBeVisible()
-    await expect(nextMonth).toBeDisabled()
+    await expect(selectedDate).toHaveAttribute('datetime', '2026-11-14')
+    await expect(choices.getByRole('radio', { name: ar ? 'غائب' : 'Absent' })).toBeChecked()
     for (const width of [1624, 1920, 2560]) {
       await page.setViewportSize({ width, height: 560 })
       await expect(results.locator('tbody tr').first()).toBeInViewport({ ratio: 1 })
@@ -598,25 +603,20 @@ test('wide student details align profile fields, attendance and notes', async ({
     const originalDate = await sessionDate.evaluate((time: HTMLTimeElement) => time.dateTime)
     await firstDay.press('Enter')
     await expect(firstDay).toHaveAttribute('aria-pressed', 'true')
-    await expect(selectedDay.locator('time')).toHaveAttribute('datetime', '2026-11-12')
-    await expect(selectedDay.getByText(ar ? 'حاضر' : 'Present', { exact: true })).toBeVisible()
+    await expect(selectedDate).toHaveAttribute('datetime', '2026-11-12')
+    await expect(choices.getByRole('radio', { name: ar ? 'حاضر' : 'Present' })).toBeChecked()
     await previousMonth.click()
     await expect(recordedDates).toHaveCount(0)
-    await expect(
-      history.getByText(
-        ar ? 'لا توجد سجلات حضور في هذا الشهر' : 'No attendance records this month',
-        { exact: true },
-      ),
-    ).toBeVisible()
     await previousMonth.click()
     await expect(day('2026-09-30')).toHaveAttribute('aria-pressed', 'true')
     await expect(sessionDate).toHaveAttribute('datetime', originalDate)
-    await expect(selectedDay.getByText(ar ? 'معذور' : 'Excused', { exact: true })).toBeVisible()
-    await expect(previousMonth).toBeDisabled()
+    await expect(selectedDate).toHaveAttribute('datetime', '2026-09-30')
+    await expect(choices.getByRole('radio', { name: ar ? 'معذور' : 'Excused' })).toBeChecked()
     await nextMonth.click()
     await nextMonth.click()
     await expect(latestDay).toHaveAttribute('aria-pressed', 'true')
-    await history.getByRole('button', { name: ar ? 'عرض الجدول' : 'Show table' }).click()
+    await showTable.click()
+    await expectIconOnlyAction(showCalendar, ar ? 'عرض التقويم' : 'Show calendar', 'calendar-days')
     const rows = history.locator('tbody tr')
     await expect(rows).toHaveCount(5)
     const sort = history.getByRole('button', { name: ar ? 'ترتيب حسب التاريخ' : 'Sort by Date' })
@@ -625,7 +625,7 @@ test('wide student details align profile fields, attendance and notes', async ({
     await sort.click()
     await expect(rows.first().locator('td').first()).toHaveText('2026-11-14')
     await sort.click()
-    await history.getByRole('button', { name: ar ? 'عرض التقويم' : 'Show calendar' }).click()
+    await showCalendar.click()
     await expect(latestDay).toHaveAttribute('aria-pressed', 'true')
     await page.setViewportSize({ width: 1624, height: 900 })
     await clickAccountAction(page, ar ? 'داكن' : 'Light')
@@ -796,6 +796,9 @@ test('compact roster opens by student name and sorts from its toolbar', async ({
     await expect(name).toHaveText('Zulu Family')
     await expect(level).toHaveText(ar ? 'المستوى 1' : 'Level 1')
     await expect(chat).toHaveAttribute('href', 'https://wa.me/963912345678')
+    await expect(chat).toHaveAttribute('title', ar ? 'محادثة واتساب' : 'WhatsApp chat')
+    await expect(chat).toHaveText('')
+    await expect(chat.locator('svg.whatsapp-icon')).toBeVisible()
     await expect(dial).toHaveAttribute('href', 'tel:0912345678')
     await expect(dial).toHaveAttribute('dir', 'ltr')
     const historyDisclosure = details.locator('.student-details-history details')
@@ -824,7 +827,7 @@ test('compact roster opens by student name and sorts from its toolbar', async ({
       await expect(edit).toBeInViewport()
       const titleBounds = await profileTitle.boundingBox()
       if (!titleBounds) throw new Error('Student information heading is hidden')
-      for (const control of [edit, refresh]) {
+      for (const control of [edit, refresh, addNote]) {
         const bounds = await control.boundingBox()
         if (!bounds) throw new Error('Student information action is hidden')
         expect(bounds.width).toBeGreaterThanOrEqual(44)
@@ -836,48 +839,31 @@ test('compact roster opens by student name and sorts from its toolbar', async ({
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
         width,
       )
-      const [profileBounds, nameBounds, levelBounds, chatBounds, dialBounds] = await Promise.all(
-        [profile, name, level, chat, dial].map((element) => element.boundingBox()),
+      const [nameBounds, levelBounds, chatBounds, dialBounds] = await Promise.all(
+        [name, level, chat, dial].map((element) => element.boundingBox()),
       )
-      const addNoteBounds = await addNote.boundingBox()
-      const historyBounds = await history.boundingBox()
-      if (
-        !profileBounds ||
-        !nameBounds ||
-        !levelBounds ||
-        !chatBounds ||
-        !dialBounds ||
-        !addNoteBounds ||
-        !historyBounds
-      )
+      if (!nameBounds || !levelBounds || !chatBounds || !dialBounds)
         throw new Error('Student details are hidden')
       expect(chatBounds.width).toBeGreaterThanOrEqual(44)
       expect(chatBounds.height).toBeGreaterThanOrEqual(44)
       expect(dialBounds.height).toBeGreaterThanOrEqual(44)
-      for (const bounds of [nameBounds, levelBounds]) {
-        expect(bounds.y).toBeLessThan(chatBounds.y + chatBounds.height)
-        expect(bounds.y + bounds.height).toBeGreaterThan(chatBounds.y)
-      }
-      if (ar) expect(chatBounds.x).toBeCloseTo(profileBounds.x, 0)
-      else
-        expect(chatBounds.x + chatBounds.width).toBeCloseTo(
-          profileBounds.x + profileBounds.width,
-          0,
-        )
-      expect(dialBounds.y).toBeGreaterThanOrEqual(chatBounds.y + chatBounds.height)
-      for (const item of [location, birthYear, course]) {
-        const bounds = await item.boundingBox()
-        if (!bounds) throw new Error('A profile detail is hidden')
-        expect(bounds.y).toBeLessThan(dialBounds.y + dialBounds.height)
-        expect(bounds.y + bounds.height).toBeGreaterThan(dialBounds.y)
-      }
-      expect(addNoteBounds.height).toBeGreaterThanOrEqual(44)
-      expect(addNoteBounds.y).toBeGreaterThan(dialBounds.y + dialBounds.height)
-      await expect(addNote).toBeInViewport({ ratio: 1 })
-      expect(historyBounds.y).toBeGreaterThan(addNoteBounds.y + addNoteBounds.height)
-      expect(await history.evaluate((element) => element.scrollWidth)).toBeLessThanOrEqual(
-        historyBounds.width + 1,
+      expect(levelBounds.y + levelBounds.height / 2).toBeCloseTo(
+        nameBounds.y + nameBounds.height / 2,
+        0,
       )
+      expect(chatBounds.y + chatBounds.height / 2).toBeCloseTo(
+        dialBounds.y + dialBounds.height / 2,
+        0,
+      )
+      const contactGap = ar
+        ? dialBounds.x - chatBounds.x - chatBounds.width
+        : chatBounds.x - dialBounds.x - dialBounds.width
+      expect(contactGap).toBeGreaterThanOrEqual(0)
+      expect(contactGap).toBeLessThanOrEqual(8)
+      for (const item of [location, birthYear, course]) {
+        await expect(item).toBeVisible()
+      }
+      await expect(addNote).toBeInViewport({ ratio: 1 })
       expect((await days.first().boundingBox())?.height).toBeGreaterThanOrEqual(44)
       if (width === 390)
         await page.screenshot({

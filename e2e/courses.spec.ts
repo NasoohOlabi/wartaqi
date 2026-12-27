@@ -3267,9 +3267,12 @@ test('student lists use the complete register and course attendance uses enrollm
   await history.locator('summary').click()
   const calendar = detail.getByRole('region', { name: 'Attendance history' })
   const grid = calendar.getByRole('table')
-  const recordedDay = grid.getByRole('button')
+  const recordedDay = grid.getByRole('button').filter({
+    has: page.locator('time[datetime="2026-01-01"]'),
+  })
   const selectedDay = calendar.getByRole('region')
-  await expect(recordedDay).toHaveCount(1)
+  await expect(grid.getByRole('button')).toHaveCount(1)
+  await expect(calendar.getByRole('radiogroup')).toHaveCount(0)
   await expect(recordedDay.locator('time')).toHaveAttribute('datetime', '2026-01-01')
   await expect(recordedDay).toHaveAccessibleName(/Present.*Excused/)
   const marks = selectedDay.getByRole('listitem')
@@ -3293,10 +3296,8 @@ test('student lists use the complete register and course attendance uses enrollm
     detail.locator('.student-detail-totals').getByText('100.0%', { exact: true }),
   ).toBeVisible()
   await expect(history).toHaveAttribute('open', '')
-  await expect(recordedDay).toHaveCount(1)
+  await expect(calendar.getByRole('radio', { name: 'Present' })).toBeChecked()
   await expect(recordedDay).toHaveAccessibleName(/Present/)
-  await expect(marks).toHaveCount(1)
-  await expect(marks.getByText('Synthetic Course', { exact: true })).toBeVisible()
   await page.goBack()
   await expect(
     detail.locator('.student-detail-totals').getByText('50.0%', { exact: true }),
