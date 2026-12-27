@@ -3889,6 +3889,22 @@ The Railway cost and latency audit identified two sequential setup calls per She
 
 On base `75a27859`, the extended Rust test passed against disposable PostgreSQL 17 with the Windows GNU toolchain. It confirmed the 75-second timeout, exclusion of a second replica, restoration of the original setting after rollback and acquisition by the waiting replica. Removed the test container. Rust formatting and `npm run verify` passed with 225 application tests passing, 28 skipped and 28 script tests passing. The call count comes from code inspection. Live Sheets behavior, latency and production savings remain unmeasured.
 
+### 2026-12-26 Asia/Damascus — Reduce browser runner demand
+
+Requested faster CI and reviewable savings estimates. Validation run 51932940558 waited nearly 16 minutes for its last browser runner. Use six three-worker shards instead of nine two-worker shards, keeping 18 workers and the required aggregate gate. Updated local reproduction instructions.
+
+Actionlint passed on f2025b5b with the proposed workflow. The six shard lists matched all 558 discovered cases exactly. The commit hook was interrupted during typechecking. Upstream a7267c9e retains nine shards and changes nine e2e files, trace settings and the required WhatsApp checks. Hosted contention and elapsed savings remain unverified.
+
+### 2026-12-27 Asia/Damascus — Reconcile browser CI with main
+
+Updated the six-shard proposal to 75a27859. Keep the three-worker override in Linux CI and use platform defaults for local reproduction so Windows can run a single worker. No open PR duplicated the change.
+
+In main run 52032392167 the median browser job spent 24 seconds outside the test step. At that rate, six jobs save 72 aggregate runner-seconds per run. Queue delays, worker contention and end-to-end effects need hosted measurement.
+
+Actionlint passed. On the updated base, single-worker Playwright discovery across all six shards matched the full list exactly, with 297 desktop and 297 mobile cases. Shard counts were 102, 99, 96, 102, 99 and 96. This checks coverage only. The Linux jobs exercise three workers per shard.
+
+On 2026-12-27 Asia/Damascus, all 18 checks passed on #364 at `9ec50461`. Comparing base run 52041988148 with PR run 52043664252, aggregate browser time fell from 20m37s to 18m02s. The slowest shard rose from 2m32s to 4m17s and total elapsed time rose from 14m25s to 21m31s. Queue delays varied, so this comparison establishes no end-to-end speedup. Integrated `09642280` for fresh checks with the Windows worker default and verification build changes from #363.
+
 ### 2026-12-27 Asia/Damascus — Reduce repeat formatting checks
 
 The tooling audit identified repeated full formatting checks during local verification and pre-push. Enabled Prettier's content cache for `format:check` so edits invalidate cached results even when file timestamps are unchanged.
