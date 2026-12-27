@@ -2276,6 +2276,25 @@ function RosterView({
   const exportPopup = useRef<HTMLDivElement>(null)
   const exportTrigger = useRef<HTMLButtonElement>(null)
   const [exportErrorCourse, setExportErrorCourse] = useState<string | null>(null)
+  const coursesByStudent = useMemo(() => {
+    const members = new Map<string, Set<string>>()
+    for (const { active, courseId, studentId } of allEnrollments) {
+      if (!active) continue
+      const ids = members.get(courseId) ?? new Set<string>()
+      ids.add(studentId)
+      members.set(courseId, ids)
+    }
+    // Keep the catalog order for both the table controls and the course badges.
+    const byStudent = new Map<string, typeof courses>()
+    for (const course of courses) {
+      for (const studentId of members.get(course.id) ?? []) {
+        const list = byStudent.get(studentId) ?? []
+        list.push(course)
+        byStudent.set(studentId, list)
+      }
+    }
+    return byStudent
+  }, [allEnrollments, courses])
   const attendanceCounts = useMemo(() => {
     const counts = new Map<string, { present: number; total: number }>()
     for (const { value } of attendance) {
@@ -2348,14 +2367,9 @@ function RosterView({
       id: 'courses',
       label: ar ? 'الدورات' : 'Courses',
       value: (s) =>
-        courses
-          .filter((course) =>
-            allEnrollments.some(
-              (entry) =>
-                entry.studentId === s.studentId && entry.courseId === course.id && entry.active,
-            ),
-          )
-          .map((course) => course.name)
+        coursesByStudent
+          .get(s.studentId)
+          ?.map((course) => course.name)
           .join(', ') || (ar ? 'لا يوجد' : 'None'),
     },
   ])
@@ -2469,14 +2483,7 @@ function RosterView({
             {visible.map((student) => {
               const count = attendanceCounts.get(student.studentId)
               const level = studentLevel(student, courseSelected, enrollments)
-              const names = courses.filter((course) =>
-                allEnrollments.some(
-                  (entry) =>
-                    entry.studentId === student.studentId &&
-                    entry.courseId === course.id &&
-                    entry.active,
-                ),
-              )
+              const names = coursesByStudent.get(student.studentId) ?? []
               return (
                 <tr key={student.studentId} data-student-id={student.studentId}>
                   <td

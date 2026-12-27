@@ -3868,3 +3868,17 @@ The owner requested an audit of CPU, memory and compute bottlenecks in agent run
 On 2026-12-27 Asia/Damascus, updated to `19bf5961` and retained upstream trace handling. The interrupted `npm run verify` logged a failed synthetic Telegram navigation test at 5,549 ms, above the installed Vitest default of 5,000 ms. It passed unchanged in isolation in 126 ms. The original cause remains unconfirmed.
 
 With pinned Bun 1.3.0, direct checks confirmed one worker in both Windows suites and gzip reporting enabled only for production among the two modes checked. A verification build passed without gzip estimates. No CPU savings or peak memory reduction were measured. One worker can increase local elapsed time.
+
+On 2026-12-27 Asia/Damascus, all 21 checks passed on #363 at `92ab7a1a`, including all nine browser shards and the offline audit. Local verification passed with 225 application tests, 28 skipped and 28 script tests passing. The work log was the only conflict with #362. The combined head needs fresh CI.
+
+### 2026-12-27 01:15 Asia/Damascus — Reuse active course lists in the student roster
+
+For the runtime 10× hunt, the roster builds each student's course list in catalog order when courses or enrollments change. Course badges, filtering and sorting now share that list. A new browser case covers active membership in a closed course, an inactive enrollment, badge order, filtering and absence of writes.
+
+Two paired Chromium runs on `a7267c9e` used synthetic students with two memberships each. Alternating “Studen” and “Student” kept all rows visible. With 1,200 students and 16 courses, median input to next frame over seven edits after two warm-ups fell from 488.6 to 82.5 ms and from 414.2 to 89.5 ms on repeat. With 480 students and eight courses the repeat went from 72.4 to 37 ms on desktop and from 387.3 to 191.2 ms at 390px with 4× CPU slowdown, 150 ms API delay and a disconnect before searching. At 48 students both builds stayed near one frame. The largest roster used about 0.3 MiB more settled JavaScript heap after searching. These synthetic results fall short of 10× and do not establish physical-device or live provider performance.
+
+The standalone lookup comparison matched all 262 fixtures. Across the single-worker browser runs on the roster build based on `a7267c9e`, 584 cases passed and 10 were skipped. All 594 case names matched the full test list. After updating to `19bf5961` and rebuilding, 13 focused desktop and phone cases passed and one was skipped. `npm run verify` passed with 225 application tests passing, 28 skipped and all 28 script tests passing. Vite warned about large chunks.
+
+### 2026-12-27 04:45 Asia/Damascus — Classify the roster badge test
+
+Core checks on #362 caught a missing entry in the offline coverage inventory. The roster badge and filter test stays connected, so it joins the other table cases with no offline assertion. `npm run verify:offline:coverage` passed with all 297 Chromium cases classified, including 34 selected for offline runs. This classification adds no offline coverage.
