@@ -485,6 +485,7 @@
         "table-pages.spec.ts :: grade title and sort fit long course names and navigation returns to courses",
         "table-pages.spec.ts :: multi-sort priority, URL state, and reset",
         "table-pages.spec.ts :: result sorting ranks status then average without writes",
+        "table-pages.spec.ts :: roster badges and filtering use active memberships in course order",
         "table-pages.spec.ts :: roster birth years sort numerically and filter literally",
         "table-pages.spec.ts :: student portal dates sort chronologically and combine course/status filters",
         "table-pages.spec.ts :: whole decimal levels display consistently and retain raw edit values",
