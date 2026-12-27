@@ -3898,3 +3898,11 @@ In main run 52032392167 the median browser job spent 24 seconds outside the test
 Actionlint passed. On the updated base, single-worker Playwright discovery across all six shards matched the full list exactly, with 297 desktop and 297 mobile cases. Shard counts were 102, 99, 96, 102, 99 and 96. This checks coverage only. The Linux jobs exercise three workers per shard.
 
 On 2026-12-27 Asia/Damascus, all 18 checks passed on #364 at `9ec50461`. Comparing base run 52041988148 with PR run 52043664252, aggregate browser time fell from 20m37s to 18m02s. The slowest shard rose from 2m32s to 4m17s and total elapsed time rose from 14m25s to 21m31s. Queue delays varied, so this comparison establishes no end-to-end speedup. Integrated `09642280` for fresh checks with the Windows worker default and verification build changes from #363.
+
+### 2026-12-27 Asia/Damascus — Reduce repeat formatting checks
+
+The tooling audit identified repeated full formatting checks during local verification and pre-push. Enabled Prettier's content cache for `format:check` so edits invalidate cached results even when file timestamps are unchanged.
+
+On a busy Windows machine, the uncached check took 329.5 s, the first cached check took 219.9 s and repeat checks took 19.4 s and 41.0 s. These results apply only to formatting. A temporary fixture passed twice and failed as expected after a formatting error that preserved size and modification time.
+
+`npm run verify` passed on the change based on `75a27859` with 225 application tests passing, 28 skipped and all 28 script tests passing. Vite warned about large chunks. A fresh checkout still needs to populate the cache.
