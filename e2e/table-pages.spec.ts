@@ -307,6 +307,31 @@ async function sortFromToolbar(
   await page.keyboard.press('Escape')
 }
 
+test('roster badges and filtering use active memberships in course order', async ({ page }) => {
+  const { snapshot, writes } = await syntheticTables(page)
+  snapshot.enrollments.push({
+    ...snapshot.enrollments[0],
+    id: '40000000-0000-4000-8000-000000000008',
+    courseId: snapshot.courses[0].id,
+  })
+  await page.goto('/?page=app&tab=roster')
+  const rows = page.locator('.roster-students-table tbody tr')
+  const first = rows.filter({ hasText: 'Zulu' })
+  for (const layout of ['desktop', 'mobile']) {
+    await expect(first.locator(`.roster-courses-${layout} .roster-course-badge`)).toHaveText([
+      'Zebra course',
+      'Alpha course',
+    ])
+  }
+  await expect(rows.filter({ hasText: 'Echo' }).locator('.roster-courses')).toHaveText('None')
+  await page.getByRole('button', { name: 'Filter options' }).click()
+  await page.getByLabel('Add filter', { exact: true }).selectOption('courses')
+  await page.getByRole('searchbox', { name: 'Filter Courses' }).fill('Zebra')
+  await expect(rows).toHaveCount(1)
+  await expect(first).toHaveCount(1)
+  expect(writes).toEqual([])
+})
+
 test('roster birth years sort numerically and filter literally', async ({ page }) => {
   const { writes } = await syntheticTables(page)
   await page.goto('/?page=app&tab=roster')
