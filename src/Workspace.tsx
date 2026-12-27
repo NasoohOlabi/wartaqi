@@ -1,5 +1,4 @@
 import { DirectionProvider } from '@base-ui/react/direction-provider'
-import { Toggle } from '@base-ui/react/toggle'
 import { getSortedRowModel } from '@tanstack/react-table'
 import { AttendanceTotals } from './AttendanceTotals'
 import { attendanceRate } from './attendanceRate'
@@ -17,14 +16,15 @@ import { useStudentSearchChoices } from './useStudentSearchChoices'
 import {
   BookOpen,
   Cake,
+  CalendarDays,
   ChevronRight,
-  CircleMinus,
   ClipboardCheck,
   Download,
   MapPin,
   Pencil,
   RefreshCw,
   StickyNote,
+  Table2,
   UserRound,
 } from 'lucide-react'
 import { useLanguage, type TranslationKey } from './useLanguage'
@@ -512,11 +512,15 @@ function Notebook({
       const student = ledger.roster.find(({ studentId }) => studentId === query.student)
       if (!student) return []
       const membership = selectedEnrollments.find(({ studentId }) => studentId === query.student)
-      const pending = membership ? pendingMarks?.[student.studentId] : undefined
-      const explicit =
-        membership && pending
-          ? overlaySessionMarks(baseProjection.attendance, [membership], query.date, pendingMarks)
-          : baseProjection.attendance
+      let explicit: AttendanceRecord[] = baseProjection.attendance
+      if (membership) {
+        const prefix = `${query.courseScope}:`
+        for (const [key, marks] of Object.entries(sessionMarks)) {
+          if (key.startsWith(prefix) && marks[student.studentId]) {
+            explicit = overlaySessionMarks(explicit, [membership], key.slice(prefix.length), marks)
+          }
+        }
+      }
       return effectiveAttendance(
         explicit,
         ledger.enrollments,
@@ -550,14 +554,14 @@ function Notebook({
     ledger.focus,
     ledger.peerSessionDates,
     ledger.roster,
-    pendingMarks,
     query.course,
+    query.courseScope,
     query.courseView,
-    query.date,
     query.student,
     query.view,
     scopedProjection,
     selectedEnrollments,
+    sessionMarks,
     summary,
     tab,
   ])
@@ -681,7 +685,7 @@ function Notebook({
     confirmAttendanceDate,
     refreshAfterWrite: ledger.refreshAfterWrite,
   })
-  async function markAttendance(studentId: string, status: Status | null) {
+  async function markAttendance(studentId: string, status: Status | null, date = query.date) {
     const enrollment = activeEnrollments.find((entry) => entry.studentId === studentId)
     if (
       disabled ||
@@ -690,16 +694,16 @@ function Notebook({
       !ledger.roster.some((student) => student.studentId === studentId)
     )
       return false
-    const date = query.date
+    const markSessionKey = `${query.courseScope}:${date}`
     const mark = { status }
-    const observed = sessionMarks[sessionKey]?.[studentId]
+    const observed = sessionMarks[markSessionKey]?.[studentId]
       ? undefined
       : (scopedProjection.attendanceVersions.get(
           attendanceScopeKey({ studentId, enrollmentId: enrollment.id, date }),
         )?.event.id ?? null)
     setSessionMarks((previous) => ({
       ...previous,
-      [sessionKey]: { ...previous[sessionKey], [studentId]: mark },
+      [markSessionKey]: { ...previous[markSessionKey], [studentId]: mark },
     }))
     // Keep local commits in tap order, including taps across sessions.
     const save = attendanceSaves.current.then(async () => {
@@ -710,11 +714,14 @@ function Notebook({
         )
       } finally {
         setSessionMarks((previous) => {
-          const marks = previous[sessionKey]
+          const marks = previous[markSessionKey]
           if (marks?.[studentId] !== mark) return previous
           const remaining = { ...marks }
           delete remaining[studentId]
-          return { ...previous, [sessionKey]: remaining }
+          if (Object.keys(remaining).length) return { ...previous, [markSessionKey]: remaining }
+          const sessions = { ...previous }
+          delete sessions[markSessionKey]
+          return sessions
         })
       }
     })
@@ -1049,12 +1056,8 @@ function Notebook({
             save={ledger.save}
             saveStudentProfile={ledger.saveStudentProfile}
             date={query.date}
-            onMarkAttendance={
-              access.canWrite
-                ? async (studentId, status) =>
-                    (await confirmAttendanceDate()) && markAttendance(studentId, status)
-                : undefined
-            }
+            calendarDate={query.explicitDate ?? (tab === 'attendance' ? query.date : undefined)}
+            onMarkCalendar={access.canWrite ? markAttendance : undefined}
             administrator={administrator}
             userId={userId}
             onBack={returnToList}
@@ -1332,7 +1335,8 @@ function StudentDetails({
   save,
   saveStudentProfile,
   date,
-  onMarkAttendance,
+  calendarDate,
+  onMarkCalendar,
   administrator,
   userId,
   onBack,
@@ -1355,7 +1359,8 @@ function StudentDetails({
   save: Save
   saveStudentProfile: SaveStudentProfile
   date: string
-  onMarkAttendance?: (studentId: string, status: Status | null) => Promise<boolean>
+  calendarDate?: string
+  onMarkCalendar?: (studentId: string, status: Status | null, date: string) => Promise<boolean>
   administrator: boolean
 }) {
   const { t, language } = useLanguage()
@@ -1397,6 +1402,11 @@ function StudentDetails({
     },
   ])
   const [historyView, setHistoryView] = useState<'calendar' | 'table'>()
+  const historyViewControl = useRef<HTMLButtonElement>(null)
+  useLayoutEffect(() => {
+    if (historyView) historyViewControl.current?.focus({ preventScroll: true })
+  }, [historyView])
+  const [historyDisclosure, setHistoryDisclosure] = useState<{ courseId: string; open: boolean }>()
   const tableState = detailTable.table.getState()
   const showTable = historyView
     ? historyView === 'table'
@@ -1419,6 +1429,10 @@ function StudentDetails({
     : []
   const selectedTags = enteredNoteTags(tags)
   const selectedCourse = courses.find((course) => course.id === courseId)
+  const historyOpen =
+    historyDisclosure?.courseId === courseId
+      ? historyDisclosure.open
+      : selectedCourse?.open === true
   const activeCourses = courses.filter((course) =>
     memberships.some((entry) => entry.courseId === course.id && entry.active),
   )
@@ -1433,6 +1447,10 @@ function StudentDetails({
   const editInSettings = administrator && !offline
   const editLabel = ar ? 'تعديل الطالب' : 'Edit student'
   const historyLabel = ar ? 'سجل الحضور' : 'Attendance history'
+  const takeAttendanceLabel = ar ? 'تسجيل الحضور' : 'Take attendance'
+  const addTodayNoteLabel = ar ? 'إضافة ملاحظة لليوم' : 'Add a note for today'
+  const showTableLabel = ar ? 'عرض الجدول' : 'Show table'
+  const showCalendarLabel = ar ? 'عرض التقويم' : 'Show calendar'
   const noteForm = noteEditor && (
     <form
       className="role-editor mt-3"
@@ -1565,6 +1583,18 @@ function StudentDetails({
                   <RefreshCw size={20} aria-hidden="true" />
                 </button>
               )}
+              {canWrite && (
+                <button
+                  type="button"
+                  className="icon-button"
+                  aria-label={addTodayNoteLabel}
+                  title={addTodayNoteLabel}
+                  disabled={saving}
+                  onClick={() => setNoteEditor({ date: today(), inOverview: true })}
+                >
+                  <StickyNote size={20} aria-hidden="true" />
+                </button>
+              )}
             </>
           }
         />
@@ -1583,7 +1613,7 @@ function StudentDetails({
             cancel={() => setEditing(false)}
           />
         )}
-        <div className="student-detail-profile @min-[62rem]:grid @min-[62rem]:grid-cols-[minmax(0,1fr)_auto] @min-[62rem]:gap-x-5">
+        <div className="student-detail-profile">
           <div className="student-detail-top">
             <strong className="student-detail-name">
               <bdi>
@@ -1598,43 +1628,6 @@ function StudentDetails({
                 {formatLevel(courseId ? (courseMembership?.level ?? '') : student.group) ||
                   '\u2014'}
               </bdi>
-            </span>
-            {student.whatsapp && <PhoneNumber value={student.whatsapp} part="whatsapp" />}
-          </div>
-          <div className="student-detail-meta">
-            <span>
-              <span className="sr-only">
-                {ar ? '\u0631\u0642\u0645 \u0627\u0644\u0647\u0627\u062a\u0641' : 'Phone'}:{' '}
-              </span>
-              {student.whatsapp ? (
-                <PhoneNumber value={student.whatsapp} part="dial" />
-              ) : ar ? (
-                '\u063a\u064a\u0631 \u0645\u062a\u0648\u0641\u0631'
-              ) : (
-                'Not provided'
-              )}
-            </span>
-            <span className="student-detail-meta-item">
-              <MapPin size={14} aria-hidden="true" />
-              <span className="sr-only">
-                {ar ? '\u0627\u0644\u0645\u0646\u0637\u0642\u0629' : 'Location'}:{' '}
-              </span>
-              <bdi>{student.location || '\u2014'}</bdi>
-            </span>
-            {student.fatherName && (
-              <span className="student-detail-meta-item">
-                {ar ? 'اسم الأب' : 'Father’s name'} <bdi>{student.fatherName}</bdi>
-              </span>
-            )}
-            <span className="student-detail-meta-item">
-              <Cake size={14} aria-hidden="true" />
-              <span className="sr-only">
-                {ar
-                  ? '\u0633\u0646\u0629 \u0627\u0644\u0645\u064a\u0644\u0627\u062f'
-                  : 'Birth year'}
-                :{' '}
-              </span>
-              <bdi>{student.birthYear ?? '\u2014'}</bdi>
             </span>
             <div className="student-detail-courses">
               <h2 className="sr-only">{ar ? 'الدورات' : 'Courses'}</h2>
@@ -1672,37 +1665,66 @@ function StudentDetails({
               )}
             </div>
           </div>
+          <div className="student-detail-meta">
+            <div className="student-detail-primary-contact">
+              <span className="sr-only">
+                {ar ? '\u0631\u0642\u0645 \u0627\u0644\u0647\u0627\u062a\u0641' : 'Phone'}:{' '}
+              </span>
+              {student.whatsapp ? (
+                <>
+                  <PhoneNumber value={student.whatsapp} part="dial" />
+                  <PhoneNumber value={student.whatsapp} part="whatsapp" />
+                </>
+              ) : ar ? (
+                '\u063a\u064a\u0631 \u0645\u062a\u0648\u0641\u0631'
+              ) : (
+                'Not provided'
+              )}
+              {canMessage && !offline && followUpCourse && (
+                <button
+                  type="button"
+                  className="icon-button student-detail-follow-up"
+                  aria-label={followUpLabel}
+                  title={followUpLabel}
+                  onClick={() =>
+                    openChildView({
+                      ...whatsAppInbox,
+                      waPage: 'contact',
+                      waStudent: student.studentId,
+                      waCourse: followUpCourse,
+                    })
+                  }
+                >
+                  <WhatsAppIcon />
+                </button>
+              )}
+            </div>
+            <span className="student-detail-meta-item">
+              <MapPin size={14} aria-hidden="true" />
+              <span className="sr-only">
+                {ar ? '\u0627\u0644\u0645\u0646\u0637\u0642\u0629' : 'Location'}:{' '}
+              </span>
+              <bdi>{student.location || '\u2014'}</bdi>
+            </span>
+            {student.fatherName && (
+              <span className="student-detail-meta-item">
+                {ar ? 'اسم الأب' : 'Father’s name'} <bdi>{student.fatherName}</bdi>
+              </span>
+            )}
+            <span className="student-detail-meta-item">
+              <Cake size={14} aria-hidden="true" />
+              <span className="sr-only">
+                {ar
+                  ? '\u0633\u0646\u0629 \u0627\u0644\u0645\u064a\u0644\u0627\u062f'
+                  : 'Birth year'}
+                :{' '}
+              </span>
+              <bdi>{student.birthYear ?? '\u2014'}</bdi>
+            </span>
+          </div>
           <div className="student-detail-contact-actions">
             <StudentContactPhoneList student={student} ar={ar} />
-            {canMessage && !offline && followUpCourse && (
-              <button
-                type="button"
-                className="secondary student-detail-follow-up"
-                aria-label={followUpLabel}
-                title={followUpLabel}
-                onClick={() =>
-                  openChildView({
-                    ...whatsAppInbox,
-                    waPage: 'contact',
-                    waStudent: student.studentId,
-                    waCourse: followUpCourse,
-                  })
-                }
-              >
-                <WhatsAppIcon />
-              </button>
-            )}
           </div>
-          {canWrite && (
-            <button
-              className="primary mt-3 inline-flex min-h-11 items-center gap-2 @min-[62rem]:col-start-2 @min-[62rem]:row-span-2 @min-[62rem]:row-start-1 @min-[62rem]:mt-0 @min-[62rem]:self-center"
-              disabled={saving}
-              onClick={() => setNoteEditor({ date: today(), inOverview: true })}
-            >
-              <StickyNote className="shrink-0" size={18} aria-hidden="true" />
-              {ar ? 'إضافة ملاحظة لليوم' : 'Add a note for today'}
-            </button>
-          )}
         </div>
         {noteEditor?.inOverview && noteForm}
       </section>
@@ -1715,13 +1737,15 @@ function StudentDetails({
             <h2 id="student-attendance-title">{t('Attendance')}</h2>
             {canWrite && eligible && (
               <button
-                className="primary inline-flex min-h-11 items-center gap-2"
+                type="button"
+                className="icon-button"
+                aria-label={takeAttendanceLabel}
+                title={takeAttendanceLabel}
                 onClick={() =>
                   navigateNotebook('attendance', courseId, { q: '', group: '', student: '' })
                 }
               >
-                <ClipboardCheck className="shrink-0" size={18} aria-hidden="true" />
-                {ar ? 'تسجيل الحضور' : 'Take attendance'}
+                <ClipboardCheck size={20} aria-hidden="true" />
               </button>
             )}
           </header>
@@ -1745,19 +1769,6 @@ function StudentDetails({
                 <strong className="capitalize">{t(sessionStatus ?? 'Not marked')}</strong>
               )}
             </p>
-            {onMarkAttendance && selectedCourse && eligible && (
-              <Toggle
-                className="secondary student-excused-toggle"
-                disabled={!canWrite}
-                pressed={sessionStatus === 'excused'}
-                onPressedChange={(pressed) =>
-                  void onMarkAttendance(student.studentId, pressed ? 'excused' : null)
-                }
-              >
-                <CircleMinus size={18} aria-hidden="true" />
-                {t('excused')}
-              </Toggle>
-            )}
           </div>
           {administrator && memberships.length > 0 && (
             <div className="student-course-results">
@@ -1814,17 +1825,91 @@ function StudentDetails({
           )}
           <AttendanceTotals counts={counts} recorded={detailRecords.length} />
         </section>
+        <section className="panel student-details-history">
+          <details
+            key={courseId}
+            open={historyOpen}
+            onToggle={(event) => setHistoryDisclosure({ courseId, open: event.currentTarget.open })}
+          >
+            <summary>{historyLabel}</summary>
+            <div role="region" aria-label={historyLabel}>
+              {!!detailRecords.length && showTable ? (
+                <>
+                  <TableToolbar model={detailTable} className="student-history-table-toolbar">
+                    <button
+                      ref={historyViewControl}
+                      type="button"
+                      className="icon-button"
+                      aria-label={showCalendarLabel}
+                      title={showCalendarLabel}
+                      onClick={() => setHistoryView('calendar')}
+                    >
+                      <CalendarDays size={20} aria-hidden="true" />
+                    </button>
+                  </TableToolbar>
+                  <div className="role-table-scroll" tabIndex={0}>
+                    <table className="mobile-record-table role-table">
+                      <TableHeader model={detailTable} />
+                      <tbody>
+                        {detailTable.rows.map(({ value }) => (
+                          <tr key={attendanceScopeKey(value)}>
+                            <td data-label={ar ? 'التاريخ' : 'Date'}>{value.date}</td>
+                            <td data-label={ar ? 'الدورة' : 'Course'}>
+                              {attendanceCourseName(value.enrollmentId)}
+                            </td>
+                            <td data-label={ar ? 'الحالة' : 'Status'}>{t(value.status)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
+              ) : (
+                <StudentAttendanceCalendar
+                  key={`${courseId}:${calendarDate ?? ''}`}
+                  records={detailRecords}
+                  courseName={attendanceCourseName}
+                  initialDate={calendarDate}
+                  editor={
+                    courseMembership?.active && selectedCourse?.open && onMarkCalendar
+                      ? {
+                          disabled: !canWrite || !historyOpen,
+                          save: (date, status) => onMarkCalendar(student.studentId, status, date),
+                        }
+                      : undefined
+                  }
+                  viewAction={
+                    detailRecords.length > 0 && (
+                      <button
+                        ref={historyViewControl}
+                        type="button"
+                        className="icon-button"
+                        aria-label={showTableLabel}
+                        title={showTableLabel}
+                        onClick={() => setHistoryView('table')}
+                      >
+                        <Table2 size={20} aria-hidden="true" />
+                      </button>
+                    )
+                  }
+                />
+              )}
+            </div>
+          </details>
+        </section>
         <section className="panel student-details-notes" aria-labelledby="student-notes-title">
           <header className="student-details-section-heading">
             <h2 id="student-notes-title">{ar ? 'ملاحظات الطالب' : 'Student notes'}</h2>
             {canWrite && (
               <button
-                className="secondary inline-flex min-h-11 items-center gap-2"
+                type="button"
+                className="icon-button"
+                aria-label={t('Add note')}
+                title={t('Add note')}
                 disabled={saving}
                 onClick={() => setNoteEditor({ date, inOverview: false })}
               >
-                <StickyNote className="shrink-0" size={18} aria-hidden="true" />
-                {t('Add note')}
+                <StickyNote size={20} aria-hidden="true" />
               </button>
             )}
           </header>
@@ -1855,53 +1940,6 @@ function StudentDetails({
               <p className="muted">{ar ? 'لا توجد ملاحظات' : 'No student notes'}</p>
             )
           )}
-        </section>
-        <section className="panel student-details-history">
-          <details key={`${student.studentId}:${courseId}`} open={selectedCourse?.open === true}>
-            <summary>{historyLabel}</summary>
-            <div role="region" aria-label={historyLabel}>
-              {!!detailRecords.length && (
-                <TableToolbar model={showTable ? detailTable : undefined} className="mb-2">
-                  <button
-                    className="secondary min-h-11"
-                    type="button"
-                    onClick={() => setHistoryView(showTable ? 'calendar' : 'table')}
-                  >
-                    {showTable
-                      ? ar
-                        ? 'عرض التقويم'
-                        : 'Show calendar'
-                      : ar
-                        ? 'عرض الجدول'
-                        : 'Show table'}
-                  </button>
-                </TableToolbar>
-              )}
-              {detailRecords.length && showTable ? (
-                <div className="role-table-scroll" tabIndex={0}>
-                  <table className="mobile-record-table role-table">
-                    <TableHeader model={detailTable} />
-                    <tbody>
-                      {detailTable.rows.map(({ value }) => (
-                        <tr key={attendanceScopeKey(value)}>
-                          <td data-label={ar ? 'التاريخ' : 'Date'}>{value.date}</td>
-                          <td data-label={ar ? 'الدورة' : 'Course'}>
-                            {attendanceCourseName(value.enrollmentId)}
-                          </td>
-                          <td data-label={ar ? 'الحالة' : 'Status'}>{t(value.status)}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              ) : (
-                <StudentAttendanceCalendar
-                  records={detailRecords}
-                  courseName={attendanceCourseName}
-                />
-              )}
-            </div>
-          </details>
         </section>
       </div>
     </div>

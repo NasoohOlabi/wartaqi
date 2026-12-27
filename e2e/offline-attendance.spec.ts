@@ -310,16 +310,20 @@ test('the full roster, attendance, notes and profile edits survive a cold offlin
   await confirmAttendanceDate(offlinePage, date)
   await expect(offlinePage.getByText(/1 pending changes/)).toBeVisible()
   await secondStudent.click()
-  const studentAttendance = offlinePage.getByRole('region', { name: 'Attendance', exact: true })
-  const excused = studentAttendance.getByRole('button', { name: 'excused', exact: true })
-  await expect(studentAttendance.getByText('Offline Test Course', { exact: true })).toBeVisible()
-  await expect(studentAttendance.locator(`time[datetime="${date}"]`).first()).toBeVisible()
+  const studentAttendance = offlinePage.getByRole('region', {
+    name: 'Attendance history',
+    exact: true,
+  })
+  const excused = studentAttendance.getByRole('radio', { name: /^excused$/i })
+  await expect(
+    studentAttendance.getByRole('button', { pressed: true }).locator('time'),
+  ).toHaveAttribute('datetime', date)
   await excused.click()
   await confirmAttendanceDate(offlinePage, date)
-  await expect(excused).toHaveAttribute('aria-pressed', 'true')
+  await expect(excused).toBeChecked()
   await expect(offlinePage.getByText(/2 pending changes/)).toBeVisible()
   await offlinePage.reload()
-  await expect(excused).toHaveAttribute('aria-pressed', 'true')
+  await expect(excused).toBeChecked()
   await offlinePage.goto(courseUrl)
   await expect(excusedCue).toBeVisible()
 

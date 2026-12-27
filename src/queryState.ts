@@ -46,6 +46,7 @@ export function useQueryState() {
   const search = useSyncExternalStore(subscribe, workspaceSearch)
   const query = sanitizedSearch(search)
   const explicitTab = tabSchema.safeParse(query.get('tab')).data
+  const explicitDate = z.iso.date().safeParse(query.get('date')).data
   const view =
     z
       .enum([
@@ -76,7 +77,8 @@ export function useQueryState() {
     settingsSearch: query.get('settingsSearch') ?? '',
     tab: explicitTab ?? 'dashboard',
     explicitTab,
-    date: z.iso.date().safeParse(query.get('date')).data ?? today(),
+    date: explicitDate ?? today(),
+    explicitDate,
     from: z.iso.date().safeParse(query.get('from')).data ?? today().slice(0, 7) + '-01',
     to: z.iso.date().safeParse(query.get('to')).data ?? today(),
     q: query.get('q') ?? '',

@@ -209,10 +209,10 @@ test('individual marks persist across student navigation and can be corrected', 
   await omar.click()
   await expect(page.getByRole('heading', { name: 'Student information' })).toBeVisible()
   const excused = page
-    .getByRole('region', { name: 'Attendance', exact: true })
-    .getByRole('button', { name: 'excused', exact: true })
+    .getByRole('region', { name: 'Attendance history', exact: true })
+    .getByRole('radio', { name: /^excused$/i })
   await excused.click()
-  await expect(excused).toHaveAttribute('aria-pressed', 'true')
+  await expect(excused).toBeChecked()
   await page.goBack()
   await expect(omar).toBeFocused()
   await expect(omarMarks.getByRole('button', { pressed: true })).toHaveCount(0)

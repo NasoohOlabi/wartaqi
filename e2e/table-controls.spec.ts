@@ -306,8 +306,8 @@ test('table filtering preserves marks on hidden students', async ({ page }, test
   await page.getByLabel('Session date').fill('2026-02-18')
   await page.getByRole('button', { name: 'Omar', exact: true }).click()
   await page
-    .getByRole('region', { name: 'Attendance', exact: true })
-    .getByRole('button', { name: 'excused', exact: true })
+    .getByRole('region', { name: 'Attendance history', exact: true })
+    .getByRole('radio', { name: /^excused$/i })
     .click()
   await confirmAttendanceDate(page, '2026-02-18')
   await page.goBack()

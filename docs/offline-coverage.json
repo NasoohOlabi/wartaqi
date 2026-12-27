@@ -54,7 +54,7 @@
     },
     {
       "id": "offline-attendance.spec.ts :: the full roster, attendance, notes and profile edits survive a cold offline restart and reconcile",
-      "evidence": "Disconnects after a prepared teacher grant and queues Present, Excused from Student information, notes, and profile edits. Both marks survive an offline reload. It batches two independent marks and retries only the forbidden mark with its original ID after a lost reply. A student removed by the authorized snapshot stays off the roster while Offline."
+      "evidence": "Disconnects after a prepared teacher grant and queues a Session Present mark, an Excused mark from the student profile calendar radios, notes, and profile edits. Both marks survive an offline reload. It batches two independent marks and retries only the forbidden mark with its original ID after a lost reply. A student removed by the authorized snapshot stays off the roster while Offline."
     },
     {
       "id": "workspace-sync.spec.ts :: offline teacher edits reach a second signed-in student over live sync",
@@ -130,7 +130,7 @@
     },
     {
       "id": "wrong-date.spec.ts :: cancelled historical attendance stays out of the offline queue",
-      "evidence": "Disconnects a prepared teacher, cancels a past-date mark, reloads to verify the queue stayed empty, then confirms and verifies one pending mark after another reload."
+      "evidence": "Disconnects a prepared teacher, cancels a past-date edit from the student profile calendar radios, reloads to verify the queue stayed empty, then confirms and verifies one pending mark after another reload."
     },
     {
       "id": "teacher-quick-search.spec.ts :: a quick note is queued offline and shown in the student profile",
@@ -545,6 +545,8 @@
       "tests": [
         "wrong-date.spec.ts :: main Attendance opens on the Damascus day while dated routes keep their dates",
         "wrong-date.spec.ts :: a different date is announced in full and cancellation leaves marks untouched",
+        "wrong-date.spec.ts :: course profile edits the selected calendar date in en",
+        "wrong-date.spec.ts :: course profile edits the selected calendar date in ar",
         "wrong-date.spec.ts :: profile Excused and the correction form confirm the inherited session date",
         "wrong-date.spec.ts :: student profile can save a note for Damascus today or for the selected session",
         "wrong-date.spec.ts :: date approval expires after switching course or day and after backgrounding"

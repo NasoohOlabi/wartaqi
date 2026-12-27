@@ -30,7 +30,7 @@ On **Session**, open **Filter options** and choose **All**, **Recorded** or **Un
 
 The main **Attendance** shortcut starts on today's date in Damascus. Dashboard actions, shared links and Back keep their selected date. Before the first attendance change for another date, check the full weekday and date in the confirmation. Cancel leaves the mark and offline queue untouched. Changing course, date or screen, leaving the app in the background or crossing midnight in Damascus clears the confirmation. This also applies to historical attendance corrections.
 
-Tap **Present** on the Session list. To mark **Excused**, open the student's name and use **Attendance** in Student information. The control opens on the selected course and session date. Tap a selected mark again to clear it. Existing Absent and Excused marks remain visible.
+Tap **Present** on the Session list. Tap it again to clear the mark. To edit an individual student, open their name and select a day in **Attendance history**. Check the date below the calendar, then choose **Present**, **Absent** or **Excused**. Use **Clear attendance mark** to remove a saved mark. The same date confirmation applies to calendar edits. Cancel leaves the previous mark in place.
 
 Connected administrators can [enroll an existing student and mark Present](attendance-enrollment.md) from the search results. Check for an existing record before creating a new one. [Student identity checks](student-identity.md) cover the complete register.
 

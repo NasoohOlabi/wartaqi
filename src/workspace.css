@@ -823,10 +823,11 @@
 }
 .student-details {
   --student-divider: #deebed;
+  container-name: student-details;
   container-type: inline-size;
 }
 .student-details .panel {
-  padding: 1rem clamp(1rem, 2cqi, 1.5rem);
+  padding: 0.75rem clamp(0.75rem, 2cqi, 1.25rem);
 }
 .student-details .student-details-overview {
   padding-block: 0.625rem;
@@ -852,43 +853,25 @@
 }
 .student-details-section-heading {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 0.5rem;
+  justify-content: space-between;
+  gap: 0.25rem;
 }
 .student-details-section-heading h2 {
-  margin-inline-end: auto;
-}
-.student-details-section-heading h2 {
+  min-width: 0;
   font-size: 1.125rem;
   font-weight: 650;
 }
-.student-attendance-session {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.5rem;
-  margin-block-start: 0.5rem;
+.student-details-section-heading > .icon-button,
+.student-details-overview .workspace-page-actions > .icon-button {
+  flex: none;
 }
-.student-attendance-session p {
+.student-attendance-session {
+  font-size: 0.875rem;
   overflow-wrap: anywhere;
 }
-.student-excused-toggle {
-  display: inline-flex;
-  min-width: 44px;
-  min-height: 44px;
-  align-items: center;
-  gap: 0.375rem;
-  text-transform: capitalize;
-}
-.student-excused-toggle[aria-pressed='true'] {
-  color: #a14b08;
-  background: color-mix(in srgb, currentColor 12%, white);
-  box-shadow: inset 0 0 0 1px currentColor;
-}
-:root[data-theme='dark'] .student-excused-toggle[aria-pressed='true'] {
-  color: var(--dark-excused);
-  background: color-mix(in srgb, currentColor 15%, var(--dark-raised));
+.student-attendance-session time {
+  white-space: nowrap;
 }
 .student-detail-fields {
   display: grid;
@@ -917,7 +900,6 @@
 }
 .student-detail-top {
   min-height: 44px;
-  flex-wrap: nowrap;
 }
 .student-detail-name {
   min-width: 0;
@@ -933,9 +915,12 @@
   font-weight: 600;
   overflow-wrap: anywhere;
 }
-.student-detail-whatsapp {
-  margin-inline-start: auto;
-  align-self: flex-start;
+.student-detail-primary-contact {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
 }
 .student-detail-contact-actions {
   display: flex;
@@ -951,13 +936,13 @@
   min-height: 44px;
   border-block-start: 1px solid var(--student-divider);
   font-size: 0.8125rem;
-  column-gap: 0.375rem;
+  column-gap: 0.25rem;
   overflow-wrap: anywhere;
 }
 .student-detail-meta-item {
   display: inline-flex;
   align-items: center;
-  gap: 0.2rem;
+  gap: 0.125rem;
   min-width: 0;
   overflow-wrap: anywhere;
 }
@@ -967,6 +952,7 @@
 .student-detail-courses {
   margin-inline-start: auto;
   min-width: 0;
+  max-width: 100%;
   overflow-wrap: anywhere;
 }
 .student-detail-courses ul {
@@ -981,9 +967,10 @@
 }
 .student-details-activity {
   display: grid;
-  gap: 1rem;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.5rem;
   align-items: start;
-  margin-block-start: 1rem;
+  margin-block-start: 0.5rem;
 }
 .student-detail-totals {
   grid-template-columns: repeat(6, minmax(0, 1fr));
@@ -1009,6 +996,16 @@
   line-height: 1.25;
   font-variant-numeric: tabular-nums;
 }
+.student-details-attendance .student-detail-totals {
+  margin-block-start: 0.5rem;
+}
+.student-details-attendance .student-detail-totals > div {
+  gap: 0.125rem;
+  padding: 0.375rem 0.5rem;
+}
+.student-details-attendance .student-detail-totals dd {
+  font-size: 1.125rem;
+}
 .student-details-history > details > summary {
   cursor: pointer;
   min-height: 44px;
@@ -1031,13 +1028,27 @@
   --calendar-muted: var(--dark-muted, #58777c);
 }
 .student-calendar-month {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  display: flex;
   align-items: center;
-  text-align: center;
+  justify-content: space-between;
+  gap: 0.25rem;
+}
+.student-calendar-month-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+}
+.student-history-table-toolbar {
+  margin-block-end: 0.25rem;
+}
+.student-details .student-history-table-toolbar > .icon-button {
+  min-width: 44px;
+  min-height: 44px;
 }
 .student-calendar-month h3,
-.student-calendar-details h4 {
+.student-calendar-details h4,
+.student-calendar-selection-heading {
+  min-width: 0;
   font-weight: 650;
 }
 .student-calendar-month button:disabled {
@@ -1064,11 +1075,18 @@
 .student-calendar-grid td:empty {
   background: var(--calendar-surface);
 }
-/* Seven touch targets plus collapsed cell borders need 316px. */
-@container (width < 350px) {
-  .student-details .student-details-history:has(.student-calendar) {
-    margin-inline: min(0px, (100cqi - min(318px, 100vw)) / 2);
-    padding-inline: max(0px, (100cqi - 318px) / 2);
+/* Keep the seven day targets full width when the history card is narrow. */
+@container student-details (width < 344px) {
+  .student-details .student-details-history:has(.student-calendar-grid) {
+    margin-inline: min(0px, (100cqi - 320px) / 2);
+    padding-inline: max(0px, (100cqi - 320px) / 2);
+  }
+  .student-details-history:has(.student-calendar-grid) summary,
+  .student-calendar-month,
+  .student-calendar-legend,
+  .student-calendar-editor,
+  .student-calendar-details {
+    padding-inline: 0.75rem;
   }
 }
 .student-calendar-day {
@@ -1131,7 +1149,7 @@ button.student-calendar-day {
 .student-calendar-legend {
   flex-wrap: wrap;
   gap: 0.25rem 0.75rem;
-  padding-block: 0.5rem;
+  padding-block: 0.375rem;
   font-size: 0.8125rem;
 }
 .student-calendar-legend li,
@@ -1140,7 +1158,73 @@ button.student-calendar-day {
 }
 .student-calendar-details {
   border-block-start: 1px solid var(--student-divider);
-  padding-block-start: 0.5rem;
+  padding-block-start: 0.375rem;
+}
+.student-calendar-selection-heading {
+  display: flex;
+  grid-column: 1 / -1;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 0.5rem;
+  font-size: 0.875rem;
+}
+.student-calendar-selection-heading span {
+  color: var(--calendar-muted);
+  font-size: 0.8125rem;
+  font-weight: 400;
+}
+.student-calendar-editor {
+  display: grid;
+  grid-template-columns: minmax(0, 24rem) 44px;
+  align-items: center;
+  gap: 0.25rem;
+  margin-block-start: 0.375rem;
+}
+.student-calendar-choices {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem;
+  min-width: 0;
+}
+.student-calendar-choice {
+  display: inline-flex;
+  flex: 1 1 auto;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  gap: 0.25rem;
+  min-height: 44px;
+  padding-inline: 0.375rem;
+  border: 1px solid var(--student-divider);
+  border-radius: 0.5rem;
+  color: inherit;
+  cursor: pointer;
+  font-size: 0.8125rem;
+}
+.student-calendar-choice:has(input:checked) {
+  border-color: var(--calendar-accent);
+  background: var(--calendar-selection);
+}
+.student-calendar-choice:has(input:focus-visible) {
+  outline: 2px solid var(--calendar-accent);
+  outline-offset: -2px;
+}
+.student-calendar-choice:has(input:disabled) {
+  cursor: default;
+}
+.student-calendar-choice input {
+  flex: none;
+  inline-size: 0.875rem;
+  block-size: 0.875rem;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--calendar-accent);
+}
+@container (width < 22rem) {
+  .student-calendar-choice .student-calendar-mark {
+    display: none;
+  }
 }
 .student-calendar-details li {
   display: flex;
@@ -1180,9 +1264,32 @@ button.student-calendar-day {
     border-inline-start: 1px solid var(--student-divider);
   }
 }
+@container (26rem <= width < 30rem) {
+  .student-details-attendance .student-detail-totals {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+  .student-details-attendance .student-detail-totals > div {
+    grid-column: auto;
+    border-block-start: 0;
+  }
+  .student-details-attendance .student-detail-totals > div + div {
+    border-inline-start: 1px solid var(--student-divider);
+  }
+}
 @container (min-width: 62rem) {
   .student-detail-profile {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    column-gap: 1rem;
     margin-block-start: 0;
+  }
+  .student-detail-meta {
+    flex: 1 1 32rem;
+    border-block-start: 0;
+  }
+  .student-detail-contact-actions {
+    flex-basis: 100%;
   }
   .student-details-activity {
     grid-template-columns: minmax(0, 2fr) minmax(19rem, 1fr);
@@ -1374,6 +1481,18 @@ button.student-calendar-day {
 .student-details-overview .workspace-page-header {
   margin-block-end: 0;
 }
+.student-details-overview .workspace-page-context {
+  flex-wrap: nowrap;
+  gap: 0.25rem;
+}
+.student-details-overview .workspace-page-title,
+.student-details-overview .workspace-page-actions {
+  gap: 0.25rem;
+}
+.student-details-overview .workspace-page-title h1 {
+  min-width: 0;
+  line-height: 1.15;
+}
 .workspace-page-title {
   width: 100%;
   display: flex;
@@ -1436,24 +1555,15 @@ button.student-calendar-day {
     padding-inline: 0.75rem;
   }
   .student-details-overview .workspace-page-actions {
-    gap: 0.25rem;
+    gap: 0;
   }
   .student-details-overview .workspace-page-title h1 {
     font-size: clamp(1.125rem, 6cqi, 1.25rem);
   }
 }
-@container (max-width: 20rem) {
-  .student-details-section-heading {
-    column-gap: 0.25rem;
-  }
-  .student-details-section-heading > button {
-    font-size: 0.875rem;
-    padding-inline: 0.5rem;
-  }
-}
 
 .student-course-results {
-  margin-block-start: 1rem;
+  margin-block-start: 0.5rem;
 }
 .student-course-results h3 {
   font-weight: 650;
@@ -1462,6 +1572,24 @@ button.student-calendar-day {
 .student-course-results table {
   width: 100%;
   overflow-wrap: anywhere;
+}
+@media (max-width: 64rem) {
+  .student-course-results .mobile-record-table tbody tr {
+    gap: 0.125rem 0.75rem;
+    padding-block: 0.25rem;
+    border-color: var(--student-divider);
+  }
+  .student-course-results .mobile-record-table tbody td {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    column-gap: 0.375rem;
+    padding-block: 0;
+    font-size: 0.875rem;
+  }
+  .student-course-results .mobile-record-table td:first-child {
+    grid-column: 1 / -1;
+  }
 }
 
 @media (max-width: 700px) {
