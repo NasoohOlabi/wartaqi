@@ -15,10 +15,10 @@ export function studentDisplayNames(students: readonly Student[]) {
     const identity = key(student)
     counts.set(identity, (counts.get(identity) ?? 0) + 1)
   }
-  return (student: Student) => {
+  return (student: Student, { includeBirthYear = true } = {}) => {
     const qualifiers: (string | number)[] = []
     if (student.fatherName) qualifiers.push(student.fatherName)
-    if (student.birthYear != null && (counts.get(key(student)) ?? 0) > 1)
+    if (includeBirthYear && student.birthYear != null && (counts.get(key(student)) ?? 0) > 1)
       qualifiers.push(student.birthYear)
     return qualifiers.length ? `${student.name} (${qualifiers.join(' · ')})` : student.name
   }

@@ -51,7 +51,7 @@ async function syntheticTables(
     teacherId: actorId,
     whatsapp: index === 4 ? null : `00123${index}`,
     location: 'Synthetic location',
-    birthYear: index === 4 ? null : 2000 + index,
+    birthYear: index === 4 || (attendanceTeachers && index === 3) ? null : 2000 + index,
   }))
   const enrollments = students.map((student, index) => ({
     id: `40000000-0000-4000-8000-00000000000${index + 1}`,
@@ -1055,6 +1055,29 @@ for (const language of ['en', 'ar']) {
     }
     expect(colors.every(Boolean)).toBe(true)
     expect(new Set(colors).size).toBe(names.length)
+
+    const firstTeacher = groups.filter({ has: page.getByText(teacherNames[0], { exact: true }) })
+    const namedStudent = row(names[0]).and(firstTeacher.getByRole('row'))
+    const nameText = namedStudent.getByText(names[0], { exact: true })
+    const yearText = namedStudent.getByText('2000', { exact: true })
+    await expect(yearText).toBeVisible()
+    const [nameBox, yearBox] = await Promise.all([nameText.boundingBox(), yearText.boundingBox()])
+    if (!nameBox || !yearBox)
+      throw new Error('Expected the student name and birth year to be visible')
+    expect(yearBox.x + yearBox.width).toBeLessThanOrEqual(nameBox.x)
+    expect(Math.abs(yearBox.y + yearBox.height / 2 - nameBox.y - nameBox.height / 2)).toBeLessThan(
+      3,
+    )
+    const fontSize = (text: Locator) =>
+      text.evaluate((element) => Number.parseFloat(getComputedStyle(element).fontSize))
+    expect(await fontSize(yearText)).toBeLessThan(await fontSize(nameText))
+    const missingYearName = ar ? 'يوسف النجار' : 'Delta Family'
+    const missingYearRow = row(missingYearName).and(firstTeacher.getByRole('row'))
+    await expect(missingYearRow.getByRole('cell').first()).toHaveText(missingYearName)
+    await expect(
+      namedStudent.getByRole('button', { name: ar ? 'حاضر' : 'present', exact: true }),
+    ).toHaveCSS('border-radius', '50%')
+
     if (mobile && ar) {
       await mkdir('.artifacts/verification', { recursive: true })
       await page.screenshot({

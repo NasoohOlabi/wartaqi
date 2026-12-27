@@ -3920,3 +3920,9 @@ Reviewed unit coverage for redundant assertions and slow execution. Vitest now r
 On Windows at `09642280`, ten serial runs before and ten after the edits reduced median combined Vitest and Node test time from 47.64 s to 42.36 s (11.1%). All 66 Vitest files and five Node files were included. Vitest passed 225 cases before and 224 after the URL consolidation. The same 28 opt-in cases skipped and all 28 Node cases passed in each run. No failures occurred in these rounds. These timings exclude browser checks, native suites and hosted runner queues.
 
 Both timing sets used the same frozen install with Bun 1.4.5. After updating to `01423b1e`, verification passed the tests and lint but failed at build time with duplicate Better Auth types. A clean frozen install with the project's pinned Bun 1.3.0 removed the duplicate package.
+
+### 2026-12-27 19:41 Asia/Damascus — Birth years on grouped attendance
+
+Show each available birth year in small type to the physical left of the student name. Keep the existing search labels, omit missing years and avoid repeating years for matching names.
+
+Local verification passed on the implementation worker. All four focused grouped attendance browser checks passed in English and Arabic on desktop and emulated phones. Reviewed the synthetic Arabic phone screenshot. Hosted checks, deployment and physical devices remain unverified.

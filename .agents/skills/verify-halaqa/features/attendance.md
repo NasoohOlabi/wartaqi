@@ -2,6 +2,8 @@
 
 ## Sub-features
 
+In grouped attendance on phone and desktop, check that a recorded birth year appears in smaller type immediately to the left of the student name in Arabic and English. Students without a year have no placeholder. Confirm the name still opens the correct profile.
+
 Run `e2e/summary-analytics.spec.ts` with `tests/summary-analytics.test.ts`. Check first, returning, repeat and streak counts, current regulars with recent absences, weekdays from the recorded dates and exact-day table filters including zero. Download totals, breakdown and distribution PNGs, compare the image contents and check that filtering leaves the full distribution intact.
 
 Run `e2e/teacher-quick-search.spec.ts` to check exact matches, promotion of close matches and clearing back to the saved order. From a teacher dashboard open a follow-up name, choose View full profile, and return to the same date and focus. Disconnect and save a quick note from search. Confirm that the profile includes it.

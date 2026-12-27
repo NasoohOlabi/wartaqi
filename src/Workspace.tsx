@@ -96,7 +96,11 @@ import { WorkspacePageHeader } from './WorkspacePageHeader'
 import { WorkspaceBackButton } from './WorkspaceBackButton'
 import type { Profile } from './ProfileMenu'
 import { ProfileSettings } from './ProfileSettings'
-import { teacherStudentUpdateSchema, type NeonTeacher } from '../shared/neon'
+import {
+  teacherStudentUpdateSchema,
+  type NeonRosterStudent,
+  type NeonTeacher,
+} from '../shared/neon'
 import { OfflineAttendance } from './OfflineAttendance'
 import { TelegramConversationsPage } from './TelegramConversationsPage'
 import { StudentMessageButton } from './messaging/StudentMessageButton'
@@ -1968,7 +1972,7 @@ function AttendanceView({
   courseSelected: boolean
   courseName?: string
   enrollments: import('../shared/neon').Enrollment[]
-  students: Student[]
+  students: NeonRosterStudent[]
   effectiveMarks: AttendanceRecord[]
   projected: Projection
   date: string
@@ -2010,7 +2014,7 @@ function AttendanceView({
   const searchAttendance = useMemo(() => createStaffStudentSearch(candidates), [candidates])
   const level = (student: Student) => studentLevel(student, courseSelected, enrollments)
   const studentLabel = useMemo(() => studentDisplayNames(candidates), [candidates])
-  const attendanceColumns: TableColumn<Student>[] = [
+  const attendanceColumns: TableColumn<NeonRosterStudent>[] = [
     { id: attendanceColumn.student, label: t('Student'), value: studentLabel },
     { id: attendanceColumn.level, label: language === 'ar' ? 'المستوى' : 'Level', value: level },
     {
@@ -2109,13 +2113,15 @@ function AttendanceView({
     }
   }
   // Use the current ordering without hiding roster members behind search or filters.
-  const roster = getSortedRowModel<Student>()({
+  const roster = getSortedRowModel<NeonRosterStudent>()({
     ...attendanceTable.table,
     getPreSortedRowModel: attendanceTable.table.getCoreRowModel,
   })().rows.map(({ original }) => rosterEntry(original))
   const attendanceRows = visible.map((student) => ({
     id: student.studentId,
     name: studentLabel(student),
+    nameWithoutBirthYear: studentLabel(student, { includeBirthYear: false }),
+    birthYear: student.birthYear,
     ...rosterEntry(student),
     saved:
       pendingMarks[student.studentId]?.status === null
