@@ -1,3 +1,4 @@
+import { strictEqual } from 'node:assert'
 import { describe, expect, test } from 'vitest-runner'
 import { z } from 'zod'
 import { createProductionAgent, agentContextSchema } from '../telegram/runtime/agent-graph'
@@ -132,12 +133,10 @@ describe('production agent', () => {
       },
     })
     expect(calls).toEqual(['get_course_attendance_view'])
-    expect(result.kind).toBe('approval')
-    if (result.kind !== 'approval') throw new Error('Expected approval')
+    strictEqual(result.kind, 'approval')
     expect(result.text).toContain('Maya')
     expect(result.text).toContain('2026-11-23')
     const records = result.args.records
-    expect(Array.isArray(records)).toBe(true)
     expect(JSON.stringify(records)).not.toContain('replace')
     const event = z
       .array(z.object({ event: z.object({ id: z.uuid(), clientTime: z.iso.datetime() }) }))
@@ -352,8 +351,7 @@ describe('attendance planning', () => {
         tools: attendanceTools,
         call: io.call,
       })
-      expect(result.kind).toBe('approval')
-      if (result.kind !== 'approval') throw new Error(result.text)
+      strictEqual(result.kind, 'approval')
       expect(io.calls).toEqual(['list_courses', 'get_course_attendance_view'])
       expect(result.text).toContain('Demo Lina')
       expect(result.text).toContain('Demo Recitation')

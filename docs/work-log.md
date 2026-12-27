@@ -3912,3 +3912,11 @@ The tooling audit identified repeated full formatting checks during local verifi
 On a busy Windows machine, the uncached check took 329.5 s, the first cached check took 219.9 s and repeat checks took 19.4 s and 41.0 s. These results apply only to formatting. A temporary fixture passed twice and failed as expected after a formatting error that preserved size and modification time.
 
 `npm run verify` passed on the change based on `75a27859` with 225 application tests passing, 28 skipped and all 28 script tests passing. Vite warned about large chunks. A fresh checkout still needs to populate the cache.
+
+### 2026-12-27 09:21 Asia/Damascus — Trim redundant unit checks and reduce worker startup time
+
+Reviewed unit coverage for redundant assertions and slow execution. Vitest now runs files serially in isolated worker threads. Removed the library-only password hash round trip, retained the application password rules, and combined URL cleanup checks. Kept the enrollment column assertion and replaced duplicate approval checks with assertions that also narrow the result type.
+
+On Windows at `09642280`, ten serial runs before and ten after the edits reduced median combined Vitest and Node test time from 47.64 s to 42.36 s (11.1%). All 66 Vitest files and five Node files were included. Vitest passed 225 cases before and 224 after the URL consolidation. The same 28 opt-in cases skipped and all 28 Node cases passed in each run. No failures occurred in these rounds. These timings exclude browser checks, native suites and hosted runner queues.
+
+Both timing sets used the same frozen install with Bun 1.4.5. After updating to `01423b1e`, verification passed the tests and lint but failed at build time with duplicate Better Auth types. A clean frozen install with the project's pinned Bun 1.3.0 removed the duplicate package.
