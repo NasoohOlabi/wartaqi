@@ -17,6 +17,8 @@ Two required Telegram jobs run alongside Core. They build the image and run the 
 
 The production web build installs Bun dependencies before copying application source. Rust builds third-party dependencies in a layer keyed by the Cargo manifests and lockfile, then compiles the web and shared crates from the current checkout. The production image and offline jobs import the same BuildKit cache. Only the image job on a push to main exports layers. A cold cache still builds the full Dockerfile. The offline job prepares only its large fixture while installing headless Chromium. The asset build compresses independent files in parallel with the same Brotli and gzip settings.
 
+On Windows, Playwright defaults to one worker to avoid paging failures. Other platforms use two. Run `npm run verify:ui -- --workers=2` when Windows has enough free memory. Add `--trace=retain-on-failure` to discard traces for passing tests.
+
 ## Atomic Git work
 
 The release audit is `npm run security:audit`. See [Security](SECURITY.md) for the pinned picomatch backport and its checked, advisory-specific exception.

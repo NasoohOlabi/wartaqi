@@ -3861,6 +3861,16 @@ In synthetic Chromium runs on `bab59e5e`, one Present mark per date established 
 
 The full single-worker browser run passed 581 cases and skipped 10. Its mobile course-preference timeout passed on an unchanged isolated retry. After updating to `a7267c9e`, all 24 focused desktop and phone cases passed. The default Bun 1.4.5 install duplicated Better Auth types. A clean frozen install with pinned Bun 1.3.0 fixed verification without changing the lockfile. `npm run verify` passed with 225 application tests, 28 skipped and 28 script tests passing. No deployment or merge requested.
 
+### 2026-12-26 Asia/Damascus — Reduce browser verification resource use
+
+The owner requested an audit of CPU, memory and compute bottlenecks in agent runs. After Windows paging failures, a previous full browser run passed with one worker. Default the online and offline Playwright suites to one worker on Windows and keep two elsewhere. Document the override. Skip Vite's gzip size estimates in verification builds across the nine browser shards. Production reporting stays enabled.
+
+On 2026-12-27 Asia/Damascus, updated to `19bf5961` and retained upstream trace handling. The interrupted `npm run verify` logged a failed synthetic Telegram navigation test at 5,549 ms, above the installed Vitest default of 5,000 ms. It passed unchanged in isolation in 126 ms. The original cause remains unconfirmed.
+
+With pinned Bun 1.3.0, direct checks confirmed one worker in both Windows suites and gzip reporting enabled only for production among the two modes checked. A verification build passed without gzip estimates. No CPU savings or peak memory reduction were measured. One worker can increase local elapsed time.
+
+On 2026-12-27 Asia/Damascus, all 21 checks passed on #363 at `92ab7a1a`, including all nine browser shards and the offline audit. Local verification passed with 225 application tests, 28 skipped and 28 script tests passing. The work log was the only conflict with #362. The combined head needs fresh CI.
+
 ### 2026-12-27 01:15 Asia/Damascus — Reuse active course lists in the student roster
 
 For the runtime 10× hunt, the roster builds each student's course list in catalog order when courses or enrollments change. Course badges, filtering and sorting now share that list. A new browser case covers active membership in a closed course, an inactive enrollment, badge order, filtering and absence of writes.
@@ -3878,3 +3888,11 @@ Core checks on #362 caught a missing entry in the offline coverage inventory. Th
 The Railway cost and latency audit identified two sequential setup calls per Sheets reconciliation attempt. Combining the transaction-local idle timeout and advisory lock in one SQL statement reduces those calls from two to one, including when another replica holds the lock.
 
 On base `75a27859`, the extended Rust test passed against disposable PostgreSQL 17 with the Windows GNU toolchain. It confirmed the 75-second timeout, exclusion of a second replica, restoration of the original setting after rollback and acquisition by the waiting replica. Removed the test container. Rust formatting and `npm run verify` passed with 225 application tests passing, 28 skipped and 28 script tests passing. The call count comes from code inspection. Live Sheets behavior, latency and production savings remain unmeasured.
+
+### 2026-12-27 Asia/Damascus — Reduce repeat formatting checks
+
+The tooling audit identified repeated full formatting checks during local verification and pre-push. Enabled Prettier's content cache for `format:check` so edits invalidate cached results even when file timestamps are unchanged.
+
+On a busy Windows machine, the uncached check took 329.5 s, the first cached check took 219.9 s and repeat checks took 19.4 s and 41.0 s. These results apply only to formatting. A temporary fixture passed twice and failed as expected after a formatting error that preserved size and modification time.
+
+`npm run verify` passed on the change based on `75a27859` with 225 application tests passing, 28 skipped and all 28 script tests passing. Vite warned about large chunks. A fresh checkout still needs to populate the cache.
