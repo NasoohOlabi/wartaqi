@@ -3883,6 +3883,12 @@ The standalone lookup comparison matched all 262 fixtures. Across the single-wor
 
 Core checks on #362 caught a missing entry in the offline coverage inventory. The roster badge and filter test stays connected, so it joins the other table cases with no offline assertion. `npm run verify:offline:coverage` passed with all 297 Chromium cases classified, including 34 selected for offline runs. This classification adds no offline coverage.
 
+### 2026-12-27 Asia/Damascus — Sheets reconciliation database calls
+
+The Railway cost and latency audit identified two sequential setup calls per Sheets reconciliation attempt. Combining the transaction-local idle timeout and advisory lock in one SQL statement reduces those calls from two to one, including when another replica holds the lock.
+
+On base `75a27859`, the extended Rust test passed against disposable PostgreSQL 17 with the Windows GNU toolchain. It confirmed the 75-second timeout, exclusion of a second replica, restoration of the original setting after rollback and acquisition by the waiting replica. Removed the test container. Rust formatting and `npm run verify` passed with 225 application tests passing, 28 skipped and 28 script tests passing. The call count comes from code inspection. Live Sheets behavior, latency and production savings remain unmeasured.
+
 ### 2026-12-26 Asia/Damascus — Reduce browser runner demand
 
 Requested faster CI and reviewable savings estimates. Validation run 51932940558 waited nearly 16 minutes for its last browser runner. Use six three-worker shards instead of nine two-worker shards, keeping 18 workers and the required aggregate gate. Updated local reproduction instructions.

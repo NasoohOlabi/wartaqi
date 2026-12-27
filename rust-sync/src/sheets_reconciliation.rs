@@ -12,7 +12,8 @@ const INTERVAL: Duration = Duration::from_secs(5 * 60);
 const PASS_TIMEOUT: Duration = Duration::from_secs(60);
 const RETRY_DELAY: Duration = Duration::from_secs(15);
 const LOCK_RETRY_DELAY: Duration = Duration::from_secs(75);
-const TRY_LOCK: &str = "SELECT pg_try_advisory_xact_lock(hashtextextended('wartaq-attendance-sheets-reconciliation', 0))";
+const TRY_LOCK: &str = "SELECT pg_try_advisory_xact_lock(hashtextextended('wartaq-attendance-sheets-reconciliation', 0)),
+                              set_config('idle_in_transaction_session_timeout', '75s', true)";
 
 pub(crate) fn configured() -> Option<AttendanceSheetSync> {
     if env::var("WARTAQ_SHEETS_AUTO_SYNC").as_deref() != Ok("true") {
@@ -96,9 +97,6 @@ async fn reconcile(pool: &Pool, sync: &AttendanceSheetSync) -> Result<Option<usi
         .await
         .map_err(|_| "database transaction")?;
     // The local setting bounds the server-side lock lifetime even if this process disconnects.
-    tx.batch_execute("SET LOCAL idle_in_transaction_session_timeout = '75s'")
-        .await
-        .map_err(|_| "database transaction")?;
     let locked: bool = tx
         .query_one(TRY_LOCK, &[])
         .await

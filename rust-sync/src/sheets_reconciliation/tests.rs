@@ -64,6 +64,11 @@ async fn transaction_lock_excludes_other_replicas_and_releases_on_drop() {
     tokio::spawn(connection);
     let (mut peer, connection) = tokio_postgres::connect(&url, NoTls).await.unwrap();
     tokio::spawn(connection);
+    const TIMEOUT: &str = "SHOW idle_in_transaction_session_timeout";
+    owner
+        .batch_execute("SET idle_in_transaction_session_timeout = 0")
+        .await
+        .unwrap();
     let locked = owner
         .build_transaction()
         .read_only(true)
@@ -83,6 +88,14 @@ async fn transaction_lock_excludes_other_replicas_and_releases_on_drop() {
             .unwrap()
             .get::<_, bool>(0)
     );
+    assert_eq!(
+        locked
+            .query_one(TIMEOUT, &[])
+            .await
+            .unwrap()
+            .get::<_, String>(0),
+        "75s"
+    );
     assert!(
         !rejected
             .query_one(TRY_LOCK, &[])
@@ -92,7 +105,14 @@ async fn transaction_lock_excludes_other_replicas_and_releases_on_drop() {
     );
     drop(locked);
     // Wait for the owner's queued rollback to finish before checking from the peer.
-    owner.simple_query("SELECT 1").await.unwrap();
+    assert_eq!(
+        owner
+            .query_one(TIMEOUT, &[])
+            .await
+            .unwrap()
+            .get::<_, String>(0),
+        "0"
+    );
     assert!(
         rejected
             .query_one(TRY_LOCK, &[])
