@@ -15,7 +15,7 @@
     "test": "node ./node_modules/vitest-runner/vitest.mjs run",
     "typecheck": "tsc -b --pretty false",
     "format": "prettier --write .",
-    "format:check": "prettier --check .",
+    "format:check": "prettier --check . --cache --cache-strategy content",
     "verify": "npm run format:check && npm test && node --test scripts/assistant-quality.test.mjs scripts/google-contacts-client.test.mjs scripts/performance/benchmark.test.mjs tests/offline-matrix.test.mjs tests/offline-matrix-meter.test.mjs && npm run lint && npm run build && npm run check:artifact",
     "verify:ui": "vite build --mode verification && playwright test",
     "verify:offline:coverage": "node scripts/check-offline-coverage.mjs",

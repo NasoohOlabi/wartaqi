@@ -3882,3 +3882,11 @@ The standalone lookup comparison matched all 262 fixtures. Across the single-wor
 ### 2026-12-27 04:45 Asia/Damascus — Classify the roster badge test
 
 Core checks on #362 caught a missing entry in the offline coverage inventory. The roster badge and filter test stays connected, so it joins the other table cases with no offline assertion. `npm run verify:offline:coverage` passed with all 297 Chromium cases classified, including 34 selected for offline runs. This classification adds no offline coverage.
+
+### 2026-12-27 Asia/Damascus — Reduce repeat formatting checks
+
+The tooling audit identified repeated full formatting checks during local verification and pre-push. Enabled Prettier's content cache for `format:check` so edits invalidate cached results even when file timestamps are unchanged.
+
+On a busy Windows machine, the uncached check took 329.5 s, the first cached check took 219.9 s and repeat checks took 19.4 s and 41.0 s. These results apply only to formatting. A temporary fixture passed twice and failed as expected after a formatting error that preserved size and modification time.
+
+`npm run verify` passed on the change based on `75a27859` with 225 application tests passing, 28 skipped and all 28 script tests passing. Vite warned about large chunks. A fresh checkout still needs to populate the cache.
