@@ -12,8 +12,8 @@ const origin = `http://127.0.0.1:${port}`
 
 export default defineConfig({
   testDir: './e2e',
-  // Bound browser and child-server load on Windows and CI.
-  workers: 2,
+  // Concurrent Chromium instances have exhausted the Windows paging file.
+  workers: process.platform === 'win32' ? 1 : 2,
   outputDir: '.artifacts/test-results',
   reporter: [['list'], ['html', { outputFolder: '.artifacts/playwright-report', open: 'never' }]],
   use: {

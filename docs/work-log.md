@@ -3861,6 +3861,16 @@ In synthetic Chromium runs on `bab59e5e`, one Present mark per date established 
 
 The full single-worker browser run passed 581 cases and skipped 10. Its mobile course-preference timeout passed on an unchanged isolated retry. After updating to `a7267c9e`, all 24 focused desktop and phone cases passed. The default Bun 1.4.5 install duplicated Better Auth types. A clean frozen install with pinned Bun 1.3.0 fixed verification without changing the lockfile. `npm run verify` passed with 225 application tests, 28 skipped and 28 script tests passing. No deployment or merge requested.
 
+### 2026-12-26 Asia/Damascus — Reduce browser verification resource use
+
+The owner requested an audit of CPU, memory and compute bottlenecks in agent runs. After Windows paging failures, a previous full browser run passed with one worker. Default the online and offline Playwright suites to one worker on Windows and keep two elsewhere. Document the override. Skip Vite's gzip size estimates in verification builds across the nine browser shards. Production reporting stays enabled.
+
+On 2026-12-27 Asia/Damascus, updated to `19bf5961` and retained upstream trace handling. The interrupted `npm run verify` logged a failed synthetic Telegram navigation test at 5,549 ms, above the installed Vitest default of 5,000 ms. It passed unchanged in isolation in 126 ms. The original cause remains unconfirmed.
+
+With pinned Bun 1.3.0, direct checks confirmed one worker in both Windows suites and gzip reporting enabled only for production among the two modes checked. A verification build passed without gzip estimates. No CPU savings or peak memory reduction were measured. One worker can increase local elapsed time.
+
+On 2026-12-27 Asia/Damascus, all 21 checks passed on #363 at `92ab7a1a`, including all nine browser shards and the offline audit. Local verification passed with 225 application tests, 28 skipped and 28 script tests passing. The work log was the only conflict with #362. The combined head needs fresh CI.
+
 ### 2026-12-27 01:15 Asia/Damascus — Reuse active course lists in the student roster
 
 For the runtime 10× hunt, the roster builds each student's course list in catalog order when courses or enrollments change. Course badges, filtering and sorting now share that list. A new browser case covers active membership in a closed course, an inactive enrollment, badge order, filtering and absence of writes.
@@ -3886,3 +3896,5 @@ Updated the six-shard proposal to 75a27859. Keep the three-worker override in Li
 In main run 52032392167 the median browser job spent 24 seconds outside the test step. At that rate, six jobs save 72 aggregate runner-seconds per run. Queue delays, worker contention and end-to-end effects need hosted measurement.
 
 Actionlint passed. On the updated base, single-worker Playwright discovery across all six shards matched the full list exactly, with 297 desktop and 297 mobile cases. Shard counts were 102, 99, 96, 102, 99 and 96. This checks coverage only. The Linux jobs exercise three workers per shard.
+
+On 2026-12-27 Asia/Damascus, all 18 checks passed on #364 at `9ec50461`. Comparing base run 52041988148 with PR run 52043664252, aggregate browser time fell from 20m37s to 18m02s. The slowest shard rose from 2m32s to 4m17s and total elapsed time rose from 14m25s to 21m31s. Queue delays varied, so this comparison establishes no end-to-end speedup. Integrated `09642280` for fresh checks with the Windows worker default and verification build changes from #363.

@@ -77,6 +77,8 @@ const backend = process.env.WARTAQ_DEV_BACKEND
 
 export default defineConfig(({ mode }) => ({
   base: './',
+  // Browser shards consume the files, never the per-file gzip size estimates.
+  build: { reportCompressedSize: mode !== 'verification' },
   plugins: [
     pwa(),
     react(),
