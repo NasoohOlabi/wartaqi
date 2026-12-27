@@ -156,6 +156,16 @@
 .attendance-table .student-name-link {
   padding-inline: 0;
 }
+.attendance-name-with-year {
+  display: inline-flex;
+  align-items: center;
+  max-inline-size: 100%;
+  gap: 0.25rem;
+}
+.attendance-name-with-year > small {
+  flex: none;
+  font-size: 0.75rem;
+}
 .attendance-level-outlier {
   display: inline-flex;
   align-items: center;

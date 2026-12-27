@@ -17,6 +17,8 @@ type RosterEntry = {
 type StudentRow = RosterEntry & {
   id: string
   name: string
+  nameWithoutBirthYear: string
+  birthYear?: number | null
   saved: Status | null
   draft: Status | null
 }
@@ -131,6 +133,22 @@ export function AttendanceRows({
     const status = row.draft ?? row.saved
     const teacher = teacherName(row)
     const shortTeacher = row.teacherName.trim().split(/\s+/, 1)[0] || teacher
+    const birthYear = searching ? null : row.birthYear
+    const name = birthYear == null ? row.name : row.nameWithoutBirthYear
+    const nameButton = (
+      <button
+        type="button"
+        className="student-name-link"
+        dir={birthYear == null ? undefined : ar ? 'rtl' : 'ltr'}
+        aria-label={name === row.name ? undefined : row.name}
+        title={searching ? row.name : undefined}
+        onClick={(event) => onOpenStudent(row.id, event.currentTarget)}
+      >
+        <span>
+          <bdi>{name}</bdi>
+        </span>
+      </button>
+    )
     return (
       <AttendanceRow
         key={row.id}
@@ -141,16 +159,17 @@ export function AttendanceRows({
         <td>
           <div className="attendance-cell">
             <div className="attendance-identity">
-              <button
-                type="button"
-                className="student-name-link"
-                title={searching ? row.name : undefined}
-                onClick={(event) => onOpenStudent(row.id, event.currentTarget)}
-              >
-                <span>
-                  <bdi>{row.name}</bdi>
+              {birthYear == null ? (
+                nameButton
+              ) : (
+                <span className="attendance-name-with-year" dir="ltr">
+                  <small>
+                    <span className="sr-only">{ar ? 'سنة الميلاد: ' : 'Birth year: '}</span>
+                    <bdi>{birthYear}</bdi>
+                  </small>
+                  {nameButton}
                 </span>
-              </button>
+              )}
               {(status === 'excused' || status === 'absent') && (
                 <span className={`attendance-${status}-cue`}>{t(status)}</span>
               )}
