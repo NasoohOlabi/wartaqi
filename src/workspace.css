@@ -499,8 +499,20 @@
   gap: 8px;
   max-width: 100%;
 }
-.dashboard-whatsapp-action,
 .student-detail-follow-up {
+  min-height: 44px;
+  min-width: 44px;
+  padding-inline: 0.5rem;
+}
+.student-detail-meta .copy-view-link {
+  position: static;
+  margin-inline-start: auto;
+  max-width: 100%;
+}
+.student-detail-meta .copy-view-fallback {
+  max-width: 100%;
+}
+.dashboard-whatsapp-action {
   display: inline-grid;
   place-items: center;
   flex: none;

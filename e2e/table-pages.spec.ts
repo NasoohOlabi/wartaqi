@@ -799,6 +799,8 @@ test('compact roster opens by student name and sorts from its toolbar', async ({
     await expect(chat).toHaveAttribute('title', ar ? 'محادثة واتساب' : 'WhatsApp chat')
     await expect(chat).toHaveText('')
     await expect(chat.locator('svg.whatsapp-icon')).toBeVisible()
+    await expect(profile.locator('svg.whatsapp-icon')).toHaveCount(1)
+    await expect(profile.locator('.copy-view-link > button')).toBeInViewport()
     await expect(dial).toHaveAttribute('href', 'tel:0912345678')
     await expect(dial).toHaveAttribute('dir', 'ltr')
     const historyDisclosure = details.locator('.student-details-history details')

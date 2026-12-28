@@ -3938,3 +3938,9 @@ Reviewed synthetic English and Arabic screenshots at 320, 390 and 1440px. Verifi
 Made birth years smaller and muted, aligned them with student names, and reduced the Present circle and check while keeping a 44px tap target. Updated browser checks for the visible indicator and button.
 
 Local verification passed. Eight focused desktop and phone cases passed across attendance, dark mode and grouped layouts including Arabic and English. Reviewed the synthetic Arabic phone screenshot. Full browser run and hosted checks pending. Physical devices and production unverified.
+
+### 2026-12-28 02:40 Asia/Damascus - Student profile contact actions
+
+The owner requested a local inspection of duplicate WhatsApp icons and other student page issues. Kept direct chat beside the number, labelled the separate follow-up workflow, moved Copy link into the profile to clear the calendar and hid empty location and birth year fields.
+
+npm run verify passed with the documented Bun 1.3.0 install. Focused English and Arabic desktop and phone browser checks passed (10 passed, 2 viewport skips). Reviewed synthetic screenshots. The owner subsequently requested publication. Merged main after PR #371, preserving both work log entries. Physical devices and deployment remain unverified.
