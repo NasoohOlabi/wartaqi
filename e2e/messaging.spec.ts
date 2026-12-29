@@ -1032,6 +1032,7 @@ test('only an eligible student profile offers the direct message icon', async ({
   })
   await page.goto(`${app}&tab=roster`)
   const icon = page.getByRole('button', { name: 'Send direct message', exact: true })
+  const copy = page.getByRole('button', { name: 'Copy link', exact: true })
   const openStudent = (name: string) =>
     page.getByRole('button', { name: new RegExp(`^(Open student: )?${name}$`) }).click()
   await expect(icon).toHaveCount(0)
@@ -1041,9 +1042,11 @@ test('only an eligible student profile offers the direct message icon', async ({
   await openStudent(unlinkedStudent.name)
   expect((await unlinked).ok()).toBe(true)
   await expect(icon).toHaveCount(0)
+  await expect(copy).toHaveCount(1)
   await page.goBack()
   await openStudent(linkedStudent.name)
   await expect(icon).toBeVisible()
+  await expect(copy).toHaveCount(1)
   await expect(icon).toHaveAttribute('title', 'Send direct message')
   const target = await icon.boundingBox()
   expect(target?.width).toBeGreaterThanOrEqual(44)
@@ -1051,6 +1054,7 @@ test('only an eligible student profile offers the direct message icon', async ({
   const profile = page.url()
   await icon.click()
   await expect(page.getByRole('heading', { name: 'Linked learner' })).toBeVisible()
+  await expect(copy).toHaveCount(0)
   const sidebar = page.getByRole('complementary', { name: 'Conversations' })
   if (!isMobile) {
     const failed = sidebar.getByRole('status').filter({ hasText: 'Could not load conversations.' })
@@ -1074,6 +1078,7 @@ test('only an eligible student profile offers the direct message icon', async ({
   await page.getByRole('button', { name: 'Back', exact: true }).click()
   await expect(page).toHaveURL(profile)
   await expect(icon).toBeVisible()
+  await expect(copy).toHaveCount(1)
 })
 
 test('student can read announcements, chat, retry a send and lose withdrawn access', async ({

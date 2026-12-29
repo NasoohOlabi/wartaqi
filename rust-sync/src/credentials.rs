@@ -1,6 +1,7 @@
-use ring::rand::{SecureRandom, SystemRandom};
 use scrypt::{Params, scrypt};
 use unicode_normalization::UnicodeNormalization;
+
+pub use sanad_core::auth::credentials::hash_password;
 
 fn hex(bytes: &[u8]) -> String {
     const DIGITS: &[u8; 16] = b"0123456789abcdef";
@@ -12,35 +13,33 @@ fn hex(bytes: &[u8]) -> String {
     result
 }
 
-fn derive(password: &str, salt: &str) -> Result<[u8; 64], &'static str> {
-    let normalized: String = password.nfkc().collect();
-    let params = Params::new(14, 16, 1, 64).map_err(|_| "invalid scrypt parameters")?;
-    let mut key = [0; 64];
-    scrypt(normalized.as_bytes(), salt.as_bytes(), &params, &mut key)
-        .map_err(|_| "scrypt failed")?;
-    Ok(key)
-}
-
-pub fn hash_password(password: &str) -> Result<String, &'static str> {
-    let mut salt = [0; 16];
-    SystemRandom::new()
-        .fill(&mut salt)
-        .map_err(|_| "random salt generation failed")?;
-    let salt = hex(&salt);
-    Ok(format!("{}:{}", salt, hex(&derive(password, &salt)?)))
-}
-
 pub fn verify_password(password: &str, stored: &str) -> bool {
-    let mut parts = stored.split(':');
-    let (Some(salt), Some(expected)) = (parts.next(), parts.next()) else {
+    let Some((salt, tail)) = stored.split_once(':') else {
         return false;
     };
+    let expected = tail.split(':').next().unwrap_or_default();
     if salt.is_empty() || expected.len() != 128 {
         return false;
     }
-    let Ok(key) = derive(password, salt) else {
+
+    // Older verifiers accepted trailing fields and imports could use a different salt.
+    if salt.len() == 32
+        && salt
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    {
+        let hash = &stored[..salt.len() + 1 + expected.len()];
+        return sanad_core::auth::credentials::verify_password(password, hash);
+    }
+
+    let normalized: String = password.nfkc().collect();
+    let Ok(params) = Params::new(14, 16, 1, 64) else {
         return false;
     };
+    let mut key = [0; 64];
+    if scrypt(normalized.as_bytes(), salt.as_bytes(), &params, &mut key).is_err() {
+        return false;
+    }
     #[allow(deprecated)]
     ring::constant_time::verify_slices_are_equal(hex(&key).as_bytes(), expected.as_bytes()).is_ok()
 }
@@ -48,6 +47,23 @@ pub fn verify_password(password: &str, stored: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{hash_password, verify_password};
+
+    #[test]
+    fn verifies_legacy_imported_hashes_and_trailing_fields() {
+        // Independent scrypt fixture with the 16-character salt a legacy import can carry.
+        let fixture = concat!(
+            "0123456789abcdef:",
+            "6c65efc6515daf01ef768ce1ba4773652bfa47801435fd2d6a85edc8632d49d2b38",
+            "3d352d08bb19e03f9fd769e7499592b1d3434ebc355a4bc640867a92ebeb0",
+        );
+        assert!(verify_password("synthetic legacy password", fixture));
+        assert!(!verify_password("wrong", fixture));
+        let current = hash_password("synthetic password").unwrap();
+        assert!(verify_password(
+            "synthetic password",
+            &format!("{current}:legacy")
+        ));
+    }
 
     #[test]
     fn better_auth_bun_interoperability() {

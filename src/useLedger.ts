@@ -12,7 +12,6 @@ import {
 import { z } from 'zod'
 import {
   attendanceScopeKey,
-  eventSchema,
   makeEvent,
   projectEvents,
   type LedgerEvent,
@@ -40,7 +39,6 @@ import {
   offlineAccess,
 } from './offlineAccess'
 import {
-  attendanceKey,
   cacheOfflineRoster,
   committedOverlay,
   getOfflineSnapshot,
@@ -56,14 +54,17 @@ import {
   type PendingAttendance,
   type PendingStudent,
 } from './offlineAttendanceStore'
-import { syncOfflineAttendance, syncOfflineStudent } from './offlineAttendanceSync'
+import {
+  attendanceWillSend,
+  studentWillSend,
+  syncOfflineAttendance,
+  syncOfflineStudent,
+} from './offlineAttendanceSync'
+import { legacyStaffBatch, legacyStaffBatchKey } from './sanadOfflineLegacy'
+import { prepareProfileEdit } from './sanadOfflineJournal'
 import { offlineNotebook, overlayNotebook } from './offlineNotebookData'
 import { offlineAttendanceRecordSchema } from '../shared/offlineAttendance'
-import {
-  offlineProfileOperationSchema,
-  offlineStudentOperationSchema,
-  profileFields,
-} from '../shared/offlineStudent'
+import { offlineStudentOperationSchema, profileFields } from '../shared/offlineStudent'
 import { subscribeWorkspaceChanges } from './syncStream'
 import { deferPwaReload } from './pwa'
 import type {
@@ -82,66 +83,10 @@ export type SaveStudentProfile = (
 const locksUnavailableMessage =
   'This browser cannot safely coordinate saves between tabs. Use a current browser with Web Locks support.'
 
-async function withPendingLock<T>(key: string, run: () => Promise<T> | T): Promise<T> {
-  return navigator.locks.request(key, { ifAvailable: true }, async (lock) => {
-    if (!lock) throw new Error('Another tab is saving this account. Wait and try again.')
-    return run()
-  })
-}
-
 type DrainRun = {
   result: Promise<boolean>
   settled: Promise<void>
   box: { readAfter: Promise<boolean> | null }
-}
-
-// Same skip rules as syncOfflineAttendance: a blocked row must not open a delivery.
-function attendanceWillSend(rows: readonly PendingAttendance[], retryBlocked: boolean) {
-  const blocked = new Set<string>()
-  for (const item of rows) {
-    const markKey = attendanceKey(item)
-    if (item.outcome && !(retryBlocked && item.outcome.kind === 'forbidden')) {
-      if (!item.editTime || item.outcome.kind !== 'conflict') blocked.add(markKey)
-      continue
-    }
-    if (blocked.has(markKey)) continue
-    return true
-  }
-  return false
-}
-
-function studentQueueKey(operation: PendingStudent['operation']) {
-  switch (operation.kind) {
-    case 'note':
-      return operation.event.id
-    case 'profile-v1':
-    case 'contact':
-      return operation.studentId
-    default: {
-      const _exhaustive: never = operation
-      return _exhaustive
-    }
-  }
-}
-
-// Same skip rules as syncOfflineStudent.
-function studentWillSend(rows: readonly PendingStudent[], retryBlocked: boolean) {
-  const blocked = new Set<string>()
-  for (const item of rows) {
-    const queueKey = studentQueueKey(item.operation)
-    if (blocked.has(queueKey)) continue
-    if (item.outcome && !(retryBlocked && item.outcome.kind === 'forbidden')) {
-      if (!(
-        item.operation.kind === 'profile-v1' &&
-        item.operation.editTime &&
-        item.outcome.kind === 'conflict'
-      ))
-        blocked.add(queueKey)
-      continue
-    }
-    return true
-  }
-  return false
 }
 
 export function useLedger(
@@ -153,13 +98,14 @@ export function useLedger(
   const { t, language } = useLanguage()
   const neonUserId = neon.userId
   const [snapshotTeacher, setSnapshotTeacher] = useState<NeonTeacher>()
-  const key = `halaqa-pending-neon:${apiUrl}:${snapshotTeacher?.id ?? neon.teacher.id}`
+  const key = legacyStaffBatchKey(apiUrl, snapshotTeacher?.id ?? neon.teacher.id)
   const [events, setEvents] = useState<LedgerEvent[]>([])
   const [roster, setRoster] = useState<NeonRosterStudent[]>([])
   const [courses, setCourses] = useState<Course[]>([])
   const [enrollments, setEnrollments] = useState<Enrollment[]>([])
   const [peerSessionDates, setPeerSessionDates] = useState<NeonSnapshot['peerSessionDates']>()
   const [pending, setPending] = useState<LedgerEvent[]>([])
+  const shownBatch = useRef<ReturnType<ReturnType<typeof legacyStaffBatch>['readForRetry']>>(null)
   const [storageBlocked, setStorageBlocked] = useState(() =>
     !navigator.locks ? locksUnavailableMessage : '',
   )
@@ -251,12 +197,14 @@ export function useLedger(
   }, [])
   useEffect(() => {
     try {
-      const stored = localStorage.getItem(key)
+      const stored = legacyStaffBatch(key).readForRetry()
+      shownBatch.current = stored
       // Restore the external pending batch when this access session mounts.
       // oxlint-disable-next-line react/set-state-in-effect
-      setPending(stored === null ? [] : z.array(eventSchema).min(1).parse(JSON.parse(stored)))
+      setPending(stored?.records ?? [])
       setStorageBlocked(navigator.locks ? '' : locksUnavailableMessage)
     } catch {
+      shownBatch.current = null
       setStorageBlocked(
         'Pending storage is unavailable or a saved batch is corrupted. Keep a copy of browser storage and ask the manager for help before saving.',
       )
@@ -668,7 +616,7 @@ export function useLedger(
     let sent = false
     let denied = false
     const task = (async () => {
-      if (localStorage.getItem(key)) return false
+      if (legacyStaffBatch(key).readForRetry()) return false
       const [attendance, students] = await Promise.all([
         listPendingAttendance(neonUserId, cacheKey),
         listPendingStudent(neonUserId, cacheKey),
@@ -925,8 +873,8 @@ export function useLedger(
     }
   }, [enabled, neonUserId])
 
-  async function send(batch: LedgerEvent[], retry = false): Promise<boolean> {
-    if (locked.current || invalidSnapshot || !batch.length) return false
+  async function send(events: LedgerEvent[], retry = false): Promise<boolean> {
+    if (locked.current || invalidSnapshot || !events.length) return false
     const session = active.current
     const cacheKey = snapshotKey(neonUserId)
     const isCurrent = () => active.current === session && snapshotKey(neonUserId) === cacheKey
@@ -945,11 +893,12 @@ export function useLedger(
         )
         return false
       }
-      const saved = await withPendingLock(key, async () => {
+      const guard = legacyStaffBatch(key)
+      const saved = await guard.lock(async () => {
         if (!isCurrent()) return false
-        let existing: string | null
+        let stored
         try {
-          existing = localStorage.getItem(key)
+          stored = guard.readForRetry()
         } catch {
           const reason =
             'Could not persist the pending batch. No write was sent; restore browser storage before saving.'
@@ -962,15 +911,21 @@ export function useLedger(
             (await listPendingStudent(neonUserId, cacheKey)).length)
         )
           throw new Error('Review pending offline changes before saving online.')
-        const serialized = JSON.stringify(batch)
-        if (retry ? existing !== serialized : existing !== null) {
+        if (!isCurrent()) return false
+        if (
+          retry
+            ? !stored ||
+              stored.raw !== shownBatch.current?.raw ||
+              stored.key !== shownBatch.current.key
+            : stored !== null
+        ) {
           const reason = 'The pending batch changed in another tab. Reload before retrying.'
           setStorageBlocked(reason)
           throw new Error(reason)
         }
-        if (!retry) {
+        if (!stored) {
           try {
-            localStorage.setItem(key, serialized)
+            stored = guard.persist(events)
           } catch {
             const reason =
               'Could not persist the pending batch. No write was sent; restore browser storage before saving.'
@@ -978,13 +933,16 @@ export function useLedger(
             throw new Error(reason)
           }
         }
+        shownBatch.current = stored
+        const batch = stored.records
         setPending(batch)
         if (!neon.teacher.canWrite) throw new Error('Your account has read-only access.')
         if (confirmed.current?.focus && batch.every(({ payload }) => payload.kind === 'reversal')) {
           writeStarted = true
           await postCorrections(neonUserId, batch)
           if (!isCurrent()) return false
-          localStorage.removeItem(key)
+          guard.clear(stored)
+          shownBatch.current = null
           return true
         }
         const sinceGeneration = confirmedGeneration.current
@@ -1027,7 +985,8 @@ export function useLedger(
             })
             .catch(() => {})
         if (!isCurrent()) return false
-        localStorage.removeItem(key)
+        guard.clear(stored)
+        shownBatch.current = null
         return true
       })
       if (!saved || !isCurrent()) return false
@@ -1119,10 +1078,11 @@ export function useLedger(
     queue: () => Promise<void>,
   ) {
     await prepareForEdit(cacheKey, isCurrent)
-    await withPendingLock(key, async () => {
+    const guard = legacyStaffBatch(key)
+    await guard.lock(async () => {
       if (!isCurrent() || (!localGrant(neonUserId) && offlineAccess()?.userId !== neonUserId))
         throw new Error('Offline access has expired or been withdrawn.')
-      if (localStorage.getItem(key))
+      if (guard.readForRetry())
         throw new Error('Resolve the pending online batch before saving offline.')
       try {
         await queueWithSnapshot(cacheKey, isCurrent, queue)
@@ -1170,10 +1130,13 @@ export function useLedger(
       return
     }
     try {
-      await withPendingLock(key, () => {
-        if (localStorage.getItem(key) !== JSON.stringify(pending))
+      const guard = legacyStaffBatch(key)
+      await guard.lock(() => {
+        const batch = shownBatch.current
+        if (!batch || batch.key !== key)
           throw new Error('The pending batch changed in another tab. Reload before discarding.')
-        localStorage.removeItem(key)
+        guard.clear(batch)
+        shownBatch.current = null
         setPending([])
         setError('')
       })
@@ -1198,12 +1161,8 @@ export function useLedger(
       return false
     const changed = profileFields.filter((field) => input[field] !== input.expected[field])
     if (!changed.length) return true
-    const operation = offlineProfileOperationSchema.parse({
-      kind: 'profile-v1',
-      editTime: new Date().toISOString(),
-      id: crypto.randomUUID(),
+    const operation = prepareProfileEdit({
       studentId: input.studentId,
-      clientTime: new Date().toISOString(),
       expected: Object.fromEntries(changed.map((field) => [field, input.expected[field]])),
       changes: Object.fromEntries(changed.map((field) => [field, input[field]])),
     })

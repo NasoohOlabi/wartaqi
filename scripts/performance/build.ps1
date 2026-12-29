@@ -14,7 +14,8 @@ if (!$UseCachedRuntime) {
 
 $artifactRoot = Join-Path $repoRoot '.artifacts/performance'
 $cargoRegistry = Join-Path $env:USERPROFILE '.cargo/registry'
-if (!(Test-Path -LiteralPath $cargoRegistry)) { throw 'Run cargo fetch --locked --manifest-path rust-sync/Cargo.toml on the host first.' }
+$cargoGit = Join-Path $env:USERPROFILE '.cargo/git'
+if (!(Test-Path -LiteralPath $cargoRegistry) -or !(Test-Path -LiteralPath $cargoGit)) { throw 'Run cargo fetch --locked --manifest-path rust-sync/Cargo.toml on the host first.' }
 $stageName = 'image-' + [guid]::NewGuid().ToString('N')
 $stagePath = Join-Path $artifactRoot $stageName
 New-Item -ItemType Directory -Path $stagePath | Out-Null
@@ -28,9 +29,10 @@ $buildContainerArgs = @(
     'run', '--rm', '--network', 'none',
     '--mount', "type=bind,source=$repoRoot,target=/source",
     '--mount', "type=bind,source=$cargoRegistry,target=/usr/local/cargo/registry",
+    '--mount', "type=bind,source=$cargoGit,target=/usr/local/cargo/git",
     '--mount', 'type=volume,source=wartaq-perf-rust-target,target=/target',
     '-e', 'CARGO_TARGET_DIR=/target', '-e', "WARTAQ_STAGE=/source/.artifacts/performance/$stageName",
-    'rust:1.93-bookworm', 'sh', '-ec',
+    'rust:1.95-bookworm', 'sh', '-ec',
     'cargo build --release --locked --offline --manifest-path /source/rust-sync/Cargo.toml; cp /target/release/wartaq-workspace-relay "$WARTAQ_STAGE/wartaq-web"'
 )
 docker @buildContainerArgs
@@ -38,7 +40,7 @@ if ($LASTEXITCODE) { throw 'The offline Rust release build failed.' }
 
 Copy-Item -LiteralPath 'scripts/package-web-runtime.sh' -Destination $stagePath
 @'
-FROM rust:1.93-bookworm AS package
+FROM rust:1.95-bookworm AS package
 COPY --chmod=755 wartaq-web /tmp/wartaq-web
 COPY package-web-runtime.sh /tmp/package-web-runtime.sh
 RUN sh /tmp/package-web-runtime.sh /tmp/wartaq-web /runtime

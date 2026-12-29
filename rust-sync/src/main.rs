@@ -60,179 +60,113 @@ use axum::{
     Router,
     body::Body,
     extract::Request,
-    http::{Extensions, HeaderMap, StatusCode, Version, header},
+    http::{StatusCode, header},
     middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::{any, get},
 };
-use futures_util::future::poll_fn;
-use serde::Deserialize;
-use socketioxide::{
-    SocketIo,
-    extract::{SocketRef, TryData},
-    handler::ConnectHandler,
+use futures_util::StreamExt;
+use sanad_core::{
+    database,
+    http::CompressibleJson,
+    notifications::PostgresListener,
+    runtime::{Backoff, shutdown_signal},
+    transport::{self, SocketAuth, SocketGrant, SocketPolicy},
 };
-use tokio_postgres::{AsyncMessage, NoTls};
+use socketioxide::SocketIo;
 use tower::ServiceExt;
-use tower_http::compression::{
-    CompressionLayer, CompressionLevel,
-    predicate::{Predicate, SizeAbove},
-};
 
-#[derive(Clone)]
-struct PrivateProjection;
-
-async fn mark_private_projection(req: Request, next: Next) -> Response {
+async fn mark_json_projection(req: Request, next: Next) -> Response {
     let projection = req.method() == axum::http::Method::GET
         && matches!(
             req.uri().path(),
             "/api/notebook" | "/api/admin" | "/api/student/attendance"
         );
     let mut response = next.run(req).await;
-    if projection && response.status() == StatusCode::OK {
-        response.extensions_mut().insert(PrivateProjection);
+    if projection {
+        response.extensions_mut().insert(CompressibleJson);
     }
     response
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-struct Auth {
-    user_id: String,
+fn compress_json(app: Router) -> Router {
+    sanad_core::http::compress_json(app.layer(middleware::from_fn(mark_json_projection)))
 }
 
-async fn gate(
-    req: Request,
-    next: Next,
-    origin: String,
-    mut shutdown: tokio::sync::watch::Receiver<()>,
-) -> Response {
-    if req.uri().path().starts_with("/socket.io") && req.uri().path() != "/socket.io/" {
-        return StatusCode::NOT_FOUND.into_response();
+fn workspace_listener(
+    database_url: &str,
+    serverless: bool,
+) -> Result<PostgresListener, Box<dyn std::error::Error>> {
+    let mut config: tokio_postgres::Config = database_url.parse()?;
+    if config.get_application_name().is_none() {
+        config.application_name("wartaq-rust-workspace-listener");
     }
-    if req.uri().path() == "/socket.io/" {
-        let h = req.headers();
-        if h.get(header::ORIGIN)
-            .is_some_and(|v| !v.is_empty() && v.as_bytes() != origin.as_bytes())
-            || h.get("sec-fetch-site")
-                .is_some_and(|v| !v.is_empty() && v.as_bytes() != b"same-origin")
-        {
-            return (StatusCode::FORBIDDEN, "Forbidden").into_response();
-        }
-        if !h.contains_key(header::COOKIE) {
-            return (
-                StatusCode::FORBIDDEN,
-                axum::Json(serde_json::json!({"code": 4, "message": {}})),
-            )
-                .into_response();
-        }
-        if req.method() == axum::http::Method::GET {
-            // A pending Engine.IO poll can outlive its disconnected Socket.IO namespace.
-            return tokio::select! {
-                response = next.run(req) => response,
-                _ = shutdown.changed() => StatusCode::SERVICE_UNAVAILABLE.into_response(),
-            };
-        }
+    if serverless {
+        config.keepalives(false);
     }
-    next.run(req).await
+    Ok(PostgresListener::new(
+        config,
+        &[
+            "wartaq_workspace_changed",
+            "wartaq_course_message",
+            "wartaq_direct_message",
+        ],
+    )?)
 }
 
 async fn listen(
-    database_url: &str,
+    listener: &PostgresListener,
     io: &SocketIo,
     hints: &messages::Hints,
-    serverless: bool,
     push: Option<&message_push::Push>,
 ) {
-    let mut delay = 250;
+    let mut delay = Backoff::default();
     loop {
-        let result = async {
-            let mut config: tokio_postgres::Config = database_url.parse()?;
-            let url = url::Url::parse(database_url)?;
-            if !url.query_pairs().any(|(key, _)| key == "application_name") {
-                config.application_name("wartaq-rust-workspace-listener");
-            }
-            if serverless {
-                config.keepalives(false);
-            }
-            let (client, mut connection) =
-                tokio::time::timeout(Duration::from_secs(10), config.connect(NoTls)).await??;
-            let startup = async {
-                let query = client.batch_execute(
-                    "LISTEN wartaq_workspace_changed; LISTEN wartaq_course_message; LISTEN wartaq_direct_message",
-                );
-                tokio::pin!(query);
-                loop {
-                    tokio::select! {
-                        result = &mut query => break result.map_err(|_| "LISTEN failed"),
-                        message = poll_fn(|cx| connection.poll_message(cx)) => {
-                            if !matches!(message, Some(Ok(_))) { break Err("listener disconnected"); }
-                        }
-                    }
-                }
-            };
-            tokio::time::timeout(Duration::from_secs(10), startup).await??;
-            delay = 250;
+        if let Ok(mut notifications) = listener.subscribe_no_tls().await {
+            delay.reset();
+            // Repair all streams after LISTEN, including notifications lost while offline.
             let _ = io.emit("workspace:changed", &[(); 0]).await;
             let _ = hints.send(None);
             if let Some(push) = push {
                 push.wake();
             }
-            while let Some(message) = poll_fn(|cx| connection.poll_message(cx)).await {
-                match message {
-                    Ok(AsyncMessage::Notification(n)) if n.channel() == "wartaq_workspace_changed" => {
-                        if n.payload() == "ledger" {
-                            let _ = io.emit("workspace:changed", &"ledger").await;
-                        } else {
-                            let _ = hints.send(None);
-                            let _ = io.emit("workspace:changed", &[(); 0]).await;
-                        }
+            while let Some(Ok(notice)) = notifications.next().await {
+                match notice.channel() {
+                    "wartaq_workspace_changed" if notice.payload() == "ledger" => {
+                        let _ = io.emit("workspace:changed", &"ledger").await;
                     }
-                    Ok(AsyncMessage::Notification(n)) if n.channel() == "wartaq_course_message" => {
-                        if let Some(room) = messages::Room::from_notification(n.payload()) {
+                    "wartaq_workspace_changed" => {
+                        let _ = hints.send(None);
+                        let _ = io.emit("workspace:changed", &[(); 0]).await;
+                    }
+                    "wartaq_course_message" => {
+                        if let Some(room) = messages::Room::from_notification(notice.payload()) {
                             let _ = hints.send(Some(messages::RoomChange::Course(room)));
                             if let Some(push) = push {
                                 push.wake();
                             }
                         }
                     }
-                    Ok(AsyncMessage::Notification(n)) if n.channel() == "wartaq_direct_message" => {
-                        if let Some(pair) = messages::RoomChange::direct_notification(n.payload()) {
+                    "wartaq_direct_message" => {
+                        if let Some(pair) =
+                            messages::RoomChange::direct_notification(notice.payload())
+                        {
                             let recipients = pair.subjects().map(message_account_room);
                             let _ = hints.send(Some(messages::RoomChange::Direct(pair)));
                             let _ = io.to(recipients).emit("workspace:changed", &[(); 0]).await;
                         }
                     }
-                    Ok(_) => {},
-                    Err(_) => break,
+                    _ => {}
                 }
             }
-            Ok::<(), Box<dyn std::error::Error + Send + Sync>>(())
         }
-        .await;
-        let _ = result;
         eprintln!("Workspace notification listener disconnected");
-        tokio::time::sleep(Duration::from_millis(delay)).await;
-        delay = (delay * 2).min(10_000);
+        tokio::time::sleep(delay.next_delay()).await;
     }
 }
 
 fn message_account_room(subject: &str) -> String {
     format!("direct-messages:{subject}")
-}
-
-async fn shutdown_signal() {
-    #[cfg(unix)]
-    {
-        let mut terminate =
-            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
-                .expect("signal handler");
-        tokio::select! { _ = tokio::signal::ctrl_c() => {}, _ = terminate.recv() => {} }
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = tokio::signal::ctrl_c().await;
-    }
 }
 
 #[tokio::main]
@@ -261,7 +195,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         wartaq_agent::Agent::without_model()
     });
     let (hints, _) = tokio::sync::broadcast::channel(256);
-    let (stop_polls, shutdown) = tokio::sync::watch::channel(());
+    let (stop_streams, stream_shutdown) = tokio::sync::watch::channel(());
     let push = message_push::Push::from_env(serverless)?;
     let push_task = push
         .clone()
@@ -272,7 +206,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         secret.clone(),
         origin.starts_with("https://"),
         hints.clone(),
-        shutdown.clone(),
+        stream_shutdown,
         push.clone(),
     );
     let asset_root = env::var_os("ASSET_DIR")
@@ -302,32 +236,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         assistant,
         assistant_build,
     );
-    let (socket_service, io) = SocketIo::builder().max_payload(4096).build_svc();
-    io.ns(
-        "/",
-        (move |socket: SocketRef| async move {
-            if let Some(version) = asset_version {
-                let _ = socket.emit("app:version", version.as_ref());
-            }
-        })
-        .with(move |socket: SocketRef, TryData(auth): TryData<Auth>| {
-            let api = api.clone();
-            async move {
-                let auth = auth.map_err(|_| "Unauthorized")?;
-                if !(1..=128).contains(&auth.user_id.encode_utf16().count()) {
-                    return Err("Unauthorized");
-                }
-                if !api
-                    .authorize_socket(&socket.req_parts().headers, &auth.user_id)
-                    .await
-                {
-                    return Err("Unauthorized");
-                }
-                socket.join(message_account_room(&auth.user_id));
-                Ok(())
-            }
-        }),
-    );
+    let (stop_polls, shutdown) = tokio::sync::watch::channel(false);
     let listener = tokio::net::TcpListener::bind(("0.0.0.0", port)).await?;
     let address = listener.local_addr()?;
     let mut background = tokio::task::JoinSet::new();
@@ -351,33 +260,31 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         } else {
             Duration::from_secs(120)
         };
-        background.spawn(production_db::maintain_pool(pool.clone(), idle, production));
-    }
-    let activity = if serverless {
-        let (activity, requests) = tokio::sync::watch::channel(None);
-        background.spawn(serverless::listen_on_demand(
-            database_url,
-            io.clone(),
-            hints,
-            requests.clone(),
-            push.clone(),
+        background.spawn(database::maintain_pool(
+            pool.clone(),
+            idle,
+            Duration::from_secs(15),
+            production,
+            shutdown.clone(),
         ));
+    }
+    let notifications = workspace_listener(&database_url, serverless)?;
+    let (activity, requests) = serverless
+        .then(|| tokio::sync::watch::channel(None))
+        .unzip();
+    if let Some(requests) = &requests {
         background.spawn(serverless::maintain_on_request(
             pool.clone(),
             production,
-            requests,
-            push,
+            requests.clone(),
+            push.clone(),
         ));
-        Some(activity)
     } else {
-        let io = io.clone();
-        background.spawn(async move { listen(&database_url, &io, &hints, false, None).await });
         background.spawn(assistant::expire(pool.clone()));
         if production {
             background.spawn(production_db::maintain(pool.clone()));
         }
-        None
-    };
+    }
     let mut app = Router::new()
         .merge(routes)
         .merge(message_routes)
@@ -506,19 +413,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             result
         }
     }));
-    app = app
-        .layer(middleware::from_fn(mark_private_projection))
-        .layer(
-            CompressionLayer::new()
-                .quality(CompressionLevel::Fastest)
-                .compress_when(SizeAbove::new(1024).and(
-                    |_: StatusCode, _: Version, _: &HeaderMap, extensions: &Extensions| {
-                        extensions.get::<PrivateProjection>().is_some()
-                    },
-                )),
-        );
-    let mut app = app.route_service("/socket.io/", socket_service);
-    if let Some(activity) = activity {
+    app = compress_json(app);
+    if let Some(activity) = activity.clone() {
         app = app.layer(middleware::from_fn(move |req, next: Next| {
             activity.send_replace(Some(tokio::time::Instant::now()));
             next.run(req)
@@ -539,20 +435,60 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }));
     }
-    let app = app.layer(middleware::from_fn(move |req, next| {
-        gate(req, next, origin.clone(), shutdown.clone())
-    }));
+    let (app, io) = transport::attach(
+        app,
+        SocketPolicy::BrowserOnly,
+        &origin,
+        asset_version,
+        shutdown,
+        move |auth, headers| {
+            let api = api.clone();
+            let activity = activity.clone();
+            async move {
+                let SocketAuth::Browser { user_id } = auth else {
+                    return None;
+                };
+                if !api.authorize_socket(&headers, &user_id).await {
+                    return None;
+                }
+                // Socket traffic bypasses HTTP activity tracking. Wake the listener
+                // only after the account has been verified.
+                if let Some(activity) = activity {
+                    activity.send_replace(Some(tokio::time::Instant::now()));
+                }
+                Some(SocketGrant {
+                    rooms: vec![message_account_room(&user_id)],
+                    ..Default::default()
+                })
+            }
+        },
+    )?;
+    let relay = io.clone();
+    if let Some(requests) = requests {
+        background.spawn(serverless::listen_on_demand(
+            notifications,
+            relay,
+            hints,
+            requests,
+            push,
+        ));
+    } else {
+        background.spawn(async move { listen(&notifications, &relay, &hints, None).await });
+    }
     println!("Listening on http://127.0.0.1:{}", address.port());
     axum::serve(listener, app)
         .with_graceful_shutdown(async move {
-            shutdown_signal().await;
+            shutdown_signal()
+                .await
+                .expect("install shutdown signal handler");
             background.abort_all();
             if let Some(task) = push_task {
                 task.abort();
             }
             // Let pending polls consume their Engine.IO close packets before canceling them.
             let _ = tokio::time::timeout(Duration::from_secs(2), io.close()).await;
-            drop(stop_polls);
+            stop_polls.send_replace(true);
+            drop(stop_streams);
         })
         .await?;
     Ok(())

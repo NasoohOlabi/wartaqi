@@ -1,3 +1,4 @@
+import { appendUnconfirmed } from '@nasooholabi/sanad-core/projection'
 import {
   neonSnapshotSchema,
   type NeonRosterStudent,
@@ -30,10 +31,9 @@ export function overlayNotebook(
   students: PendingStudent[],
 ): NeonSnapshot {
   const rosterIds = new Set(confirmed.students.map((student) => student.studentId))
-  const enrollmentIds = new Set(confirmed.enrollments.map(({ id }) => id))
-  const eventIds = new Set(confirmed.events.map(({ id }) => id))
-  const eligible = (event: { id: string; payload: { studentId?: string } }) =>
-    !eventIds.has(event.id) && !!event.payload.studentId && rosterIds.has(event.payload.studentId)
+  const enrollments = new Map(confirmed.enrollments.map(({ id, studentId }) => [id, studentId]))
+  const eligible = (event: { payload: { studentId?: string } }) =>
+    !!event.payload.studentId && rosterIds.has(event.payload.studentId)
   const profiles = new Map<string, Partial<EditableProfile>>()
   for (const { operation } of students) {
     if (operation.kind === 'note') continue
@@ -41,6 +41,19 @@ export function overlayNotebook(
       operation.kind === 'contact' ? { whatsapp: operation.whatsapp } : operation.changes
     profiles.set(operation.studentId, { ...profiles.get(operation.studentId), ...patch })
   }
+  const provisional = [
+    ...attendance.flatMap(({ event }) =>
+      eligible(event) && enrollments.get(event.payload.enrollmentId) === event.payload.studentId
+        ? [event]
+        : [],
+    ),
+    ...students.flatMap(({ operation }) =>
+      operation.kind === 'note' && eligible(operation.event) ? [operation.event] : [],
+    ),
+  ]
+  const events = provisional.length
+    ? [...appendUnconfirmed(confirmed.events, provisional, (event) => event.id)]
+    : confirmed.events
   return {
     ...confirmed,
     students: profiles.size
@@ -49,15 +62,7 @@ export function overlayNotebook(
           return patch ? applyStudentProfile(student, patch) : student
         })
       : confirmed.students,
-    events: [
-      ...confirmed.events,
-      ...attendance.flatMap(({ event }) =>
-        eligible(event) && enrollmentIds.has(event.payload.enrollmentId) ? [event] : [],
-      ),
-      ...students.flatMap(({ operation }) =>
-        operation.kind === 'note' && eligible(operation.event) ? [operation.event] : [],
-      ),
-    ],
+    events,
   }
 }
 

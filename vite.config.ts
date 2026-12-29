@@ -1,11 +1,11 @@
 import { createHash } from 'node:crypto'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { defineConfig, type Plugin } from 'vite'
+import { fileURLToPath } from 'node:url'
+import { build, defineConfig, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import { appViewQueryKeys } from './src/appViewQueryKeys.ts'
-import { pushWorker } from './src/messaging/pushWorker.ts'
 
 const legacyIcons = new Set([
   'favicon.ico',
@@ -32,7 +32,7 @@ function pwa(): Plugin {
     name: 'pwa-service-worker',
     enforce: 'post',
     apply: 'build',
-    generateBundle(_options, bundle) {
+    async generateBundle(_options, bundle) {
       const files = publicAssets('public').sort()
       const hash = createHash('sha256')
       for (const file of files) hash.update(file).update(readFileSync(join('public', file)))
@@ -41,20 +41,41 @@ function pwa(): Plugin {
         files.push(name)
         hash.update(name).update(output.type === 'chunk' ? output.code : output.source)
       }
-      const versionPlaceholder = '"__WARTAQ_ASSET_VERSION__"'
-      const worker = `
+      const bundledWorker = await build({
+        configFile: false,
+        envDir: false,
+        publicDir: false,
+        logLevel: 'warn',
+        build: {
+          write: false,
+          minify: false,
+          lib: {
+            entry: fileURLToPath(new URL('./src/serviceWorker.js', import.meta.url)),
+            name: 'wartaqPublicShell',
+            formats: ['iife'],
+          },
+        },
+      })
+      const outputs = Array.isArray(bundledWorker) ? bundledWorker : [bundledWorker]
+      const output = outputs.flatMap((result) => ('output' in result ? result.output : []))
+      const [entry] = output
+      if (
+        output.length !== 1 ||
+        entry?.type !== 'chunk' ||
+        entry.imports.length ||
+        entry.dynamicImports.length
+      ) {
+        this.error('The service worker must bundle into one self-contained script')
+      }
+      const worker = (version: string) => `
 const scope = new URL(self.registration.scope)
 const prefix = 'wartaq-' + encodeURIComponent(scope.pathname) + '-'
-const cacheName = prefix + ${versionPlaceholder}
+const cacheName = prefix + ${JSON.stringify(version)}
 const urls = ${JSON.stringify(files)}.map((file) => new URL(file, scope).href)
-const index = new URL('index.html', scope).href
-const maskableIconAlias = new URL('pwa-maskable-512.png', scope).href
-const sharedIcon = new URL('pwa-512.png', scope).href
-const appNavigationKeys = new Set(${JSON.stringify(appViewQueryKeys)})
-${readFileSync(new URL('./src/serviceWorker.js', import.meta.url), 'utf8')}
-${pushWorker}
+${entry.code}
+wartaqPublicShell.attachPublicShell(scope, cacheName, urls, ${JSON.stringify(appViewQueryKeys)})
 `
-      const version = hash.update(worker).digest('hex').slice(0, 16)
+      const version = hash.update(worker('')).digest('hex').slice(0, 16)
       const shell = bundle['index.html']
       if (shell?.type !== 'asset' || typeof shell.source !== 'string') {
         this.error('Missing built HTML shell for the service worker')
@@ -67,7 +88,7 @@ ${pushWorker}
       this.emitFile({
         type: 'asset',
         fileName: 'sw.js',
-        source: worker.replace(versionPlaceholder, JSON.stringify(version)),
+        source: worker(version),
       })
     },
   }

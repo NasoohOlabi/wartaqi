@@ -12,6 +12,7 @@ use axum::{
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use ring::digest::{SHA256, digest};
+use sanad_core::http::{encoding_quality, if_none_match};
 
 fn decoded_path(path: &str) -> Option<String> {
     let bytes = path.as_bytes();
@@ -59,45 +60,6 @@ fn content_type(path: &Path) -> &'static str {
         "ttf" => "font/ttf",
         "otf" => "font/otf",
         _ => "application/octet-stream",
-    }
-}
-
-// Explicit coding preferences override the wildcard; invalid quality values are ignored.
-fn encoding_quality(headers: &HeaderMap, coding: &str) -> f32 {
-    let mut explicit = None;
-    let mut wildcard = None;
-    for item in headers
-        .get_all(header::ACCEPT_ENCODING)
-        .iter()
-        .filter_map(|v| v.to_str().ok())
-        .flat_map(|v| v.split(','))
-    {
-        let mut parts = item.trim().split(';');
-        let name = parts.next().unwrap_or("").trim();
-        let mut quality = Some(1.0_f32);
-        for parameter in parts {
-            let Some((key, value)) = parameter.trim().split_once('=') else {
-                quality = None;
-                break;
-            };
-            if key.trim().eq_ignore_ascii_case("q") {
-                quality = value
-                    .trim()
-                    .parse::<f32>()
-                    .ok()
-                    .filter(|q| q.is_finite() && (0.0..=1.0).contains(q));
-            }
-        }
-        if name.eq_ignore_ascii_case(coding) {
-            explicit = Some(quality.unwrap_or(0.0));
-        } else if name == "*" {
-            wildcard = Some(quality.unwrap_or(0.0));
-        }
-    }
-    if coding == "identity" {
-        explicit.unwrap_or(if wildcard == Some(0.0) { 0.0 } else { 1.0 })
-    } else {
-        explicit.or(wildcard).unwrap_or(0.0)
     }
 }
 
@@ -194,13 +156,7 @@ pub(crate) fn serve(root: &Path, method: &Method, path: &str, headers: &HeaderMa
         // The same content can be served with different content encodings.
         let fingerprint = URL_SAFE_NO_PAD.encode(digest(&SHA256, bytes).as_ref());
         let tag = format!("W/\"{fingerprint}\"");
-        let unchanged = headers
-            .get_all(header::IF_NONE_MATCH)
-            .iter()
-            .filter_map(|value| value.to_str().ok())
-            .flat_map(|value| value.split(','))
-            .map(str::trim)
-            .any(|value| value == "*" || value.strip_prefix("W/").unwrap_or(value) == &tag[2..]);
+        let unchanged = if_none_match(headers, &tag);
         let response = response.header(header::ETAG, tag);
         if unchanged {
             return response
@@ -260,15 +216,7 @@ fn read_file(root: &Path, relative: &str, metadata_only: bool) -> Option<(PathBu
     Some((file, content))
 }
 
-pub(crate) fn build_version(root: &Path) -> Option<String> {
-    let version = std::fs::read_to_string(safe_file(root, "asset-version.txt")?).ok()?;
-    let version = version.trim();
-    (version.len() == 16
-        && version
-            .bytes()
-            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f')))
-    .then(|| version.to_owned())
-}
+pub(crate) use sanad_core::assets::build_version;
 
 #[cfg(test)]
 mod tests {
@@ -394,6 +342,11 @@ mod tests {
         let root = std::env::temp_dir().join(format!("wartaq-assets-{}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
         std::fs::write(root.join("index.html"), "hello").unwrap();
+        let version_file = root.join("asset-version.txt");
+        std::fs::write(&version_file, " 0123456789abcdef\n").unwrap();
+        assert_eq!(build_version(&root).as_deref(), Some("0123456789abcdef"));
+        std::fs::write(&version_file, "0123456789Abcdef").unwrap();
+        assert_eq!(build_version(&root), None);
         let mut headers = HeaderMap::new();
         let response = serve(&root, &Method::HEAD, "/", &headers);
         assert_eq!(response.status(), StatusCode::OK);
@@ -410,6 +363,28 @@ mod tests {
         );
         let cached = serve(&root, &Method::GET, "/", &headers);
         assert_eq!(cached.status(), StatusCode::NOT_MODIFIED);
+        let tag = headers.remove(header::IF_NONE_MATCH).unwrap();
+        headers.insert(
+            header::IF_NONE_MATCH,
+            r#"W/"unrelated,*,opaque-tag""#.parse().unwrap(),
+        );
+        assert_eq!(
+            serve(&root, &Method::GET, "/", &headers).status(),
+            StatusCode::OK
+        );
+        headers.append(
+            header::IF_NONE_MATCH,
+            tag.to_str()
+                .unwrap()
+                .trim_start_matches("W/")
+                .parse()
+                .unwrap(),
+        );
+        let cached = serve(&root, &Method::GET, "/", &headers);
+        assert_eq!(cached.status(), StatusCode::NOT_MODIFIED);
+        assert_eq!(cached.headers()[header::ETAG], tag);
+        assert_eq!(cached.headers()[header::CACHE_CONTROL], "no-cache");
+        assert_eq!(cached.headers()[header::VARY], "accept-encoding");
         std::fs::write(root.join("index.html"), "new").unwrap();
         assert_eq!(
             serve(&root, &Method::GET, "/", &headers).status(),

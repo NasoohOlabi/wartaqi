@@ -1,4 +1,5 @@
 use super::*;
+use sanad_core::messaging::whatsapp::{Submission, submission};
 
 pub(super) async fn run(pool: Pool, cfg: Config) {
     let Ok(http) = reqwest::Client::builder()
@@ -105,20 +106,25 @@ pub(super) async fn dispatch(
         .send()
         .await
         .map_err(|_| Problem::Unavailable)?;
-    if response.status().is_client_error() {
-        client
-            .execute(
-                "UPDATE wa_managed SET state='failed' WHERE id=$1::text::uuid",
-                &[&id],
-            )
-            .await?;
-        return Err(Problem::Unavailable);
-    }
-    if !response.status().is_success() {
-        return Err(Problem::Unavailable);
-    }
-    let answer: Value = response.json().await.map_err(|_| Problem::Unavailable)?;
-    let provider = provider_id(&answer["messages"][0]["id"]).ok_or(Problem::Unavailable)?;
+    let status = response.status();
+    let answer = if status.is_success() {
+        response.json().await.map_err(|_| Problem::Unavailable)?
+    } else {
+        Value::Null
+    };
+    let provider = match submission(Some(status.as_u16()), &answer) {
+        Submission::Submitted(id) => id,
+        Submission::Failed => {
+            client
+                .execute(
+                    "UPDATE wa_managed SET state='failed' WHERE id=$1::text::uuid",
+                    &[&id],
+                )
+                .await?;
+            return Err(Problem::Unavailable);
+        }
+        Submission::Unknown => return Err(Problem::Unavailable),
+    };
     client
         .execute(
             "UPDATE wa_managed SET state='submitted',provider_id=$2 WHERE id=$1::text::uuid",

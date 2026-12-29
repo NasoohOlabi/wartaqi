@@ -1,6 +1,12 @@
+import {
+  audience as reviewAudience,
+  findPeople as findOutreachPeople,
+  prepareHandoff,
+  taskList as latestTasks,
+  whatsappInvite,
+} from '@nasooholabi/sanad-core/messaging'
 import { z } from 'zod'
 import { matchesText } from '../../shared/studentSearch'
-import { internationalPhone } from '../phoneFormat'
 
 export const purposes = ['general', 'absence', 'announcement', 'invite'] as const
 const contact = z.object({
@@ -54,10 +60,7 @@ export const outreach = z.object({
   ),
 })
 export const receipt = z.object({
-  link: z
-    .string()
-    .regex(/^https:\/\/chat\.whatsapp\.com\/[\w-]{10,64}$/)
-    .nullish(),
+  link: z.string().refine(whatsappInvite).nullish(),
   replayed: z.boolean().optional(),
 })
 export type Board = z.infer<typeof outreach>
@@ -65,46 +68,39 @@ export type Contact = z.infer<typeof contact>
 export type Person = z.infer<typeof person>
 export type Action = Board['activity'][number]
 export type Purpose = (typeof purposes)[number]
+export type OutreachReceipt = z.infer<typeof receipt>
+
+type HandoffOptions = Omit<Parameters<typeof prepareHandoff>[0], 'confirm' | 'purpose'> & {
+  purpose: Purpose
+  invitation?: { group: string; generation: number }
+}
+
+export async function prepareRecipientHandoff(
+  { invitation, ...options }: HandoffOptions,
+  confirm: (fields: Record<string, unknown>) => Promise<OutreachReceipt | undefined>,
+) {
+  if (options.purpose === 'invite' && !invitation) return
+  return prepareHandoff({
+    ...options,
+    confirm: (contact) =>
+      confirm(options.purpose === 'invite' ? { ...contact, ...invitation } : contact),
+  })
+}
+
 export function taskList(history: Action[]) {
-  const tasks = new Map<string, Action>()
-  for (const a of history) {
-    const key = a.student + ':' + a.topic
-    if (a.topic !== 'permission' && !tasks.has(key)) tasks.set(key, a)
-  }
-  return [...tasks.values()].sort((a, b) =>
-    (a.due ?? a.at.slice(0, 10)).localeCompare(b.due ?? b.at.slice(0, 10)),
-  )
+  return latestTasks(
+    history.map((action) => ({
+      recipientId: action.student,
+      topic: action.topic,
+      at: action.at,
+      due: action.due,
+      action,
+    })),
+  ).map(({ action }) => action)
 }
 export function findPeople(people: Person[], q: string) {
-  const digits =
-    internationalPhone(q) ??
-    q
-      .trim()
-      .replace(/[ ()-]/g, '')
-      .replace(/[٠-٩۰-۹]/g, (c) => String(c.charCodeAt(0) % 16))
-  return people.filter(
-    (p) =>
-      !q.trim() ||
-      (/^[+0-9]+$/.test(digits)
-        ? p.contacts.some((c) => c.phone.includes(digits.replace(/^09/, '+9639')))
-        : matchesText(p.name, q)),
-  )
+  return findOutreachPeople(people, q, '+9639', matchesText)
 }
 export function audience(people: Person[], group: string) {
-  const used = new Set<string>()
-  const ready: Person[] = [],
-    review: Person[] = [],
-    duplicates: Person[] = []
-  for (const p of people) {
-    if (group !== 'all' && p.groupId !== group) continue
-    const choices = p.contacts.filter((c) => !c.blocked && c.purposes.includes('announcement'))
-    const c = choices[0]
-    if (!c || choices.length !== 1) review.push(p)
-    else if (used.has(c.phone)) duplicates.push(p)
-    else {
-      used.add(c.phone)
-      ready.push(p)
-    }
-  }
-  return { ready, review, duplicates }
+  return reviewAudience(people, group, 'announcement')
 }

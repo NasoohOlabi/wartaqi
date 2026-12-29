@@ -1,4 +1,7 @@
+import { messagePageSize } from '@nasooholabi/sanad-core/messaging'
 import { z } from 'zod'
+
+export { maximumMessageLength } from '@nasooholabi/sanad-core/messaging'
 
 export const messageGroupSchema = z.union([
   z.literal('announcements'),
@@ -6,8 +9,6 @@ export const messageGroupSchema = z.union([
   z.uuid(),
 ])
 export const messagePeerSchema = z.uuid()
-
-export const maximumMessageLength = 2000
 
 const pollChoiceSchema = z.int().min(0).max(11)
 export const pollDraftSchema = z.object({
@@ -80,11 +81,11 @@ export const directContactsSchema = z.object({
 export const directConversationSchema = z.object({ room: directRoomSchema })
 export const directTargetSchema = z.object({ room: directRoomSchema.nullable() })
 export const historySchema = z.object({
-  messages: z.array(messageSchema).max(50),
+  messages: z.array(messageSchema).max(messagePageSize),
   hasMore: z.boolean(),
   pollUpdates: z
     .array(z.object({ id: z.uuid(), poll: pollSchema }))
-    .max(50)
+    .max(messagePageSize)
     .optional(),
 })
 export const sentMessageSchema = z.object({ message: messageSchema })

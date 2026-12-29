@@ -1,5 +1,6 @@
 use super::{
-    App, Auth, Cursor, PAGE_SIZE, Problem, RoomChange, input, message, reply, wait_for_room,
+    App, Auth, Cursor, PAGE_SIZE, Problem, RoomChange, cursor_query, input, message, reply,
+    wait_for_room,
 };
 use crate::{access, ledger};
 use axum::{
@@ -9,6 +10,7 @@ use axum::{
     response::Response,
     routing::{get, post},
 };
+use sanad_core::messaging::{DirectSend, message_body, message_id};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio_postgres::{IsolationLevel, Row, Transaction};
@@ -83,7 +85,7 @@ fn uuid(value: String) -> Result<String, Problem> {
     if !ledger::valid_uuid(&value) {
         return Err(Problem::Invalid);
     }
-    Ok(value.to_ascii_lowercase())
+    message_id(&value).map_err(Problem::from)
 }
 
 async fn snapshot(
@@ -101,7 +103,7 @@ async fn grant(auth: &Auth, tx: &Transaction<'_>) -> Result<access::Grant, Probl
     auth.check_session(tx).await?;
     let grant = auth.account_grant(tx).await?;
     if (grant.temporary_password() && (grant.is_admin() || grant.is_student()))
-        || (!grant.is_student() && !(grant.can_read() && grant.can_write()))
+        || !(grant.is_student() || (grant.can_read() && grant.can_write()))
     {
         return Err(Problem::Forbidden);
     }
@@ -268,7 +270,7 @@ async fn read_page(
     let pair = require_peer(&tx, auth, peer_id, !grant.is_student())
         .await?
         .pair;
-    let (boundary, sort, sequence) = cursor.query();
+    let (boundary, sort, sequence) = cursor_query(cursor);
     let [first, second] = pair.subjects();
     let query = format!(
         "SELECT {MESSAGE_COLUMNS}, {CURRENT_SENDER_NAME} FROM public.direct_messages
@@ -282,18 +284,15 @@ async fn read_page(
         )
         .await?;
     tx.commit().await?;
-    let mut messages: Vec<_> = rows
-        .iter()
-        .take(PAGE_SIZE)
-        .map(|row| message(row, &auth.subject))
-        .collect();
-    if !matches!(cursor, Cursor::After(_)) {
-        messages.reverse();
-    }
+    let page = cursor.page(rows.iter());
     Ok(DirectPage {
         pair,
-        messages,
-        has_more: rows.len() > PAGE_SIZE,
+        messages: page
+            .messages
+            .into_iter()
+            .map(|row| message(row, &auth.subject))
+            .collect(),
+        has_more: page.has_more,
     })
 }
 
@@ -320,24 +319,13 @@ async fn history(
     ))
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct SendMessage {
-    peer_id: String,
-    id: String,
-    body: String,
-}
-
 async fn send(State(app): State<App>, request: Request) -> Result<Response, Problem> {
     let (parts, body) = request.into_parts();
     let auth = Auth::from_headers(&app, &parts.headers, true)?;
-    let request: SendMessage = input(body).await?;
+    let request: DirectSend = input(body).await?;
     let peer_id = uuid(request.peer_id)?;
     let id = uuid(request.id)?;
-    let body = ledger::js_trim(&request.body);
-    if !(1..=2000).contains(&body.chars().count()) || body.contains('\0') {
-        return Err(Problem::Invalid);
-    }
+    let body = message_body(&request.body, false)?;
     let mut client = app.pool.get().await?;
     let tx = client.transaction().await?;
     auth.check_session(&tx).await?;
@@ -389,4 +377,14 @@ async fn send(State(app): State<App>, request: Request) -> Result<Response, Prob
     };
     tx.commit().await?;
     Ok(reply(json!({ "message": message(&row, &auth.subject) })))
+}
+
+#[cfg(test)]
+#[test]
+fn direct_notification_keeps_database_participant_order() {
+    let staff = "f0000000-0000-4000-8000-000000000001";
+    let student = "10000000-0000-4000-8000-000000000001";
+    let pair = Pair::from_notification(&format!("{staff}:{student}")).unwrap();
+    assert_eq!(pair.subjects(), [staff, student]);
+    assert!(Pair::from_notification(&format!("{staff}:{staff}")).is_none());
 }

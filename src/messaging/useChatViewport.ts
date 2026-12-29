@@ -1,3 +1,4 @@
+import { chatViewport } from '@nasooholabi/sanad-core/messaging'
 import { useLayoutEffect, type RefObject } from 'react'
 
 export function watchChatViewport(
@@ -15,18 +16,14 @@ export function watchChatViewport(
   }
 
   function resize() {
-    if (
-      !viewport ||
-      !enabled() ||
-      viewport.scale !== 1 ||
-      window.innerHeight - viewport.height <= 100
-    ) {
+    const size = enabled() ? chatViewport(window.innerHeight, viewport) : undefined
+    if (!size) {
       clear()
       return
     }
     element.setAttribute('data-chat-keyboard', '')
-    surface.style.setProperty('--chat-viewport-height', `${viewport.height}px`)
-    surface.style.setProperty('--chat-viewport-top', `${viewport.offsetTop}px`)
+    surface.style.setProperty('--chat-viewport-height', size.height)
+    surface.style.setProperty('--chat-viewport-top', size.top)
   }
 
   resize()

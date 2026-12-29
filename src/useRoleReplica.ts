@@ -6,9 +6,11 @@ import {
   useEffect,
   useRef,
   useState,
+  useSyncExternalStore,
   type ReactNode,
 } from 'react'
 import { createProjectionReader, NeonRequestError } from './neon'
+import { subscribeOfflineAccess } from './offlineAccess'
 import {
   adminBoardReplica,
   parseRoleProjection,
@@ -32,9 +34,15 @@ export function useRoleReplica<T>(
   accountId?: string,
   enabled = true,
 ) {
-  const generation = replicaScope(definition, userId)?.generation
+  const getGeneration = useCallback(
+    () => replicaScope(definition, userId)?.generation,
+    [definition, userId],
+  )
+  const generation = useSyncExternalStore(subscribeOfflineAccess, getGeneration)
   const [snapshot, setSnapshot] = useState<{
+    definition: RoleReplica<T>
     userId: string
+    accountId?: string
     generation: string | undefined
     data: T
   } | null>(null)
@@ -45,33 +53,36 @@ export function useRoleReplica<T>(
 
   useEffect(() => {
     if (!enabled) return
-    let disposed = false
+    const grant = replicaScope(definition, userId)
+    if (accountId && grant && grant.account.id !== accountId) return
+    const id = grant?.account.id ?? accountId
+    const controller = new AbortController()
     let confirmed = false
     let current: { data: T } | undefined
     let copyingOrSaved: { data: T } | undefined
     let flight: Promise<void> | null = null
     let trailing = false
-    const stillCurrent = () =>
-      !disposed && generation === replicaScope(definition, userId)?.generation
+    const stillCurrent = () => !controller.signal.aborted && generation === getGeneration()
+    const publish = (data: T) => setSnapshot({ definition, userId, accountId, generation, data })
     const initializeReader = () => roleProjectionReader(definition)
     const read = definition.projectionReader?.(initializeReader) ?? initializeReader()
     if (generation)
       void readRoleReplica(definition, userId, generation)
         .then((data) => {
-          if (data && !confirmed && stillCurrent()) setSnapshot({ userId, generation, data })
+          if (data && !confirmed && stillCurrent()) publish(data)
         })
         .catch(() => {})
     async function pull() {
       do {
         trailing = false
+        if (!stillCurrent()) return
         try {
-          const id = replicaScope(definition, userId)?.account.id ?? accountId
-          const data = await read(definition.path, userId, id)
+          const data = await read(definition.path, userId, id, controller.signal)
           if (!stillCurrent()) return
           confirmed = true
           if (!current || !Object.is(current.data, data)) {
             current = { data }
-            setSnapshot({ userId, generation, data })
+            publish(data)
           }
           setError('')
           if (generation && copyingOrSaved !== current) {
@@ -111,14 +122,19 @@ export function useRoleReplica<T>(
       skipLedger: definition.path === adminBoardReplica.path,
     })
     return () => {
-      disposed = true
+      controller.abort()
       activeRefresh.current = null
       unsubscribe()
     }
-  }, [accountId, definition, enabled, generation, userId])
+  }, [accountId, definition, enabled, generation, getGeneration, userId])
 
   const data =
-    snapshot?.userId === userId && snapshot.generation === generation ? snapshot.data : null
+    snapshot?.definition === definition &&
+    snapshot.userId === userId &&
+    snapshot.accountId === accountId &&
+    snapshot.generation === generation
+      ? snapshot.data
+      : null
   return { data, error, loading, refresh }
 }
 

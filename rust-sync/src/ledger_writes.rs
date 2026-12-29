@@ -1,6 +1,10 @@
 use std::collections::HashSet;
 
 use crate::{access::Grant, writes::Error};
+use sanad_core::{
+    sync::{self, ProjectionKind},
+    wire,
+};
 use serde_json::{Value, json};
 use tokio_postgres::Transaction;
 
@@ -33,25 +37,22 @@ fn allowed(p: &Value, snap: &Value) -> bool {
     }
 }
 fn version(events: &[Value], p: &Value) -> Value {
-    let mut seen = HashSet::new();
-    let mut reversed = HashSet::new();
-    for event in events {
+    // The query returns unique event IDs in database sequence order.
+    let live = sync::uncorrected_events(events.iter().map(|event| {
         let payload = &event["payload"];
-        if payload["kind"] == "reversal" {
-            if seen.contains(&payload["targetId"]) {
-                reversed.insert(&payload["targetId"]);
-            }
+        let kind = if payload["kind"] == "reversal" {
+            ProjectionKind::Correction(payload.get("targetId"))
         } else {
-            seen.insert(&event["id"]);
-        }
-    }
-    let latest = events.iter().rev().find(|event| {
+            ProjectionKind::Event
+        };
+        (&event["id"], kind, event)
+    }));
+    let latest = live.into_iter().rev().find(|event| {
         let payload = &event["payload"];
         payload["kind"] == "attendance"
             && payload["studentId"] == p["studentId"]
             && payload.get("enrollmentId") == p.get("enrollmentId")
             && payload["date"] == p["date"]
-            && !reversed.contains(&event["id"])
     });
     latest.map_or(Value::Null, |event| {
         let status = &event["payload"]["status"];
@@ -99,7 +100,7 @@ async fn sync_version(tx: &Transaction<'_>, p: &Value) -> Result<Value, Error> {
         .iter()
         .map(crate::ledger::decode_event)
         .collect::<Result<Vec<_>, _>>()
-        .map_err(|e| Error::Other(e.into()))?;
+        .map_err(Error::Other)?;
     Ok(version(&events, p))
 }
 pub(crate) async fn insert(
@@ -280,7 +281,7 @@ pub(crate) async fn apply(
             let p = &event["payload"];
             if record
                 .get("editTime")
-                .is_some_and(|v| !v.as_str().is_some_and(crate::ledger::iso_datetime))
+                .is_some_and(|v| !v.as_str().is_some_and(wire::iso_datetime))
             {
                 return Err(Error::Invalid);
             }
@@ -330,10 +331,7 @@ pub(crate) async fn apply(
             ));
         }
         // Acquire the actual lock IDs in a common order, even for reversed batches.
-        tx.query(
-            "SELECT pg_advisory_xact_lock(lock_id) FROM (SELECT DISTINCT hashtextextended(k, 1) AS lock_id FROM unnest($1::text[]) AS keys(k) ORDER BY lock_id) ordered",
-            &[&keys],
-        ).await?;
+        sync::lock_ordered_keys(tx, &keys, 1).await?;
         let scope = sync_scope(tx, grant, &parsed).await?;
         let mut outcomes = Vec::new();
         for (event, record) in parsed.iter().zip(records) {
@@ -555,5 +553,34 @@ mod tests {
             );
         }
         tx.rollback().await.unwrap();
+    }
+
+    #[test]
+    fn attendance_version_uses_sequence_and_projects_legacy_status_after_reversal() {
+        let payload = json!({"kind":"attendance","studentId":"s","enrollmentId":"c","date":"2026-01-12","status":"late"});
+        let mark = |id, time, status| {
+            let mut mark = payload.clone();
+            mark["status"] = json!(status);
+            json!({"id":id, "clientTime":time, "payload":mark})
+        };
+        let correction = |id: &str, target: &str| json!({"id":id,"payload":{"kind":"reversal","targetId":target}});
+        let early = mark("early", "2026-01-12T19:00:00Z", "late");
+        let late = mark("late", "2026-01-12T01:00:00Z", "absent");
+        let forward = correction("forward", "early");
+        assert_eq!(
+            version(&[forward.clone(), early.clone(), late.clone()], &payload),
+            json!({"eventId":"late","status":"absent"})
+        );
+        let events = [
+            forward,
+            early,
+            late,
+            correction("undo", "late"),
+            correction("undo-correction", "undo"),
+        ];
+        assert_eq!(
+            version(&events, &payload),
+            json!({"eventId":"early","status":"present"})
+        );
     }
 }

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
   Clock,
   MessageCircle,
@@ -41,25 +41,33 @@ export default function WhatsApp({ userId, admin, preferred, ar }: Props) {
   const [section, navigate] =
     useState<ReturnType<typeof whatsAppPages>[number]['destination']>('whatsapp-diff')
   const [invitation, invite] = useState<{ group: string; generation: number; name: string }>()
-  const [busy, setBusy] = useState(false)
+  const [busyView, setBusyView] = useState('')
   const [filter, setFilter] = useState('')
   const [processed, mark] = useState<string[]>([])
   const [session, changeSession] = useState(0)
-  const current = useRef(true)
+  const lifetime = useRef<AbortController | null>(null)
+  const actionRequest = useRef<AbortSignal | null>(null)
   const currentDay = today(),
     day = waDate || currentDay,
     course = waCourse || preferred
+  const viewKey = JSON.stringify([course, day, page, userId, waStudent, waTask])
+  const busy = viewKey === busyView
   const data = loaded?.course === course && loaded.day === day ? loaded.board : undefined
   const hasData = Boolean(data)
   const heading = useRef<HTMLHeadingElement>(null)
+  useLayoutEffect(() => {
+    const controller = new AbortController()
+    lifetime.current = controller
+    return () => {
+      controller.abort()
+      lifetime.current = null
+    }
+  }, [viewKey])
+
   useEffect(() => {
-    current.current = true
     const update = () => refresh((n) => n + 1)
     window.addEventListener('focus', update)
-    return () => {
-      window.removeEventListener('focus', update)
-      current.current = false
-    }
+    return () => window.removeEventListener('focus', update)
   }, [])
   useEffect(() => {
     heading.current?.focus()
@@ -183,11 +191,13 @@ export default function WhatsApp({ userId, admin, preferred, ar }: Props) {
     )
   }
   async function act(action: Action['action'], fields: Record<string, unknown> = {}) {
-    if (busy) return
-    setBusy(true)
+    const signal = lifetime.current?.signal
+    if (!signal || signal.aborted || actionRequest.current === signal || !navigator.onLine) return
+    actionRequest.current = signal
+    setBusyView(viewKey)
     notify('')
     try {
-      const result = await messagingRequest({ userId }, 'whatsapp', receipt, {
+      const result = await messagingRequest({ userId, signal }, 'whatsapp', receipt, {
         id: crypto.randomUUID(),
         course: selected,
         student: waStudent,
@@ -196,13 +206,13 @@ export default function WhatsApp({ userId, admin, preferred, ar }: Props) {
         action,
         ...fields,
       })
-      if (!current.current) return
+      if (signal.aborted) return
       if (action === 'sent' && topic === 'announcement') mark((v) => [...v, waStudent])
       notify(labels[action])
       retry()
       return result
     } catch (error) {
-      if (current.current) {
+      if (!signal.aborted) {
         if (accessDenied(error)) save(undefined)
         notify(
           t(
@@ -213,7 +223,10 @@ export default function WhatsApp({ userId, admin, preferred, ar }: Props) {
         retry()
       }
     } finally {
-      if (current.current) setBusy(false)
+      if (actionRequest.current === signal) {
+        actionRequest.current = null
+        setBusyView((current) => (current === viewKey ? '' : current))
+      }
     }
   }
   const titles: Record<string, string> = {

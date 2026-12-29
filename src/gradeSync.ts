@@ -1,4 +1,5 @@
-﻿import { useEffect, useState } from 'react'
+﻿import { readSnapshot } from '@nasooholabi/sanad-core/indexeddb'
+import { useEffect, useState } from 'react'
 import { z } from 'zod'
 import {
   applyGradeChanges,
@@ -11,6 +12,8 @@ import {
 } from '../shared/gradeSync'
 import { NeonRequestError, request } from './neon'
 import { localGrant } from './offlineAccess'
+import { prepareGradeEdit } from './sanadOfflineJournal'
+import { offlineLocks, offlineTransaction, sameOfflineWriter } from './sanadOfflineStorage'
 
 const changedEvent = 'wartaq-grade-queue-change'
 export const gradeAcceptedEvent = 'wartaq-grade-accepted'
@@ -30,42 +33,23 @@ export function gradeScope(userId: string) {
 type Scope = NonNullable<ReturnType<typeof gradeScope>>
 
 function inScope(scope: Scope) {
-  return gradeScope(scope.userId)?.generation === scope.generation
+  const current = gradeScope(scope.userId)
+  return (
+    current?.account.expiresAt === scope.account.expiresAt &&
+    sameOfflineWriter(
+      scope.userId,
+      current && { ...current.account, generation: current.generation },
+      { ...scope.account, generation: scope.generation },
+    )
+  )
 }
 
 function gradeKey(scope: Scope, enrollmentId: string, generation = scope.generation) {
   return [scope.userId, generation, enrollmentId]
 }
 
-async function accessQueue<T>(
-  mode: IDBTransactionMode,
-  access: (store: IDBObjectStore) => IDBRequest<T>,
-): Promise<T> {
-  return new Promise((resolve, reject) => {
-    const opening = indexedDB.open('wartaq-grade-sync', 1)
-    opening.onupgradeneeded = () => opening.result.createObjectStore('grades')
-    opening.onblocked = () => reject(new Error('Grade storage is blocked'))
-    opening.onerror = () => reject(opening.error)
-    opening.onsuccess = () => {
-      const db = opening.result
-      try {
-        const tx = db.transaction('grades', mode)
-        tx.onabort = () => {
-          db.close()
-          reject(tx.error)
-        }
-        const job = access(tx.objectStore('grades'))
-        tx.oncomplete = () => {
-          db.close()
-          resolve(job.result)
-        }
-      } catch (error) {
-        db.close()
-        reject(error)
-      }
-    }
-  })
-}
+const database = { name: 'wartaq-grade-sync', version: 1, stores: ['grades'] }
+const gradeKeySchema = z.tuple([z.string(), z.uuid(), z.uuid()])
 
 async function pendingGrades(scope: Scope) {
   if (!inScope(scope)) return []
@@ -73,32 +57,57 @@ async function pendingGrades(scope: Scope) {
     [scope.userId, scope.generation],
     [scope.userId, scope.generation, []],
   )
-  const values: unknown = await accessQueue('readonly', (store) => store.getAll(range))
-  return inScope(scope) ? z.array(pendingSchema).parse(values) : []
+  const { keys, values } = await offlineTransaction(
+    database,
+    'grades',
+    'readonly',
+    (
+      tx,
+      done: (result: { keys: IDBRequest<IDBValidKey[]>; values: IDBRequest<unknown[]> }) => void,
+    ) => {
+      const store = tx.objectStore('grades')
+      done({ keys: store.getAllKeys(range), values: store.getAll(range) })
+    },
+  )
+  if (!inScope(scope)) return []
+  return z
+    .array(pendingSchema)
+    .parse(values.result)
+    .filter(({ operation }, index) => {
+      const key = gradeKeySchema.parse(keys.result[index])
+      return (
+        key[2] === operation.id &&
+        operation.grant.id === scope.account.id &&
+        operation.grant.expiresAt === scope.account.expiresAt
+      )
+    })
 }
 
 async function recoveredGrades(scope: Scope): Promise<QueuedGrade[]> {
   if (!inScope(scope)) return []
-  const items: QueuedGrade[] = []
-  const range = IDBKeyRange.bound([scope.userId], [scope.userId, []])
-  await accessQueue('readonly', (store) => {
-    const request = store.openCursor(range)
-    request.onsuccess = () => {
-      const cursor = request.result
-      if (!cursor) return
-      const key = z.tuple([z.string(), z.uuid(), z.uuid()]).safeParse(cursor.key)
-      const grade = pendingSchema.safeParse(cursor.value)
-      if (
-        key.success &&
-        grade.success &&
-        key.data[1] !== scope.generation &&
-        grade.data.operation.grant.id === scope.account.id
-      )
-        items.push({ ...grade.data, generation: key.data[1] })
-      cursor.continue()
-    }
-    return request
-  })
+  const items = await offlineTransaction(
+    database,
+    'grades',
+    'readonly',
+    (tx, done: (value: QueuedGrade[]) => void, onSuccess) => {
+      const result: QueuedGrade[] = []
+      const range = IDBKeyRange.bound([scope.userId], [scope.userId, []])
+      onSuccess(tx.objectStore('grades').openCursor(range), (cursor) => {
+        if (!cursor || !inScope(scope)) return done(result)
+        const key = gradeKeySchema.safeParse(cursor.key)
+        const grade = pendingSchema.safeParse(cursor.value)
+        if (
+          key.success &&
+          grade.success &&
+          key.data[1] !== scope.generation &&
+          key.data[2] === grade.data.operation.id &&
+          grade.data.operation.grant.id === scope.account.id
+        )
+          result.push({ ...grade.data, generation: key.data[1] })
+        cursor.continue()
+      })
+    },
+  )
   return inScope(scope) ? items : []
 }
 
@@ -170,24 +179,22 @@ export async function queueGradeEdit({
   previous: GradeValues
   next: GradeValues
 }) {
-  if (!navigator.locks) throw new Error('Browser does not support safe grade sync')
+  if (!offlineLocks.available?.()) throw new Error('Browser does not support safe grade sync')
   const fields = gradeChanges(previous, next)
   if (!Object.keys(fields).length) return
-  const item = pendingSchema.parse({
-    operation: {
-      kind: 'grade-edit',
-      requestId: crypto.randomUUID(),
-      editTime: new Date().toISOString(),
+  const item: PendingGrade = {
+    operation: prepareGradeEdit({
       id,
       grant: { id: scope.account.id, expiresAt: scope.account.expiresAt },
       fields,
-    },
+    }),
     label,
     outcome: null,
-  })
-  await accessQueue('readwrite', (store) => {
+  }
+  await offlineTransaction(database, 'grades', 'readwrite', (tx, done: (value: void) => void) => {
     if (!inScope(scope)) throw new Error('Grade access changed')
-    return store.add(item, gradeKey(scope, id))
+    tx.objectStore('grades').add(item, gradeKey(scope, id))
+    done()
   })
   notifyQueueChanged()
 }
@@ -197,8 +204,8 @@ function gradeLock(scope: Scope) {
 }
 
 export async function replayGrades(scope: Scope, retryBlocked = false) {
-  if (!inScope(scope) || !navigator.onLine || !navigator.locks) return
-  await navigator.locks.request(gradeLock(scope), async () => {
+  if (!inScope(scope) || !navigator.onLine || !offlineLocks.available?.()) return
+  await offlineLocks.run(gradeLock(scope), async () => {
     for (const item of await pendingGrades(scope)) {
       if (!inScope(scope) || !navigator.onLine) return
       if (item.outcome && !(retryBlocked && item.outcome.status === 'blocked')) continue
@@ -219,31 +226,58 @@ async function deliverGrade(scope: Scope, item: PendingGrade, key: string[], rec
   try {
     outcome = gradeOutcomeSchema.parse(await request(gradePath, scope.userId, body))
   } catch (error) {
-    if (!(error instanceof NeonRequestError) || ![400, 409, 413, 422].includes(error.status))
+    if (
+      !(error instanceof NeonRequestError) ||
+      error.stale ||
+      ![400, 409, 413, 422].includes(error.status)
+    )
       return false
     outcome = { status: 'blocked' }
   }
   if (!inScope(scope)) return false
-  if (outcome.status === 'accepted') {
-    await accessQueue('readwrite', (store) => store.delete(key))
-    if (inScope(scope))
-      window.dispatchEvent(new CustomEvent(gradeAcceptedEvent, { detail: scope.generation }))
-  } else {
-    if (outcome.status === 'blocked' && item.outcome?.status === 'blocked') return true
-    await accessQueue('readwrite', (store) => store.put({ ...item, outcome }, key))
-  }
+  if (outcome.status === 'blocked' && item.outcome?.status === 'blocked') return true
+  const replacement = outcome.status === 'accepted' ? null : { ...item, outcome }
+  if (!(await updateExactGrade(scope, key, item, replacement))) return false
+  if (outcome.status === 'accepted' && inScope(scope))
+    window.dispatchEvent(new CustomEvent(gradeAcceptedEvent, { detail: scope.generation }))
   notifyQueueChanged()
   return true
 }
 
+function updateExactGrade(
+  scope: Scope,
+  key: string[],
+  expected: PendingGrade,
+  next: PendingGrade | null,
+) {
+  return offlineTransaction(
+    database,
+    'grades',
+    'readwrite',
+    (tx, done: (value: boolean) => void, onSuccess) => {
+      const store = tx.objectStore('grades')
+      onSuccess(store.get(key), (raw) => {
+        const current = pendingSchema.safeParse(raw)
+        if (
+          !inScope(scope) ||
+          !current.success ||
+          JSON.stringify(current.data) !== JSON.stringify(expected)
+        )
+          return done(false)
+        if (next) store.put(next, key)
+        else store.delete(key)
+        done(true)
+      })
+    },
+  )
+}
+
 export async function retryRecoveredGrade(scope: Scope, item: QueuedGrade) {
-  if (!inScope(scope) || !navigator.onLine || !navigator.locks) return
-  await navigator.locks.request(gradeLock(scope), async () => {
+  if (!inScope(scope) || !navigator.onLine || !offlineLocks.available?.()) return
+  await offlineLocks.run(gradeLock(scope), async () => {
     if (!inScope(scope)) return
     const key = gradeKey(scope, item.operation.id, item.generation)
-    const current = pendingSchema.safeParse(
-      await accessQueue('readonly', (store) => store.get(key)),
-    )
+    const current = pendingSchema.safeParse(await readSnapshot(database, 'grades', key))
     if (
       !current.success ||
       current.data.operation.requestId !== item.operation.requestId ||
@@ -258,35 +292,31 @@ export async function retryRecoveredGrade(scope: Scope, item: QueuedGrade) {
 }
 
 export async function resolveGradeEdit(scope: Scope, item: QueuedGrade, keepMine: boolean) {
-  if (!inScope(scope) || !navigator.locks) return
-  await navigator.locks.request(gradeLock(scope), async () => {
+  if (!inScope(scope) || !offlineLocks.available?.()) return
+  await offlineLocks.run(gradeLock(scope), async () => {
     if (!inScope(scope)) return
     const key = gradeKey(scope, item.operation.id, item.generation)
-    const current = pendingSchema.safeParse(
-      await accessQueue('readonly', (store) => store.get(key)),
-    )
+    const current = pendingSchema.safeParse(await readSnapshot(database, 'grades', key))
     if (
       !current.success ||
-      current.data.operation.requestId !== item.operation.requestId ||
+      JSON.stringify(current.data) !== JSON.stringify(pendingSchema.parse(item)) ||
       current.data.operation.grant.id !== scope.account.id ||
       !inScope(scope)
     )
       return
     const outcome = current.data.outcome
     if (keepMine && outcome?.status === 'conflict') {
-      const desired = applyGradeChanges(outcome.current, item.operation.fields)
+      const desired = applyGradeChanges(outcome.current, current.data.operation.fields)
       const fields = gradeChanges(outcome.current, desired)
-      const operation = gradeOperationSchema.parse({
-        ...item.operation,
-        requestId: crypto.randomUUID(),
-        editTime: new Date().toISOString(),
+      const operation = prepareGradeEdit({
+        id: current.data.operation.id,
+        grant: current.data.operation.grant,
         fields,
       })
-      const next: PendingGrade = { ...item, operation, outcome: null }
-      await accessQueue('readwrite', (store) => store.put(next, key))
+      const next = { ...current.data, operation, outcome: null }
+      if (await updateExactGrade(scope, key, current.data, next)) notifyQueueChanged()
     } else if (!keepMine) {
-      await accessQueue('readwrite', (store) => store.delete(key))
-    } else return
-    notifyQueueChanged()
+      if (await updateExactGrade(scope, key, current.data, null)) notifyQueueChanged()
+    }
   })
 }

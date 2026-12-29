@@ -1,3 +1,4 @@
+import type { IncomingMessage } from 'node:http'
 import { createServer, type ProxyOptions } from 'vite'
 import { startRustBackend } from './rust-backend-server'
 
@@ -5,6 +6,7 @@ export async function startRustBrowserProxy(
   binary: string,
   databaseUrl: string,
   authSecret: string,
+  observeRequest?: (request: IncomingMessage) => void,
 ) {
   let rustProxy: ProxyOptions | undefined
   const proxy = await createServer({
@@ -31,6 +33,7 @@ export async function startRustBrowserProxy(
     if (!address || typeof address === 'string' || !rustProxy) {
       throw new Error('Local browser proxy could not bind')
     }
+    if (observeRequest) proxy.httpServer?.on('request', observeRequest)
     const origin = 'http://127.0.0.1:' + address.port
     const rust = await startRustBackend(binary, databaseUrl, { publicOrigin: origin }, authSecret)
     rustProxy.target = rust.origin

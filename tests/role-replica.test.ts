@@ -1,4 +1,4 @@
-﻿import { expect, test } from 'vitest-runner'
+import { expect, test, vi } from 'vitest-runner'
 import { neonAccountSchema } from '../shared/neon'
 import {
   authorizeLocalGrant,
@@ -9,8 +9,10 @@ import {
 import {
   adminBoardReplica,
   parseRoleProjection,
+  readRoleReplica,
   replicaScope,
   studentAttendanceReplica,
+  writeRoleReplica,
 } from '../src/roleReplica'
 
 const studentId = '439a3c8c-50d4-48cf-9b47-9ecd2b6189aa'
@@ -100,4 +102,79 @@ test('attendance projection rejects a different student and excludes other data'
     student: { studentId, name: 'Synthetic Student', group: '2' },
     attendance: [{ date: '2026-11-18', status: 'present' }],
   })
+})
+
+test('a late read and a write waiting to open cannot cross a revoked replica generation', async () => {
+  const records = new Map<string, unknown>()
+  const opens: (() => void)[] = []
+  const store = {
+    get: vi.fn((key: IDBValidKey) => ({ result: records.get(JSON.stringify(key)) })),
+    put: vi.fn((value: unknown, key: IDBValidKey) => records.set(JSON.stringify(key), value)),
+  }
+  const db = {
+    close: vi.fn(),
+    transaction: vi.fn(() => {
+      const tx = { objectStore: () => store, oncomplete: () => {} }
+      queueMicrotask(() => tx.oncomplete())
+      return tx
+    }),
+  }
+  const open = vi.fn(() => {
+    const request = { result: db, onsuccess: () => {} }
+    opens.push(() => request.onsuccess())
+    return request
+  })
+  vi.stubGlobal('localStorage', {
+    getItem: (key: string) => records.get(key) ?? null,
+    setItem: (key: string, value: string) => records.set(key, value),
+    removeItem: (key: string) => records.delete(key),
+  })
+  vi.stubGlobal('indexedDB', { open })
+  try {
+    const userId = 'synthetic-student'
+    const account = neonAccountSchema.parse({
+      role: 'student',
+      id: studentId,
+      name: 'Synthetic Student',
+      canRead: true,
+      canWrite: false,
+      expiresAt: null,
+    })
+    authorizeLocalGrant(userId, account)
+    const generation = localGrant(userId)?.generation
+    if (!generation) throw new Error('Expected a local grant')
+    const key = [userId, 'student-attendance', generation]
+    const saved = {
+      student: { studentId, name: 'Synthetic Student', group: '2' },
+      attendance: [{ date: '2026-11-18', status: 'present' as const }],
+    }
+    records.set(JSON.stringify(key), saved)
+
+    const read = readRoleReplica(studentAttendanceReplica, userId, generation)
+    expect(open).toHaveBeenCalledWith('wartaq-role-replicas', 1)
+    opens.shift()?.()
+    expect(await read).toEqual(saved)
+    expect(store.get).toHaveBeenCalledWith(key)
+
+    const updated = { ...saved, student: { ...saved.student, note: 'excluded' } }
+    const write = writeRoleReplica(studentAttendanceReplica, userId, generation, updated)
+    opens.shift()?.()
+    await write
+    expect(store.put).toHaveBeenCalledExactlyOnceWith(saved, key)
+    store.put.mockClear()
+
+    const lateRead = readRoleReplica(studentAttendanceReplica, userId, generation)
+    const lateWrite = writeRoleReplica(studentAttendanceReplica, userId, generation, saved)
+    clearOfflineAccess()
+    authorizeLocalGrant(userId, account)
+    expect(localGrant(userId)?.generation).not.toBe(generation)
+    opens.splice(0).forEach((finish) => finish())
+    expect(await lateRead).toBeNull()
+    await lateWrite
+    expect(store.put).not.toHaveBeenCalled()
+    expect(db.close).toHaveBeenCalledTimes(4)
+  } finally {
+    clearOfflineAccess()
+    vi.unstubAllGlobals()
+  }
 })

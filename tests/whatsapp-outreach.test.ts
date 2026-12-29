@@ -1,5 +1,12 @@
-import { it, expect } from 'vitest-runner'
-import { audience, findPeople, taskList, type Person, type Action } from '../src/messaging/outreach'
+import { it, expect, vi } from 'vitest-runner'
+import {
+  audience,
+  findPeople,
+  prepareRecipientHandoff,
+  taskList,
+  type Person,
+  type Action,
+} from '../src/messaging/outreach'
 import { sanitizedSearch, settingsDestination } from '../src/queryState'
 const student: Person = {
   studentId: 'a',
@@ -89,4 +96,59 @@ it('opens each Community destination from the course Settings hub', () => {
       settingsSection: 'hub',
     })
   }
+})
+
+it('sends only the reviewed invitation fingerprint and copies the confirmed local draft', async () => {
+  const contact = { ...student.contacts[0], purposes: ['invite'] }
+  const link = 'https://chat.whatsapp.com/synthetic_invite'
+  const confirm = vi.fn().mockResolvedValue({ link, replayed: false })
+  const copy = vi.fn().mockResolvedValue(undefined)
+  const invitation = { group: 'synthetic-group', generation: 4 }
+  await expect(
+    prepareRecipientHandoff(
+      {
+        contact,
+        draft: 'Synthetic text',
+        purpose: 'invite',
+        invitation,
+        signal: new AbortController().signal,
+        online: () => true,
+        copy,
+      },
+      confirm,
+    ),
+  ).resolves.toMatchObject({ copied: true, href: 'https://wa.me/963999123456' })
+  expect(confirm).toHaveBeenCalledExactlyOnceWith({
+    field: contact.field,
+    phone: contact.phone,
+    revision: contact.revision,
+    ...invitation,
+  })
+  expect(copy).toHaveBeenCalledExactlyOnceWith('Synthetic text\n' + link)
+})
+
+it('keeps stale, replayed, and unapproved handoffs out of the clipboard', async () => {
+  const controller = new AbortController()
+  const pending = Promise.withResolvers<{ replayed: boolean }>()
+  const copy = vi.fn()
+  const confirm = vi.fn().mockReturnValueOnce(pending.promise).mockResolvedValue({ replayed: true })
+  const options = {
+    contact: student.contacts[0],
+    purpose: 'announcement' as const,
+    draft: 'Synthetic text',
+    signal: controller.signal,
+    online: () => true,
+    copy,
+  }
+  const handoff = prepareRecipientHandoff(options, confirm)
+  controller.abort()
+  pending.resolve({ replayed: false })
+  await expect(handoff).resolves.toBeUndefined()
+  const signal = new AbortController().signal
+  await expect(prepareRecipientHandoff({ ...options, signal }, confirm)).resolves.toBeUndefined()
+  await expect(
+    prepareRecipientHandoff({ ...options, signal, purpose: 'general' }, confirm),
+  ).resolves.toBeUndefined()
+  expect(confirm).toHaveBeenCalledTimes(2)
+  expect(copy).not.toHaveBeenCalled()
 })

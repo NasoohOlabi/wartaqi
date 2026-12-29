@@ -1,9 +1,11 @@
-import { expect, test } from 'vitest-runner'
+import { expect, test, vi } from 'vitest-runner'
 import { neonAccountSchema } from '../shared/neon'
 import { authorizeLocalGrant, clearOfflineAccess } from '../src/offlineAccess'
 import { z } from 'zod'
 
 function installBrowserGlobals() {
+  vi.resetModules()
+  vi.stubGlobal('BroadcastChannel', undefined)
   const originalWindow = Object.getOwnPropertyDescriptor(globalThis, 'window')
   const originalStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
   const originalFetch = globalThis.fetch
@@ -21,6 +23,7 @@ function installBrowserGlobals() {
   })
   return () => {
     clearOfflineAccess()
+    vi.unstubAllGlobals()
     globalThis.fetch = originalFetch
     if (originalWindow) Object.defineProperty(globalThis, 'window', originalWindow)
     else Reflect.deleteProperty(globalThis, 'window')
@@ -62,7 +65,7 @@ test('private read memory is purged on account and grant changes and ignores sta
     const stale = projection('/api/notebook', 'one')
     authorizeLocalGrant('two', account)
     pending.resolve(Response.json({ value: 'stale' }, { headers: { ETag: 'W/"old"' } }))
-    await stale
+    await expect(stale).rejects.toMatchObject({ status: 409, stale: true })
     pending = undefined
     expect(await projection('/api/student/attendance', 'two')).toEqual({ value: 4 })
     expect(seen[3]).toBeNull()
@@ -225,10 +228,63 @@ test('a late 304 refetches after replacement and discards data after a grant cha
     const stale = read(path, 'student', undefined)
     authorizeLocalGrant('student', { ...account, id: 'c68e0569-dd55-4071-b12f-ed6cb566fae4' })
     changed.resolve(new Response(null, { status: 304 }))
-    await expect(stale).rejects.toMatchObject({ status: 409 })
+    await expect(stale).rejects.toMatchObject({ status: 409, stale: true })
     expect(seen).toHaveLength(6)
     expect(await read(path, 'student', undefined)).not.toBe(latest)
     expect(seen.at(-1)).toBeNull()
+  } finally {
+    restoreBrowserGlobals()
+  }
+})
+
+test('notebook validators belong to the requested focus URL and require a valid snapshot', async () => {
+  const restoreBrowserGlobals = installBrowserGlobals()
+  const teacher = neonAccountSchema.parse({
+    role: 'teacher',
+    id: '439a3c8c-50d4-48cf-9b47-9ecd2b6189aa',
+    name: 'Synthetic',
+    canRead: true,
+    canWrite: true,
+    expiresAt: null,
+  })
+  const notebook = { teacher, students: [], courses: [], enrollments: [], events: [] }
+  const validator = 'W/"notebook"'
+  const seen: [string, string | null][] = []
+  let badFocus = false
+  globalThis.fetch = async (input, init) => {
+    const url = new URL(String(input))
+    const supplied = new Headers(init?.headers).get('if-none-match')
+    seen.push([url.pathname + url.search, supplied])
+    if (supplied && !badFocus) return new Response(null, { status: 304 })
+    return Response.json(
+      { ...notebook, focus: { kind: badFocus ? 'catalog' : 'student' } },
+      { headers: { ETag: validator } },
+    )
+  }
+  try {
+    const { getNotebookView, InvalidNotebookSnapshotError } = await import('../src/neon')
+    authorizeLocalGrant('teacher', teacher)
+    const read = (student: string) => getNotebookView('teacher', { kind: 'student', student })
+    const first = await read('one')
+    expect(await read('one')).toBe(first)
+    const second = await read('two')
+    expect(second).not.toBe(first)
+    badFocus = true
+    await expect(read('two')).rejects.toBeInstanceOf(InvalidNotebookSnapshotError)
+    badFocus = false
+    const repaired = await read('two')
+    expect(repaired).not.toBe(second)
+    expect(await read('two')).toBe(repaired)
+    const one = '/api/notebook?focusView=student&focusStudent=one'
+    const two = '/api/notebook?focusView=student&focusStudent=two'
+    expect(seen).toEqual([
+      [one, null],
+      [one, validator],
+      [two, null],
+      [two, validator],
+      [two, null],
+      [two, validator],
+    ])
   } finally {
     restoreBrowserGlobals()
   }

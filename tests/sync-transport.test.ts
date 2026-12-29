@@ -14,33 +14,23 @@ import { startRustBackend } from './rust-backend-server'
 // Only use a disposable, migrated database.
 const databaseUrl = process.env.TEST_RAILWAY_DATABASE_URL
 const rustBinary = process.env.TEST_RUST_SYNC_BINARY
-const implementations = rustBinary ? ['Node', 'Rust'] : ['Node']
+const implementations = rustBinary ? ['Node', 'Rust', 'Rust serverless'] : ['Node']
 if (rustBinary && !databaseUrl) throw new Error('Rust parity requires TEST_RAILWAY_DATABASE_URL')
 const integration = (databaseUrl ? test : test.skip).each(implementations)
 
-test('ledger hints refresh data but not grants, and cannot postpone grant repair', async () => {
+test('real workspace hints refresh the projections permitted by the hint type', async () => {
   const http = createServer()
   const server = new Server(http)
   await new Promise<void>((resolve) => http.listen(0, '127.0.0.1', resolve))
   const address = http.address()
   if (!address || typeof address === 'string') throw new Error('Missing server address')
   const previous = new Map(
-    ['window', 'document', 'location', 'performance'].map((key) => [
+    ['window', 'document', 'location'].map((key) => [
       key,
       Object.getOwnPropertyDescriptor(globalThis, key),
     ]),
   )
-  let interval = () => {}
-  let now = 0
-  const browser = Object.assign(new EventTarget(), {
-    setTimeout,
-    clearTimeout,
-    clearInterval,
-    setInterval: (callback: () => void) => {
-      interval = callback
-      return 1
-    },
-  })
+  const browser = new EventTarget()
   Object.defineProperty(globalThis, 'window', { configurable: true, value: browser })
   Object.defineProperty(globalThis, 'document', {
     configurable: true,
@@ -49,10 +39,6 @@ test('ledger hints refresh data but not grants, and cannot postpone grant repair
   Object.defineProperty(globalThis, 'location', {
     configurable: true,
     value: new URL(`http://127.0.0.1:${address.port}`),
-  })
-  Object.defineProperty(globalThis, 'performance', {
-    configurable: true,
-    value: { now: () => now },
   })
   let grant = 0
   let ledger = 0
@@ -75,17 +61,9 @@ test('ledger hints refresh data but not grants, and cannot postpone grant repair
     await sleep(100)
     const baseGrant = grant
     const baseLedger = ledger
-    for (const time of [30000, 60000, 90000, 119000]) {
-      now = time
-      server.emit('workspace:changed', 'ledger')
-      await sleep(70)
-      interval()
-    }
+    server.emit('workspace:changed', 'ledger')
+    await until(() => ledger > baseLedger)
     expect(grant).toBe(baseGrant)
-    expect(ledger).toBeGreaterThan(baseLedger)
-    now = 120000
-    interval()
-    await until(() => grant > baseGrant)
     const beforeUnknown = grant
     server.emit('workspace:changed', 'unknown')
     await until(() => grant > beforeUnknown)
@@ -155,24 +133,39 @@ integration(
         secret,
       )
       const { origin } = server
-      if (implementation === 'Rust' && rustBinary) {
-        relay = await startRustBackend(rustBinary, target.href, origin, secret)
+      const cold = implementation === 'Rust serverless'
+      if (implementation !== 'Node' && rustBinary) {
+        relay = await startRustBackend(
+          rustBinary,
+          target.href,
+          origin,
+          secret,
+          origin,
+          undefined,
+          cold ? 'cold-serverless' : 'healthy',
+        )
       }
       const socketOrigin = relay?.origin ?? origin
       async function listenerId() {
         const result = await pool.query(
           `SELECT pid FROM pg_stat_activity WHERE application_name = $1
-           AND query LIKE 'LISTEN wartaq_workspace_changed%' AND state = 'idle'`,
+           AND state = 'idle'
+           AND string_to_array(query, '; ') &&
+               ARRAY['LISTEN wartaq_workspace_changed', 'LISTEN "wartaq_workspace_changed"']`,
           [target.searchParams.get('application_name')],
         )
         return z.number().optional().parse(result.rows[0]?.pid)
       }
-      let firstPid = await listenerId()
-      for (let attempt = 0; firstPid === undefined && attempt < 20; attempt++) {
-        await sleep(25)
-        firstPid = await listenerId()
+      async function waitForListener() {
+        let pid = await listenerId()
+        for (let attempt = 0; pid === undefined && attempt < 20; attempt++) {
+          await sleep(25)
+          pid = await listenerId()
+        }
+        expect(pid).toBeDefined()
+        return pid
       }
-      expect(firstPid).toBeDefined()
+      const startupPid = cold ? undefined : await waitForListener()
       async function login() {
         const response = await fetch(`${origin}/api/auth/sign-in/phone`, {
           method: 'POST',
@@ -235,8 +228,12 @@ integration(
         'UPDATE app_accounts SET invitation_request_id = $2, invitation_requires_setup = true WHERE auth_user_id = $1',
         [userId, crypto.randomUUID()],
       )
+      // Sign-in went to the reference server. Invalid handshakes must leave
+      // this instance idle; the first authenticated socket must wake it.
+      if (cold) expect(await listenerId()).toBeUndefined()
       const pending = socket('websocket', firstCookie, userId)
       expect(await connect(pending)).toBe('connected')
+      const firstPid = startupPid ?? (await waitForListener())
       pending.disconnect()
       await pool.query(
         'UPDATE app_accounts SET invitation_request_id = NULL, invitation_requires_setup = false WHERE auth_user_id = $1',

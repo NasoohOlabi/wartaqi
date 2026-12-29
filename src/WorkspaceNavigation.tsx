@@ -1,3 +1,4 @@
+import { canReloadOnNavigation, hasBlockingUi } from '@nasooholabi/sanad-core/navigation'
 import { useContext, useEffect, useRef } from 'react'
 import { ProfileMenu, type Profile } from './ProfileMenu'
 import { ArrowLeft, BookOpen, House, MessagesSquare, Settings, UserRound } from 'lucide-react'
@@ -74,33 +75,23 @@ export function WorkspaceNavigation({
       query.view === 'notebook' ||
       query.settingsHub ||
       (messagesActive && !query.messagePeer && !query.messageGroup && !query.messageView)
-    const reload =
-      !sameSection &&
-      safeSource &&
-      !student &&
-      !offline &&
-      !disabled &&
-      !deferUpdate &&
-      Boolean(
-        ledger?.loaded &&
-        !ledger.changingFocus &&
-        !ledger.busy &&
-        !ledger.offline &&
-        !ledger.error &&
-        !ledger.storageBlocked &&
-        !ledger.invalidSnapshot &&
-        !ledger.offlineExpired &&
-        !ledger.pending.length &&
-        !ledger.offlinePendingCount &&
-        !ledger.delivering,
-      ) &&
-      hasReadyPwaUpdate() &&
-      !document.querySelector(
-        'dialog[open], [data-grade-pending], [aria-busy="true"], .assistant-settings-toggle[aria-expanded="true"]',
-      ) &&
-      !Array.from(document.querySelectorAll('[role="dialog"]:not([data-slot="toast"])')).some(
-        (dialog) => dialog.getClientRects().length > 0,
-      )
+    const reload = canReloadOnNavigation({
+      sameSection,
+      restorable: safeSource && !student && !disabled,
+      online: !offline,
+      readyUpdate: hasReadyPwaUpdate(),
+      deferred: deferUpdate,
+      state: ledger && {
+        ...ledger,
+        storageBlocked: Boolean(ledger.storageBlocked),
+        pending: ledger.pending.length + ledger.offlinePendingCount,
+      },
+      blocked: () =>
+        hasBlockingUi(
+          document,
+          'dialog[open], [data-grade-pending], [aria-busy="true"], .assistant-settings-toggle[aria-expanded="true"]',
+        ),
+    })
     navigateWorkspaceTab(destination, reload)
   }
   const roster = query.view === 'notebook' && query.tab === 'roster'

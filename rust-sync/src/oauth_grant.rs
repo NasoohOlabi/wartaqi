@@ -9,6 +9,7 @@ use axum::{
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use deadpool_postgres::Pool;
+use sanad_core::auth::oauth::verify_pkce_s256;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio_postgres::{GenericClient, Row};
@@ -438,13 +439,6 @@ fn required(raw: Option<&str>) -> Result<&str, Error> {
         .ok_or_else(|| Error::bad("invalid_request", "Missing or invalid token parameter"))
 }
 
-fn valid_verifier(verifier: &str) -> bool {
-    (43..=128).contains(&verifier.len())
-        && verifier
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || b"-._~".contains(&byte))
-}
-
 fn validated_proof(
     app: &App,
     client: &Client,
@@ -645,9 +639,8 @@ async fn from_code(
     }
     match (&query.code_challenge, raw.code_verifier.as_deref()) {
         (Some(challenge), Some(verifier)) => {
-            if !valid_verifier(verifier)
-                || query.code_challenge_method.as_deref() != Some("S256")
-                || oauth::hash(verifier.as_bytes()) != *challenge
+            if query.code_challenge_method.as_deref() != Some("S256")
+                || !verify_pkce_s256(verifier, challenge)
             {
                 return Err(invalid_grant());
             }
@@ -990,4 +983,22 @@ fn introspection_response(row: &Row, issuer: &str) -> Result<Value, Error> {
         result["cnf"] = confirmation;
     }
     Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sanad_pkce_accepts_legacy_s256_challenges() {
+        let verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+        let challenge = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
+        assert_eq!(oauth::hash(verifier.as_bytes()), challenge);
+        assert!(verify_pkce_s256(verifier, challenge));
+        assert!(!verify_pkce_s256("wrong", challenge));
+        assert!(!verify_pkce_s256(
+            verifier,
+            &oauth::hash(b"different verifier")
+        ));
+    }
 }

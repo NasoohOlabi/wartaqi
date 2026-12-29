@@ -1,4 +1,5 @@
-use crate::{auth_browser, ledger::valid_uuid, roster_accounts, writes::Error};
+use crate::{ledger::valid_uuid, roster_accounts, writes::Error};
+pub(crate) use sanad_core::messaging::outreach::canonical_phone;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio_postgres::Transaction;
@@ -45,10 +46,6 @@ impl Assignment {
         }
         Ok(assignment)
     }
-}
-
-pub(crate) fn canonical_phone(phone: &str) -> bool {
-    auth_browser::phone(phone).as_deref() == Some(phone)
 }
 
 // The admin route acquires the auth-mutations lock before reading the current grant.

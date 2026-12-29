@@ -1,3 +1,16 @@
+import {
+  browserNavigationDriver,
+  decodeTableState,
+  encodeTableState,
+  queryHref as workspaceQueryHref,
+  readTableStates as readNavigationTables,
+  sanitizedSearch as sanitizeNavigationSearch,
+  updateTableState,
+  viewLinkFrom as navigationViewLink,
+  type SearchPolicy,
+  type TablePolicy,
+  type TableState as NavigationTableState,
+} from '@nasooholabi/sanad-core/navigation'
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import { z } from 'zod'
 import { messageGroupSchema, messagePeerSchema } from './messaging/contracts'
@@ -39,8 +52,7 @@ export function today() {
   return damascusDate.format(new Date())
 }
 function subscribe(callback: () => void) {
-  window.addEventListener('popstate', callback)
-  return () => window.removeEventListener('popstate', callback)
+  return browserNavigationDriver().subscribe(callback)
 }
 export function useQueryState() {
   const search = useSyncExternalStore(subscribe, workspaceSearch)
@@ -139,7 +151,6 @@ const waPages = z.enum([
   'conversations',
 ])
 const waTasks = z.union([z.iso.date(), z.enum(['general', 'invite', 'announcement'])])
-const allowedKeys = new Set<string>([...appViewQueryKeys, 'inviteMessage', 'login'])
 const messageKeys = new Set([
   'page',
   'view',
@@ -344,6 +355,32 @@ const settingsDestinations = {
   telegram: { view: 'telegram' },
 }
 
+function normalizeWorkspaceSearch(query: URLSearchParams) {
+  query.delete('all')
+  sanitizeMessageNavigation(query)
+  if (query.get('view') === 'diagnostics') {
+    query.set('view', 'settings')
+    query.delete('settingsSection')
+    query.delete('account')
+  }
+  sanitizeSettingsNavigation(query)
+  if (!['username', 'phone'].includes(query.get('login') ?? '')) query.delete('login')
+  if (query.get('tab') === 'notes') {
+    query.set('tab', 'attendance')
+    for (const key of ['from', 'to', 'student', 'q', 'group']) query.delete(key)
+  }
+  const tables = query.get('tables')
+  if (tables?.trimStart().startsWith('{')) {
+    const encoded = encodeTableState(decodeTableState(tables, tablePolicy), tablePolicy)
+    if (encoded) query.set('tables', encoded)
+    else query.delete('tables')
+  }
+}
+
+export function sanitizedSearch(search: string) {
+  return sanitizeNavigationSearch(search, workspaceSearchPolicy)
+}
+
 const settingsReset = Object.fromEntries(
   appViewQueryKeys.filter((key) => key !== 'page' && key !== 'course').map((key) => [key, '']),
 )
@@ -360,36 +397,8 @@ export function settingsDestination(
   }
 }
 
-export function sanitizedSearch(search: string) {
-  const query = new URLSearchParams(search)
-  for (const key of [...query.keys()]) if (!allowedKeys.has(key)) query.delete(key)
-  query.delete('all')
-  sanitizeMessageNavigation(query)
-  if (query.get('view') === 'diagnostics') {
-    query.set('view', 'settings')
-    query.delete('settingsSection')
-    query.delete('account')
-  }
-  sanitizeSettingsNavigation(query)
-  if (!['username', 'phone'].includes(query.get('login') ?? '')) query.delete('login')
-  if (query.get('tab') === 'notes') {
-    query.set('tab', 'attendance')
-    for (const key of ['from', 'to', 'student', 'q', 'group']) query.delete(key)
-  }
-  const tables = query.get('tables')
-  if (tables && tables.length <= maxTableStateLength && isLegacyTableState(tables))
-    query.set('tables', encodeTableState(tables))
-  return query
-}
-function publicHash(hash: string) {
-  const value = hash.startsWith('#') ? hash.slice(1) : hash
-  if (!value || new URLSearchParams(value).has('access')) return ''
-  return `#${value}`
-}
-
 export function viewLinkFrom(url: URL) {
-  const search = sanitizedSearch(url.search).toString()
-  return `${url.origin}${url.pathname}${search ? `?${search}` : ''}${publicHash(url.hash)}`
+  return navigationViewLink(url, shareableSearchPolicy)
 }
 
 export function currentViewLink(attendanceAccountId?: string) {
@@ -400,34 +409,27 @@ export function currentViewLink(attendanceAccountId?: string) {
     (search.get('view') ?? 'notebook') === 'notebook' &&
     search.get('tab') === 'attendance'
   ) {
+    url.search = search.toString()
     const tables = readTableStates(url.search)
     const attendance = tables[attendanceTableId] ?? emptyTableState
     if (!attendance.sorting.length && !attendance.unsorted) {
       const saved = parseSortingPreference(readSortingPreference(attendanceAccountId))
-      tables[attendanceTableId] = { ...attendance, sorting: attendanceDefaultSorting(saved) }
-      url.searchParams.set('tables', encodeTableState(JSON.stringify(tables)))
+      try {
+        const state = { ...attendance, sorting: attendanceDefaultSorting(saved) }
+        url.searchParams.set(
+          'tables',
+          updateTableState(url.search, attendanceTableId, state, tablePolicy),
+        )
+      } catch {
+        // A view whose table state is already at the size limit can still be shared.
+      }
     }
   }
   return viewLinkFrom(url)
 }
 
 export function queryHref(values: Record<string, string>) {
-  const query = sanitizedSearch(window.location.search)
-  if (
-    ['view', 'tab', 'course', 'courseView', 'student', 'q', 'group'].some(
-      (key) => key in values && (query.get(key) ?? '') !== values[key],
-    )
-  )
-    query.delete('before')
-  for (const [key, value] of Object.entries(values)) {
-    if (!allowedKeys.has(key)) continue
-    if (value) query.set(key, value)
-    else query.delete(key)
-  }
-  sanitizeMessageNavigation(query)
-  sanitizeSettingsNavigation(query)
-  const search = query.toString()
-  return window.location.pathname + (search ? `?${search}` : '')
+  return workspaceQueryHref(browserNavigationDriver().current(), values, workspaceSearchPolicy)
 }
 
 function workspaceChain(query: URLSearchParams) {
@@ -453,15 +455,15 @@ function isCourseDetail(query: URLSearchParams) {
 }
 
 function writeWorkspaceEntry(query: URLSearchParams, depth: number, push: boolean, hash = '') {
-  window.history[push ? 'pushState' : 'replaceState'](
+  browserNavigationDriver().write(
+    push ? 'push' : 'replace',
+    window.location.pathname + (query.size ? '?' + query.toString() : '') + hash,
     {
       workspaceDepth: depth,
       workspaceChild: depth > 0,
       settingsHubDepth: isSettingsChild(query) ? 1 : undefined,
       courseListDepth: isCourseDetail(query) ? 1 : undefined,
     },
-    '',
-    window.location.pathname + (query.size ? '?' + query.toString() : '') + hash,
   )
 }
 
@@ -494,16 +496,17 @@ export function navigateWorkspaceTab(values: Record<string, string>, reload = fa
     return
   }
   initializeWorkspaceHistory()
+  const driver = browserNavigationDriver()
   const depth = workspaceDepth() ?? 0
   const chain = workspaceChain(destination)
   const finish = (replaceSibling = false) => {
     if (replaceSibling) writeWorkspaceEntry(destination, 1, false)
     else if (chain.length === 1) writeWorkspaceEntry(destination, 0, false)
     else chain.slice(1).forEach((entry, index) => writeWorkspaceEntry(entry, index + 1, true))
-    if (reload && !queuedSection) window.location.reload()
+    if (reload && !queuedSection) driver.reload()
     else {
-      window.dispatchEvent(new PopStateEvent('popstate'))
-      window.scrollTo(0, 0)
+      driver.publish()
+      driver.scrollTop()
     }
   }
   if (depth <= 1 && (depth === 0 || chain.length === 2)) {
@@ -512,17 +515,15 @@ export function navigateWorkspaceTab(values: Record<string, string>, reload = fa
   }
   // Keep the current screen visible until the history cursor reaches Dashboard.
   sectionTraversal = window.location.search
-  const onParent = (event: PopStateEvent) => {
-    if (!event.isTrusted) return
-    window.removeEventListener('popstate', onParent, true)
+  const stopTraversal = driver.onTraversal(() => {
+    stopTraversal()
     sectionTraversal = undefined
     finish()
     const queued = queuedSection
     queuedSection = undefined
     queued?.()
-  }
-  window.addEventListener('popstate', onParent, true)
-  window.history.go(-depth)
+  })
+  driver.go(-depth)
 }
 
 function writeQuery(values: Record<string, string>, push: boolean, child = false) {
@@ -563,9 +564,10 @@ function writeQuery(values: Record<string, string>, push: boolean, child = false
     : previousDepth === settingsHubDepth && previous?.courseListDepth === courseListDepth
       ? previous
       : { ...previous, settingsHubDepth, courseListDepth }
-  window.history[push ? 'pushState' : 'replaceState'](state, '', href)
-  window.dispatchEvent(new PopStateEvent('popstate'))
-  if (push) window.scrollTo(0, 0)
+  const driver = browserNavigationDriver()
+  driver.write(push ? 'push' : 'replace', href, state)
+  driver.publish()
+  if (push) driver.scrollTop()
 }
 
 export function setQuery(values: Record<string, string>, push = false) {
@@ -619,9 +621,10 @@ export function courseListBack(ar: boolean, { clearStudentFilters = false } = {}
 }
 
 export function navigatePage(page: 'home' | 'app') {
-  window.history.pushState(null, '', window.location.pathname + (page === 'app' ? '?page=app' : ''))
-  window.dispatchEvent(new PopStateEvent('popstate'))
-  window.scrollTo(0, 0)
+  const driver = browserNavigationDriver()
+  driver.write('push', window.location.pathname + (page === 'app' ? '?page=app' : ''), null)
+  driver.publish()
+  driver.scrollTop()
 }
 
 const coursePreferenceSchema = z.union([z.literal(''), z.uuid()])
@@ -703,13 +706,9 @@ export function navigateNotebook(
 
 const accountGroupingSchema = z.enum(['role', 'status'])
 const sortingSchema = z.array(z.object({ id: z.string().max(100), desc: z.boolean() })).max(30)
-const tableStateSchema = z.object({
-  sorting: sortingSchema,
-  filters: z.array(z.object({ id: z.string().max(100), value: z.string().max(200) })).max(30),
-  groupBy: accountGroupingSchema.optional().catch(undefined),
-  unsorted: z.literal(true).optional().catch(undefined),
-})
-type TableState = z.infer<typeof tableStateSchema>
+type TableState = Omit<NavigationTableState, 'groupBy'> & {
+  groupBy?: z.infer<typeof accountGroupingSchema>
+}
 export const attendanceTableId = 'attendance'
 export const attendanceColumn = {
   student: 'student',
@@ -721,6 +720,18 @@ const attendanceSortColumns = new Set(Object.values(attendanceColumn))
 const teacherAscending: TableState['sorting'] = [{ id: attendanceColumn.teacher, desc: false }]
 const emptyTableState: TableState = { sorting: [], filters: [] }
 const maxTableStateLength = 10000
+const tablePolicy: TablePolicy = {
+  allowSort: (table, column) => table !== attendanceTableId || attendanceSortColumns.has(column),
+  allowGroup: (_table, group) => accountGroupingSchema.safeParse(group).success,
+}
+const workspaceSearchPolicy: SearchPolicy = {
+  keys: [...appViewQueryKeys, 'inviteMessage', 'login'],
+  normalize: normalizeWorkspaceSearch,
+  reset: [
+    { on: ['view', 'tab', 'course', 'courseView', 'student', 'q', 'group'], clear: ['before'] },
+  ],
+}
+const shareableSearchPolicy: SearchPolicy = { ...workspaceSearchPolicy, tables: tablePolicy }
 
 const sortingPreferenceKey = (accountId: string) => `halaqa-attendance-sort:${accountId}`
 const sortingPreferenceEvent = 'halaqa-attendance-sort-change'
@@ -781,48 +792,23 @@ export function useAttendanceSortPreference(accountId: string) {
   }
 }
 
-function isLegacyTableState(value: string) {
-  return value.trimStart().startsWith('{')
-}
-
-function encodeTableState(json: string) {
-  // Some share targets decode URL escapes before detecting links in pasted text.
-  const bytes = Array.from(new TextEncoder().encode(json), (byte) => String.fromCharCode(byte))
-  return btoa(bytes.join('')).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '')
-}
-
 function readTableStates(search: string) {
-  const raw = new URLSearchParams(search).get('tables')
-  // UTF-8 can use three bytes per UTF-16 code unit, then Base64 uses four characters per three bytes.
-  if (!raw || raw.length > maxTableStateLength * 4) return {}
-  try {
-    const json = isLegacyTableState(raw)
-      ? raw
-      : new TextDecoder('utf-8', { fatal: true }).decode(
-          Uint8Array.from(atob(raw.replaceAll('-', '+').replaceAll('_', '/')), (byte) =>
-            byte.charCodeAt(0),
-          ),
-        )
-    if (json.length > maxTableStateLength) return {}
-    const tables =
-      z.record(z.string().max(100), tableStateSchema).safeParse(JSON.parse(json)).data ?? {}
-    const attendance = tables[attendanceTableId]
-    if (attendance) attendance.sorting = validAttendanceSorting(attendance.sorting)
-    return tables
-  } catch {
-    return {}
-  }
+  // The grouping policy narrows Sanad's generic group names to Wartaq's choices.
+  return readNavigationTables(search, tablePolicy) as Record<string, TableState>
 }
 export function useTableQuery(id: string) {
   const search = useSyncExternalStore(subscribe, workspaceSearch)
   return readTableStates(search)[id] ?? emptyTableState
 }
 export function setTableQuery(id: string, state: TableState) {
-  const states = readTableStates(window.location.search)
-  if (!state.sorting.length && !state.filters.length && !state.groupBy && !state.unsorted)
-    delete states[id]
-  else states[id] = state
-  setQuery({ tables: Object.keys(states).length ? encodeTableState(JSON.stringify(states)) : '' })
+  let encoded: string
+  try {
+    encoded = updateTableState(window.location.search, id, state, tablePolicy)
+  } catch {
+    // Keep the previous filters when the new state exceeds the URL codec's bounds.
+    return
+  }
+  setQuery({ tables: encoded })
 }
 
 export const accountsTableId = 'admin-accounts'

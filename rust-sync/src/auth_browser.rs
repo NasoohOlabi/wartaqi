@@ -1,7 +1,7 @@
 use crate::{
     auth_get_session, auth_invite_link,
     auth_sign_in::{self, SignInOutcome},
-    device_sessions::{self, Account, SwitchOutcome},
+    device_sessions::{self, Account},
     ledger::js_trim,
     session_identity,
 };
@@ -13,8 +13,11 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{get, post},
 };
-use base64::{Engine as _, engine::general_purpose::STANDARD};
-use ring::hmac;
+use sanad_core::auth::{
+    continuation::{self, SignedQuery},
+    cookie::SwitchError,
+    credentials::present,
+};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
@@ -23,7 +26,6 @@ use std::{
     sync::{Arc, Mutex},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
-use url::form_urlencoded;
 
 #[derive(Clone)]
 struct App {
@@ -202,12 +204,6 @@ struct Login {
     oauth_query: Option<String>,
 }
 
-fn present<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
-    deserializer: D,
-) -> Result<Option<T>, D::Error> {
-    T::deserialize(deserializer).map(Some)
-}
-
 pub(crate) fn phone(value: &str) -> Option<String> {
     let input = js_trim(value);
     if input.encode_utf16().count() > 40 {
@@ -245,87 +241,24 @@ pub(crate) struct OAuthContinuation {
     pub(crate) cookie: HeaderValue,
 }
 
-struct SignedOAuthQuery(Vec<(String, String)>);
-
 pub(crate) fn verify_oauth_query(input: &str, secret: &str) -> bool {
     let now_ms = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_millis();
-    SignedOAuthQuery::verify(input, secret, now_ms).is_some()
+    SignedQuery::verify(input, secret.as_bytes(), now_ms).is_some()
 }
 
-impl SignedOAuthQuery {
-    fn verify(input: &str, secret: &str, now_ms: u128) -> Option<Self> {
-        let query: Vec<_> =
-            form_urlencoded::parse(input.strip_prefix('?').unwrap_or(input).as_bytes())
-                .into_owned()
-                .collect();
-        let mut signatures = query.iter().filter(|(key, _)| key == "sig");
-        let signature = STANDARD.decode(&signatures.next()?.1).ok()?;
-        if signatures.next().is_some() {
-            return None;
-        }
-        let expires = query
-            .iter()
-            .find(|(key, _)| key == "exp")?
-            .1
-            .parse::<u64>()
-            .ok()?;
-        if u128::from(expires) * 1000 < now_ms {
-            return None;
-        }
-        let mut canonical: Vec<_> = query.iter().filter(|(key, _)| key != "sig").collect();
-        canonical.sort_by(|(key_a, value_a), (key_b, value_b)| {
-            key_a
-                .encode_utf16()
-                .cmp(key_b.encode_utf16())
-                .then_with(|| value_a.encode_utf16().cmp(value_b.encode_utf16()))
-        });
-        let canonical = form_urlencoded::Serializer::new(String::new())
-            .extend_pairs(canonical.iter().map(|(key, value)| (key, value)))
-            .finish();
-        hmac::verify(
-            &hmac::Key::new(hmac::HMAC_SHA256, secret.as_bytes()),
-            canonical.as_bytes(),
-            &signature,
-        )
-        .ok()?;
-        Some(Self(query))
-    }
-
-    fn continue_with(self, created_at_ms: i64, cookie: HeaderValue) -> OAuthContinuation {
-        let fresh = self
-            .0
-            .iter()
-            .find(|(key, _)| key == "ba_iat")
-            .and_then(|(_, value)| value.parse::<i64>().ok())
-            .is_some_and(|time| time > 0 && created_at_ms >= time);
-        let mut query = form_urlencoded::Serializer::new(String::new());
-        for (key, value) in self.0 {
-            match key.as_str() {
-                "sig" | "exp" | "ba_iat" | "ba_pl" => continue,
-                "max_age" if fresh => continue,
-                "prompt" => {
-                    let mut prompts: Vec<_> = value.split(' ').collect();
-                    if let Some(index) = prompts.iter().position(|prompt| *prompt == "login") {
-                        prompts.remove(index);
-                    }
-                    if !prompts.is_empty() {
-                        query.append_pair(&key, &prompts.join(" "));
-                    }
-                }
-                _ => {
-                    query.append_pair(&key, &value);
-                }
-            }
-        }
-        let uri = format!("/api/auth/oauth2/authorize?{}", query.finish())
+impl OAuthContinuation {
+    fn new(query: SignedQuery, created_at_ms: i64, cookie: HeaderValue) -> Self {
+        let query = query.continue_query(created_at_ms);
+        let uri = format!("/api/auth/oauth2/authorize?{query}")
             .parse()
             .expect("form encoding emits a valid HTTP query");
-        OAuthContinuation { uri, cookie }
+        Self { uri, cookie }
     }
 }
+
 async fn accounts(
     db: &tokio_postgres::Client,
     headers: &HeaderMap,
@@ -380,9 +313,10 @@ async fn switch(State(app): State<App>, request: Request) -> Response {
         &input.user_id,
         app.secure,
     ) {
-        SwitchOutcome::Selected(cookies) => response(StatusCode::OK, json!({"ok":true}), &cookies),
-        SwitchOutcome::Expired => err(StatusCode::NOT_FOUND, "Account session expired"),
-        SwitchOutcome::LimitReached => err(StatusCode::CONFLICT, "Device account limit reached"),
+        Ok(cookies) => response(StatusCode::OK, json!({"ok":true}), &cookies),
+        Err(SwitchError::NotFound) => err(StatusCode::NOT_FOUND, "Account session expired"),
+        Err(SwitchError::LimitReached) => err(StatusCode::CONFLICT, "Device account limit reached"),
+        Err(SwitchError::InvalidCookie) => unavailable(),
     }
 }
 async fn sign_in(State(app): State<App>, request: Request) -> Response {
@@ -422,7 +356,7 @@ async fn sign_in(State(app): State<App>, request: Request) -> Response {
                 .duration_since(UNIX_EPOCH)
                 .unwrap_or_default()
                 .as_millis();
-            let Some(query) = SignedOAuthQuery::verify(query, &app.secret, now_ms) else {
+            let Some(query) = SignedQuery::verify(query, app.secret.as_bytes(), now_ms) else {
                 return response(
                     StatusCode::BAD_REQUEST,
                     json!({"error":"invalid_signature"}),
@@ -541,7 +475,7 @@ fn user_agent(headers: &HeaderMap) -> &str {
 enum SignInMethod {
     Phone {
         remember: bool,
-        oauth: Option<SignedOAuthQuery>,
+        oauth: Option<SignedQuery>,
     },
     Invitation,
 }
@@ -569,7 +503,8 @@ fn signed_in(
     });
     let pair = cookie_pair(&session_cookie);
     let continuation = oauth.map(|query| {
-        query.continue_with(
+        OAuthContinuation::new(
+            query,
             session.created_at_ms,
             continuation_cookie(pair, marker_cookie.as_deref()),
         )
@@ -644,13 +579,8 @@ fn cookie_pair_value(pair: &str) -> &str {
 fn continuation_cookie(session_pair: &str, marker: Option<&str>) -> HeaderValue {
     // The provider independently looks up the session on continuation. Without
     // its new marker it may renew a short-lived session as a remembered one.
-    let value = marker.map_or_else(
-        || session_pair.to_owned(),
-        |marker| format!("{session_pair}; {}", cookie_pair(marker)),
-    );
-    let mut cookie = HeaderValue::from_str(&value).expect("signed session cookies are ASCII");
-    cookie.set_sensitive(true);
-    cookie
+    continuation::continuation_cookie(session_pair, marker.map(cookie_pair))
+        .expect("signed session cookies are valid cookie pairs")
 }
 
 async fn sign_out(State(app): State<App>, request: Request) -> Response {
@@ -782,20 +712,20 @@ mod tests {
             "sig=zQ%2F2qy5FZ4F3EeuZS1wiX7R4BWyqx8426DrRG5LOM58%3D",
         );
         const EXPIRES: u128 = 2_000_000_000_000;
-        let verify = |input: &str| SignedOAuthQuery::verify(input, SECRET, EXPIRES);
+        let verify = |input: &str| SignedQuery::verify(input, SECRET.as_bytes(), EXPIRES);
         assert!(verify(SIGNED.split("&sig=").next().unwrap()).is_none());
         assert!(verify(&SIGNED.replace("client_id=fixture", "client_id=untrusted")).is_none());
         assert!(verify(&format!("{SIGNED}&sig=duplicate")).is_none());
-        assert!(SignedOAuthQuery::verify(SIGNED, SECRET, EXPIRES + 1).is_none());
+        assert!(verify(&format!("{SIGNED}&exp=2000000000")).is_none());
+        assert!(SignedQuery::verify(SIGNED, SECRET.as_bytes(), EXPIRES + 1).is_none());
 
         let issued_at = 1_999_999_999_500;
         let raw_cookie =
             auth_get_session::signed_cookie("session_token", "new-token", SECRET, true, false);
         let marker = auth_get_session::signed_cookie("dont_remember", "true", SECRET, true, false);
         let cookie = continuation_cookie(cookie_pair(&raw_cookie), Some(&marker));
-        let continuation = verify(SIGNED)
-            .unwrap()
-            .continue_with(issued_at, cookie.clone());
+        let continuation =
+            OAuthContinuation::new(verify(SIGNED).unwrap(), issued_at, cookie.clone());
         assert_eq!(continuation.uri.path(), "/api/auth/oauth2/authorize");
         assert_eq!(
             continuation.uri.query().unwrap(),
@@ -813,7 +743,7 @@ mod tests {
             Some("new-token")
         );
         assert!(auth_get_session::marker(&headers, SECRET, true));
-        let stale = verify(SIGNED).unwrap().continue_with(issued_at - 1, cookie);
+        let stale = OAuthContinuation::new(verify(SIGNED).unwrap(), issued_at - 1, cookie);
         assert!(stale.uri.query().unwrap().contains("&max_age=0&"));
     }
 

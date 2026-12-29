@@ -1,5 +1,12 @@
-import { useEffect, useRef, useState } from 'react'
-import { purposes, type Action, type Person, type Purpose } from './outreach'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import {
+  prepareRecipientHandoff,
+  purposes,
+  type Action,
+  type OutreachReceipt,
+  type Person,
+  type Purpose,
+} from './outreach'
 
 type Props = {
   admin: boolean
@@ -15,7 +22,7 @@ type Props = {
   act: (
     action: Action['action'],
     fields?: Record<string, unknown>,
-  ) => Promise<{ link?: string | null } | undefined>
+  ) => Promise<OutreachReceipt | undefined>
   back: () => void
 }
 
@@ -62,19 +69,29 @@ export function Recipient({
   const arabic = language ? language === 'ar' : target?.language ? target.language === 'ar' : ar
   const [edited, edit] = useState<string>()
   const [prepared, prepare] = useState<{
-    body: string
-    phone: string
-    revision: string
-    copied: boolean
+    result: NonNullable<Awaited<ReturnType<typeof prepareRecipientHandoff>>>
+    field: string
   }>()
   const [confirm, approve] = useState(false)
-  const mounted = useRef(true)
-  useEffect(() => {
-    mounted.current = true
+  const lifetime = useRef<AbortController | null>(null)
+  const currentHandoff = useRef<AbortSignal | null>(null)
+  const targetAllowed = !!target && allowed.includes(target)
+  useLayoutEffect(() => {
+    const controller = new AbortController()
+    lifetime.current = controller
     return () => {
-      mounted.current = false
+      controller.abort()
+      lifetime.current = null
     }
-  }, [])
+  }, [
+    invitation,
+    student.studentId,
+    target?.field,
+    target?.phone,
+    target?.revision,
+    targetAllowed,
+    topic,
+  ])
   useEffect(() => {
     if (edited === undefined) return
     function warn(event: BeforeUnloadEvent) {
@@ -120,31 +137,28 @@ export function Recipient({
             : 'Assalamu alaykum. This is the Wartaq team. When would be a good time to speak?')
   const contact = { phone: target?.phone, revision: target?.revision, field: target?.field }
   async function handoff() {
-    if (!target || !allowed.includes(target) || !draft.trim()) return
-    const response = await act('handoff', {
-      ...contact,
-      ...(purpose === 'invite'
-        ? { group: invitation?.group, generation: invitation?.generation }
-        : {}),
-    })
-    if (
-      !response ||
-      !mounted.current ||
-      !navigator.onLine ||
-      (purpose === 'invite' && !response.link)
-    )
-      return
-    const body = draft + (response.link ? '\n' + response.link : '')
-    let copied = false
+    const signal = lifetime.current?.signal
+    if (!target || !targetAllowed || !signal || currentHandoff.current === signal) return
+    currentHandoff.current = signal
     try {
-      await navigator.clipboard.writeText(body)
-      copied = true
-    } catch {
-      copied = false
-    }
-    if (mounted.current) {
-      prepare({ phone: target.phone, revision: target.revision, body, copied })
-      edit(undefined)
+      const result = await prepareRecipientHandoff(
+        {
+          contact: target,
+          purpose,
+          draft,
+          invitation: invitation && { group: invitation.group, generation: invitation.generation },
+          signal,
+          online: () => navigator.onLine,
+          copy: (body) => navigator.clipboard.writeText(body),
+        },
+        (fields) => act('handoff', fields),
+      )
+      if (result && !signal.aborted) {
+        prepare({ result, field: target.field })
+        edit(undefined)
+      }
+    } finally {
+      if (currentHandoff.current === signal) currentHandoff.current = null
     }
   }
   function action(kind: Action['action'], title: string) {
@@ -166,8 +180,9 @@ export function Recipient({
     prepared &&
     target &&
     allowed.includes(target) &&
-    target.phone === prepared.phone &&
-    target.revision === prepared.revision
+    target.field === prepared.field &&
+    target.phone === prepared.result.phone &&
+    target.revision === prepared.result.revision
   return (
     <>
       <p>
@@ -192,7 +207,7 @@ export function Recipient({
               {waiting && prepared && (
                 <>
                   <p>
-                    {prepared.copied
+                    {prepared.result.copied
                       ? t(
                           'Message copied. Paste it in the correct chat.',
                           'تم النسخ. ألصق الرسالة في المحادثة الصحيحة.',
@@ -202,16 +217,17 @@ export function Recipient({
                   <textarea
                     readOnly
                     onFocus={(e) => e.target.select()}
-                    value={prepared.body}
+                    value={prepared.result.body}
                     aria-label={t('Message', 'الرسالة')}
                   />
                   <a
                     className="primary"
                     target="_blank"
                     rel="noreferrer"
-                    href={'https://wa.me/' + prepared.phone.slice(1)}
+                    href={prepared.result.href}
                   >
-                    {t('Open WhatsApp', 'فتح واتساب')} · <bdi dir="ltr">{prepared.phone}</bdi>
+                    {t('Open WhatsApp', 'فتح واتساب')} ·{' '}
+                    <bdi dir="ltr">{prepared.result.phone}</bdi>
                   </a>
                 </>
               )}
@@ -372,7 +388,7 @@ export function Recipient({
                         <b>{t('Message', 'الرسالة')}</b>
                         <button
                           className="secondary"
-                          disabled={edited !== undefined || purpose === 'announcement'}
+                          disabled={busy || edited !== undefined || purpose === 'announcement'}
                           onClick={() => setLanguage(arabic ? 'en' : 'ar')}
                         >
                           {arabic ? 'English' : 'العربية'}
@@ -383,6 +399,7 @@ export function Recipient({
                         aria-label={t('Message', 'الرسالة')}
                         dir={arabic ? 'rtl' : 'ltr'}
                         maxLength={1800}
+                        disabled={busy}
                         value={draft}
                         onChange={(e) => edit(e.target.value)}
                       />

@@ -1,4 +1,4 @@
-use std::{mem, time::Duration};
+use std::time::Duration;
 
 use axum::{
     body::{Body, Bytes},
@@ -7,6 +7,17 @@ use axum::{
     response::Response,
 };
 use ring::digest::{SHA256, digest};
+pub(super) use sanad_core::messaging::media::MAX_UPLOAD_BODY;
+use sanad_core::{
+    messaging::{
+        media::{
+            self, Attachment, ByteRange, DOWNLOAD_HEADERS, Kind, MAX_FILE, MAX_METADATA,
+            UPLOAD_TIMEOUT,
+        },
+        message_body, message_id,
+    },
+    wire::js_trim,
+};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::{Semaphore, SemaphorePermit};
@@ -15,12 +26,6 @@ use tokio_postgres::{IsolationLevel, Transaction};
 use super::{App, Auth, Problem, Room, append, reply, room_access};
 use crate::{ledger, session_identity};
 
-const MIB: usize = 1024 * 1024;
-const MAX_FILE: usize = 24 * MIB;
-const MAX_METADATA: usize = 16 * 1024;
-pub(super) const MAX_UPLOAD_BODY: usize = MAX_FILE + MAX_METADATA + 4096;
-const DAILY_QUOTA: i64 = 96 * MIB as i64;
-const UPLOAD_TIMEOUT: Duration = Duration::from_secs(180);
 static UPLOAD_SLOTS: Semaphore = Semaphore::const_new(3);
 static DOWNLOAD_SLOTS: Semaphore = Semaphore::const_new(4);
 
@@ -28,32 +33,6 @@ pub(super) const ATTACHMENT_SQL: &str =
     "(SELECT jsonb_build_object('kind', a.kind, 'mimeType', a.mime_type,
       'filename', a.filename, 'bytes', a.byte_length)
       FROM public.course_message_media a WHERE a.message_id = course_messages.id) AS attachment";
-
-#[derive(Clone, Copy, Deserialize)]
-#[serde(rename_all = "lowercase")]
-enum Kind {
-    Image,
-    Video,
-    Voice,
-}
-
-impl Kind {
-    fn name(self) -> &'static str {
-        match self {
-            Self::Image => "image",
-            Self::Video => "video",
-            Self::Voice => "voice",
-        }
-    }
-
-    fn max_bytes(self) -> usize {
-        match self {
-            Self::Image => 8 * MIB,
-            Self::Video => MAX_FILE,
-            Self::Voice => 4 * MIB,
-        }
-    }
-}
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -67,17 +46,12 @@ struct Metadata {
 }
 
 pub(super) struct Upload {
-    kind: Kind,
-    mime_type: &'static str,
-    filename: String,
+    attachment: Attachment,
     bytes: Vec<u8>,
 }
 
 pub(super) fn view(upload: &Upload) -> Value {
-    json!({
-        "kind": upload.kind.name(), "mimeType": upload.mime_type,
-        "filename": upload.filename, "bytes": upload.bytes.len(),
-    })
+    json!(&upload.attachment)
 }
 
 fn multipart_error(error: MultipartError) -> Problem {
@@ -89,18 +63,7 @@ fn multipart_error(error: MultipartError) -> Problem {
 }
 
 fn filename(value: &str) -> Option<String> {
-    let value = ledger::js_trim(value);
-    if value.is_empty()
-        || value.len() > 255
-        || matches!(value, "." | "..")
-        || value.chars().any(|character| {
-            character.is_control()
-                || matches!(character, '/' | '\\' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
-        })
-    {
-        return None;
-    }
-    Some(value.to_owned())
+    media::filename(js_trim(value))
 }
 
 async fn read_upload(mut multipart: Multipart) -> Result<(Metadata, Upload), Problem> {
@@ -144,17 +107,8 @@ async fn read_upload(mut multipart: Multipart) -> Result<(Metadata, Upload), Pro
     }
     let metadata = metadata.ok_or(Problem::Invalid)?;
     let (filename, bytes) = file.ok_or(Problem::Invalid)?;
-    if bytes.len() > metadata.kind.max_bytes() {
-        return Err(Problem::TooLarge);
-    }
-    let mime_type = sniff(metadata.kind, &bytes).ok_or(Problem::Invalid)?;
-    let upload = Upload {
-        kind: metadata.kind,
-        mime_type,
-        filename,
-        bytes,
-    };
-    Ok((metadata, upload))
+    let attachment = Attachment::inspect(metadata.kind, &filename, &bytes)?;
+    Ok((metadata, Upload { attachment, bytes }))
 }
 
 pub(super) async fn upload(State(app): State<App>, request: Request) -> Result<Response, Problem> {
@@ -172,7 +126,7 @@ pub(super) async fn upload(State(app): State<App>, request: Request) -> Result<R
     let multipart = Multipart::from_request(request, &app)
         .await
         .map_err(|_| Problem::Invalid)?;
-    let (mut metadata, media) = tokio::time::timeout(UPLOAD_TIMEOUT, read_upload(multipart))
+    let (metadata, media) = tokio::time::timeout(UPLOAD_TIMEOUT, read_upload(multipart))
         .await
         .map_err(|_| Problem::Unavailable)??;
     let room = Room {
@@ -180,12 +134,12 @@ pub(super) async fn upload(State(app): State<App>, request: Request) -> Result<R
         group_id: metadata.group_id,
     }
     .normalized()?;
-    let body = ledger::js_trim(&metadata.body);
-    if !ledger::valid_uuid(&metadata.id) || body.chars().count() > 2000 || body.contains('\0') {
+    if !ledger::valid_uuid(&metadata.id) {
         return Err(Problem::Invalid);
     }
-    metadata.id.make_ascii_lowercase();
-    let message = append(&app, &auth, &room, &metadata.id, body, None, Some(&media)).await?;
+    let id = message_id(&metadata.id)?;
+    let body = message_body(&metadata.body, true)?;
+    let message = append(&app, &auth, &room, &id, body, None, Some(&media)).await?;
     Ok(reply(json!({ "message": message })))
 }
 
@@ -211,7 +165,7 @@ pub(super) async fn insert(
         )
         .await?
         .get(0);
-    if used + upload.bytes.len() as i64 > DAILY_QUOTA {
+    if !upload.attachment.within_quota(used as u64) {
         return Err(Problem::TooLarge);
     }
     tx.execute(
@@ -219,9 +173,9 @@ pub(super) async fn insert(
          VALUES ($1::text::uuid, $2, $3, $4, $5)",
         &[
             &id,
-            &upload.kind.name(),
-            &upload.mime_type,
-            &upload.filename,
+            &upload.attachment.kind.name(),
+            &upload.attachment.mime_type,
+            &upload.attachment.filename,
             &upload.bytes,
         ],
     )
@@ -243,66 +197,15 @@ pub(super) async fn matches(
                AND filename = $4 AND byte_length = $5 AND digest = $6",
             &[
                 &id,
-                &upload.kind.name(),
-                &upload.mime_type,
-                &upload.filename,
+                &upload.attachment.kind.name(),
+                &upload.attachment.mime_type,
+                &upload.attachment.filename,
                 &size,
                 &checksum.as_ref(),
             ],
         )
         .await?;
     Ok(found.is_some())
-}
-
-#[derive(Debug, PartialEq, Eq)]
-struct ByteRange {
-    start: i32,
-    end: i32,
-}
-
-impl ByteRange {
-    fn parse(value: &str, size: i32) -> Option<Self> {
-        fn number(value: &str) -> Option<u64> {
-            if value.is_empty() || !value.bytes().all(|byte| byte.is_ascii_digit()) {
-                return None;
-            }
-            // An arbitrarily large endpoint or suffix extends to the end of the representation.
-            Some(value.parse().unwrap_or(u64::MAX))
-        }
-
-        let (unit, boundaries) = value.split_once('=')?;
-        if !unit.eq_ignore_ascii_case("bytes") || size <= 0 {
-            return None;
-        }
-        let (start, end) = boundaries.split_once('-')?;
-        let upper = size as u64 - 1;
-        let (start, end) = if start.is_empty() {
-            let suffix = number(end)?;
-            if suffix == 0 {
-                return None;
-            }
-            ((size as u64).saturating_sub(suffix), upper)
-        } else {
-            let start = number(start)?;
-            let end = if end.is_empty() {
-                upper
-            } else {
-                number(end)?.min(upper)
-            };
-            if start > end {
-                return None;
-            }
-            (start, end)
-        };
-        Some(Self {
-            start: start as i32,
-            end: end as i32,
-        })
-    }
-
-    fn length(&self) -> i32 {
-        self.end - self.start + 1
-    }
 }
 
 struct Download {
@@ -324,7 +227,7 @@ pub(super) async fn download(
 ) -> Result<Response, Problem> {
     if headers
         .get(header::ORIGIN)
-        .is_some_and(|origin| origin != &app.origin)
+        .is_some_and(|origin| origin != app.origin)
         || headers
             .get("sec-fetch-site")
             .is_some_and(|site| site != "same-origin" && site != "none")
@@ -374,48 +277,40 @@ pub(super) async fn download(
     room_access(&tx, &auth.subject, &room).await?;
     let mime_type: String = metadata.get(2);
     let size: i32 = metadata.get(3);
-    let mut response = Response::builder()
-        .header(header::CACHE_CONTROL, "private, no-store, no-transform")
-        .header(header::CONTENT_TYPE, mime_type)
-        .header(header::CONTENT_DISPOSITION, "inline")
-        .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
-        .header("cross-origin-resource-policy", "same-origin")
-        .header(header::ACCEPT_RANGES, "bytes");
-
-    let requested = headers.get_all(header::RANGE);
-    let range = if method == Method::GET && !headers.contains_key(header::IF_RANGE) {
-        if let Some(value) = requested.iter().next() {
-            match value
-                .to_str()
-                .ok()
-                .and_then(|value| ByteRange::parse(value, size))
-            {
-                Some(range) if requested.iter().count() == 1 => Some(range),
-                _ => {
-                    return Ok(response
-                        .status(StatusCode::RANGE_NOT_SATISFIABLE)
-                        .header(header::CONTENT_RANGE, format!("bytes */{size}"))
-                        .header(header::CONTENT_LENGTH, "0")
-                        .body(Body::empty())
-                        .map_err(|_| Problem::Unavailable)?);
-                }
-            }
-        } else {
-            None
-        }
-    } else {
-        None
-    };
-    let slice = if let Some(range) = range {
-        response = response.status(StatusCode::PARTIAL_CONTENT).header(
-            header::CONTENT_RANGE,
-            format!("bytes {}-{}/{size}", range.start, range.end),
-        );
-        range
-    } else {
-        ByteRange {
+    let mut response = Response::builder().header(header::CONTENT_TYPE, mime_type);
+    for (name, value) in DOWNLOAD_HEADERS {
+        response = response.header(name, value);
+    }
+    let ranges: Vec<_> = headers
+        .get_all(header::RANGE)
+        .iter()
+        .take(2)
+        .map(|value| value.to_str().unwrap_or_default())
+        .collect();
+    let slice = match media::download(
+        size,
+        method != Method::GET,
+        headers.contains_key(header::IF_RANGE),
+        &ranges,
+    ) {
+        media::Download::Full => ByteRange {
             start: 0,
             end: size - 1,
+        },
+        media::Download::Partial(range) => {
+            response = response.status(StatusCode::PARTIAL_CONTENT).header(
+                header::CONTENT_RANGE,
+                format!("bytes {}-{}/{size}", range.start, range.end),
+            );
+            range
+        }
+        media::Download::Unsatisfiable => {
+            return response
+                .status(StatusCode::RANGE_NOT_SATISFIABLE)
+                .header(header::CONTENT_RANGE, format!("bytes */{size}"))
+                .header(header::CONTENT_LENGTH, "0")
+                .body(Body::empty())
+                .map_err(|_| Problem::Unavailable);
         }
     };
     let length = slice.length();
@@ -440,197 +335,6 @@ pub(super) async fn download(
         .header(header::CONTENT_LENGTH, HeaderValue::from(length))
         .body(body)
         .map_err(|_| Problem::Unavailable)
-}
-
-fn sniff(kind: Kind, bytes: &[u8]) -> Option<&'static str> {
-    match kind {
-        Kind::Image
-            if bytes.starts_with(b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR") && bytes.len() >= 33 =>
-        {
-            Some("image/png")
-        }
-        Kind::Image if bytes.starts_with(b"\xff\xd8\xff") => Some("image/jpeg"),
-        Kind::Image if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") => {
-            Some("image/gif")
-        }
-        Kind::Image
-            if bytes.starts_with(b"RIFF")
-                && matches!(
-                    bytes.get(8..16),
-                    Some(b"WEBPVP8 " | b"WEBPVP8L" | b"WEBPVP8X")
-                ) =>
-        {
-            Some("image/webp")
-        }
-        Kind::Voice if ogg_audio(bytes) => Some("audio/ogg"),
-        Kind::Video | Kind::Voice if bytes.starts_with(b"\x1a\x45\xdf\xa3") => {
-            let (video, audio) = webm_tracks(bytes)?;
-            match kind {
-                Kind::Video if video => Some("video/webm"),
-                Kind::Voice if audio && !video => Some("audio/webm"),
-                _ => None,
-            }
-        }
-        Kind::Video | Kind::Voice => {
-            let (quicktime, video, audio) = iso_tracks(bytes)?;
-            match kind {
-                Kind::Video if video && quicktime => Some("video/quicktime"),
-                Kind::Video if video => Some("video/mp4"),
-                Kind::Voice if audio && !video && !quicktime => Some("audio/mp4"),
-                _ => None,
-            }
-        }
-        Kind::Image => None,
-    }
-}
-
-fn ogg_audio(bytes: &[u8]) -> bool {
-    if !bytes.starts_with(b"OggS\0\x02") {
-        return false;
-    }
-    let Some(segments) = bytes.get(26) else {
-        return false;
-    };
-    let Some(packet) = bytes.get(27 + usize::from(*segments)..) else {
-        return false;
-    };
-    packet.starts_with(b"OpusHead") || packet.starts_with(b"\x01vorbis")
-}
-
-fn ebml_number(bytes: &mut &[u8], id: bool) -> Option<(u64, bool)> {
-    let first = *bytes.first()?;
-    let width = first.leading_zeros() as usize + 1;
-    if width > if id { 4 } else { 8 } {
-        return None;
-    }
-    let (number, remaining) = bytes.split_at_checked(width)?;
-    *bytes = remaining;
-    let mask = (0xffu16 >> width) as u8;
-    let value = number[1..].iter().fold(
-        u64::from(if id { first } else { first & mask }),
-        |number, byte| (number << 8) | u64::from(*byte),
-    );
-    Some((value, !id && value == (1 << (width * 7)) - 1))
-}
-
-fn ebml_elements(mut bytes: &[u8]) -> impl Iterator<Item = (u64, &[u8])> {
-    std::iter::from_fn(move || {
-        let mut input = mem::take(&mut bytes);
-        let (id, _) = ebml_number(&mut input, true)?;
-        let (length, unknown) = ebml_number(&mut input, false)?;
-        let length = if unknown && id == 0x1853_8067 {
-            input.len()
-        } else {
-            usize::try_from(length).ok()?
-        };
-        let (value, remaining) = input.split_at_checked(length)?;
-        bytes = remaining;
-        Some((id, value))
-    })
-}
-
-fn webm_tracks(bytes: &[u8]) -> Option<(bool, bool)> {
-    let mut elements = ebml_elements(bytes);
-    let (0x1a45_dfa3, header) = elements.next()? else {
-        return None;
-    };
-    if !ebml_elements(header).any(|(id, value)| id == 0x4282 && value == b"webm") {
-        return None;
-    }
-    let (_, segment) = elements.find(|(id, _)| *id == 0x1853_8067)?;
-    let (_, tracks) = ebml_elements(segment).find(|(id, _)| *id == 0x1654_ae6b)?;
-    let mut video = false;
-    let mut audio = false;
-    for (id, entry) in ebml_elements(tracks) {
-        if id == 0xae {
-            for (id, value) in ebml_elements(entry) {
-                if id == 0x83 {
-                    match value {
-                        [1] => video = true,
-                        [2] => audio = true,
-                        _ => (),
-                    }
-                }
-            }
-        }
-    }
-    Some((video, audio))
-}
-
-fn iso_boxes(mut bytes: &[u8]) -> impl Iterator<Item = (&[u8], &[u8])> {
-    std::iter::from_fn(move || {
-        let input = mem::take(&mut bytes);
-        let size = u32::from_be_bytes(input.get(..4)?.try_into().ok()?);
-        let kind = input.get(4..8)?;
-        let (length, header_size) = match size {
-            0 => (input.len(), 8),
-            1 => (
-                usize::try_from(u64::from_be_bytes(input.get(8..16)?.try_into().ok()?)).ok()?,
-                16,
-            ),
-            _ => (size as usize, 8),
-        };
-        let (value, remaining) = input.split_at_checked(length)?;
-        let value = value.get(header_size..)?;
-        bytes = remaining;
-        Some((kind, value))
-    })
-}
-
-fn iso_tracks(bytes: &[u8]) -> Option<(bool, bool, bool)> {
-    let mut movie = None;
-    let mut quicktime = None;
-    for (kind, value) in iso_boxes(bytes) {
-        match kind {
-            b"ftyp" => {
-                let brand = value.get(..4)?;
-                let compatible = value.get(8..)?.chunks_exact(4);
-                let mut brands = std::iter::once(brand).chain(compatible);
-                quicktime = if brand == b"qt  " {
-                    Some(true)
-                } else if brands.any(|brand| {
-                    matches!(
-                        brand,
-                        b"isom"
-                            | b"iso2"
-                            | b"iso3"
-                            | b"iso4"
-                            | b"iso5"
-                            | b"iso6"
-                            | b"iso7"
-                            | b"iso8"
-                            | b"iso9"
-                            | b"mp41"
-                            | b"mp42"
-                            | b"avc1"
-                            | b"dash"
-                            | b"M4A "
-                            | b"M4V "
-                            | b"MSNV"
-                    )
-                }) {
-                    Some(false)
-                } else {
-                    None
-                };
-            }
-            b"moov" => movie = Some(value),
-            _ => (),
-        }
-    }
-    let (mut video, mut audio) = (false, false);
-    for (_, track) in iso_boxes(movie?).filter(|(kind, _)| *kind == b"trak") {
-        for (_, media) in iso_boxes(track).filter(|(kind, _)| *kind == b"mdia") {
-            for (_, handler) in iso_boxes(media).filter(|(kind, _)| *kind == b"hdlr") {
-                match handler.get(8..12) {
-                    Some(b"vide") => video = true,
-                    Some(b"soun") => audio = true,
-                    _ => (),
-                }
-            }
-        }
-    }
-    Some((quicktime?, video, audio))
 }
 
 #[cfg(test)]
@@ -676,21 +380,29 @@ mod tests {
 
     #[test]
     fn recognizes_container_and_requires_the_correct_media_track() {
+        fn sniff(kind: Kind, bytes: &[u8]) -> Option<String> {
+            Attachment::inspect(kind, "fixture", bytes)
+                .ok()
+                .map(|attachment| attachment.mime_type)
+        }
         let video = movie(b"mp42", b"vide");
         let voice = movie(b"M4A ", b"soun");
         let quicktime = movie(b"qt  ", b"vide");
-        assert_eq!(sniff(Kind::Video, &video), Some("video/mp4"));
+        assert_eq!(sniff(Kind::Video, &video), Some("video/mp4".to_owned()));
         assert_eq!(sniff(Kind::Voice, &video), None);
-        assert_eq!(sniff(Kind::Video, &quicktime), Some("video/quicktime"));
-        assert_eq!(sniff(Kind::Voice, &voice), Some("audio/mp4"));
+        assert_eq!(
+            sniff(Kind::Video, &quicktime),
+            Some("video/quicktime".to_owned())
+        );
+        assert_eq!(sniff(Kind::Voice, &voice), Some("audio/mp4".to_owned()));
         assert_eq!(sniff(Kind::Video, &voice), None);
         assert_eq!(sniff(Kind::Video, &video[..16]), None);
 
         let mut webm = b"\x1a\x45\xdf\xa3\x87\x42\x82\x84webm\x18\x53\x80\x67\x01\xff\xff\xff\xff\xff\xff\xff\x16\x54\xae\x6b\x85\xae\x83\x83\x81\x02".to_vec();
-        assert_eq!(sniff(Kind::Voice, &webm), Some("audio/webm"));
+        assert_eq!(sniff(Kind::Voice, &webm), Some("audio/webm".to_owned()));
         assert_eq!(sniff(Kind::Video, &webm), None);
         *webm.last_mut().unwrap() = 1;
-        assert_eq!(sniff(Kind::Video, &webm), Some("video/webm"));
+        assert_eq!(sniff(Kind::Video, &webm), Some("video/webm".to_owned()));
         assert_eq!(sniff(Kind::Voice, &webm), None);
         assert_eq!(
             sniff(Kind::Image, b"<svg xmlns='http://www.w3.org/2000/svg'/>"),
@@ -701,6 +413,7 @@ mod tests {
     #[test]
     fn accepts_international_filenames_and_rejects_paths_and_controls() {
         assert_eq!(filename(" شرح الطالب.mp4 "), Some("شرح الطالب.mp4".into()));
+        assert_eq!(filename("\t photo.png\r\n"), Some("photo.png".into()));
         for value in [
             "",
             ".",

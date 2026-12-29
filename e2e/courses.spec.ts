@@ -647,28 +647,37 @@ test('earlier grade edits require the same authorized administrator and an expli
 
   reachable = true
   const notice = page.getByRole('complementary', { name: 'Grade sync' })
+  const grant = () =>
+    page.evaluate(() => {
+      const current = JSON.parse(localStorage.getItem('wartaq-local-grant') ?? 'null')
+      return [current?.userId, current?.account.id]
+    })
   signInAs(otherAdminId, teacherId)
   await page.goto(gradeUrl)
   await expect(page.getByRole('region', { name: 'Course grades' })).toBeVisible()
+  await expect.poll(grant).toEqual([otherAdminId, teacherId])
   await expect(notice).toHaveCount(0)
   signInAs(teacherId, otherAdminId)
   await page.reload()
   await expect(page.getByRole('region', { name: 'Course grades' })).toBeVisible()
+  await expect.poll(grant).toEqual([teacherId, otherAdminId])
   await expect(notice).toHaveCount(0)
   signInAs(teacherId, teacherId)
   const authorizationRequested = Promise.withResolvers<void>()
   const authorize = Promise.withResolvers<void>()
-  await page.route(
-    '**/api/me',
-    async (route) => {
-      authorizationRequested.resolve()
-      await authorize.promise
-      await route.fallback()
-    },
-    { times: 1 },
-  )
+  await page.route('**/api/me', async (route) => {
+    authorizationRequested.resolve()
+    await authorize.promise
+    await route.fallback()
+  })
+  // The warm notebook can learn about a reassignment before the account check returns.
+  await page.route('**/api/notebook**', async (route) => {
+    await authorizationRequested.promise
+    await route.fallback()
+  })
   await page.reload()
   await authorizationRequested.promise
+  await expect.poll(grant).toEqual([teacherId, teacherId])
   await expect(notice).toHaveCount(0)
   authorize.resolve()
   await expect(notice.getByText('Private earlier grade edit', { exact: false })).toBeVisible()
@@ -2126,6 +2135,51 @@ test('a blank course level can be corrected and cleared from the course roster',
   await openCourseStudent(page)
   await expect(level).toHaveText('—')
   expect(enrollments[0]).toEqual(original)
+})
+
+test('a course level undo belongs to the grant that saved it', async ({ page }) => {
+  const { enrollments } = await setupCourses(page)
+  const writes: string[] = []
+  page.on('request', (request) => {
+    if (new URL(request.url()).pathname !== '/api/admin/enrollments/assignment') return
+    const body = enrollmentAssignmentSchema.parse(request.postDataJSON())
+    if (body.kind === 'level') writes.push(body.level)
+  })
+  await page.setViewportSize({ width: 380, height: 850 })
+  await page.goto(`/?page=app&view=courses&courseView=students&course=${courseA}`)
+  await openCourseStudent(page)
+  const summary = courseStudentLevel(page)
+  const undo = page.getByRole('button', { name: 'Undo', exact: true })
+  async function saveLevel(value: string) {
+    await page.getByRole('button', { name: 'Edit course level: Synthetic Student' }).click()
+    const dialog = page.getByRole('dialog')
+    await dialog.getByRole('textbox', { name: 'Course level' }).fill(value)
+    await dialog.getByRole('button', { name: 'Save', exact: true }).click()
+    await expect(summary).toHaveText(value)
+    await expect(undo).toBeVisible()
+  }
+  await saveLevel('2')
+  await undo.click()
+  await expect(summary).toHaveText('—')
+  expect(writes).toEqual(['2', ''])
+
+  await saveLevel('3')
+  // Another tab can replace the grant before this tab receives its storage event.
+  await page.evaluate(() => {
+    const grant = JSON.parse(localStorage.getItem('wartaq-local-grant') ?? 'null')
+    if (!grant?.generation) throw new Error('Missing local grant')
+    localStorage.setItem(
+      'wartaq-local-grant',
+      JSON.stringify({ ...grant, generation: crypto.randomUUID() }),
+    )
+  })
+  await undo.click()
+  await expect(undo).toBeHidden()
+  await page.reload()
+  await openCourseStudent(page)
+  await expect(summary).toHaveText('3')
+  expect(enrollments[0].level).toBe('3')
+  expect(writes).toEqual(['2', '', '3'])
 })
 
 test('course roster modes focus the table and save a group across searches', async ({

@@ -17,6 +17,7 @@ async function setup(
   names: string[],
   role = 'administrator' as 'administrator' | 'teacher',
   open = true,
+  failure: 'receipt' | 'readback' = 'receipt',
 ) {
   await mockSyntheticNotebook(page, { names, userId, role })
   const [outside, enrolled, unenrolled] = names.map((name, index) => ({
@@ -76,7 +77,8 @@ async function setup(
         id: body.attendance.id,
         clientTime: body.attendance.clientTime,
       })
-      await route.abort()
+      if (failure === 'receipt') await route.abort()
+      else await route.fulfill({ json: { saved: true } })
     } else {
       expect(body).toEqual(requests[0])
       await route.fulfill({ json: { saved: true } })
@@ -155,6 +157,51 @@ test('an administrator can restore an enrollment and mark the reviewed date once
   await expect(action).toHaveCount(0)
   await page.reload()
   await expect(marks).toBeVisible()
+})
+
+test('retry after a confirmed enrollment only refreshes the notebook', async ({ page }) => {
+  const { requests, snapshot } = await setup(
+    page,
+    ['Sami Outside', 'Sami Enrolled', 'Sami Unenrolled'],
+    'administrator',
+    true,
+    'readback',
+  )
+  const before = structuredClone(snapshot)
+  let readback: 'failed' | 'behind' | 'current' = 'failed'
+  await page.route('**/api/notebook**', (route) => {
+    if (requests.length === 0 || readback === 'current') return route.fallback()
+    if (readback === 'failed') return route.fulfill({ status: 503 })
+    return route.fulfill({ json: before })
+  })
+  await page.goto(attendanceUrl)
+  await page.getByRole('searchbox', { name: 'Find a student' }).fill('Sami')
+  const action = page.getByRole('button', { name: 'Enroll and mark Present: Sami Outside' })
+  await expect
+    .poll(() => page.evaluate(() => !!localStorage.getItem('halaqa-offline-access')))
+    .toBe(true)
+  await action.click()
+  const failed = page.waitForResponse(
+    (response) => response.url().includes('/api/notebook') && response.status() === 503,
+  )
+  await page.getByRole('button', { name: 'Continue for this date' }).click()
+  await failed
+  await expect(action).toHaveCount(0)
+  expect(requests).toHaveLength(1)
+
+  // The first successful reconnect still returns the snapshot from before the receipt.
+  readback = 'behind'
+  await page.evaluate(() => window.dispatchEvent(new Event('online')))
+  await expect(action).toBeVisible()
+  readback = 'current'
+  await action.click()
+  await expect(
+    page
+      .getByRole('group', { name: 'Attendance for Sami Outside' })
+      .getByRole('button', { name: 'present', exact: true }),
+  ).toHaveAttribute('aria-pressed', 'true')
+  expect(requests).toHaveLength(1)
+  expect(snapshot.events).toHaveLength(1)
 })
 
 test('teachers cannot enroll from attendance search', async ({ page }) => {

@@ -1,12 +1,21 @@
-import { expect, test as base, type Page } from '@playwright/test'
+import { expect, test as base, type Page, type Route } from '@playwright/test'
 import { setTimeout as delay } from 'node:timers/promises'
+import { applyGradeChanges, gradeOperationSchema, gradePath } from '../shared/gradeSync'
+import { neonSnapshotSchema } from '../shared/neon'
+import { offlineAttendanceSyncSchema } from '../shared/offlineAttendance'
+import { offlineStudentSyncSchema } from '../shared/offlineStudent'
 import { startDeploymentFixture } from './deploymentFixture'
 import { courseId, mockSyntheticNotebook } from './syntheticNotebook'
+import { acceptSyntheticSync } from './syntheticSync'
 
-const test = base.extend<{ deployment: Awaited<ReturnType<typeof startDeploymentFixture>> }>({
+type Deployment = Awaited<ReturnType<typeof startDeploymentFixture>>
+const test = base.extend<{ deployment: Deployment }>({
   // oxlint-disable-next-line eslint/no-empty-pattern -- Playwright requires fixture destructuring.
   deployment: async ({}, run) => {
-    const deployment = await startDeploymentFixture(process.env.WARTAQ_DEPLOYMENT_ASSETS)
+    const deployment = await startDeploymentFixture(
+      process.env.WARTAQ_DEPLOYMENT_ASSETS,
+      process.env.WARTAQ_PREVIOUS_ASSETS,
+    )
     try {
       await run(deployment)
     } finally {
@@ -162,6 +171,292 @@ test('a notebook keeps its URL and saved state when the first precache fails', a
     [`wartaq-%2F-${deployment.initialVersion}`, `wartaq-%2F-${deployment.nextVersion}`].sort(),
   )
   expect(previous.icon).toContain(`fixture release ${deployment.initialVersion}`)
+})
+
+test('a queued mark keeps its identity across a deployment and a lost receipt', async ({
+  page,
+  context,
+  deployment,
+}) => {
+  await context.addCookies([deployment.cookie])
+  await page.addInitScript(() => localStorage.setItem('halaqa-language-preference', 'en'))
+  await mockSyntheticNotebook(page, { names: ['First student', 'Second student'], role: 'teacher' })
+  const firstRead = page.waitForResponse('**/api/notebook**')
+  const url = `${deployment.origin}/?page=app&tab=attendance&course=${courseId}`
+  await page.goto(url)
+  const snapshot = neonSnapshotSchema.parse(await (await firstRead).json())
+  await controlled(page)
+  const present = page
+    .getByRole('group', { name: 'Attendance for Second student' })
+    .getByRole('button', { name: 'present', exact: true })
+  await expect(present).toHaveAttribute('aria-pressed', 'false')
+  await expect
+    .poll(() => page.evaluate(() => !!localStorage.getItem('halaqa-offline-access')))
+    .toBe(true)
+  const generation = () =>
+    page.evaluate(
+      () => JSON.parse(localStorage.getItem('wartaq-local-grant') ?? 'null')?.generation,
+    )
+  const original = await generation()
+  expect(original).toBeTruthy()
+
+  // The server commits the mark. The old client never receives the receipt.
+  let reachable = true
+  const writes: unknown[] = []
+  await page.route('**/api/**', (route) => {
+    if (!reachable) return route.abort('internetdisconnected')
+    const request = route.request()
+    const path = new URL(request.url()).pathname
+    if (path === '/api/notebook') return route.fulfill({ json: snapshot })
+    if (path !== '/api/attendance/sync') return route.fallback()
+    const body: unknown = request.postDataJSON()
+    writes.push(body)
+    const json = acceptSyntheticSync(path, body, snapshot.events)
+    if (writes.length === 1) {
+      reachable = false
+      return route.abort('connectionreset')
+    }
+    return route.fulfill({ json })
+  })
+  await present.click()
+  await expect.poll(() => writes.length).toBe(1)
+  const {
+    records: [mark],
+  } = offlineAttendanceSyncSchema.parse(writes[0])
+  expect(mark.editTime).toBeTruthy()
+  expect(mark.event.payload.status).toBe('present')
+
+  // Static assets recover before the API. Start the new shell fully disconnected.
+  await page.evaluate(() => {
+    navigator.serviceWorker.addEventListener(
+      'controllerchange',
+      () => (document.documentElement.dataset.workerChanged = 'true'),
+      { once: true },
+    )
+  })
+  deployment.deploy()
+  await page.evaluate(async () => {
+    const registration = await navigator.serviceWorker.ready
+    await registration.update()
+  })
+  await expect(page.locator('html')).toHaveAttribute('data-worker-changed', 'true', {
+    timeout: 15_000,
+  })
+  await context.setOffline(true)
+  await page.reload()
+  await expect(version(page)).toHaveAttribute('content', deployment.nextVersion)
+  await expect(page.getByText('Offline · 1 pending changes', { exact: true })).toBeVisible()
+  await expect(present).toHaveAttribute('aria-pressed', 'true')
+  expect(await generation()).toBe(original)
+  expect(writes).toHaveLength(1)
+
+  reachable = true
+  await context.setOffline(false)
+  await expect.poll(() => writes.length, { timeout: 15_000 }).toBe(2)
+  await expect(page.getByRole('button', { name: 'My changes', exact: true })).toHaveCount(0)
+  await page.reload()
+  await expect(present).toHaveAttribute('aria-pressed', 'true')
+  expect(writes).toHaveLength(2)
+  expect(writes[1]).toEqual(writes[0])
+  expect(snapshot.events.filter(({ id }) => id === mark.event.id)).toEqual([mark.event])
+})
+
+type Queue = 'grades' | 'studentPending'
+
+// Inspect the rows produced by the installed client, independent of either
+// build's queue reader. Grade rows are per enrollment, student rows per account.
+function pendingOperations(page: Page, queue: Queue) {
+  return page.evaluate(async (queue) => {
+    const read = <T>(request: IDBRequest<T>) =>
+      new Promise<T>((resolve, reject) => {
+        request.onerror = () => reject(request.error)
+        request.onsuccess = () => resolve(request.result)
+      })
+    const db = await read(
+      indexedDB.open(queue === 'grades' ? 'wartaq-grade-sync' : 'halaqa-offline-attendance'),
+    )
+    try {
+      const rows = await read(db.transaction(queue).objectStore(queue).getAll())
+      return rows.flat().map(({ operation }) => operation)
+    } finally {
+      db.close()
+    }
+  }, queue)
+}
+
+const unavailable = (route: Route) => route.abort('internetdisconnected')
+
+async function replaceQueuedClient(page: Page, deployment: Deployment, queue: Queue) {
+  const grant = () =>
+    page.evaluate(
+      () => JSON.parse(localStorage.getItem('wartaq-local-grant') ?? 'null')?.generation,
+    )
+  const generation = await grant()
+  expect(generation).toBeTruthy()
+  const original = await pendingOperations(page, queue)
+  expect(original).toHaveLength(queue === 'grades' ? 1 : 2)
+  await page.evaluate(() => {
+    navigator.serviceWorker.addEventListener(
+      'controllerchange',
+      () => sessionStorage.setItem('test-controller-changed', 'yes'),
+      { once: true },
+    )
+  })
+  deployment.deploy()
+  await page.context().setOffline(false)
+  await page.evaluate(async () => {
+    const registration = await navigator.serviceWorker.ready
+    await registration.update()
+  })
+  await page.waitForFunction(
+    () =>
+      sessionStorage.getItem('test-controller-changed') === 'yes' &&
+      navigator.serviceWorker.controller?.state === 'activated',
+    undefined,
+    { timeout: 15_000 },
+  )
+  await page.context().setOffline(true)
+  await page.reload()
+  await expect(version(page)).toHaveAttribute('content', deployment.nextVersion)
+  expect(await grant()).toBe(generation)
+  expect(await pendingOperations(page, queue)).toEqual(original)
+  return original
+}
+
+async function reconnectQueue(page: Page, queue: Queue) {
+  await page.unroute('**/api/**', unavailable)
+  await page.context().setOffline(false)
+  await expect.poll(() => pendingOperations(page, queue), { timeout: 15_000 }).toEqual([])
+  const saved = page.waitForResponse('**/api/notebook**')
+  await page.reload()
+  expect((await saved).ok()).toBe(true)
+}
+
+async function openOfflineEditor(page: Page, deployment: Deployment, queue: Queue) {
+  const grades = queue === 'grades'
+  await page.context().addCookies([deployment.cookie])
+  await page.addInitScript(() => localStorage.setItem('halaqa-language-preference', 'en'))
+  const [student] = await mockSyntheticNotebook(page, {
+    names: ['Synthetic Student'],
+    role: grades ? 'administrator' : 'teacher',
+  })
+  if (grades) {
+    await page.route('**/api/admin', (route) =>
+      route.fulfill({
+        json: {
+          accounts: [],
+          teachers: [],
+          students: [{ ...student, firstName: 'Synthetic', lastName: 'Student', teacherId: null }],
+        },
+      }),
+    )
+  }
+  const read = page.waitForResponse('**/api/notebook**')
+  const view = grades
+    ? 'view=courses&courseView=grades'
+    : `view=student&student=${student.studentId}`
+  await page.goto(`${deployment.origin}/?page=app&course=${courseId}&${view}`)
+  const snapshot = neonSnapshotSchema.parse(await (await read).json())
+  await controlled(page)
+  await expect(version(page)).toHaveAttribute('content', deployment.initialVersion)
+  await expect
+    .poll(() => page.evaluate(() => !!localStorage.getItem('halaqa-offline-access')))
+    .toBe(true)
+  await page.route('**/api/notebook**', (route) => route.fulfill({ json: snapshot }))
+  return snapshot
+}
+
+test('queued notes and profile edits survive replacement and sync in order', async ({
+  page,
+  context,
+  deployment,
+}) => {
+  const snapshot = await openOfflineEditor(page, deployment, 'studentPending')
+  const sent: unknown[] = []
+  await page.route('**/api/student/sync', (route) => {
+    const body: unknown = route.request().postDataJSON()
+    const { operation, accountId } = offlineStudentSyncSchema.parse(body)
+    expect(accountId).toBe(snapshot.teacher.id)
+    sent.push(operation)
+    if (operation.kind === 'note')
+      return route.fulfill({
+        json: acceptSyntheticSync('/api/student/sync', body, snapshot.events),
+      })
+    if (operation.kind !== 'profile-v1') throw new Error('Expected a profile edit')
+    expect(operation.studentId).toBe(snapshot.students[0].studentId)
+    const profile = {
+      firstName: 'Synthetic',
+      lastName: 'Student',
+      whatsapp: null,
+      location: null,
+      birthYear: null,
+      ...operation.changes,
+    }
+    Object.assign(snapshot.students[0], profile)
+    return route.fulfill({
+      json: { id: operation.id, kind: 'saved', currentWhatsapp: null, profile },
+    })
+  })
+  const note = page
+    .getByRole('list', { name: 'Student notes' })
+    .getByText('Synthetic teacher note', { exact: true })
+  const add = page.getByRole('button', { name: 'Add note', exact: true })
+  await expect(add).toBeVisible()
+  await page.route('**/api/**', unavailable)
+  await context.setOffline(true)
+  await add.click()
+  await page.getByRole('textbox', { name: 'Note', exact: true }).fill('Synthetic teacher note')
+  await page.getByRole('button', { name: 'Save note' }).click()
+  await expect(note).toHaveCount(1)
+  await page.getByRole('button', { name: /^Edit (student|phone)$/ }).click()
+  await page.getByRole('textbox', { name: 'Location', exact: true }).fill('Synthetic test room')
+  await page.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(page.getByText(/2 pending changes/)).toBeVisible()
+  const original = await replaceQueuedClient(page, deployment, 'studentPending')
+  await expect(note).toHaveCount(1)
+  await expect(page.getByText(/2 pending changes/)).toBeVisible()
+  expect(sent).toHaveLength(0)
+  await reconnectQueue(page, 'studentPending')
+  await expect(note).toHaveCount(1)
+  expect(snapshot.students[0].location).toBe('Synthetic test room')
+  expect(sent).toEqual(original)
+})
+
+test('queued grades keep their original grant and request across replacement', async ({
+  page,
+  context,
+  deployment,
+}) => {
+  const snapshot = await openOfflineEditor(page, deployment, 'grades')
+  const sent: unknown[] = []
+  await page.route(`**${gradePath}`, (route) => {
+    const operation = gradeOperationSchema.parse(route.request().postDataJSON())
+    sent.push(operation)
+    const enrollment = snapshot.enrollments[0]
+    expect(operation.id).toBe(enrollment.id)
+    Object.assign(enrollment, applyGradeChanges(enrollment, operation.fields))
+    return route.fulfill({ json: { status: 'accepted' } })
+  })
+  const practical = page.getByLabel('Practical: Synthetic Student')
+  const note = page.getByLabel('Course performance note: Synthetic Student')
+  await expect(practical).toHaveValue('')
+  await page.route('**/api/**', unavailable)
+  await context.setOffline(true)
+  await practical.fill('72')
+  await note.fill('Synthetic grade note')
+  await page.getByRole('button', { name: 'Save grades', exact: true }).click()
+  await expect(
+    page.getByText('Grade changes saved on this device and waiting to sync.'),
+  ).toBeVisible()
+  const original = await replaceQueuedClient(page, deployment, 'grades')
+  await expect(practical).toHaveValue('72')
+  await expect(note).toHaveValue('Synthetic grade note')
+  expect(sent).toHaveLength(0)
+  await reconnectQueue(page, 'grades')
+  expect(snapshot.enrollments[0]).toMatchObject({ practical: 72, notes: 'Synthetic grade note' })
+  await expect(practical).toHaveValue('72')
+  await expect(note).toHaveValue('Synthetic grade note')
+  expect(sent).toEqual(original)
 })
 
 test('the public home opens without a socket and picks up updates when it comes online', async ({

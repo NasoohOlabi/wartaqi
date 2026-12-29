@@ -38,7 +38,7 @@ jobs:
           node-version: 24
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
-          bun-version: 1.3.0
+          bun-version: 1.4.5
       - run: bun install --frozen-lockfile
       - name: Check offline browser coverage
         run: npm run verify:offline:coverage
@@ -128,7 +128,7 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         if: matrix.check == 'tests' && steps.telegram.outputs.tests == 'true'
         with:
-          bun-version: 1.3.0
+          bun-version: 1.4.5
       - run: bun install --frozen-lockfile
         if: matrix.check == 'tests' && steps.telegram.outputs.tests == 'true'
       - name: Verify native Telegram polling, encrypted state and assistant
@@ -225,10 +225,12 @@ jobs:
           for migration in railway/*.sql neon/*.sql; do
             psql -X -v ON_ERROR_STOP=1 -q -d notebook_test -f "$migration"
           done
+      - name: Install the web image's Rust toolchain
+        run: rustup toolchain install 1.95.0 --profile minimal
       - name: Verify native web and shared Rust contracts
         run: |
-          cargo test --locked --manifest-path rust-sync/Cargo.toml
-          cargo test --locked --manifest-path rust-sync/Cargo.toml -p wartaq-common
+          cargo +1.95.0 test --locked --manifest-path rust-sync/Cargo.toml
+          cargo +1.95.0 test --locked --manifest-path rust-sync/Cargo.toml -p wartaq-common
           cargo test --locked --manifest-path rust-agent/Cargo.toml
 
   web-image:
@@ -286,7 +288,7 @@ jobs:
           node-version: 24
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
-          bun-version: 1.3.0
+          bun-version: 1.4.5
       - run: bun install --frozen-lockfile
       - name: Verify the shipped asset generation
         run: npm run verify:live -- --origin http://127.0.0.1:48083
@@ -321,7 +323,7 @@ jobs:
           node-version: 24
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
-          bun-version: 1.3.0
+          bun-version: 1.4.5
       - run: bun install --frozen-lockfile
       - name: Install Chromium and its Ubuntu dependencies
         run: |

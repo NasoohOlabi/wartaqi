@@ -1,8 +1,4 @@
-use std::{
-    collections::HashMap,
-    sync::{Arc, Mutex, Weak},
-    time::Duration,
-};
+use std::sync::Arc;
 
 use axum::{
     Json, Router,
@@ -12,11 +8,14 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{any, get},
 };
-use deadpool_postgres::{Manager, Pool, QueueMode, Runtime};
-use futures_util::StreamExt;
+use deadpool_postgres::Pool;
+use sanad_core::{
+    database::{PoolSettings, pool_no_tls},
+    http::{BodyReadError, bounded_body as read_bounded_body, encoding_quality},
+    reads::ActiveReads,
+    security::require_origin,
+};
 use serde_json::{Value, json};
-use tokio::sync::OnceCell;
-use tokio_postgres::NoTls;
 
 use crate::{
     access, admin_accounts, auth_browser, auth_get_session, auth_invitation_profile, auth_profile,
@@ -58,17 +57,6 @@ const TELEGRAM_INGEST_PATH: &str = "/api/telegram/conversations";
 const TELEGRAM_CONVERSATIONS_PATH: &str = "/api/diagnostics/telegram/conversations";
 const TELEGRAM_TURNS_PATH: &str = "/api/diagnostics/telegram/turns";
 
-#[derive(Eq, Hash, PartialEq)]
-struct NotebookReadKey {
-    subject: String,
-    target: String,
-    validator: String,
-    gzip: bool,
-}
-
-type NotebookRead = OnceCell<Bytes>;
-type NotebookReads = Mutex<HashMap<NotebookReadKey, Weak<NotebookRead>>>;
-
 #[derive(Clone)]
 pub(crate) struct Api {
     pool: Pool,
@@ -76,7 +64,7 @@ pub(crate) struct Api {
     secret: Arc<str>,
     secure: bool,
     telegram_worker_secret: Option<Arc<str>>,
-    notebook_reads: Arc<NotebookReads>,
+    notebook_reads: Arc<ActiveReads<Bytes>>,
 }
 
 pub(crate) fn create(
@@ -88,20 +76,13 @@ pub(crate) fn create(
     if secret.encode_utf16().count() < 32 {
         return Err("BETTER_AUTH_SECRET must contain at least 32 characters".into());
     }
-    let mut db: tokio_postgres::Config = database_url.parse()?;
-    if crate::serverless::enabled() {
-        db.keepalives(false);
-    }
-    db.connect_timeout(Duration::from_secs(10))
-        .application_name("wartaq-rust-api")
-        .options("-c statement_timeout=15000");
-    let pool = Pool::builder(Manager::new(db, NoTls))
-        .max_size(5)
-        // Prefer a warm connection so occasional reads let the others expire.
-        .queue_mode(QueueMode::Lifo)
-        .wait_timeout(Some(Duration::from_secs(10)))
-        .runtime(Runtime::Tokio1)
-        .build()?;
+    let db: tokio_postgres::Config = database_url.parse()?;
+    let settings = PoolSettings {
+        application_name: "wartaq-rust-api".into(),
+        keepalives: !crate::serverless::enabled() && db.get_keepalives(),
+        ..PoolSettings::default()
+    };
+    let pool = pool_no_tls(db, &settings)?;
     Ok(Api {
         pool,
         origin: origin.parse()?,
@@ -113,17 +94,6 @@ pub(crate) fn create(
 }
 
 impl Api {
-    fn notebook_read(&self, key: NotebookReadKey) -> Arc<NotebookRead> {
-        let mut reads = self.notebook_reads.lock().expect("notebook read registry");
-        reads.retain(|_, read| read.strong_count() > 0);
-        if let Some(read) = reads.get(&key).and_then(Weak::upgrade) {
-            return read;
-        }
-        let read = Arc::new(OnceCell::new());
-        reads.insert(key, Arc::downgrade(&read));
-        read
-    }
-
     pub(crate) fn pool(&self) -> &Pool {
         &self.pool
     }
@@ -232,7 +202,13 @@ async fn handle(State(state): State<Api>, request: Request) -> Response {
     let from = headers
         .get(header::ORIGIN)
         .filter(|value| !value.is_empty());
-    if *method != Method::GET && *method != Method::HEAD && from != Some(&state.origin) {
+    if *method != Method::GET
+        && *method != Method::HEAD
+        && !state
+            .origin
+            .to_str()
+            .is_ok_and(|origin| require_origin(headers, origin))
+    {
         return error(StatusCode::FORBIDDEN, "Forbidden");
     }
     if from.is_some_and(|value| value != state.origin) {
@@ -387,16 +363,12 @@ fn write_error(problem: Error) -> Response {
 }
 
 pub(crate) async fn bounded_body(body: Body, limit: usize) -> Result<Vec<u8>, Error> {
-    let mut chunks = body.into_data_stream();
-    let mut bytes = Vec::new();
-    while let Some(chunk) = chunks.next().await {
-        let chunk = chunk.map_err(|error| Error::Other(error.into()))?;
-        if chunk.len() > limit - bytes.len() {
-            return Err(Error::TooLarge);
-        }
-        bytes.extend_from_slice(&chunk);
-    }
-    Ok(bytes)
+    read_bounded_body(body, limit)
+        .await
+        .map_err(|error| match error {
+            BodyReadError::TooLarge => Error::TooLarge,
+            BodyReadError::Read(error) => Error::Other(error.into()),
+        })
 }
 
 async fn read_body(body: Body) -> Result<Value, Error> {
@@ -405,38 +377,7 @@ async fn read_body(body: Body) -> Result<Value, Error> {
 }
 
 fn accepts_gzip(headers: &HeaderMap) -> bool {
-    let mut gzip = None;
-    let mut wildcard = None;
-    for value in headers.get_all(header::ACCEPT_ENCODING) {
-        let Ok(value) = value.to_str() else { continue };
-        for item in value.split(',') {
-            let mut parts = item.trim().split(';');
-            let encoding = parts.next().unwrap_or("").trim();
-            let mut quality = 1.0_f32;
-            for parameter in parts {
-                let Some((name, value)) = parameter.trim().split_once('=') else {
-                    quality = 0.0;
-                    break;
-                };
-                if !name.trim().eq_ignore_ascii_case("q") {
-                    quality = 0.0;
-                    break;
-                }
-                quality = value
-                    .trim()
-                    .parse::<f32>()
-                    .ok()
-                    .filter(|v| (0.0..=1.0).contains(v))
-                    .unwrap_or(0.0);
-            }
-            if encoding.eq_ignore_ascii_case("gzip") {
-                gzip = Some(quality);
-            } else if encoding == "*" {
-                wildcard = Some(quality);
-            }
-        }
-    }
-    gzip.or(wildcard).unwrap_or(0.0) > 0.0
+    encoding_quality(headers, "gzip") > 0.0
 }
 
 async fn notebook_slice(
@@ -730,12 +671,10 @@ async fn authorized(
             };
             // Only overlapping requests with the same authorized snapshot and representation share work.
             let bytes = if let Some(tag) = &validator {
-                let read = state.notebook_read(NotebookReadKey {
-                    subject: subject.clone(),
-                    target: target.into(),
-                    validator: tag.clone(),
-                    gzip,
-                });
+                // Keep the exact request target as a key dimension alongside the snapshot tag.
+                let read = state
+                    .notebook_reads
+                    .active(&subject, tag, gzip, Some(target));
                 read.get_or_try_init(encode).await?.clone()
             } else {
                 encode().await?
@@ -900,6 +839,16 @@ mod snapshot_encoding_tests {
         assert!(!accepts_gzip(&headers));
         headers.insert(header::ACCEPT_ENCODING, HeaderValue::from_static("*;q=0.5"));
         assert!(accepts_gzip(&headers));
+        headers.append(
+            header::ACCEPT_ENCODING,
+            HeaderValue::from_static("GZIP;q=0"),
+        );
+        assert!(!accepts_gzip(&headers));
+        headers.insert(
+            header::ACCEPT_ENCODING,
+            HeaderValue::from_static("gzip;q=1;q=0.5, *;q=1"),
+        );
+        assert!(!accepts_gzip(&headers));
     }
 }
 
@@ -908,9 +857,48 @@ mod write_body_tests {
     use super::*;
     use base64::{Engine as _, engine::general_purpose::STANDARD};
     use ring::hmac;
-    use std::convert::Infallible;
+    use std::{convert::Infallible, time::Duration};
     use tokio::{sync::oneshot, time::timeout};
     use tower::ServiceExt;
+
+    #[tokio::test]
+    async fn write_routes_require_a_single_matching_origin() {
+        const ORIGIN: &str = "http://localhost";
+        let api = create(
+            "postgresql://127.0.0.1/unused",
+            ORIGIN,
+            "synthetic origin verification signing secret".into(),
+            None,
+        )
+        .unwrap();
+        api.pool.close();
+
+        let app = api.router();
+        for (origins, status) in [
+            (vec![ORIGIN], StatusCode::UNAUTHORIZED),
+            (vec![], StatusCode::FORBIDDEN),
+            (vec![""], StatusCode::FORBIDDEN),
+            (vec![ORIGIN, ORIGIN], StatusCode::FORBIDDEN),
+            (vec![ORIGIN, "http://other.test"], StatusCode::FORBIDDEN),
+        ] {
+            let mut request = Request::builder().method(Method::POST).uri("/api/events");
+            for origin in origins {
+                request = request.header(header::ORIGIN, origin);
+            }
+            let response = app
+                .clone()
+                .oneshot(request.body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(response.status(), status);
+            if status == StatusCode::UNAUTHORIZED {
+                assert_eq!(
+                    response.headers()[header::ACCESS_CONTROL_ALLOW_ORIGIN],
+                    ORIGIN
+                );
+            }
+        }
+    }
 
     #[tokio::test]
     async fn paused_upload_does_not_hold_database_connection_or_grant() {

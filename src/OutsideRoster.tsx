@@ -6,6 +6,7 @@ import { useStudentSearchChoices } from './useStudentSearchChoices'
 import { useLanguage } from './useLanguage'
 import type { Contact } from './communityDiff'
 import { NeonRequestError, request } from './neon'
+import { captureAccountRequestScope } from './sanadQuery'
 import { PhoneNumber } from './PhoneNumber'
 import { internationalPhone } from './phoneFormat'
 
@@ -223,6 +224,7 @@ function AssignContact({
   const target = available.find(([key]) => key === field)?.[0]
   async function save() {
     if (busy || !student || !target) return
+    const isCurrent = captureAccountRequestScope(userId)
     setBusy(true)
     fail('')
     try {
@@ -234,6 +236,7 @@ function AssignContact({
           false,
         ),
       )
+      if (!isCurrent()) return
       const messages = [t('Number saved for ', 'تم حفظ الرقم للطالب ') + displayName(student)]
       if (enroll) {
         try {
@@ -271,6 +274,7 @@ function AssignContact({
           messages.push(t('Check the group in Courses.', 'تحقق من المجموعة في الدورات.'))
         }
       }
+      if (!isCurrent()) return
       if (google && directory?.account) {
         try {
           z.object({ saved: z.literal(true) }).parse(
@@ -291,9 +295,11 @@ function AssignContact({
           )
         }
       }
+      if (!isCurrent()) return
       close(messages.join(' · '))
       refresh()
     } catch (error) {
+      if (!isCurrent() || (error instanceof NeonRequestError && error.stale)) return
       if (error instanceof NeonRequestError && error.status === 409) {
         choose('')
         fail(

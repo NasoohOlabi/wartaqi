@@ -1,5 +1,7 @@
 # Security
 
+The Gitleaks exception for `rust-sync/src/oauth_dpop.rs` matches one complete assertion under the generic API key rule. Its expected value is a public DPoP replay identifier. The test hashes the synthetic key thumbprint, `GET`, `https://relay.example/mcp` and `legacy-proof`, separated by newlines. Changing the digest, expression or path must still trigger scanning. Keep the exception specific to this compatibility check.
+
 The lockfile pins `cross-spawn` to 7.1.1. This includes the Windows process-spawning fixes in [GHSA-ghv9-86vm-4v8m](https://github.com/advisories/GHSA-ghv9-86vm-4v8m) and [GHSA-w3gc-668g-rf8f](https://github.com/advisories/GHSA-w3gc-668g-rf8f). Remove the override when the MCP SDK resolves a fixed version on its own.
 
 The development toolchain pins picomatch 4.0.7 and applies `patches/picomatch@4.0.7.patch`, a backport of [upstream PR #237](https://github.com/micromatch/picomatch/pull/237) at `1bf0d04563cb9ce568cf36efc5f6b7187d9911d5` for [GHSA-fc5q-39xc-vjpf](https://github.com/advisories/GHSA-fc5q-39xc-vjpf). No patched npm release was available on 2026-11-17. The change removes nested repetition from single-branch star extglobs while preserving their matching behavior.
@@ -16,7 +18,7 @@ Administrators can reset another credential account's password from Settings. Th
 
 Events are append-only through the API. Pending batches can contain private student information in browser storage; reconcile uncertain delivery before clearing storage. Revocation cannot retract data already downloaded; an idle view clears on the next denied request. Keep real accounts, records, credentials and private snapshots out of Git, logs, screenshots and recorded traces. Live checks use synthetic fixtures with tracing disabled and clean up afterward.
 
-Course messages use the active course enrollment and teacher-group assignment on every read and send. The group member list returns active enrolled student names for one room after checking the session and room access. Chat history stays out of browser caches and offline writes. Push subscriptions stay server-side and are tied to the Better Auth session that enabled them. The worker rechecks room access before delivery. Lock-screen notifications use generic text, with no message, sender or course name. Keep the VAPID signing key in private server configuration. See [course messaging](docs/messaging.md).
+Course messages use the active course enrollment and teacher-group assignment on every read and send. The group member list returns active enrolled student names for one room after checking the session and room access. Chat history stays out of browser caches and offline writes. Push subscriptions stay server-side and are tied to the Better Auth session that enabled them. The server rechecks room access before delivery. Opting in to course notifications allows the sender name and a short preview to appear on the lock screen, subject to device settings. Direct messages do not use this delivery path. Keep the VAPID signing key in private server configuration. See [course messaging](docs/messaging.md).
 
 [Railway setup](docs/railway-setup.md) covers deployment and recovery. Preserve the Neon source services and data and backup branch `backup/neon-current-2026-11-15` (`77cedae`). Local and synthetic tests do not prove live provider behavior.
 

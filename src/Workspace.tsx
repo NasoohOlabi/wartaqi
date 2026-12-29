@@ -198,7 +198,10 @@ export default function Workspace({ goHome }: { goHome: () => void }) {
         const content = messageContent ?? cachedLiveContent ?? (
           <>
             {query.view !== 'student' && (
-              <CopyViewLink attendanceAccountId={account.role === 'student' ? undefined : userId} />
+              <CopyViewLink
+                key={`copy:${userId}:${account.role}:${account.id}`}
+                attendanceAccountId={account.role === 'student' ? undefined : userId}
+              />
             )}
             {!cached && query.view === 'telegram' && account.role === 'administrator' ? (
               <TelegramConversationsPage

@@ -10,6 +10,7 @@ export async function startRustBackend(
   authSecret: string,
   workspaceOrigin = typeof fixtureOrigin === 'string' ? fixtureOrigin : fixtureOrigin.publicOrigin,
   telegramWorkerSecret?: string,
+  startup: 'healthy' | 'cold-serverless' = 'healthy',
 ) {
   const publicWeb = typeof fixtureOrigin !== 'string'
   const child = spawn(binary, [], {
@@ -17,6 +18,7 @@ export async function startRustBackend(
       ...process.env,
       // Integration fixtures must never send even synthetic records to a live provider.
       WARTAQ_AGENT_PROVIDER: 'none',
+      ...(startup === 'cold-serverless' && { WARTAQI_SERVERLESS: 'true' }),
       OPENAI_API_KEY: undefined,
       WA_DISPATCH: undefined,
       WA_ACCESS_TOKEN: undefined,
@@ -62,9 +64,12 @@ export async function startRustBackend(
         deadline.addEventListener('abort', () => reject(deadline.reason), { once: true })
       }),
     ])
-    const response = await fetch(`${origin}/health`, { signal: deadline })
-    if (!response.ok) throw new Error(`Rust backend health check returned ${response.status}`)
-    health.parse(await response.json())
+    // A health probe would wake the on-demand listener before the first socket.
+    if (startup === 'healthy') {
+      const response = await fetch(`${origin}/health`, { signal: deadline })
+      if (!response.ok) throw new Error(`Rust backend health check returned ${response.status}`)
+      health.parse(await response.json())
+    }
     return { origin, child, exited, close }
   } catch (error) {
     await close()

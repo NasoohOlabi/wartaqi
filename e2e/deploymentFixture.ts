@@ -18,19 +18,36 @@ const contentTypes = new Map([
   ['.woff2', 'font/woff2'],
 ])
 
-export async function startDeploymentFixture(assets = 'dist') {
+async function loadBuild(assets: string) {
   const directory = resolve(assets)
-  const [html, worker] = await Promise.all([
-    readFile(join(assets, 'index.html'), 'utf8'),
-    readFile(join(assets, 'sw.js'), 'utf8'),
-  ])
-  const initialVersion = worker.match(workerVersion)?.[2]
-  if (!initialVersion) throw new Error('Missing built service worker version')
-  const [nextVersion, failedVersion] = [
+  const files = new Map<string, Buffer>()
+  for (const file of await readdir(directory, { recursive: true, withFileTypes: true })) {
+    if (!file.isFile() || /\.(?:br|gz)$/.test(file.name)) continue
+    const path = join(file.parentPath, file.name)
+    files.set(relative(directory, path).replaceAll('\\', '/'), await readFile(path))
+  }
+  const html = files.get('index.html')?.toString()
+  const worker = files.get('sw.js')?.toString()
+  const version = worker?.match(workerVersion)?.[2]
+  if (!html || !worker || !version) throw new Error('Missing built shell or service worker version')
+  return { files, html, worker, version }
+}
+
+// CI can simulate a redeploy with one build. For an upgrade rehearsal, serve the
+// previous release first so its own client creates the private browser data.
+export async function startDeploymentFixture(assets = 'dist', previousAssets?: string) {
+  const next = await loadBuild(assets)
+  let build = previousAssets ? await loadBuild(previousAssets) : next
+  const initialVersion = build.version
+  if (previousAssets && initialVersion === next.version)
+    throw new Error('The previous and current frontend builds must be distinct')
+  const [simulatedVersion, failedVersion] = [
     '1111111111111111',
     '2222222222222222',
     '3333333333333333',
-  ].filter((version) => version !== initialVersion)
+    '4444444444444444',
+  ].filter((version) => version !== initialVersion && version !== next.version)
+  const nextVersion = previousAssets ? next.version : simulatedVersion
   let version = initialVersion
   let failPrecache = false
   const counts = {
@@ -42,16 +59,11 @@ export async function startDeploymentFixture(assets = 'dist') {
     requests: 0,
     bytes: 0,
   }
-  const files = new Map<string, Buffer>()
-  for (const file of await readdir(directory, { recursive: true, withFileTypes: true })) {
-    if (!file.isFile() || /\.(?:br|gz)$/.test(file.name)) continue
-    const path = join(file.parentPath, file.name)
-    files.set(relative(directory, path).replaceAll('\\', '/'), await readFile(path))
-  }
   const authenticated = (cookies: string | undefined) =>
     cookies?.split('; ').includes('fixture-session=active') === true
 
   const http = createServer((request, response) => {
+    const { html, worker, files } = build
     const path = new URL(request.url ?? '/', 'http://127.0.0.1').pathname
     const file = path === '/' ? 'index.html' : path.slice(1)
     const send = (body: string | Buffer, type: string, cache = 'no-cache') => {
@@ -140,6 +152,7 @@ export async function startDeploymentFixture(assets = 'dist') {
       io.emit('app:version', payload)
     },
     deploy({ breakPrecache = false } = {}) {
+      build = next
       version = breakPrecache ? failedVersion : nextVersion
       failPrecache = breakPrecache
       const publishedAt = performance.now()

@@ -1,11 +1,8 @@
-use crate::{
-    catalog_legacy,
-    ledger::{js_trim, valid_uuid},
-    oauth::hex_bytes,
-    operation_receipts,
-    writes::Error,
+use crate::{catalog_legacy, ledger::valid_uuid, operation_receipts, writes::Error};
+use sanad_core::{
+    sync::{self, FieldDecision, ReceiptDecision},
+    wire::{bounded, encoded_scalar, js_trim, receipt_fingerprint},
 };
-use ring::digest::{SHA256, digest};
 use serde_json::{Value, json};
 use tokio_postgres::Transaction;
 
@@ -32,12 +29,20 @@ fn percentage(body: &Value, key: &str) -> Result<f64, Error> {
         .filter(|n| (0.0..=100.0).contains(n))
         .ok_or(Error::Invalid)
 }
-fn grade(body: &Value, key: &str) -> Result<Option<f64>, Error> {
+fn grade(body: &Value, key: &str) -> Result<Option<String>, Error> {
     match body.get(key) {
         Some(Value::Null) => Ok(None),
-        Some(_) => percentage(body, key).map(Some),
+        Some(value) => {
+            percentage(body, key)?;
+            encoded_scalar(value).map(Some).ok_or(Error::Invalid)
+        }
         None => Err(Error::Invalid),
     }
+}
+
+// Preserve the raw key and seed used by existing catalog writers.
+pub(crate) async fn lock_catalog_key(tx: &Transaction<'_>, key: &str) -> Result<(), Error> {
+    Ok(sync::lock_ordered_keys(tx, &[key.to_owned()], 0).await?)
 }
 
 pub(crate) async fn save(
@@ -49,13 +54,12 @@ pub(crate) async fn save(
 ) -> Result<Value, Error> {
     let receipt = if let Some((time, request)) = edit {
         let input = json!(["catalog-edit-v1", subject, path, time, body]).to_string();
-        let fingerprint = hex_bytes(digest(&SHA256, input.as_bytes()).as_ref().iter().copied());
-        if let Some(saved) = operation_receipts::lock_and_find(tx, request).await? {
-            return if saved == fingerprint {
-                Ok(json!({"saved": true}))
-            } else {
-                Err(Error::Conflict)
-            };
+        let fingerprint = receipt_fingerprint(&input);
+        let saved = operation_receipts::lock_and_find(tx, request).await?;
+        match sync::receipt_decision(saved.as_ref(), &fingerprint) {
+            ReceiptDecision::Replay => return Ok(json!({"saved": true})),
+            ReceiptDecision::Conflict => return Err(Error::Conflict),
+            ReceiptDecision::New => {}
         }
         Some((request, fingerprint))
     } else {
@@ -92,7 +96,7 @@ pub(crate) async fn apply(
                 .get("name")
                 .and_then(Value::as_str)
                 .map(js_trim)
-                .filter(|s| !s.is_empty() && s.encode_utf16().count() <= 200)
+                .filter(|s| bounded(s, 1, 200))
                 .ok_or(Error::Invalid)?;
             tx.execute("INSERT INTO courses (id, name) VALUES ($1::text::uuid, $2) ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name", &[&id, &name]).await?;
         }
@@ -121,10 +125,8 @@ pub(crate) async fn apply(
         }
         "/api/admin/enrollments/grades" => {
             strict(&body, &["id", "practical", "theory", "notes"])?;
-            let practical = grade(&body, "practical")?
-                .map(|value| ryu_js::Buffer::new().format_finite(value).to_owned());
-            let theory = grade(&body, "theory")?
-                .map(|value| ryu_js::Buffer::new().format_finite(value).to_owned());
+            let practical = grade(&body, "practical")?;
+            let theory = grade(&body, "theory")?;
             let notes = match body.get("notes") {
                 None => None,
                 Some(Value::String(s)) => Some(s.as_str()),
@@ -167,16 +169,12 @@ pub(crate) async fn apply(
                     level
                         .as_str()
                         .map(js_trim)
-                        .filter(|level| level.encode_utf16().count() <= 200)
+                        .filter(|level| bounded(level, 0, 200))
                         .ok_or(Error::Invalid)
                 })
                 .transpose()?;
             let explicit_level = explicit_level.filter(|_| path == "/api/admin/enrollments/save");
-            tx.query_one(
-                "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
-                &[&course],
-            )
-            .await?;
+            lock_catalog_key(tx, course).await?;
             let student_row = tx
                 .query_opt(
                     "SELECT group_name FROM students WHERE id = $1::text::uuid FOR UPDATE",
@@ -186,7 +184,7 @@ pub(crate) async fn apply(
                 .ok_or(Error::Invalid)?;
             let level: String = student_row.get(0);
             let level = explicit_level.unwrap_or_else(|| js_trim(&level));
-            if level.encode_utf16().count() > 200 {
+            if !bounded(level, 0, 200) {
                 return Err(Error::Invalid);
             }
             if tx
@@ -237,16 +235,12 @@ pub(crate) async fn apply(
                     body.get(key)
                         .and_then(Value::as_str)
                         .map(js_trim)
-                        .filter(|value| value.encode_utf16().count() <= 200)
+                        .filter(|value| bounded(value, 0, 200))
                         .ok_or(Error::Invalid)
                 };
                 let level = parse_level("level")?;
                 let original = parse_level("originalLevel")?;
-                tx.query_one(
-                    "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
-                    &[&course],
-                )
-                .await?;
+                lock_catalog_key(tx, course).await?;
                 let row = tx
                     .query_opt(
                         "SELECT level FROM course_enrollments WHERE course_id = $1::text::uuid AND id = $2::text::uuid FOR UPDATE",
@@ -256,11 +250,12 @@ pub(crate) async fn apply(
                     .ok_or(Error::Conflict)?;
                 let saved: &str = row.get(0);
                 let saved = js_trim(saved);
-                if saved == level && !versioned {
-                    return Ok(json!({"saved": true}));
-                }
-                if saved != level && saved != original {
-                    return Err(Error::Conflict);
+                match sync::field_decision(&saved, &original, &level) {
+                    FieldDecision::AlreadyApplied if !versioned => {
+                        return Ok(json!({"saved": true}));
+                    }
+                    FieldDecision::Conflict => return Err(Error::Conflict),
+                    FieldDecision::Apply | FieldDecision::AlreadyApplied => {}
                 }
                 tx.execute(
                     "UPDATE course_enrollments SET level = $2 WHERE id = $1::text::uuid",
@@ -308,7 +303,7 @@ pub(crate) async fn apply(
             };
             if let Some(level) = body.get("level") {
                 let level = level.as_str().ok_or(Error::Invalid)?;
-                if js_trim(level).encode_utf16().count() > 200 {
+                if !bounded(js_trim(level), 0, 200) {
                     return Err(Error::Invalid);
                 }
             }
@@ -316,11 +311,7 @@ pub(crate) async fn apply(
             if !teacher_present && body.get("level").is_none() && active.is_none() {
                 return Err(Error::Invalid);
             }
-            tx.query_one(
-                "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
-                &[&course],
-            )
-            .await?;
+            lock_catalog_key(tx, course).await?;
             if let Some(teacher) = teacher
                 && tx
                     .query_opt(

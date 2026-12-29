@@ -7,19 +7,17 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{get, post},
 };
-use base64::{
-    Engine as _,
-    engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
-};
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use deadpool_postgres::Pool;
 use ring::{
-    digest, hmac,
+    digest,
     rand::{SecureRandom, SystemRandom},
 };
+use sanad_core::auth::continuation::SignedQuery;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::HashMap,
     sync::{Arc, Mutex},
     time::{Instant, SystemTime, UNIX_EPOCH},
 };
@@ -203,6 +201,7 @@ pub(crate) fn random_token() -> Result<String, Error> {
     Ok(URL_SAFE_NO_PAD.encode(bytes))
 }
 
+#[cfg(test)]
 pub(crate) fn hex_bytes(bytes: impl IntoIterator<Item = u8>) -> String {
     bytes
         .into_iter()
@@ -240,55 +239,21 @@ impl Pairs {
     fn serialize(&self) -> String {
         encode(self.0.iter())
     }
-    fn without(&self, field: &str) -> Vec<(&String, &String)> {
-        self.0
-            .iter()
-            .filter(|(key, _)| key != field)
-            .map(|(key, value)| (key, value))
-            .collect()
-    }
-    fn canonical(&self) -> String {
-        let mut ordered = self.without("sig");
-        ordered.sort_by(|(ka, va), (kb, vb)| {
-            ka.encode_utf16()
-                .cmp(kb.encode_utf16())
-                .then_with(|| va.encode_utf16().cmp(vb.encode_utf16()))
-        });
-        form_urlencoded::Serializer::new(String::new())
-            .extend_pairs(ordered)
-            .finish()
-    }
-    fn signed(mut self, secret: &str) -> String {
-        self.append("exp", (now_seconds() + 600).to_string());
-        self.append("ba_iat", now_ms().to_string());
-        let mut names: BTreeSet<String> = self.0.iter().map(|(name, _)| name.clone()).collect();
-        names.insert("ba_param".to_owned());
-        for name in names {
-            self.append("ba_param", name)
-        }
-        let key = hmac::Key::new(hmac::HMAC_SHA256, secret.as_bytes());
-        let signature = STANDARD.encode(hmac::sign(&key, self.canonical().as_bytes()).as_ref());
-        self.append("sig", signature);
-        self.serialize()
-    }
-    fn verify(&self, secret: &str) -> bool {
-        let Some(exp) = self.get("exp").and_then(|s| s.parse::<u128>().ok()) else {
-            return false;
-        };
-        let Some(signature) = self.get("sig").and_then(|s| STANDARD.decode(s).ok()) else {
-            return false;
-        };
-        exp.saturating_mul(1000) >= now_ms()
-            && ["sig", "exp"]
-                .iter()
-                .all(|name| self.0.iter().filter(|(key, _)| key == name).count() == 1)
-            && hmac::verify(
-                &hmac::Key::new(hmac::HMAC_SHA256, secret.as_bytes()),
-                self.canonical().as_bytes(),
-                &signature,
+    fn signed(self, secret: &str) -> Result<String, Error> {
+        let issued_at = u64::try_from(now_ms()).map_err(|_| Error::Internal)?;
+        SignedQuery::sign(self.0, secret.as_bytes(), issued_at).ok_or_else(|| {
+            Error::bad(
+                "invalid_request",
+                "Authorization continuation could not be issued",
             )
-            .is_ok()
+        })
     }
+
+    fn verified(input: &str, secret: &str) -> Option<Self> {
+        SignedQuery::verify(input, secret.as_bytes(), now_ms())?;
+        Some(Self::parse(input))
+    }
+
     fn object(self) -> Result<Value, Error> {
         let mut map = serde_json::Map::new();
         let mut resources = Vec::new();
@@ -675,13 +640,12 @@ async fn browser_request(app: &App, request: Request) -> Result<Response, Error>
         as_json = true;
         let action: BrowserAction = serde_json::from_value(body(request).await?)
             .map_err(|_| Error::bad("invalid_request", "Missing authorization continuation"))?;
-        let params = Pairs::parse(&action.oauth_query);
-        if action.oauth_query.len() > 8192 || !params.verify(&app.secret) {
-            return Err(Error::bad(
+        let params = Pairs::verified(&action.oauth_query, &app.secret).ok_or_else(|| {
+            Error::bad(
                 "invalid_signature",
                 "Invalid or expired authorization continuation",
-            ));
-        }
+            )
+        })?;
         issued_at = params
             .get("ba_iat")
             .and_then(|value| value.parse::<i64>().ok());
@@ -849,14 +813,14 @@ async fn browser_request(app: &App, request: Request) -> Result<Response, Error>
             return invalid(&query, "login_required", "Authentication required");
         }
         return Ok(navigation(
-            &format!("/mcp/login?{}", query.to_pairs()?.signed(&app.secret)),
+            &format!("/mcp/login?{}", query.to_pairs()?.signed(&app.secret)?),
             as_json,
         ));
     };
     query.max_age = None;
     if matches!(step, BrowserStep::Authorize) && query.has_prompt("select_account") {
         return Ok(navigation(
-            &format!("/mcp/login?{}", query.to_pairs()?.signed(&app.secret)),
+            &format!("/mcp/login?{}", query.to_pairs()?.signed(&app.secret)?),
             as_json,
         ));
     }
@@ -938,7 +902,7 @@ async fn browser_request(app: &App, request: Request) -> Result<Response, Error>
             return invalid(&query, "consent_required", "Consent is required");
         }
         return Ok(navigation(
-            &format!("/mcp/consent?{}", query.to_pairs()?.signed(&app.secret)),
+            &format!("/mcp/consent?{}", query.to_pairs()?.signed(&app.secret)?),
             as_json,
         ));
     }
@@ -976,16 +940,40 @@ mod tests {
     use super::*;
 
     #[test]
+    fn legacy_continuation_matches_sanad_wire_format() {
+        let secret = b"synthetic signing secret";
+        let issued_at = 4_102_444_200_000;
+        // The pre-migration serializer signs the sorted query and leaves resources in wire order.
+        let legacy = concat!(
+            "client_id=sample&resource=https%3A%2F%2Fexample.test%2Fmcp",
+            "&resource=https%3A%2F%2Fexample.test%2Fother&exp=4102444800",
+            "&ba_iat=4102444200000&ba_param=ba_iat&ba_param=ba_param",
+            "&ba_param=client_id&ba_param=exp&ba_param=resource",
+            "&sig=9TQw%2FhhVRibmlemR47wbxcHSsZpn1ms15S1ZNWjBdk4%3D"
+        );
+        let mut pairs = Pairs::default();
+        pairs.append("client_id", "sample");
+        pairs.append("resource", "https://example.test/mcp");
+        pairs.append("resource", "https://example.test/other");
+        assert_eq!(
+            SignedQuery::sign(pairs.0, secret, issued_at).as_deref(),
+            Some(legacy)
+        );
+        assert!(SignedQuery::verify(legacy, secret, 4_102_444_800_000).is_some());
+        assert!(SignedQuery::verify(legacy, secret, 4_102_444_800_001).is_none());
+    }
+
+    #[test]
     fn signed_query_keeps_repeated_resources_and_fails_after_tampering() {
         let secret = "synthetic signing secret";
         let mut pairs = Pairs::default();
         pairs.append("client_id", "sample");
         pairs.append("resource", "https://example.test/mcp");
         pairs.append("resource", "https://example.test/other");
-        let issued = pairs.signed(secret);
-        assert!(Pairs::parse(&issued).verify(secret));
-        assert!(!Pairs::parse(&issued.replace("sample", "forged")).verify(secret));
-        assert!(!Pairs::parse(&format!("{issued}&exp=9999999999")).verify(secret));
+        let issued = pairs.signed(secret).unwrap();
+        assert!(Pairs::verified(&issued, secret).is_some());
+        assert!(Pairs::verified(&issued.replace("sample", "forged"), secret).is_none());
+        assert!(Pairs::verified(&format!("{issued}&exp=9999999999"), secret).is_none());
         assert_eq!(
             Pairs::parse(&issued).object().ok().unwrap()["resource"]
                 .as_array()

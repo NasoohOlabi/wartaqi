@@ -1,6 +1,6 @@
 import { useEffect, useEffectEvent } from 'react'
 import { useLanguage } from './useLanguage'
-import { appWasUpdated } from './pwa'
+import { takeUpdateConfirmation } from './pwa'
 import { Toast } from '@base-ui/react/toast'
 
 export function AppUpdatedToast() {
@@ -14,7 +14,7 @@ export function AppUpdatedToast() {
     })
   })
   useEffect(() => {
-    if (appWasUpdated) notifyUpdated()
+    if (takeUpdateConfirmation()) notifyUpdated()
   }, [])
   return null
 }
