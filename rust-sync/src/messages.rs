@@ -1,4 +1,4 @@
-use std::{sync::Arc, time::Duration};
+use std::sync::Arc;
 
 use axum::{
     Json, Router,
@@ -9,6 +9,10 @@ use axum::{
     routing::{get, post},
 };
 use deadpool_postgres::Pool;
+pub(crate) use sanad_core::messaging::Room;
+use sanad_core::messaging::{
+    Cursor, HISTORY_WAIT as WAIT, MessageError, PAGE_SIZE, PRIVATE_CACHE_CONTROL, message_body,
+};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::{broadcast, watch};
@@ -23,45 +27,12 @@ mod media;
 #[path = "message_polls.rs"]
 mod polls;
 
-const PAGE_SIZE: usize = 50;
-const WAIT: Duration = Duration::from_secs(20);
 const BODY_LIMIT: usize = 16 * 1024;
 const MESSAGE_COLUMNS: &str = "id::text, sequence, course_id::text, group_id, author_subject,
   body, to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS created_at";
 pub(crate) const CURRENT_SENDER_NAME: &str = r#"COALESCE((SELECT NULLIF(u.name, '') FROM neon_auth."user" u
   WHERE u.id = CASE WHEN pg_input_is_valid(course_messages.author_subject, 'uuid')
     THEN course_messages.author_subject::uuid END), sender_name) AS sender_name"#;
-
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct Room {
-    course_id: String,
-    group_id: String,
-}
-
-impl Room {
-    fn normalized(mut self) -> Result<Self, Problem> {
-        if !ledger::valid_uuid(&self.course_id)
-            || !(matches!(self.group_id.as_str(), "announcements" | "unassigned")
-                || ledger::valid_uuid(&self.group_id))
-        {
-            return Err(Problem::Invalid);
-        }
-        self.course_id.make_ascii_lowercase();
-        self.group_id.make_ascii_lowercase();
-        Ok(self)
-    }
-
-    pub(crate) fn from_notification(payload: &str) -> Option<Self> {
-        let (course_id, group_id) = payload.split_once(':')?;
-        Self {
-            course_id: course_id.to_owned(),
-            group_id: group_id.to_owned(),
-        }
-        .normalized()
-        .ok()
-    }
-}
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum RoomChange {
@@ -163,6 +134,19 @@ impl From<Error> for Problem {
     }
 }
 
+impl From<MessageError> for Problem {
+    fn from(error: MessageError) -> Self {
+        match error {
+            MessageError::Invalid => Self::Invalid,
+            MessageError::Unauthorized => Self::Unauthorized,
+            MessageError::Forbidden => Self::Forbidden,
+            MessageError::Conflict => Self::Conflict,
+            MessageError::TooLarge => Self::TooLarge,
+            MessageError::Unavailable => Self::Unavailable,
+        }
+    }
+}
+
 impl From<tokio_postgres::Error> for Problem {
     fn from(_: tokio_postgres::Error) -> Self {
         Self::Unavailable
@@ -176,7 +160,7 @@ impl From<deadpool_postgres::PoolError> for Problem {
 }
 
 const NO_STORE: [(axum::http::HeaderName, &str); 1] =
-    [(header::CACHE_CONTROL, "private, no-store")];
+    [(header::CACHE_CONTROL, PRIVATE_CACHE_CONTROL)];
 
 fn reply(data: Value) -> Response {
     (NO_STORE, Json(data)).into_response()
@@ -190,7 +174,7 @@ struct Auth {
 impl Auth {
     fn from_headers(app: &App, headers: &HeaderMap, write: bool) -> Result<Self, Problem> {
         let from = headers.get(header::ORIGIN);
-        if (write && from != Some(&app.origin)) || from.is_some_and(|from| from != &app.origin) {
+        if (write && from != Some(&app.origin)) || from.is_some_and(|from| from != app.origin) {
             return Err(Problem::Forbidden);
         }
         let subject = headers
@@ -325,35 +309,11 @@ struct History {
     polls: Option<String>,
 }
 
-#[derive(Clone, Copy)]
-enum Cursor {
-    Latest,
-    Before(i64),
-    After(i64),
-}
-
-impl Cursor {
-    fn parse(
-        before: Option<i64>,
-        after: Option<i64>,
-        wait: Option<u8>,
-    ) -> Result<(Self, bool), Problem> {
-        match (before, after, wait) {
-            (None, None, None) => Ok((Self::Latest, false)),
-            (Some(sequence), None, None) if sequence > 0 => Ok((Self::Before(sequence), false)),
-            (None, Some(sequence), wait @ (None | Some(1))) if sequence >= 0 => {
-                Ok((Self::After(sequence), wait.is_some()))
-            }
-            _ => Err(Problem::Invalid),
-        }
-    }
-
-    fn query(self) -> (&'static str, &'static str, Option<i64>) {
-        match self {
-            Self::Latest => ("$3::bigint IS NULL", "DESC", None),
-            Self::Before(sequence) => ("sequence < $3", "DESC", Some(sequence)),
-            Self::After(sequence) => ("sequence > $3", "ASC", Some(sequence)),
-        }
+fn cursor_query(cursor: Cursor) -> (&'static str, &'static str, Option<i64>) {
+    match cursor {
+        Cursor::Latest => ("$3::bigint IS NULL", "DESC", None),
+        Cursor::Before(sequence) => ("sequence < $3", "DESC", Some(sequence)),
+        Cursor::After(sequence) => ("sequence > $3", "ASC", Some(sequence)),
     }
 }
 
@@ -391,7 +351,7 @@ async fn read_page(
         .await?;
     auth.check_session(&tx).await?;
     room_access(&tx, &auth.subject, room).await?;
-    let (boundary, sort, sequence) = cursor.query();
+    let (boundary, sort, sequence) = cursor_query(cursor);
     let query = format!(
         "SELECT {MESSAGE_COLUMNS}, {CURRENT_SENDER_NAME}, poll IS NOT NULL AS has_poll, {}
          FROM public.course_messages WHERE course_id = $1::text::uuid
@@ -409,18 +369,19 @@ async fn read_page(
             ],
         )
         .await?;
-    let has_more = rows.len() > PAGE_SIZE;
-    let rows = &rows[..rows.len().min(PAGE_SIZE)];
+    let page = cursor.page(rows.iter());
+    let rows = page.messages;
     let tracked = if wait_if_empty && rows.is_empty() {
         &[]
     } else {
         tracked
     };
     let mut poll_ids = tracked.to_vec();
-    poll_ids.extend(rows.iter().filter_map(|row| {
-        row.get::<_, bool>("has_poll")
-            .then(|| row.get::<_, String>("id"))
-    }));
+    poll_ids.extend(
+        rows.iter()
+            .filter(|row| row.get::<_, bool>("has_poll"))
+            .map(|row| row.get::<_, String>("id")),
+    );
     poll_ids.sort_unstable();
     poll_ids.dedup();
     let views = polls::views(&tx, &auth.subject, room, &poll_ids).await?;
@@ -429,7 +390,7 @@ async fn read_page(
         .iter()
         .filter_map(|id| views.get(id).map(|poll| json!({ "id": id, "poll": poll })))
         .collect();
-    let mut messages: Vec<_> = rows
+    let messages = rows
         .iter()
         .map(|row| {
             let mut result = message(row, &auth.subject);
@@ -442,12 +403,9 @@ async fn read_page(
             result
         })
         .collect();
-    if !matches!(cursor, Cursor::After(_)) {
-        messages.reverse();
-    }
     Ok(Page {
         messages,
-        has_more,
+        has_more: page.has_more,
         poll_updates,
     })
 }
@@ -668,13 +626,10 @@ async fn send(State(app): State<App>, request: Request) -> Result<Response, Prob
     let request: SendMessage = input(body).await?;
     let room = request.room.normalized()?;
     let id = request.id;
-    let body = ledger::js_trim(&request.body);
-    if !ledger::valid_uuid(&id)
-        || !(1..=2000).contains(&body.chars().count())
-        || body.contains('\0')
-    {
+    if !ledger::valid_uuid(&id) {
         return Err(Problem::Invalid);
     }
+    let body = message_body(&request.body, false)?;
     let poll = request
         .poll
         .map(|poll| serde_json::to_value(poll.clean()?).map_err(|_| Problem::Unavailable))

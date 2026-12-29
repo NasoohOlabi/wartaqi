@@ -1,37 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
-import { z } from 'zod'
 import { LanguageSwitch } from './i18n'
 import { useLanguage } from './useLanguage'
 import { WorkspaceLoading } from './WorkspaceLoading'
+import { redeemInvitation } from './sanadSessionCredentials'
 import './auth.css'
 
 type SignInFailure = 'invalid' | 'device-limit' | 'unavailable'
-const signedInSchema = z.object({ user: z.object({ id: z.string().min(1) }) })
-
-async function redeemInvitation(
-  code: string,
-  courseId?: string,
-): Promise<SignInFailure | { userId?: string }> {
-  try {
-    const response = await fetch('/api/auth/sign-in/invitation', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ code }),
-      cache: 'no-store',
-      signal: AbortSignal.timeout(15000),
-    })
-    if (response.ok) {
-      if (!courseId) return {}
-      const body: unknown = await response.json().catch(() => undefined)
-      return { userId: signedInSchema.safeParse(body).data?.user.id }
-    }
-    if (response.status === 409) return 'device-limit'
-    if (response.status === 400 || response.status === 401) return 'invalid'
-    return 'unavailable'
-  } catch {
-    return 'unavailable'
-  }
-}
 
 export function InvitationSignIn({
   code,
@@ -60,13 +34,11 @@ export function InvitationSignIn({
         return
       }
       try {
-        const [
-          { clearOfflineAccess },
-          { getNotebookView, resetWorkspace },
-          { saveCoursePreference },
-        ] = await Promise.all([import('./offlineAccess'), import('./neon'), import('./queryState')])
+        const [{ getNotebookView }, { saveCoursePreference }] = await Promise.all([
+          import('./neon'),
+          import('./queryState'),
+        ])
         if (!active) return
-        clearOfflineAccess()
         const { userId } = outcome
         if (courseId && userId) {
           // The live catalog request binds the redeemed user to the current session.
@@ -79,7 +51,7 @@ export function InvitationSignIn({
             saveCoursePreference(userId, courseId)
           }
         }
-        resetWorkspace()
+        window.location.replace(window.location.pathname + '?page=app')
       } catch {
         if (active) window.location.replace('/?page=app')
       }

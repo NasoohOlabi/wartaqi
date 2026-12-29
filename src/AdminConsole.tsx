@@ -251,7 +251,12 @@ export function AdminConsole({
     } catch (cause) {
       if (cause instanceof NeonRequestError && cause.studentNameError && onIdentityConflict) {
         onIdentityConflict(cause.studentNameError)
-      } else if (editingLevel && cause instanceof NeonRequestError && cause.status === 409) {
+      } else if (
+        editingLevel &&
+        cause instanceof NeonRequestError &&
+        cause.status === 409 &&
+        !cause.stale
+      ) {
         await refresh()
         setError(studentConflict)
       } else {

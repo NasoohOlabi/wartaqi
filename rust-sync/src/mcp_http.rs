@@ -6,7 +6,10 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use deadpool_postgres::Pool;
-use serde_json::{Value, json};
+use sanad_core::rpc::{
+    Id, MAX_BATCH_SIZE, MAX_RPC_BODY, Message, PROTOCOL_VERSIONS, RpcRequest, initialize_version,
+};
+use serde_json::{Map, Value, json};
 use url::Url;
 
 use crate::{
@@ -14,16 +17,7 @@ use crate::{
     mcp_tools, oauth, telegram_teacher,
 };
 
-const PROTOCOL_VERSIONS: &[&str] = &[
-    "2025-11-25",
-    "2025-06-18",
-    "2025-03-26",
-    "2024-11-05",
-    "2024-10-07",
-];
 const INSTRUCTIONS: &str = "Tools follow the signed-in Wartaq account and its granted scopes. Start with get_account when available. Staff can use list_courses and find_students to resolve names to IDs. For student attendance, use the memberships in find_students and read get_student_details. A unique match with one active course needs no course or date clarification for ordinary history. Read the selected session before syncing attendance. Reuse the same IDs, times and payloads on retries. Open private Wartaq links in a browser for setup, passwords and invitation messages.";
-const MAX_RPC_BODY: usize = 4 * 1024 * 1024;
-const MAX_BATCH_SIZE: usize = 100;
 const INVITATION_URI: &str = "ui://wartaq/invitation.html";
 const INVITATION_MIME: &str = "text/html;profile=mcp-app";
 
@@ -213,67 +207,7 @@ fn header_text(headers: &HeaderMap, name: impl axum::http::header::AsHeaderName)
     headers.get(name).and_then(|value| value.to_str().ok())
 }
 
-enum Message {
-    Request {
-        id: Value,
-        method: String,
-        params: Value,
-    },
-    Other,
-}
-
-impl Message {
-    fn parse(value: Value) -> Option<Self> {
-        let value = value.as_object()?;
-        if value.get("jsonrpc")?.as_str()? != "2.0" {
-            return None;
-        }
-        let id = value.get("id");
-        if let Some(id) = id
-            && !(id.is_string() || id.is_number())
-        {
-            return None;
-        }
-        if let Some(method) = value.get("method") {
-            let method = method.as_str()?;
-            let params = value.get("params").cloned().unwrap_or_else(|| json!({}));
-            if !params.is_object() {
-                return None;
-            }
-            return Some(match id {
-                Some(id) => Self::Request {
-                    id: id.clone(),
-                    method: method.to_owned(),
-                    params,
-                },
-                None => Self::Other,
-            });
-        }
-        (id.is_some()
-            && (value.get("result").is_some_and(Value::is_object)
-                || value.get("error").is_some_and(|error| {
-                    error["code"].is_number() && error["message"].is_string()
-                })))
-        .then_some(Self::Other)
-    }
-
-    fn initialization(&self) -> bool {
-        matches!(self, Self::Request { method, params, .. } if method == "initialize" && initialize_version(params).is_some())
-    }
-}
-
-fn initialize_version(params: &Value) -> Option<&str> {
-    let requested = params["protocolVersion"].as_str()?;
-    params["capabilities"].as_object()?;
-    params["clientInfo"]["name"].as_str()?;
-    params["clientInfo"]["version"].as_str()?;
-    Some(if PROTOCOL_VERSIONS.contains(&requested) {
-        requested
-    } else {
-        PROTOCOL_VERSIONS[0]
-    })
-}
-
+// Empty batches and protocol-version failures retain the app's HTTP responses.
 async fn rpc(
     request: Request,
     context: &Context<'_>,
@@ -334,10 +268,10 @@ async fn rpc(
             &format!("Invalid Request: Batch must not exceed {MAX_BATCH_SIZE} messages"),
         );
     }
-    let Some(messages) = values
+    let Ok(messages) = values
         .into_iter()
         .map(Message::parse)
-        .collect::<Option<Vec<_>>>()
+        .collect::<Result<Vec<_>, _>>()
     else {
         return rpc_error(
             StatusCode::BAD_REQUEST,
@@ -345,7 +279,9 @@ async fn rpc(
             "Parse error: Invalid JSON-RPC message",
         );
     };
-    if messages.iter().any(Message::initialization) {
+    if messages.iter().any(|message| {
+        matches!(message, Message::Request(r) if r.method == "initialize" && initialize_version(&r.params).is_some())
+    }) {
         if messages.len() > 1 {
             return rpc_error(
                 StatusCode::BAD_REQUEST,
@@ -367,7 +303,11 @@ async fn rpc(
     }
     let mut responses = Vec::new();
     for message in messages {
-        if let Message::Request { id, method, params } = message {
+        if let Message::Request(RpcRequest { id, method, params }) = message {
+            let id = match id {
+                Id::String(id) => Value::String(id),
+                Id::Number(id) => Value::Number(id),
+            };
             responses.push(dispatch(context, session, id, &method, &params).await);
         }
     }
@@ -383,7 +323,7 @@ async fn dispatch(
     session: &mcp_operations::Session,
     id: Value,
     method: &str,
-    params: &Value,
+    params: &Map<String, Value>,
 ) -> Value {
     let origin = context.origin;
     let has_resource = mcp_tools::admin_write(&session.access);
@@ -409,7 +349,7 @@ async fn dispatch(
             json!({"tools":mcp_tools::discovery(&session.access, session.year)})
         }
         "tools/call" => {
-            let Some(name) = params["name"].as_str() else {
+            let Some(name) = params.get("name").and_then(Value::as_str) else {
                 return error_value(id, -32602, "Invalid params");
             };
             let empty = json!({});
@@ -438,7 +378,7 @@ async fn dispatch(
         }
         "resources/templates/list" if has_resource => json!({"resourceTemplates":[]}),
         "resources/read" if has_resource => {
-            if params["uri"] != INVITATION_URI {
+            if params.get("uri").and_then(Value::as_str) != Some(INVITATION_URI) {
                 return error_value(id, -32602, "Resource not found");
             }
             let origin_literal = serde_json::to_string(origin).expect("valid origin string");
@@ -474,11 +414,43 @@ mod tests {
     #[test]
     fn initialization_negotiates_supported_version() {
         let params = json!({"protocolVersion":"1990-01-01","capabilities":{},"clientInfo":{"name":"test","version":"0"}});
-        assert_eq!(initialize_version(&params), Some("2025-11-25"));
-        assert!(
-            Message::parse(json!({"jsonrpc":"2.0","method":"notifications/initialized"})).is_some()
+        assert_eq!(
+            initialize_version(params.as_object().unwrap()),
+            Some("2025-11-25")
         );
-        assert!(Message::parse(json!({"jsonrpc":"2.0","id":null,"method":"ping"})).is_none());
+        assert!(
+            Message::parse(json!({"jsonrpc":"2.0","method":"notifications/initialized"})).is_ok()
+        );
+        assert!(Message::parse(json!({"jsonrpc":"2.0","id":null,"method":"ping"})).is_err());
+    }
+
+    #[test]
+    fn rpc_preserves_request_ids_and_distinguishes_non_requests() {
+        let cases = [
+            (json!("client-id"), Id::String("client-id".into())),
+            (json!(42), Id::Number(42.into())),
+        ];
+        for (wire_id, id) in cases {
+            assert_eq!(
+                Message::parse(json!({"jsonrpc":"2.0","id":wire_id,"method":"ping"})),
+                Ok(Message::Request(RpcRequest {
+                    id,
+                    method: "ping".into(),
+                    params: Map::new(),
+                }))
+            );
+        }
+        assert!(matches!(
+            Message::parse(json!({"jsonrpc":"2.0","method":"notifications/initialized"})),
+            Ok(Message::Notification { .. })
+        ));
+        assert_eq!(
+            Message::parse(json!({"jsonrpc":"2.0","id":42,"result":{}})),
+            Ok(Message::Response)
+        );
+        assert!(
+            Message::parse(json!({"jsonrpc":"2.0","id":42,"method":"ping","params":[]})).is_err()
+        );
     }
 
     #[tokio::test]

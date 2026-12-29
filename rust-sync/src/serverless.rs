@@ -1,6 +1,10 @@
 use std::{env, time::Duration};
 
 use deadpool_postgres::Pool;
+use sanad_core::{
+    notifications::PostgresListener,
+    runtime::{self, RequestCadence},
+};
 use socketioxide::SocketIo;
 use tokio::{sync::watch, time::Instant};
 
@@ -13,44 +17,19 @@ pub(crate) fn enabled() -> bool {
 }
 
 pub(crate) async fn listen_on_demand(
-    database_url: String,
+    listener: PostgresListener,
     io: SocketIo,
     hints: Hints,
-    mut requests: watch::Receiver<Option<Instant>>,
+    requests: watch::Receiver<Option<Instant>>,
     push: Option<Push>,
 ) {
-    loop {
-        let last_request = *requests.borrow_and_update();
-        if last_request.is_none_or(|at| at.elapsed() >= IDLE_TIMEOUT) && !has_sockets(&io) {
-            if requests.changed().await.is_err() {
-                return;
-            }
-            continue;
-        }
-        tokio::select! {
-            _ = listen(&database_url, &io, &hints, true, push.as_ref()) => {},
-            _ = wait_for_idle(&requests, &io) => {},
-        }
-    }
-}
-
-async fn wait_for_idle(requests: &watch::Receiver<Option<Instant>>, io: &SocketIo) {
-    loop {
-        let last_request = *requests.borrow();
-        let until_idle = last_request
-            .map(|at| IDLE_TIMEOUT.saturating_sub(at.elapsed()))
-            .unwrap_or_default();
-        if until_idle.is_zero() && !has_sockets(io) {
-            return;
-        }
-        // A connected WebSocket has no HTTP requests of its own after upgrading.
-        tokio::time::sleep(if until_idle.is_zero() {
-            IDLE_TIMEOUT
-        } else {
-            until_idle
-        })
-        .await;
-    }
+    runtime::listen_on_demand(
+        requests,
+        IDLE_TIMEOUT,
+        || has_sockets(&io),
+        || listen(&listener, &io, &hints, push.as_ref()),
+    )
+    .await
 }
 
 fn has_sockets(io: &SocketIo) -> bool {
@@ -64,27 +43,24 @@ pub(crate) async fn maintain_on_request(
     mut requests: watch::Receiver<Option<Instant>>,
     push: Option<Push>,
 ) {
-    let mut push_due = None;
-    let mut assistant_due = None;
-    let mut database_due = None;
+    let mut push_due = RequestCadence::default();
+    let mut assistant_due = RequestCadence::default();
+    let mut database_due = RequestCadence::default();
     while requests.changed().await.is_ok() {
         let Some(at) = *requests.borrow_and_update() else {
             continue;
         };
         // Compare with the time of the request. Slow cleanup must not make an older
         // request count as a new wakeup after an interval has passed.
-        if push_due.is_none_or(|due| at >= due) {
-            if let Some(push) = &push {
-                push.wake();
-            }
-            push_due = Some(at + IDLE_TIMEOUT);
+        if push_due.take_due(at, IDLE_TIMEOUT)
+            && let Some(push) = &push
+        {
+            push.wake();
         }
-        if assistant_due.is_none_or(|due| at >= due) {
-            assistant_due = Some(at + assistant::CLEANUP_INTERVAL);
+        if assistant_due.take_due(at, assistant::CLEANUP_INTERVAL) {
             assistant::cleanup(&pool).await;
         }
-        if production && database_due.is_none_or(|due| at >= due) {
-            database_due = Some(at + production_db::CLEANUP_INTERVAL);
+        if production && database_due.take_due(at, production_db::CLEANUP_INTERVAL) {
             production_db::cleanup(&pool).await;
         }
     }
@@ -99,13 +75,25 @@ mod tests {
     async fn listener_idles_when_no_recent_requests_or_sockets_remain() {
         let (_, io) = SocketIo::builder().build_svc();
         io.ns("/", || async {});
-        let (activity, requests) = watch::channel(None);
-        assert!(wait_for_idle(&requests, &io).now_or_never().is_some());
+        let (activity, mut requests) = watch::channel(None);
+        assert!(
+            runtime::wait_for_idle(&mut requests, IDLE_TIMEOUT, &|| has_sockets(&io))
+                .now_or_never()
+                .is_some()
+        );
 
         activity.send_replace(Some(Instant::now()));
-        assert!(wait_for_idle(&requests, &io).now_or_never().is_none());
+        assert!(
+            runtime::wait_for_idle(&mut requests, IDLE_TIMEOUT, &|| has_sockets(&io))
+                .now_or_never()
+                .is_none()
+        );
 
         activity.send_replace(Some(Instant::now() - IDLE_TIMEOUT));
-        assert!(wait_for_idle(&requests, &io).now_or_never().is_some());
+        assert!(
+            runtime::wait_for_idle(&mut requests, IDLE_TIMEOUT, &|| has_sockets(&io))
+                .now_or_never()
+                .is_some()
+        );
     }
 }

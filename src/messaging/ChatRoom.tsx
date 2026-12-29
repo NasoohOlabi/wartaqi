@@ -1,3 +1,4 @@
+import { createPollTracker, trackedPolls } from '@nasooholabi/sanad-core/messaging'
 import { ArrowDown, MessageCircle } from 'lucide-react'
 import {
   memo,
@@ -24,37 +25,11 @@ import { ChatAttachment } from './ChatAttachment'
 import { ChatComposer } from './ChatComposer'
 import { ChatPoll } from './ChatPoll'
 import type { ChatMessage, Conversation, ConversationKey, MessagePoll } from './contracts'
-import { draftValidation, type Draft } from './draft'
+import { confirmsDraft, draftValidation, type Draft } from './draft'
 
 type History = {
-  messages: ChatMessage[]
+  messages: readonly ChatMessage[]
   hasOlder: boolean
-}
-
-function mergeMessages(saved: ChatMessage[], incoming: ChatMessage[]) {
-  if (!incoming.length) return saved
-  return [
-    ...new Map([...saved, ...incoming].map((message) => [message.id, message])).values(),
-  ].sort((first, second) => first.sequence - second.sequence)
-}
-
-function updatePolls(messages: ChatMessage[], updates: Map<string, MessagePoll>) {
-  if (!updates.size) return messages
-  let changed = false
-  const updated = messages.map((message) => {
-    const poll = updates.get(message.id)
-    if (
-      !poll ||
-      (message.poll &&
-        message.poll.canVote === poll.canVote &&
-        message.poll.selected.join(',') === poll.selected.join(',') &&
-        message.poll.options.every((option, index) => option.votes === poll.options[index]?.votes))
-    )
-      return message
-    changed = true
-    return { ...message, poll }
-  })
-  return changed ? updated : messages
 }
 
 function pause(ms: number, signal: AbortSignal) {
@@ -82,9 +57,10 @@ const ChatBubble = memo(function ChatBubble({
   timestamp: string
   language: Language
   connected: boolean
-  vote: (id: string, choices: number[]) => Promise<void>
+  vote: (id: string, poll: MessagePoll, choices: number[]) => Promise<void>
   viewVoters: (id: string) => ReturnType<typeof readPollVoters>
 }) {
+  const { poll } = message
   return (
     <li
       className="chat-bubble"
@@ -94,12 +70,12 @@ const ChatBubble = memo(function ChatBubble({
       <strong className="chat-sender">
         <bdi>{message.senderName}</bdi>
       </strong>
-      {message.poll ? (
+      {poll ? (
         <ChatPoll
-          poll={message.poll}
+          poll={poll}
           language={language}
           connected={connected}
-          vote={(choices) => vote(message.id, choices)}
+          vote={(choices) => vote(message.id, poll, choices)}
           viewVoters={() => viewVoters(message.id)}
         />
       ) : (
@@ -131,10 +107,10 @@ const MessageList = memo(function MessageList({
   vote,
   viewVoters,
 }: {
-  messages: ChatMessage[]
+  messages: readonly ChatMessage[]
   language: Language
   connected: boolean
-  vote: (id: string, choices: number[]) => Promise<void>
+  vote: (id: string, poll: MessagePoll, choices: number[]) => Promise<void>
   viewVoters: (id: string) => ReturnType<typeof readPollVoters>
 }) {
   const formatter = new Intl.DateTimeFormat(language, { dateStyle: 'medium', timeStyle: 'short' })
@@ -157,20 +133,13 @@ const MessageList = memo(function MessageList({
 
 function historyPollIds(log: HTMLDivElement | null) {
   if (!log) return []
-  const items = [...log.querySelectorAll<HTMLElement>('[data-poll-id]')]
-  if (items.length <= 50) return items.map(({ dataset }) => dataset.pollId ?? '')
-  const { top, bottom } = log.getBoundingClientRect()
-  return items
-    .map((item) => {
-      const bounds = item.getBoundingClientRect()
-      return {
-        id: item.dataset.pollId ?? '',
-        distance: Math.max(0, top - bounds.bottom, bounds.top - bottom),
-      }
-    })
-    .sort((first, second) => first.distance - second.distance)
-    .slice(0, 50)
-    .map(({ id }) => id)
+  const items = [...log.querySelectorAll<HTMLElement>('[data-poll-id]')].flatMap((element) => {
+    const id = element.dataset.pollId
+    if (!id) return []
+    const { top, bottom } = element.getBoundingClientRect()
+    return [{ id, top, bottom }]
+  })
+  return trackedPolls(items, log.getBoundingClientRect())
 }
 
 export function ChatRoom({
@@ -210,8 +179,9 @@ export function ChatRoom({
   const transcript = useRef<HTMLDivElement>(null)
   const followTail = useRef(true)
   const prepend = useRef<{ height: number; top: number } | null>(null)
-  const pollRevision = useRef(0)
-  const pollRevisions = useRef(new Map<string, number>())
+  const olderRequest = useRef<AbortController | null>(null)
+  const sendRequest = useRef<AbortController | null>(null)
+  const [polls] = useState(createPollTracker)
 
   useEffect(() => {
     const controller = new AbortController()
@@ -225,7 +195,7 @@ export function ChatRoom({
     async function listen() {
       while (!signal.aborted) {
         const startedAt = performance.now()
-        const requestedAtRevision = pollRevision.current
+        const requestedAtRevision = polls.revision()
         try {
           const initial = cursor === undefined
           const page = await readHistory(
@@ -241,23 +211,21 @@ export function ChatRoom({
           backoff = 1000
           setConnectionLost(false)
           if (initial) setHistory({ messages: page.messages, hasOlder: page.hasMore })
-          else if (page.messages.length || page.pollUpdates?.length) {
-            const stale = (id: string) => (pollRevisions.current.get(id) ?? 0) > requestedAtRevision
-            const updates = new Map(
-              page.pollUpdates?.filter(({ id }) => !stale(id)).map(({ id, poll }) => [id, poll]),
-            )
+          else if (page.messages.length || page.pollUpdates.length) {
             setHistory((previous) => {
               if (!previous) return previous
-              const incoming = page.messages.filter(
-                (message) => !message.poll || !stale(message.id),
+              const messages = polls.merge(
+                previous.messages,
+                page.messages,
+                page.pollUpdates,
+                requestedAtRevision,
               )
-              const messages = updatePolls(mergeMessages(previous.messages, incoming), updates)
               return messages === previous.messages ? previous : { ...previous, messages }
             })
           }
           if (page.messages.length) {
             setDraft((current) =>
-              current?.receipt && page.messages.some((item) => item.id === current.receipt)
+              current?.receipt && page.messages.some((item) => confirmsDraft(item, current))
                 ? null
                 : current,
             )
@@ -286,7 +254,7 @@ export function ChatRoom({
       controller.abort()
       lifetime.current = null
     }
-  }, [attempt, key, onDenied, setDraft, userId])
+  }, [attempt, key, onDenied, polls, setDraft, userId])
 
   useLayoutEffect(() => {
     const element = log.current
@@ -314,18 +282,28 @@ export function ChatRoom({
   async function loadOlder() {
     const before = history?.messages[0]?.sequence
     const controller = lifetime.current
-    if (!before || !controller || loadingOlder) return
+    if (!before || !controller || controller.signal.aborted || olderRequest.current === controller)
+      return
+    olderRequest.current = controller
     setLoadingOlder(true)
     setOlderFailed(false)
+    const revision = polls.revision()
     try {
-      const { messages, hasMore } = await readHistory({ userId, signal: controller.signal }, key, {
-        before,
-      })
+      const { messages, hasMore, pollUpdates } = await readHistory(
+        { userId, signal: controller.signal },
+        key,
+        {
+          before,
+        },
+      )
       if (log.current)
         prepend.current = { height: log.current.scrollHeight, top: log.current.scrollTop }
       setHistory(
         (previous) =>
-          previous && { messages: mergeMessages(previous.messages, messages), hasOlder: hasMore },
+          previous && {
+            messages: polls.merge(previous.messages, messages, pollUpdates, revision),
+            hasOlder: hasMore,
+          },
       )
     } catch (cause) {
       if (controller.signal.aborted) return
@@ -336,6 +314,7 @@ export function ChatRoom({
       }
       setOlderFailed(true)
     } finally {
+      if (olderRequest.current === controller) olderRequest.current = null
       if (!controller.signal.aborted) setLoadingOlder(false)
     }
   }
@@ -344,20 +323,25 @@ export function ChatRoom({
     const controller = lifetime.current
     if (
       !controller ||
+      controller.signal.aborted ||
       !room.canPost ||
-      sending ||
+      sendRequest.current === controller ||
       !history ||
       !draft ||
       draftValidation(draft) ||
-      connectionLost
+      connectionLost ||
+      !navigator.onLine
     )
       return
     const body = draft.text.trim()
     if (!body && !draft.details) return
     const id = draft.receipt ?? crypto.randomUUID()
-    setDraft({ ...draft, receipt: id })
+    const pending = { ...draft, receipt: id }
+    sendRequest.current = controller
+    setDraft(pending)
     setSending(true)
     setSendError(null)
+    const revision = polls.revision()
     try {
       const session = { userId, signal: controller.signal }
       const details = draft.details
@@ -379,11 +363,15 @@ export function ChatRoom({
                   multiple: details.multiple,
                 },
               })
+      if (!confirmsDraft(message, pending)) throw new TypeError('Unexpected message receipt')
       followTail.current = true
       setAtTail(true)
       setHistory(
         (previous) =>
-          previous && { ...previous, messages: mergeMessages(previous.messages, [message]) },
+          previous && {
+            ...previous,
+            messages: polls.merge(previous.messages, [message], [], revision),
+          },
       )
       setDraft((current) => (current?.receipt === id ? null : current))
       if ('peerId' in key) onMessageSent?.()
@@ -403,36 +391,60 @@ export function ChatRoom({
             : 'failed',
       )
     } finally {
+      if (sendRequest.current === controller) sendRequest.current = null
       if (!controller.signal.aborted) setSending(false)
     }
   }
 
   const vote = useCallback(
-    async (id: string, choices: number[]) => {
-      const signal = lifetime.current?.signal
-      if (!signal || signal.aborted || 'peerId' in key)
+    async (id: string, current: MessagePoll, choices: number[]) => {
+      const controller = lifetime.current
+      if (!controller || controller.signal.aborted || !navigator.onLine || 'peerId' in key)
         throw new Error('Course chat is unavailable')
-      const poll = await voteInPoll({ userId, signal }, key, id, choices)
-      pollRevisions.current.set(id, ++pollRevision.current)
-      setHistory(
-        (previous) =>
-          previous && {
-            ...previous,
-            messages: updatePolls(previous.messages, new Map([[id, poll]])),
-          },
-      )
+      try {
+        const poll = await voteInPoll(
+          { userId, signal: controller.signal },
+          key,
+          id,
+          current,
+          choices,
+        )
+        polls.voted(id)
+        const revision = polls.revision()
+        setHistory(
+          (previous) =>
+            previous && {
+              ...previous,
+              messages: polls.merge(previous.messages, [], [{ id, poll }], revision),
+            },
+        )
+      } catch (cause) {
+        if (!controller.signal.aborted && accessDenied(cause)) {
+          controller.abort()
+          onDenied('send')
+        }
+        throw cause
+      }
     },
-    [key, userId],
+    [key, onDenied, polls, userId],
   )
 
   const viewVoters = useCallback(
     async (id: string) => {
-      const signal = lifetime.current?.signal
-      if (!signal || signal.aborted || 'peerId' in key)
+      const controller = lifetime.current
+      if (!controller || controller.signal.aborted || 'peerId' in key)
         throw new Error('Course chat is unavailable')
-      return readPollVoters({ userId, signal }, key, id)
+      try {
+        return await readPollVoters({ userId, signal: controller.signal }, key, id)
+      } catch (cause) {
+        if (!controller.signal.aborted && accessDenied(cause)) {
+          controller.abort()
+          onDenied('read')
+        }
+        throw cause
+      }
     },
-    [key, userId],
+    [key, onDenied, userId],
   )
 
   return (

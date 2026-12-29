@@ -51,7 +51,8 @@ import type { CachedAccess } from './offlineAccess'
 import { CourseExportDialog } from './CourseExportDialog'
 import { CourseSwipeRow } from './CourseSwipeRow'
 import { newEditVersion } from './accountRequest'
-import { request } from './neon'
+import { NeonRequestError, request } from './neon'
+import { captureAccountRequestScope } from './sanadQuery'
 import { useLanguage } from './useLanguage'
 import {
   backToSettings,
@@ -629,6 +630,7 @@ export function Courses({
   const writeQueue = useRef<Promise<void>>(Promise.resolve())
   const readbackQueue = useRef<Promise<void>>(Promise.resolve())
   const pendingSaves = useRef(0)
+  const lastEdit = useRef<ReturnType<typeof newEditVersion>>(undefined)
   function submit(
     path: string,
     body: unknown,
@@ -643,12 +645,14 @@ export function Courses({
   ) {
     const { refreshOnly = false, membership } = options ?? {}
     if (offline) return Promise.resolve(false)
-    const edit = options?.edit ?? newEditVersion()
+    const isCurrent = captureAccountRequestScope(userId)
+    const edit = options?.edit ?? (lastEdit.current = newEditVersion(lastEdit.current))
     if (membership)
       setPendingMembership((current) => ({ ...current, [membership.key]: membership.active }))
     pendingSaves.current += 1
     setBusy(true)
     const write = writeQueue.current.then(async () => {
+      if (!isCurrent()) return
       if (offlineRef.current) throw new Error('Connect to Wartaq to save course changes.')
       if (!refreshOnly) await request(path, userId, body, true, edit)
     })
@@ -664,12 +668,15 @@ export function Courses({
       let writeSucceeded = refreshOnly
       try {
         await write
+        if (!isCurrent()) return false
         writeSucceeded = true
         if (path === '/api/admin/courses/status') {
           await refreshBoard()
+          if (!isCurrent()) return false
         }
         if (!(await refreshAfterWrite()) && saveKey)
           throw new Error('Could not refresh student changes')
+        if (!isCurrent()) return false
         onSuccess?.()
         addToast({
           id: 'course-saved',
@@ -681,23 +688,26 @@ export function Courses({
                 onClick: () => {
                   if (offlineRef.current || pendingSaves.current) return
                   closeToast('course-saved')
-                  options.undo?.()
+                  if (isCurrent()) options.undo?.()
                 },
               }
             : undefined,
         })
         return true
       } catch (cause) {
+        if (!isCurrent() || (cause instanceof NeonRequestError && cause.stale)) return false
         if (saveKey)
           setFailedSaves((current) => ({
             ...current,
-            [saveKey]: () =>
+            [saveKey]: () => {
+              if (!isCurrent()) return
               void submit(path, body, onSuccess, saveKey, {
                 refreshOnly: writeSucceeded,
                 membership,
                 edit,
                 undo: options?.undo,
-              }),
+              })
+            },
           }))
         else setError(cause instanceof Error ? cause.message : 'Save failed')
         return false

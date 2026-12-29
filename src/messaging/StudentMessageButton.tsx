@@ -6,7 +6,8 @@ import { useLanguage } from '../useLanguage'
 import { readDirectTarget } from './api'
 
 export function StudentMessageButton({ userId, studentId }: { userId: string; studentId: string }) {
-  const [peerId, setPeerId] = useState('')
+  const [target, setTarget] = useState<{ userId: string; studentId: string; peerId: string }>()
+  const peerId = target?.userId === userId && target.studentId === studentId ? target.peerId : ''
   const { language } = useLanguage()
   const label = language === 'ar' ? 'إرسال رسالة مباشرة' : 'Send direct message'
 
@@ -18,9 +19,10 @@ export function StudentMessageButton({ userId, studentId }: { userId: string; st
       async () => {
         try {
           const room = await readDirectTarget({ userId, signal }, studentId)
-          if (!signal.aborted) setPeerId(room?.canPost ? room.peerId : '')
+          if (!signal.aborted)
+            setTarget(room?.canPost ? { userId, studentId, peerId: room.peerId } : undefined)
         } catch {
-          if (!signal.aborted) setPeerId('')
+          if (!signal.aborted) setTarget(undefined)
         }
       },
       { skipLedger: true },

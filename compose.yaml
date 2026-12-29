@@ -36,7 +36,7 @@ services:
           psql "$${DATABASE_URL}" -X -q -1 -v ON_ERROR_STOP=1 -f -
 
   web:
-    image: rust:1.93-bookworm
+    image: rust:1.95-bookworm
     working_dir: /app
     depends_on:
       migrate:

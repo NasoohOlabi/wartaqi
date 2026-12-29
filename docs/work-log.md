@@ -3944,3 +3944,28 @@ Local verification passed. Eight focused desktop and phone cases passed across a
 The owner requested a local inspection of duplicate WhatsApp icons and other student page issues. Kept direct chat beside the number, labelled the separate follow-up workflow, moved Copy link into the profile to clear the calendar and hid empty location and birth year fields.
 
 npm run verify passed with the documented Bun 1.3.0 install. Focused English and Arabic desktop and phone browser checks passed (10 passed, 2 viewport skips). Reviewed synthetic screenshots. The owner subsequently requested publication. Merged main after PR #371, preserving both work log entries. Physical devices and deployment remain unverified.
+
+### 2026-12-29 08:53 Asia/Damascus - Adopt Sanad Core 0.1.0 in Wartaqi
+
+The owner asked to migrate Wartaqi and Ashbal to the shared release while preserving permissions, data and user journeys. Wartaqi pins the browser archive and Rust tag, while keeping its schema, grant checks, typed projections, room rules and storage formats. Earlier offline edits retain their original retry IDs. A confirmed enrollment retries only its readback.
+
+#### Corrections during verification
+
+- A warm notebook could discover a reassignment before the account check finished. Earlier grade edits now need fresh approval and an explicit retry. A course-level Undo also checks the grant that saved the edit.
+- On phones, a duplicate React key left stale copy buttons covering Send. Each profile now has one account-scoped action which disappears in chat.
+- A denied queued write could invalidate an outstanding permissions read. The browser rechecks once if the session and grant are unchanged. Repeated clicks while switching accounts now send one request, including after closing and reopening the chooser. Both races reproduced before the fixes. All 36 focused query and session tests and six delayed-navigation browser repeats passed afterward.
+- WebKit sent `Origin: null` for account writes under `no-referrer`. The server correctly returned 403. The browser now validates the absolute destination before using `cors` mode for local POSTs, with same-origin credentials, no referrer and no redirect following. Server checks are unchanged.
+- Clean installs exposed duplicate Better Auth plugin types. Pinning `better-call` to Better Auth's 1.4.5 restored one compatible dependency tree. Bun 1.4.5 enforces the archive digest. Frozen Windows and Linux installs matched all 110 package files. Windows also verified the release SHA-256 and SHA-512 and preserved the lock and hooks.
+- Thirteen local checkpoints contained the same public DPoP test digest. Recomputing it from the fixture confirmed a false positive. Gitleaks now recognizes that exact assertion in one file under one rule. Different digests, expressions and paths still triggered the scanner.
+
+#### Verification and limits
+
+Windows passed `npm run verify:release` with 311 Vitest, 28 Node and 598 Chromium cases. Windows skipped 28 database-gated unit cases, two database browser slots and eight cases for the other viewport. Linux exercised database integration separately. The production build, artifact check, bundle and history scans and dependency audit passed. After correcting an extra trim in phone normalization, 6,372 phone inputs and 2,160 navigation samples matched the previous client.
+
+The standalone offline suite passed 72 cases with two database slots skipped. The earlier Windows build `48a9da207f1da048` upgraded to `070c82530c7380ab`. Reversing the builds passed all 12 deployment cases. A lost response kept the mark and retry identity intact. Grades, notes and profile edits survived worker replacement and a cold restart.
+
+Disposable PostgreSQL checks covered Node and Rust, 14 mixed-version scenarios in each direction and 24 matching reads over 480 synthetic students and 120,729 events. The Rust web suite passed 127 tests twice. Shared, agent, Telegram and WhatsApp suites passed 1, 74, 35 and 3. Web formatting, Clippy and four lockfile audits passed with existing maintenance warnings for chrono and proc-macro-error2. Only a valid socket woke the cold listener. Delivery recovered after idle cycles and listener termination.
+
+Linux build `820d1c33c2b20f9b` reproduced all 82 packaged files byte for byte. The container passed health, session, OAuth metadata, content negotiation, compression and controlled reload checks at 1440 and 390 pixels. Chromium, WebKit and Firefox confirmed offline delivery and account switching against the shipped Rust executable with the independent student session intact. All 14 final exercises passed, including upgrades from `63f4644aefd56f7e`, rollback, cold starts, lost responses and bilingual direct messages. Identical message retries succeeded, changed content under the same ID returned 409, and withdrawal blocked both history and sending.
+
+The Railway preflight matched the active production project, repository and public domain. Wait for CI was enabled for web, Telegram and WhatsApp on `main`. Exact deployment verification follows merge. These checks do not prove live provider delivery, native installation or physical-device behavior.

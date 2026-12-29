@@ -7,6 +7,7 @@ import {
 import type { Enrollment, NeonRosterStudent } from '../shared/neon'
 import { newEditVersion } from './accountRequest'
 import { NeonRequestError, request } from './neon'
+import { captureAccountRequestScope } from './sanadQuery'
 import { studentDisplayNames } from './studentDisplayName'
 import { createStaffStudentSearch, isStudentNameSearch } from './studentSearch'
 
@@ -51,7 +52,12 @@ export function useAttendanceEnrollment({
     }
   }, [scope, enabled, disabled, candidates])
 
-  const attempts = useRef(new Map<string, ReturnType<typeof newEditVersion>>())
+  const attempts = useRef(
+    new Map<
+      string,
+      { edit: ReturnType<typeof newEditVersion>; saved: boolean; isCurrent: () => boolean }
+    >(),
+  )
   const confirmations = useRef(new Set<string>())
   const [pending, setPending] = useState<ReadonlySet<string>>(() => new Set())
   const [feedback, setFeedback] = useState<{ scope: string; kind: Feedback }>()
@@ -70,27 +76,41 @@ export function useAttendanceEnrollment({
     }
     const key = keyFor(studentId)
     if (!allowed() || confirmations.current.has(key)) return false
+    const isCurrent = captureAccountRequestScope(userId)
     confirmations.current.add(key)
     try {
-      if (!(await confirmAttendanceDate()) || !allowed()) return false
+      if (!(await confirmAttendanceDate()) || !allowed() || !isCurrent()) return false
       setPending((previous) => new Set(previous).add(key))
       setFeedback(undefined)
-      const edit = attempts.current.get(key) ?? newEditVersion()
+      const previous = attempts.current.get(key)
+      const attempt = previous?.isCurrent()
+        ? previous
+        : { edit: newEditVersion(), saved: false, isCurrent }
+      const { edit } = attempt
       const body: AttendanceEnrollment = {
         courseId,
         studentId,
         attendance: { id: edit.id, date, clientTime: edit.time },
       }
-      attempts.current.set(key, edit)
+      attempts.current.set(key, attempt)
       try {
-        attendanceEnrollmentResult.parse(
-          await request(attendanceEnrollmentPath, userId, body, true, edit),
-        )
+        if (!attempt.saved) {
+          attendanceEnrollmentResult.parse(
+            await request(attendanceEnrollmentPath, userId, body, true, edit),
+          )
+          attempt.saved = true
+        }
+        if (!isCurrent()) return false
         if (!(await refreshAfterWrite())) throw new Error('Attendance refresh failed')
+        if (!isCurrent()) return false
         attempts.current.delete(key)
         if (current.current.scope === scope) setFeedback({ scope, kind: 'saved' })
         return true
       } catch (error) {
+        if (!isCurrent() || (error instanceof NeonRequestError && error.stale)) {
+          attempts.current.delete(key)
+          return false
+        }
         const conflict = error instanceof NeonRequestError && error.status === 409
         if (conflict) {
           attempts.current.delete(key)

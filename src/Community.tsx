@@ -1,4 +1,5 @@
 import './community.css'
+import { whatsappInvite } from '@nasooholabi/sanad-core/messaging'
 import { whatsAppPages } from './whatsAppPages'
 import { setQuery } from './queryState'
 import {
@@ -169,6 +170,7 @@ export function Community({
   }
   async function copy(name: string) {
     const url = 'https://chat.whatsapp.com/' + current.code
+    if (!navigator.onLine || !whatsappInvite(url)) return
     try {
       await navigator.clipboard.writeText(
         t(

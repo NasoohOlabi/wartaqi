@@ -1,22 +1,22 @@
 import { randomBytes, randomInt } from 'node:crypto'
 import { confirmAttendanceDate } from './confirmAttendanceDate'
-import { test, expect, type Browser } from '@playwright/test'
+import { test, expect } from '@playwright/test'
 import { Pool } from 'pg'
 import { createIdentity } from '../tests/integration-identity'
 import { startIntegrationServer } from '../tests/integration-server'
 import { startRustBrowserProxy } from '../tests/rust-browser-proxy'
 
-// Requires a migrated disposable database, a production build and Playwright Chromium.
+// Requires a migrated disposable database, a production build and a Playwright browser.
 const databaseUrl = process.env.TEST_RAILWAY_DATABASE_URL
 const rustBinary = process.env.TEST_RUST_BROWSER_BINARY
 
-test.use({ trace: 'off' })
+test.use({ trace: 'off', screenshot: 'off', video: 'off' })
 test('offline teacher edits reach a second signed-in student over live sync', async ({
   browser,
 }, testInfo) => {
   test.skip(
-    !databaseUrl || testInfo.project.name !== 'chromium',
-    'Runs once against a disposable migrated database',
+    !databaseUrl || testInfo.project.name === 'mobile',
+    'Runs once per browser engine against a disposable migrated database',
   )
   test.setTimeout(45000)
   if (!databaseUrl) throw new Error('Set TEST_RAILWAY_DATABASE_URL to a disposable database')
@@ -35,8 +35,21 @@ test('offline teacher edits reach a second signed-in student over live sync', as
   const studentPhone = phonePrefix + '2'
   const identities: string[] = []
   const authSecret = randomBytes(32).toString('hex')
+  let firstDelivery: { origin?: string; hasReferer: boolean } | undefined
+  const signInPath = '/api/auth/sign-in/phone'
+  const switchPath = '/api/device-accounts/switch'
+  const accountWrites: { path: string; origin?: string; hasReferer: boolean }[] = []
   const server = rustBinary
-    ? await startRustBrowserProxy(rustBinary, databaseUrl, authSecret)
+    ? await startRustBrowserProxy(rustBinary, databaseUrl, authSecret, (request) => {
+        if (request.method !== 'POST') return
+        const headers = {
+          origin: request.headers.origin,
+          hasReferer: request.headers.referer !== undefined,
+        }
+        if (request.url === '/api/attendance/sync') firstDelivery ??= headers
+        if (request.url === signInPath || request.url === switchPath)
+          accountWrites.push({ path: request.url, ...headers })
+      })
     : await startIntegrationServer(databaseUrl, authSecret)
   try {
     const { origin } = server
@@ -86,10 +99,10 @@ test('offline teacher edits reach a second signed-in student over live sync', as
       [identities[0], teacherId, teacherPhone, identities[1], studentId, studentPhone],
     )
 
-    async function device(chromiumBrowser: Browser, phone: string) {
-      const context = await chromiumBrowser.newContext({ baseURL: origin })
+    async function device(phone: string) {
+      const context = await browser.newContext({ baseURL: origin })
       context.setDefaultTimeout(10000)
-      const login = await context.request.post('/api/auth/sign-in/phone', {
+      const login = await context.request.post(signInPath, {
         headers: { origin },
         data: { phone, password },
       })
@@ -97,10 +110,7 @@ test('offline teacher edits reach a second signed-in student over live sync', as
       await context.addInitScript(() => localStorage.setItem('halaqa-language-preference', 'en'))
       return context
     }
-    const [staff, learner] = await Promise.all([
-      device(browser, teacherPhone),
-      device(browser, studentPhone),
-    ])
+    const [staff, learner] = await Promise.all([device(teacherPhone), device(studentPhone)])
     const teacher = await staff.newPage()
     const student = await learner.newPage()
     let advertisedBuild: string | undefined
@@ -167,7 +177,18 @@ test('offline teacher edits reach a second signed-in student over live sync', as
     await teacher.reload()
     await expect(mark).toHaveAttribute('aria-pressed', 'true')
     await expect(absenceCount).toHaveText('0')
+    // On a no-referrer page WebKit can send Origin: null despite an on-site target.
+    // Inspect the actual HTTP request without intercepting the service worker or the queue.
+    const receipt = teacher.waitForResponse(
+      (response) =>
+        response.url() === origin + '/api/attendance/sync' &&
+        response.request().method() === 'POST',
+      { timeout: 12_000 },
+    )
     await staff.setOffline(false)
+    const delivered = await receipt
+    if (rustBinary) expect(firstDelivery).toEqual({ origin, hasReferer: false })
+    expect(delivered.status()).toBe(200)
     await expect(student.getByRole('cell', { name: 'present', exact: true })).toBeVisible({
       timeout: 12000,
     })
@@ -396,6 +417,61 @@ test('offline teacher edits reach a second signed-in student over live sync', as
       await expect(assistant.locator('time[datetime="2026-11-19"]')).toBeVisible()
       await expect(session.last()).toContainText('Sync Student')
       expect(await eventCount()).toBe(5)
+
+      await test.step('sign in and switch saved accounts through the browser', async () => {
+        // Exclude the two initial API logins. The following requests must come
+        // from the page with the deployed referrer policy and real cookies.
+        accountWrites.length = 0
+        const menu = teacher.locator('.profile-panel')
+        const checkAccount = async (label: string, id: string) => {
+          await teacher.locator('.profile-trigger').click()
+          await menu.getByRole('button', { name: 'Switch', exact: true }).click()
+          const current = menu.getByRole('button', { name: /Current account/ })
+          await expect(current).toHaveCount(1)
+          await expect(current).toContainText(label)
+          await expect(current).toBeDisabled()
+          const session = await staff.request.get('/api/auth/get-session')
+          expect(session.status()).toBe(200)
+          expect((await session.json()).user.id).toBe(id)
+        }
+        const waitForPost = (path: string) =>
+          teacher.waitForResponse(
+            (response) =>
+              response.url() === origin + path && response.request().method() === 'POST',
+          )
+        await teacher.goto('/?page=app&view=profile')
+        await checkAccount('Sync Teacher', identities[0])
+        await menu.getByRole('button', { name: 'Sign in to another account' }).click()
+        await teacher.getByRole('textbox', { name: 'Phone number', exact: true }).fill(studentPhone)
+        await teacher.getByLabel('Password', { exact: true }).fill(password)
+        const login = waitForPost(signInPath)
+        await teacher.getByRole('button', { name: 'Sign in', exact: true }).click()
+        expect((await login).status()).toBe(200)
+        await checkAccount('Sync Student', identities[1])
+
+        for (const [label, id] of [
+          ['Sync Teacher', identities[0]],
+          ['Sync Student', identities[1]],
+        ]) {
+          const switched = waitForPost(switchPath)
+          await menu.getByRole('button', { name: new RegExp(label) }).click()
+          expect((await switched).status()).toBe(200)
+          await expect(menu).toBeHidden()
+          await checkAccount(label, id)
+          const held = await staff.request.get('/api/device-accounts')
+          expect(held.status()).toBe(200)
+          const { accounts } = await held.json()
+          expect(accounts.map((item: { userId: string }) => item.userId).sort()).toEqual(
+            [...identities].sort(),
+          )
+          const independent = await learner.request.get('/api/auth/get-session')
+          expect(independent.status()).toBe(200)
+          expect((await independent.json()).user.id).toBe(identities[1])
+        }
+        expect(accountWrites).toEqual(
+          [signInPath, switchPath, switchPath].map((path) => ({ path, origin, hasReferer: false })),
+        )
+      })
     }
     expect(telemetryRequests).toEqual([])
     await Promise.all([staff.close(), learner.close()])

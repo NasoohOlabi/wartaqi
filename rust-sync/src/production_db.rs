@@ -64,32 +64,6 @@ pub(crate) async fn health(pool: &Pool) -> Response {
 
 pub(crate) const CLEANUP_INTERVAL: Duration = Duration::from_secs(3600);
 
-fn retire_idle(pool: &Pool, max_idle: Duration) {
-    // Checked-out transactions and the separate LISTEN connection are outside this queue.
-    pool.retain(|_, metrics| metrics.last_used() < max_idle);
-}
-
-pub(crate) async fn maintain_pool(pool: Pool, max_idle: Duration, trim: bool) {
-    loop {
-        tokio::time::sleep(Duration::from_secs(15)).await;
-        if pool.status().size == 0 {
-            continue;
-        }
-        retire_idle(&pool, max_idle);
-
-        #[cfg(all(target_os = "linux", target_env = "gnu"))]
-        if trim {
-            let _ = tokio::task::spawn_blocking(|| {
-                // SAFETY: malloc_trim is thread-safe and takes only a padding size.
-                unsafe { libc::malloc_trim(0) };
-            })
-            .await;
-        }
-        #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
-        let _ = trim;
-    }
-}
-
 pub(crate) async fn cleanup(pool: &Pool) {
     let result = async {
         let db = pool.get().await?;
@@ -125,6 +99,7 @@ pub(crate) async fn maintain(pool: Pool) {
 mod tests {
     use super::*;
     use deadpool_postgres::Object;
+    use sanad_core::database::retire_idle;
 
     #[tokio::test]
     async fn idle_connections_expire_during_a_transaction_and_reopen() {

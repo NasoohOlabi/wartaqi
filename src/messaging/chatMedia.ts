@@ -1,58 +1,16 @@
+import { chatMedia, type AttachmentFile } from '@nasooholabi/sanad-core/messaging'
 import { useEffect, useRef, useState } from 'react'
-import type { AttachmentKind } from './contracts'
 
-export const chatMedia = {
-  image: {
-    size: 8,
-    types: {
-      'image/jpeg': 'jpg',
-      'image/png': 'png',
-      'image/webp': 'webp',
-      'image/gif': 'gif',
-    },
-  },
-  video: {
-    size: 24,
-    types: { 'video/mp4': 'mp4', 'video/webm': 'webm', 'video/quicktime': 'mov' },
-  },
-  voice: {
-    size: 4,
-    types: { 'audio/webm': 'webm', 'audio/ogg': 'ogg', 'audio/mp4': 'm4a' },
-  },
-}
-
-export type AttachmentFile = { kind: 'attachment'; file: File } & (
-  { media: 'voice'; durationSeconds?: number } | { media: Exclude<AttachmentKind, 'voice'> }
-)
-
-export function prepareAttachment(media: AttachmentKind, file: File): AttachmentFile | null {
-  const { size, types } = chatMedia[media]
-  if (!file.size || file.size > size * 1024 * 1024) return null
-  const supplied = file.type.split(';')[0]
-  const extension = file.name.split('.').at(-1)?.toLowerCase()
-  const fallback = supplied === '' || supplied === 'application/octet-stream'
-  const type = Object.entries(types).find(
-    ([mime, ext]) =>
-      supplied === mime ||
-      (fallback && (ext === extension || (mime === 'image/jpeg' && extension === 'jpeg'))) ||
-      (media === 'voice' && ext === 'm4a' && extension === 'm4a' && supplied === 'video/mp4'),
-  )?.[0]
-  if (!type) return null
-  return {
-    kind: 'attachment',
-    media,
-    file: file.type === type ? file : new File([file], file.name, { type }),
-  }
-}
+export {
+  chatMedia,
+  formatVoiceTime,
+  prepareAttachment,
+  type AttachmentFile,
+} from '@nasooholabi/sanad-core/messaging'
 
 type Capture =
   { kind: 'idle' | 'requesting' | 'processing' } | { kind: 'recording'; startedAt: number }
 type CaptureError = 'unavailable' | 'permission' | 'failed' | 'size'
-
-export function formatVoiceTime(seconds: number) {
-  const whole = Math.floor(seconds)
-  return `${String(Math.floor(whole / 60)).padStart(2, '0')}:${String(whole % 60).padStart(2, '0')}`
-}
 
 export function useVoiceRecording(
   onRecorded: (attachment: AttachmentFile) => void,

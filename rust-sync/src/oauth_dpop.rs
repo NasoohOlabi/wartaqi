@@ -1,30 +1,20 @@
 use crate::{oauth, oauth_private_jwt};
 use axum::http::HeaderMap;
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
-use serde_json::{Value, json};
+use sanad_core::auth::{jws::verify_jws, oauth::one_header as bounded_header};
+use serde_json::Value;
 use tokio_postgres::GenericClient;
 use url::Url;
+
+pub(crate) use sanad_core::auth::oauth::thumbprint;
 
 pub(crate) fn one_header<'a>(
     headers: &'a HeaderMap,
     name: &str,
     max: usize,
 ) -> Result<Option<&'a str>, oauth::Error> {
-    let mut values = headers.get_all(name).iter();
-    let Some(value) = values.next() else {
-        return Ok(None);
-    };
-    let valid = value
-        .to_str()
-        .ok()
-        .filter(|value| !value.is_empty() && value.len() <= max);
-    if values.next().is_some() || valid.is_none() {
-        return Err(oauth::Error::bad(
-            "invalid_request",
-            "Invalid request header",
-        ));
-    }
-    Ok(valid)
+    bounded_header(headers, name, max)
+        .map_err(|_| oauth::Error::bad("invalid_request", "Invalid request header"))
 }
 
 pub(crate) fn authorization(value: &str) -> Option<(&str, &str)> {
@@ -42,27 +32,6 @@ pub(crate) fn jkt(confirmation: &Value) -> Option<&str> {
         .get("jkt")
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
-}
-
-pub(crate) fn thumbprint(jwk: &Value) -> Option<String> {
-    if ["d", "p", "q", "dp", "dq", "qi", "oth", "k"]
-        .iter()
-        .any(|key| jwk.get(key).is_some())
-    {
-        return None;
-    }
-    let kind = jwk.get("kty")?.as_str()?;
-    let fields: &[&str] = match kind {
-        "EC" => &["crv", "kty", "x", "y"],
-        "OKP" => &["crv", "kty", "x"],
-        "RSA" => &["e", "kty", "n"],
-        _ => return None,
-    };
-    let mut key = serde_json::Map::new();
-    for field in fields {
-        key.insert((*field).to_owned(), json!(jwk.get(field)?.as_str()?));
-    }
-    Some(oauth::hash(Value::Object(key).to_string().as_bytes()))
 }
 
 pub(crate) struct Proof {
@@ -83,6 +52,7 @@ fn target(url: &str) -> Option<String> {
     ))
 }
 
+// Keep the provider's target normalization and proof lifetime with its existing replay rows.
 pub(crate) fn verify(
     raw: &str,
     method: &str,
@@ -125,7 +95,7 @@ pub(crate) fn verify(
             let expected = oauth::hash(token.as_bytes());
             body.get("ath").and_then(Value::as_str) != Some(&expected)
         })
-        || !oauth_private_jwt::verify_jws(
+        || !verify_jws(
             algorithm,
             jwk,
             signed.as_bytes(),
@@ -156,5 +126,58 @@ impl Proof {
             )
             .await?
             == 1)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ring::signature::{Ed25519KeyPair, KeyPair};
+    use serde_json::json;
+
+    #[test]
+    fn dpop_verification_preserves_token_binding_and_replay_identity() {
+        let key = Ed25519KeyPair::from_seed_unchecked(&[7; 32]).unwrap();
+        let public = URL_SAFE_NO_PAD.encode(key.public_key().as_ref());
+        let target = "https://relay.example/mcp";
+        let token = "synthetic-existing-access-token";
+        let now = oauth::now_seconds();
+        let header = json!({
+            "alg":"EdDSA", "typ":"dpop+jwt", "jwk":{"kty":"OKP","crv":"Ed25519","x":public}
+        });
+        let claims = json!({
+            "jti":"legacy-proof", "iat":now, "htm":"GET", "htu":target,
+            "ath":oauth::hash(token.as_bytes())
+        });
+        let input = format!(
+            "{}.{}",
+            URL_SAFE_NO_PAD.encode(header.to_string()),
+            URL_SAFE_NO_PAD.encode(claims.to_string())
+        );
+        let raw = format!(
+            "{input}.{}",
+            URL_SAFE_NO_PAD.encode(key.sign(input.as_bytes()))
+        );
+        let jkt = "--6IM5l0OosLj9yWskISYhUA3n_3CURQkmrYMSha_ck";
+        let proof = verify(&raw, "GET", target, Some(jkt), Some(token)).unwrap();
+        assert_eq!(proof.jkt, jkt);
+        assert_eq!(proof.key, "KGaRq5jWeoQdfv6Ep0_atnPHYB2dXt2TbanvZDrvoV0");
+        assert_eq!(
+            oauth_private_jwt::replay_id("reserve", &format!("dpop-proof:{}", proof.key)),
+            "b44be403-1129-54dd-b823-023967a890bb"
+        );
+        let shared = sanad_core::auth::oauth::verify_dpop(
+            &raw,
+            "GET",
+            target,
+            Some(jkt),
+            Some(token),
+            now as f64,
+        )
+        .unwrap();
+        assert_eq!(shared.replay_key, proof.key);
+        assert_eq!(shared.expires_at, proof.expires);
+        assert!(verify(&raw, "POST", target, Some(jkt), Some(token)).is_none());
+        assert!(verify(&raw, "GET", target, Some(jkt), Some("another-token")).is_none());
     }
 }

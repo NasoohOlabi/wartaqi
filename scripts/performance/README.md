@@ -1,6 +1,6 @@
 ﻿# Local performance lab
 
-Run the lab from PowerShell with Bun 1.3.0, Node.js 24, npm 11, Docker Desktop and Playwright Chromium. It uses dedicated containers on `wartaq-perf-lab`, synthetic logins and a loopback-only web port. Each run clones one database template and drops its clone afterward.
+Run the lab from PowerShell with Bun 1.4.5, Node.js 24, npm 11, Docker Desktop and Playwright Chromium. It uses dedicated containers on `wartaq-perf-lab`, synthetic logins and a loopback-only web port. Each run clones one database template and drops its clone afterward.
 
 ## Offline capability audit
 
@@ -138,6 +138,6 @@ The report at `.artifacts/performance/<label>-memory.json` includes resident and
 
 For an idle connection check, retain the pair with `-KeepRunning`, allow 135 seconds after the final request, and count idle `wartaq-rust-api` sessions per disposable database in `pg_stat_activity`. Check both health endpoints and follow the retained-pair cleanup above.
 
-When Cargo registry downloads are unavailable in Docker, run `cargo fetch --locked --manifest-path rust-sync/Cargo.toml` on the host and use `build.ps1 -UseCachedRuntime`. It builds the frontend with the installed npm packages and builds Rust offline using the host Cargo registry. Both builds use the Bookworm compiler and package the web binary and its linked libraries with the same script.
+When Cargo registry downloads are unavailable in Docker, run `cargo fetch --locked --manifest-path rust-sync/Cargo.toml` on the host and use `build.ps1 -UseCachedRuntime`. It builds the frontend with the installed npm packages and builds Rust offline using the host Cargo registry and Git dependency cache. Both builds use the Bookworm compiler and package the web binary and its linked libraries with the same script.
 
 Reports and the generated fixture password live in the ignored `.artifacts/performance` directory. Stop only the named `wartaq-perf-db` container when finished. The lab has no provider connection.

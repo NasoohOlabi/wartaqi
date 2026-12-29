@@ -93,6 +93,8 @@ const arabic = {
   'Your account is awaiting teacher approval. Contact your manager.':
     'حسابك بانتظار موافقة المسؤول. تواصل معه.',
   'Your session has expired. Please sign in again.': 'انتهت جلستك. سجّل الدخول مجدداً.',
+  'Your access changed during the request.': 'تغيّرت صلاحياتك أثناء معالجة الطلب.',
+  'Your access changed.': 'تغيّرت صلاحياتك.',
   'The request failed. Please try again.': 'تعذّر إكمال الطلب. حاول مجدداً.',
   'App configuration is unavailable.': 'إعدادات التطبيق غير متاحة.',
   'Your session changed. Please sign in again.': 'تغيرت جلستك. سجّل الدخول مجدداً.',

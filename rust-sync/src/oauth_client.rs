@@ -3,10 +3,9 @@ use crate::{
     oauth_dpop,
 };
 use axum::http::{HeaderMap, StatusCode};
-use chacha20poly1305::{KeyInit, XChaCha20Poly1305, aead::Aead};
-use ring::{
-    digest, hmac,
-    rand::{SecureRandom, SystemRandom},
+use sanad_core::{
+    auth::{client_secret, oauth::valid_redirect},
+    discovery::metadata_lifetime,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -90,23 +89,8 @@ impl Client {
 
     pub(crate) fn valid_redirect(&self, requested: &str) -> bool {
         let web = self.application_type.as_deref() == Some("web");
-        let Some(url) = redirect_uri(requested, web) else {
-            return false;
-        };
-        let without_port = (!web && is_exact_loopback_http(requested)).then(|| remove_port(url));
-        self.redirect_uris.iter().any(|registered| {
-            registered == requested
-                || without_port.as_ref().is_some_and(|expected| {
-                    is_exact_loopback_http(registered)
-                        && Url::parse(registered).is_ok_and(|url| remove_port(url) == *expected)
-                })
-        })
+        valid_redirect(requested, &self.redirect_uris, web)
     }
-}
-
-fn remove_port(mut url: Url) -> Url {
-    let _ = url.set_port(None);
-    url
 }
 
 fn is_exact_loopback_http(uri: &str) -> bool {
@@ -128,42 +112,6 @@ fn is_exact_loopback_http(uri: &str) -> bool {
         host.to_ascii_lowercase().as_str(),
         "localhost" | "127.0.0.1" | "[::1]"
     )
-}
-
-fn redirect_uri(input: &str, web: bool) -> Option<Url> {
-    let url = Url::parse(input).ok()?;
-    if input.contains('#') || !url.username().is_empty() || url.password().is_some() {
-        return None;
-    }
-    let can_redirect = match url.scheme() {
-        "https" => match url.host()? {
-            Host::Ipv4(ip) => !ip.is_loopback(),
-            Host::Ipv6(ip) => {
-                !ip.is_loopback() && !ip.to_ipv4_mapped().is_some_and(|ip| ip.is_loopback())
-            }
-            Host::Domain(name) => !name.trim_end_matches('.').eq_ignore_ascii_case("localhost"),
-        },
-        "http" => !web && is_exact_loopback_http(input),
-        "ws" | "wss" | "file" | "ftp" | "mailto" | "javascript" | "data" | "vbscript" | "blob"
-        | "about" | "view-source" => false,
-        _ => {
-            !web && url.path().starts_with('/')
-                && (url.has_host()
-                    || !url.path().starts_with("//")
-                        && url.scheme().contains('.')
-                        && url.scheme().split('.').all(|part| {
-                            part.as_bytes()
-                                .first()
-                                .is_some_and(u8::is_ascii_alphanumeric)
-                                && part
-                                    .as_bytes()
-                                    .last()
-                                    .is_some_and(u8::is_ascii_alphanumeric)
-                                && part.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
-                        }))
-        }
-    };
-    can_redirect.then_some(url)
 }
 
 #[derive(Clone, Copy)]
@@ -370,11 +318,13 @@ impl Metadata {
         }
         let web = data.application_type.as_deref() == Some("web");
         if (code && redirects.is_empty())
-            || redirects.iter().any(|uri| redirect_uri(uri, web).is_none())
-            || data
-                .post_logout_redirect_uris
-                .as_ref()
-                .is_some_and(|uris| uris.iter().any(|uri| redirect_uri(uri, false).is_none()))
+            || redirects
+                .iter()
+                .any(|uri| !valid_redirect(uri, std::slice::from_ref(uri), web))
+            || data.post_logout_redirect_uris.as_ref().is_some_and(|uris| {
+                uris.iter()
+                    .any(|uri| !valid_redirect(uri, std::slice::from_ref(uri), false))
+            })
         {
             return Err(Error::bad("invalid_redirect_uri", "Invalid redirect URI"));
         }
@@ -559,79 +509,6 @@ fn cache_metadata(key: (String, String), headers: HeaderMap) {
             headers,
         },
     );
-}
-
-fn metadata_lifetime(headers: &HeaderMap, now: SystemTime) -> Option<Duration> {
-    let controls: Vec<_> = headers
-        .get_all("cache-control")
-        .iter()
-        .filter_map(|v| v.to_str().ok())
-        .flat_map(|v| v.split(','))
-        .map(|v| v.trim().to_ascii_lowercase())
-        .collect();
-    let has = |directive: &str| {
-        controls
-            .iter()
-            .any(|v| v.split('=').next() == Some(directive))
-    };
-    let mut shared = controls
-        .iter()
-        .filter_map(|value| value.strip_prefix("s-maxage="));
-    let mut max_age = controls
-        .iter()
-        .filter_map(|value| value.strip_prefix("max-age="));
-    if has("no-store")
-        || has("private")
-        || headers
-            .get_all("vary")
-            .iter()
-            .filter_map(|v| v.to_str().ok())
-            .any(|v| v.split(',').any(|v| v.trim() == "*"))
-    {
-        return None;
-    }
-    if has("no-cache") {
-        return Some(Duration::ZERO);
-    }
-    let maximum = if has("s-maxage") {
-        shared.next().filter(|_| shared.next().is_none())
-    } else {
-        max_age.next().filter(|_| max_age.next().is_none())
-    };
-    let date = |name| {
-        headers
-            .get(name)
-            .and_then(|value| value.to_str().ok())
-            .and_then(|value| httpdate::parse_http_date(value).ok())
-    };
-    let response_date = date("date").unwrap_or(now);
-    let age = headers
-        .get("age")
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.parse::<u64>().ok())
-        .map(Duration::from_secs)
-        .unwrap_or_default();
-    let current_age = age.max(now.duration_since(response_date).unwrap_or_default());
-    let lifetime = if has("s-maxage") || has("max-age") {
-        Some(
-            maximum
-                .and_then(|v| v.trim().trim_matches('"').parse::<u64>().ok())
-                .map(Duration::from_secs)
-                .unwrap_or_default(),
-        )
-    } else if headers.contains_key("expires") {
-        Some(
-            date("expires")
-                .and_then(|expires| expires.duration_since(response_date).ok())
-                .unwrap_or_default(),
-        )
-    } else {
-        None
-    };
-    let limit = Duration::from_secs(3600);
-    Some(lifetime.map_or(limit, |lifetime| {
-        lifetime.saturating_sub(current_age).min(limit)
-    }))
 }
 
 pub(crate) async fn lookup(
@@ -928,56 +805,12 @@ async fn fetch_json(
     .await
     .ok()?
 }
-fn secret_key(secret: &str) -> Result<XChaCha20Poly1305, Error> {
-    XChaCha20Poly1305::new_from_slice(digest::digest(&digest::SHA256, secret.as_bytes()).as_ref())
-        .map_err(|_| Error::Internal)
-}
-
 fn encrypt_secret(secret: &str, plaintext: &str) -> Result<String, Error> {
-    let mut nonce = [0; 24];
-    SystemRandom::new()
-        .fill(&mut nonce)
-        .map_err(|_| Error::Internal)?;
-    let ciphertext = secret_key(secret)?
-        .encrypt((&nonce).into(), plaintext.as_bytes())
-        .map_err(|_| Error::Internal)?;
-    Ok(oauth::hex_bytes(nonce.into_iter().chain(ciphertext)))
+    client_secret::encrypt(secret.as_bytes(), plaintext.as_bytes()).map_err(|_| Error::Internal)
 }
 
 pub(crate) fn verify_secret(secret: &str, encrypted: &str, plaintext: &str) -> bool {
-    let Some(bytes) = encrypted
-        .len()
-        .is_multiple_of(2)
-        .then(|| {
-            encrypted
-                .as_bytes()
-                .chunks_exact(2)
-                .map(|pair| {
-                    Some(
-                        ((pair[0] as char).to_digit(16)? as u8) << 4
-                            | (pair[1] as char).to_digit(16)? as u8,
-                    )
-                })
-                .collect::<Option<Vec<_>>>()
-        })
-        .flatten()
-    else {
-        return false;
-    };
-    let Some((nonce, ciphertext)) = bytes.split_at_checked(24) else {
-        return false;
-    };
-    secret_key(secret)
-        .and_then(|cipher| {
-            cipher
-                .decrypt(nonce.into(), ciphertext)
-                .map_err(|_| Error::Internal)
-        })
-        .is_ok_and(|decrypted| {
-            let key = hmac::Key::new(hmac::HMAC_SHA256, secret.as_bytes());
-            let tag = hmac::sign(&key, &decrypted);
-            hmac::verify(&key, plaintext.as_bytes(), tag.as_ref()).is_ok()
-        })
+    client_secret::verify(secret.as_bytes(), encrypted, plaintext.as_bytes())
 }
 
 pub(crate) async fn register(
@@ -1170,6 +1003,21 @@ mod tests {
             metadata_lifetime(&headers, now),
             Some(Duration::from_secs(20))
         );
+    }
+
+    #[test]
+    fn existing_encrypted_client_secret_remains_valid() {
+        // SHA-256 of the master, then XChaCha20-Poly1305 with a fixed 24-byte nonce.
+        let legacy = concat!(
+            "000102030405060708090a0b0c0d0e0f1011121314151617",
+            "64cfc1f817de08c20c7f7d3f5771162951b49061ae731258b8f55714e15bd8ee6974a9cdd714bf"
+        );
+        let master = "synthetic test signing secret";
+        let secret = "synthetic client secret";
+        assert!(verify_secret(master, legacy, secret));
+        assert!(verify_secret(master, &legacy.to_ascii_uppercase(), secret));
+        assert!(!verify_secret(master, legacy, "different"));
+        assert!(!verify_secret("different", legacy, secret));
     }
 
     #[test]

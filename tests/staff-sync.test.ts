@@ -63,6 +63,17 @@ test('staff queue overlays preserve original ledger history and full authorized 
     'absent',
   ])
   expect(overlayNotebook(projected, [pending], []).events).toEqual(projected.events)
+  expect(overlayNotebook(snapshot, [pending, pending], []).events).toEqual(projected.events)
+  expect(
+    overlayNotebook(
+      {
+        ...snapshot,
+        enrollments: [{ ...snapshot.enrollments[0], studentId: crypto.randomUUID() }],
+      },
+      [pending],
+      [],
+    ).events,
+  ).toEqual([previous, correction])
   expect(
     overlayNotebook({ ...snapshot, students: [], enrollments: [], events: [] }, [pending], [])
       .events,

@@ -1,23 +1,19 @@
+use sanad_core::sync;
 use tokio_postgres::Transaction;
 
 use crate::writes::Error;
-
-// Keep the lock namespace used by existing grade writers and canonicalize UUID casing.
-pub(crate) const LOCK: &str =
-    "SELECT pg_advisory_xact_lock(hashtextextended('grade-sync:' || ($1::text::uuid)::text, 0))";
 
 pub(crate) async fn lock_and_find(
     tx: &Transaction<'_>,
     request: &str,
 ) -> Result<Option<String>, Error> {
-    tx.query_one(LOCK, &[&request]).await?;
-    Ok(tx
-        .query_opt(
-            "SELECT fingerprint FROM grade_sync_receipts WHERE request_id = $1::text::uuid",
-            &[&request],
-        )
-        .await?
-        .map(|row| row.get(0)))
+    sync::lock_uuid_receipt(tx, "grade-sync", request).await?;
+    Ok(sync::find_receipt(
+        tx,
+        "SELECT fingerprint FROM grade_sync_receipts WHERE request_id = $1::text::uuid",
+        request,
+    )
+    .await?)
 }
 
 pub(crate) async fn insert(
@@ -25,9 +21,11 @@ pub(crate) async fn insert(
     request: &str,
     fingerprint: &str,
 ) -> Result<(), Error> {
-    tx.execute(
+    sync::insert_receipt(
+        tx,
         "INSERT INTO grade_sync_receipts (request_id, fingerprint) VALUES ($1::text::uuid, $2)",
-        &[&request, &fingerprint],
+        request,
+        fingerprint,
     )
     .await?;
     Ok(())

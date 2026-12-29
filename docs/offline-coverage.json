@@ -129,6 +129,18 @@
       "evidence": "After a failed precache, the old notebook still opens offline. Reconnection activates the repaired worker without interrupting the loaded notebook. Reloading keeps its URL and saved state and shows one Arabic update toast. A further offline reload keeps the repaired shell and preserves the last complete cache and its assets."
     },
     {
+      "id": "deployment-sync.spec.ts :: a queued mark keeps its identity across a deployment and a lost receipt",
+      "evidence": "Drops a committed attendance response, changes the installed build while the API is unreachable and reopens offline. Checks the original grant and pending mark, then reconnects and verifies identical request data and one saved event."
+    },
+    {
+      "id": "deployment-sync.spec.ts :: queued notes and profile edits survive replacement and sync in order",
+      "evidence": "Saves a note and profile edit offline, replaces the worker, reopens offline and compares both stored operations. Checks the original grant, ordered requests and one saved note after reconnecting."
+    },
+    {
+      "id": "deployment-sync.spec.ts :: queued grades keep their original grant and request across replacement",
+      "evidence": "An administrator saves a grade and performance note offline. After replacing the worker and reopening offline, the grade queue keeps the original grant and request. Reconnecting saves both fields once."
+    },
+    {
       "id": "wrong-date.spec.ts :: cancelled historical attendance stays out of the offline queue",
       "evidence": "Disconnects a prepared teacher, cancels a past-date edit from the student profile calendar radios, reloads to verify the queue stayed empty, then confirms and verifies one pending mark after another reload."
     },
@@ -417,6 +429,7 @@
         "course-readiness.spec.ts :: administrator sees saved gaps and opens the selected course grades",
         "course-readiness.spec.ts :: teacher does not receive the administrator readiness panel",
         "courses.spec.ts :: a blank course level can be corrected and cleared from the course roster",
+        "courses.spec.ts :: a course level undo belongs to the grant that saved it",
         "courses.spec.ts :: Add student saves courses with independent teachers and reuses IDs on retry",
         "courses.spec.ts :: student lists use the complete register and course attendance uses enrollment",
         "courses.spec.ts :: course creation keeps retry and navigation identities separate",
@@ -433,7 +446,6 @@
         "courses.spec.ts :: course row Edit opens the course sections and saves a rename in Arabic",
         "courses.spec.ts :: course row Edit opens the course sections and saves a rename in English",
         "courses.spec.ts :: course sections and Settings keep their place in the workspace",
-        "courses.spec.ts :: earlier grade edits require the same authorized administrator and an explicit retry",
         "courses.spec.ts :: grade drafts can be saved together or discarded",
         "courses.spec.ts :: grades, attendance, and withdrawal preserve course history",
         "courses.spec.ts :: membership switch shows pending changes and retries safely",
@@ -442,6 +454,13 @@
         "courses.spec.ts :: student profiles explain missing enrollment and open general information",
         "grades-scroll.spec.ts :: long grades remain navigable in both languages",
         "phone-number.spec.ts :: staff phone links remain usable in both languages"
+      ]
+    },
+    {
+      "kind": "online-hold",
+      "reason": "A warm notebook refresh sees the restored administrator while the account check is held. An earlier grade must stay hidden until fresh authorization and require an explicit retry with its original request ID.",
+      "tests": [
+        "courses.spec.ts :: earlier grade edits require the same authorized administrator and an explicit retry"
       ]
     },
     {
@@ -526,9 +545,10 @@
     },
     {
       "kind": "online-fault",
-      "reason": "Enrollment and reactivation require an online administrator. The retry case drops an acknowledgement without disconnecting the browser.",
+      "reason": "Enrollment and reactivation require an online administrator. These tests lose either the acknowledgement or the following notebook read while the browser stays connected.",
       "tests": [
-        "enroll-from-attendance.spec.ts :: an administrator can restore an enrollment and mark the reviewed date once"
+        "enroll-from-attendance.spec.ts :: an administrator can restore an enrollment and mark the reviewed date once",
+        "enroll-from-attendance.spec.ts :: retry after a confirmed enrollment only refreshes the notebook"
       ]
     },
     {

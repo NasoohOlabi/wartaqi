@@ -18,9 +18,11 @@ test('account chooser preserves the current session on failed login and cancel',
   }
   let current = admin
   let held = [admin]
+  const switches: string[] = []
   await page.route('**/api/device-accounts**', async (route) => {
     if (route.request().method() === 'GET') return route.fulfill({ json: { accounts: held } })
     const { userId } = route.request().postDataJSON()
+    switches.push(userId)
     const selected = held.find((account) => account.userId === userId)
     if (!selected) return route.fulfill({ status: 404 })
     current = selected
@@ -131,14 +133,40 @@ test('account chooser preserves the current session on failed login and cancel',
   await expect(
     page.getByRole('button', { name: /Synthetic Teacher.*Current account/ }),
   ).toBeDisabled()
-  await Promise.all([
-    page.waitForEvent('framenavigated', (frame) => frame === page.mainFrame()),
-    page.getByRole('button', { name: /Synthetic Admin/ }).click(),
-  ])
+  // Hold the new document after the cookie switch. Physical clicks can still
+  // reach the old control even when it exposes aria-disabled to assistive tech.
+  const target = page.getByRole('button', { name: /Synthetic Admin/ })
+  await expect(target).toBeEnabled()
+  await target.scrollIntoViewIfNeeded()
+  const box = await target.boundingBox()
+  if (!box) throw new Error('Missing account switch button')
+  const click = () => page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
+  const resume = Promise.withResolvers<void>()
+  let navigating = false
+  await page.context().route(
+    (url) => url.pathname === '/' && url.searchParams.get('page') === 'app',
+    async (route) => {
+      navigating = true
+      await resume.promise
+      await route.continue()
+    },
+    { times: 1 },
+  )
+  const landed = page.waitForEvent('framenavigated', (frame) => frame === page.mainFrame())
+  try {
+    await click()
+    await expect.poll(() => navigating).toBe(true)
+    await click()
+    await click()
+  } finally {
+    resume.resolve()
+  }
+  await landed
   const activeAdmin = page.getByRole('button', { name: /Synthetic Admin.*Current account/ })
   await page.locator('.profile-trigger').click()
   await switchAction.click()
   await expect(activeAdmin).toBeDisabled()
+  expect(switches).toEqual([admin.userId])
   await page.reload()
   await page.locator('.profile-trigger').click()
   await switchAction.click()

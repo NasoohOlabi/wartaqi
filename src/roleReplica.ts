@@ -1,3 +1,4 @@
+import { createRoleReplica } from '@nasooholabi/sanad-core/session'
 import { z } from 'zod'
 import { neonAdminBoardSchema, neonStudentAttendanceSchema } from '../shared/neon'
 import { localGrant } from './offlineAccess'
@@ -44,35 +45,25 @@ export function replicaScope<T>(definition: RoleReplica<T>, userId: string) {
   return grant?.account.role === definition.role ? grant : null
 }
 
-function withReplica<T>(
-  mode: IDBTransactionMode,
-  access: (store: IDBObjectStore) => IDBRequest<T>,
-): Promise<T> {
-  return new Promise((resolve, reject) => {
-    const opening = indexedDB.open('wartaq-role-replicas', 1)
-    opening.onupgradeneeded = () => opening.result.createObjectStore('replicas')
-    opening.onerror = () => reject(opening.error)
-    opening.onsuccess = () => {
-      const db = opening.result
-      const tx = db.transaction('replicas', mode)
-      const request = access(tx.objectStore('replicas'))
-      tx.oncomplete = () => {
-        db.close()
-        resolve(request.result)
-      }
-      tx.onabort = () => {
-        db.close()
-        reject(tx.error)
-      }
-    }
+function storageReplica<T>(definition: RoleReplica<T>) {
+  return createRoleReplica({
+    database: { name: 'wartaq-role-replicas', version: 1, stores: ['replicas'] },
+    store: 'replicas',
+    kind: definition.kind,
+    role: definition.role,
+    localGrant,
+    parse: (value) => definition.schema.parse(value),
+    matches: definition.matches,
   })
 }
 
 export function parseRoleProjection<T>(definition: RoleReplica<T>, value: unknown, id: string): T {
-  const projection = definition.schema.parse(value)
-  if (definition.matches && !definition.matches(projection, id))
-    throw new Error('The request failed. Please try again.')
-  return projection
+  try {
+    return storageReplica(definition).project(value, id)
+  } catch (cause) {
+    if (cause instanceof TypeError) throw new Error('The request failed. Please try again.')
+    throw cause
+  }
 }
 
 export async function readRoleReplica<T>(
@@ -80,12 +71,7 @@ export async function readRoleReplica<T>(
   userId: string,
   generation: string,
 ) {
-  const value: unknown = await withReplica('readonly', (store) =>
-    store.get([userId, definition.kind, generation]),
-  )
-  const grant = replicaScope(definition, userId)
-  if (value === undefined || grant?.generation !== generation) return null
-  return parseRoleProjection(definition, value, grant.account.id)
+  return storageReplica(definition).read(userId, generation)
 }
 
 export async function writeRoleReplica<T>(
@@ -94,10 +80,5 @@ export async function writeRoleReplica<T>(
   generation: string,
   data: T,
 ) {
-  const grant = replicaScope(definition, userId)
-  if (grant?.generation !== generation) return
-  const projection = parseRoleProjection(definition, data, grant.account.id)
-  await withReplica('readwrite', (store) =>
-    store.put(projection, [userId, definition.kind, generation]),
-  )
+  await storageReplica(definition).write(userId, generation, data)
 }

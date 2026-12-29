@@ -1,59 +1,13 @@
-use axum::http::{HeaderMap, header::COOKIE};
-use base64::{Engine as _, engine::general_purpose::STANDARD};
-use ring::hmac;
+use axum::http::HeaderMap;
+use sanad_core::auth::cookie;
 use tokio_postgres::types::Type;
 
-// Better Call decodes cookie values with decodeURIComponent, preserving the original on error.
-fn decode(value: &str) -> String {
-    let mut bytes = Vec::with_capacity(value.len());
-    let mut input = value.bytes();
-    while let Some(byte) = input.next() {
-        if byte == b'%' {
-            let Some((a, b)) = input.next().zip(input.next()) else {
-                return value.to_owned();
-            };
-            let Some((a, b)) = (a as char).to_digit(16).zip((b as char).to_digit(16)) else {
-                return value.to_owned();
-            };
-            bytes.push((a * 16 + b) as u8);
-        } else {
-            bytes.push(byte);
-        }
-    }
-    String::from_utf8(bytes).unwrap_or_else(|_| value.to_owned())
-}
-
 pub(crate) fn token(headers: &HeaderMap, secret: &str, secure: bool) -> Option<String> {
-    let name = if secure {
-        "__Secure-better-auth.session_token"
-    } else {
-        "better-auth.session_token"
-    };
-    let raw = headers
-        .get_all(COOKIE)
-        .iter()
-        .filter_map(|header| header.to_str().ok())
-        .flat_map(|header| header.split(';'))
-        .filter_map(|part| part.split_once('='))
-        .find_map(|(key, value)| (key.trim() == name).then_some(value.trim()))?;
-    let raw = if raw.starts_with('"') {
-        raw.get(1..raw.len().saturating_sub(1)).unwrap_or("")
-    } else {
-        raw
-    };
-    let value = decode(raw);
-    let (token, signature) = value.rsplit_once('.')?;
-    if token.is_empty() || signature.len() != 44 || !signature.ends_with('=') {
-        return None;
-    }
-    let signature = STANDARD.decode(signature).ok()?;
-    hmac::verify(
-        &hmac::Key::new(hmac::HMAC_SHA256, secret.as_bytes()),
-        token.as_bytes(),
-        &signature,
+    cookie::verify(
+        headers,
+        &cookie::better_auth_name("session_token", secure),
+        secret.as_bytes(),
     )
-    .ok()?;
-    Some(token.to_owned())
 }
 
 pub(crate) async fn user_id(
@@ -69,7 +23,8 @@ pub(crate) async fn user_id(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use axum::http::HeaderValue;
+    use axum::http::{HeaderValue, header::COOKIE};
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
 
     #[test]
     fn verifies_bun_hmac_cookie_and_rejects_invalid_inputs() {
@@ -93,6 +48,20 @@ mod tests {
         );
         assert_eq!(token(&headers, "wrong", false), None);
         assert_eq!(token(&headers, secret, true), None);
+
+        headers.insert(
+            COOKIE,
+            HeaderValue::from_str(&format!(
+                "__Secure-better-auth.session_token=\"fixture-token.{escaped}\""
+            ))
+            .unwrap(),
+        );
+        assert_eq!(
+            token(&headers, secret, true).as_deref(),
+            Some("fixture-token")
+        );
+        assert_eq!(token(&headers, secret, false), None);
+
         headers.insert(
             COOKIE,
             HeaderValue::from_str(&format!("better-auth.session_token=bad; {cookie}")).unwrap(),

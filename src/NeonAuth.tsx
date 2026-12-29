@@ -1,3 +1,4 @@
+import { parseCredentialProfile, parsePasswordSetup } from '@nasooholabi/sanad-core/credentials'
 import { LanguageSwitch } from './i18n'
 import { useLanguage } from './useLanguage'
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
@@ -7,17 +8,7 @@ import type {
   invitationSetupInputSchema,
 } from '../shared/invitations'
 import { z } from 'zod'
-import {
-  AccessDeniedEvent,
-  authClient,
-  getAccount,
-  NeonRequestError,
-  request,
-  announceSessionChange,
-  resetWorkspace,
-  sessionChangeEvent,
-  sessionChangeSource,
-} from './neon'
+import { AccessDeniedEvent, authClient, getAccount, NeonRequestError, request } from './neon'
 import { setQuery } from './queryState'
 import { WorkspaceLoading } from './WorkspaceLoading'
 import type { Profile } from './ProfileMenu'
@@ -26,11 +17,15 @@ import { AccountChoices } from './AccountChoices'
 import {
   authorizeLocalGrant,
   clearOfflineAccess,
+  grantChangeEvent,
+  grantScopeChanged,
   grantStorageKey,
   localGrant,
   offlineAccess,
   type CachedAccess,
 } from './offlineAccess'
+import { signInWithPhone } from './sanadSessionCredentials'
+import { announceSessionChange, subscribeSessionChanges } from './sessionChange'
 import { subscribeWorkspaceChanges } from './syncStream'
 import './auth.css'
 
@@ -118,8 +113,6 @@ export function NeonAuth({
   const switchingAccount = addingAccount || (phoneSignIn && Boolean(userId))
   const [choosingAccount, setChoosingAccount] = useState(false)
   const addAccount = () => {
-    clearOfflineAccess()
-    setOfflineSession(null)
     setError('')
     setAddingAccount(true)
     setChoosingAccount(false)
@@ -129,17 +122,15 @@ export function NeonAuth({
     const refreshWorkspace = () => {
       if (leaving) return
       leaving = true
+      validation.current += 1
       window.location.replace(window.location.pathname + '?page=app')
     }
     const changed = (event: StorageEvent) => {
-      if (event.key === sessionChangeEvent) refreshWorkspace()
-      if (
-        event.key === null ||
-        (event.key === grantStorageKey && event.oldValue !== event.newValue)
-      ) {
+      if (event.key !== null && event.key !== grantStorageKey) return
+      const next = cachedAccount()
+      setOfflineSession((previous) => (previous?.userId === next?.userId ? next : null))
+      if (event.key === null || grantScopeChanged(event.oldValue, event.newValue)) {
         validation.current += 1
-        const next = cachedAccount()
-        setOfflineSession((previous) => (previous?.userId === next?.userId ? next : null))
         setAccount(null)
         setAccountAttempt((value) => value + 1)
       }
@@ -147,25 +138,23 @@ export function NeonAuth({
     const restored = (event: PageTransitionEvent) => {
       if (event.persisted) window.location.reload()
     }
+    const invalidate = () => {
+      validation.current += 1
+    }
+    window.addEventListener(grantChangeEvent, invalidate)
     window.addEventListener('pageshow', restored)
     window.addEventListener('storage', changed)
-    let channel: BroadcastChannel | undefined
-    try {
-      channel = new BroadcastChannel(sessionChangeEvent)
-      channel.onmessage = (event: MessageEvent<unknown>) => {
-        if (event.data !== sessionChangeSource) refreshWorkspace()
-      }
-    } catch {
-      /* BroadcastChannel can be unavailable. */
-    }
+    const unsubscribe = subscribeSessionChanges(refreshWorkspace, true)
     return () => {
+      window.removeEventListener(grantChangeEvent, invalidate)
       window.removeEventListener('storage', changed)
       window.removeEventListener('pageshow', restored)
-      channel?.close()
+      unsubscribe()
     }
   }, [])
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const signingIn = useRef(false)
   const [stalled, setStalled] = useState(false)
   const [attempt, setAttempt] = useState(0)
   const [retrying, setRetrying] = useState(false)
@@ -211,9 +200,22 @@ export function NeonAuth({
     let cancelled = false
     const refresh = async () => {
       const attempt = ++validation.current
+      const generation = localGrant()?.generation
+      const acceptResult = () => {
+        if (cancelled) return false
+        const active = localGrant()
+        if (active?.generation === generation) return attempt === validation.current
+        // A warm notebook may learn of reassignment while /api/me is pending.
+        // Recheck the new grant before enabling actions that require live approval.
+        if (active?.userId === userId) {
+          setAccount(null)
+          setAccountAttempt((value) => value + 1)
+        }
+        return false
+      }
       try {
         const value = await getAccount(userId)
-        if (cancelled || attempt !== validation.current) return
+        if (!acceptResult()) return
         if (value.expiresAt !== null && Date.parse(value.expiresAt) <= Date.now())
           throw new NeonRequestError(403)
         authorizeLocalGrant(userId, value)
@@ -221,7 +223,7 @@ export function NeonAuth({
         setConnectionLost(false)
         setAccount({ kind: 'ready', userId, value })
       } catch (cause: unknown) {
-        if (cancelled || attempt !== validation.current) return
+        if (!acceptResult()) return
         const denied =
           cause instanceof NeonRequestError && (cause.status === 401 || cause.status === 403)
         if (denied) {
@@ -448,7 +450,9 @@ export function NeonAuth({
       details:
         z.input<typeof invitationProfileInputSchema> | z.input<typeof invitationSetupInputSchema>,
     ) => {
-      await request('/api/me/invitation-profile', userId, details, false)
+      const payload =
+        'phone' in details ? parseCredentialProfile(details) : parsePasswordSetup(details)
+      await request('/api/me/invitation-profile', userId, payload, false)
       setAccountAttempt((value) => value + 1)
       if (details.newPassword) announceSessionChange()
     }
@@ -478,7 +482,12 @@ export function NeonAuth({
       setPassword: account.value.canSetPassword
         ? async (newPassword) => {
             z.object({ status: z.literal(true) }).parse(
-              await request('/api/auth/set-password', userId, { newPassword }, false),
+              await request(
+                '/api/auth/set-password',
+                userId,
+                parsePasswordSetup({ newPassword }),
+                false,
+              ),
             )
             setAccountAttempt((value) => value + 1)
           }
@@ -534,33 +543,30 @@ export function NeonAuth({
         onInput={() => setEditingSignIn(true)}
         onSubmit={async (event) => {
           event.preventDefault()
-          if (checkingSession || sessionRecovery || busy) return
+          if (checkingSession || sessionRecovery || signingIn.current) return
           const form = event.currentTarget
           const credentials = new FormData(form)
           const phone = credentials.get('username')
           const password = credentials.get('password')
           if (typeof phone !== 'string' || typeof password !== 'string') return
+          signingIn.current = true
           setBusy(true)
           setError('')
           try {
-            const response = await fetch('/api/auth/sign-in/phone', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ phone, password }),
-              signal: AbortSignal.timeout(15000),
-            })
-            if (!response.ok) {
+            const result = await signInWithPhone(phone, password)
+            if (result !== 'signed-in') {
               setError(
-                response.status === 409 ? deviceLimitMessage : 'Invalid phone number or password.',
+                result === 'device-limit'
+                  ? deviceLimitMessage
+                  : 'Invalid phone number or password.',
               )
               return
             }
             form.reset()
             if (switchingAccount) {
-              resetWorkspace()
+              window.location.replace(window.location.pathname + '?page=app')
             } else {
               if (phoneSignIn) setQuery({ login: '' })
-              announceSessionChange()
               await session.refetch()
             }
           } catch (cause) {
@@ -571,6 +577,7 @@ export function NeonAuth({
                 : 'The authentication service is unavailable. Please try again.',
             )
           } finally {
+            signingIn.current = false
             setBusy(false)
           }
         }}

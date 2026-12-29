@@ -27,6 +27,7 @@ export function ChatPoll({
   const [voters, setVoters] = useState<Voters>({ kind: 'loading' })
   const dialog = useRef<HTMLDialogElement>(null)
   const request = useRef(0)
+  const submitting = useRef(false)
   const choices = selection ?? poll.selected
   const changed =
     choices.length !== poll.selected.length || choices.some((item) => !poll.selected.includes(item))
@@ -35,6 +36,8 @@ export function ChatPoll({
   const voterTitle = ar ? 'أصوات الاستطلاع' : 'Poll votes'
 
   async function submit(next: number[]) {
+    if (submitting.current) return
+    submitting.current = true
     setSaving(true)
     setFailed(false)
     try {
@@ -43,6 +46,7 @@ export function ChatPoll({
     } catch {
       setFailed(true)
     } finally {
+      submitting.current = false
       setSaving(false)
     }
   }

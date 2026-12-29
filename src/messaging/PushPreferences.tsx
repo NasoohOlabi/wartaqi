@@ -1,171 +1,63 @@
+import type { PushSettings } from '@nasooholabi/sanad-core/messaging'
 import { Bell, BellOff } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import { z } from 'zod'
 import { useLanguage } from '../useLanguage'
-import { messagingRequest } from './api'
-
-const configuration = z.object({
-  publicKey: z
-    .string()
-    .regex(/^[A-Za-z0-9_-]{87}$/)
-    .nullable(),
-})
-const status = z.object({ subscribed: z.boolean() })
-const saved = z.object({ ok: z.literal(true) })
-const subscriptionData = z.object({
-  endpoint: z.url(),
-  keys: z.object({ p256dh: z.string().min(1), auth: z.string().min(1) }),
-})
-
-type Device = {
-  registration: ServiceWorkerRegistration
-  key: Uint8Array<ArrayBuffer>
-}
-
-type PushState =
-  | { kind: 'checking' | 'unavailable' | 'blocked' | 'failed' | 'unsupported' }
-  | ({ kind: 'off'; subscription: PushSubscription | null } & Device)
-  | ({ kind: 'on'; subscription: PushSubscription } & Device)
-
-function pushSupported() {
-  return 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window
-}
-
-function sameApplicationKey(subscription: PushSubscription, key: Uint8Array) {
-  const buffer = subscription.options.applicationServerKey
-  if (!buffer) return false
-  const existing = new Uint8Array(buffer)
-  return existing.length === key.length && existing.every((byte, index) => byte === key[index])
-}
-
-async function activeRegistration(signal: AbortSignal) {
-  const registration = await navigator.serviceWorker.getRegistration()
-  if (registration?.active) return registration
-  const limit = AbortSignal.any([signal, AbortSignal.timeout(7000)])
-  return new Promise<ServiceWorkerRegistration>((resolve, reject) => {
-    if (limit.aborted) return reject(limit.reason)
-    const stop = () => reject(limit.reason)
-    limit.addEventListener('abort', stop, { once: true })
-    void navigator.serviceWorker.ready.then((ready) => {
-      limit.removeEventListener('abort', stop)
-      resolve(ready)
-    })
-  })
-}
+import { createRoomPushPreferences } from './roomPush'
 
 export function PushPreferences({ userId }: { userId: string }) {
   const { language, t } = useLanguage()
   const ar = language === 'ar'
-  const [state, setState] = useState<PushState>(() => ({
-    kind: pushSupported() ? 'checking' : 'unsupported',
-  }))
-  const [error, setError] = useState(false)
-  const [busy, setBusy] = useState(false)
-  const [version, setVersion] = useState(0)
-  const changing = useRef(false)
-  const lifetime = useRef<AbortController | null>(null)
+  const key = JSON.stringify([userId, language])
+  const [result, setResult] = useState<{ key: string; settings: PushSettings; error: boolean }>()
+  const state: PushSettings =
+    result?.key === key ? result.settings : { kind: 'checking', busy: false }
+  const error = result?.key === key && result.error
+  const current = useRef<{
+    signal: AbortSignal
+    preferences: ReturnType<typeof createRoomPushPreferences>
+    refresh: () => Promise<void>
+  }>(null)
+  const change = useRef<Promise<PushSettings> | null>(null)
 
   useEffect(() => {
-    if (!pushSupported()) return
     const controller = new AbortController()
     const { signal } = controller
-    lifetime.current = controller
-    let refreshing = false
+    const preferences = createRoomPushPreferences({ userId, signal, language })
     async function refresh() {
-      if (refreshing || changing.current) return
-      refreshing = true
-      try {
-        if (Notification.permission === 'denied') {
-          setState({ kind: 'blocked' })
-          return
-        }
-        const session = { userId, signal }
-        const { publicKey } = await messagingRequest(session, 'push', configuration)
-        if (!publicKey) {
-          setState({ kind: 'unavailable' })
-          return
-        }
-        const registration = await activeRegistration(signal)
-        const key = Uint8Array.from(
-          atob(publicKey.replaceAll('-', '+').replaceAll('_', '/')),
-          (byte) => byte.charCodeAt(0),
-        )
-        if (key.length !== 65 || key[0] !== 4) throw new Error('Invalid application server key')
-        const subscription = await registration.pushManager.getSubscription()
-        signal.throwIfAborted()
-        const isCurrent =
-          subscription && sameApplicationKey(subscription, key)
-            ? (
-                await messagingRequest(session, 'push', status, {
-                  action: 'status',
-                  endpoint: subscription.endpoint,
-                })
-              ).subscribed
-            : false
-        if (!changing.current)
-          setState(
-            isCurrent && subscription
-              ? { kind: 'on', registration, key, subscription }
-              : { kind: 'off', registration, key, subscription },
-          )
-      } catch {
-        if (!signal.aborted && !changing.current) setState({ kind: 'failed' })
-      } finally {
-        refreshing = false
+      if (signal.aborted || change.current || preferences.state().busy) return
+      const next = await preferences.refresh()
+      if (!signal.aborted) {
+        setResult((previous) => ({
+          key,
+          settings: next,
+          error: next.kind === 'failed' && previous?.key === key && previous.error,
+        }))
       }
     }
-    void refresh()
+    current.current = { signal, preferences, refresh }
+    if (change.current) void change.current.then(refresh)
+    else void refresh()
     window.addEventListener('focus', refresh)
     return () => {
       controller.abort()
-      lifetime.current = null
+      current.current = null
       window.removeEventListener('focus', refresh)
     }
-  }, [userId, version])
+  }, [key, language, userId])
 
   async function toggle() {
-    const controller = lifetime.current
-    if (!controller || changing.current || (state.kind !== 'on' && state.kind !== 'off')) return
-    changing.current = true
-    setBusy(true)
-    setError(false)
-    const { signal } = controller
-    const session = { userId, signal }
-    const { registration, key } = state
-    try {
-      let subscription = state.subscription
-      if (state.kind === 'on') {
-        await messagingRequest(session, 'push', saved, {
-          action: 'unsubscribe',
-          endpoint: state.subscription.endpoint,
-        })
-        await state.subscription.unsubscribe().catch(() => {})
-        if (!signal.aborted) setState({ kind: 'off', registration, key, subscription: null })
-      } else {
-        if (subscription && !sameApplicationKey(subscription, key)) {
-          await subscription.unsubscribe()
-          subscription = null
-        }
-        subscription ??= await registration.pushManager.subscribe({
-          userVisibleOnly: true,
-          applicationServerKey: key,
-        })
-        signal.throwIfAborted()
-        await messagingRequest(session, 'push', saved, {
-          action: 'subscribe',
-          subscription: subscriptionData.parse(subscription.toJSON()),
-          locale: language,
-        })
-        setState({ kind: 'on', registration, key, subscription })
-      }
-    } catch {
-      if (!signal.aborted) {
-        if (Notification.permission === 'denied') setState({ kind: 'blocked' })
-        else setError(true)
-      }
-    } finally {
-      changing.current = false
-      if (!signal.aborted) setBusy(false)
+    const active = current.current
+    if (!active || active.signal.aborted || change.current || active.preferences.state().busy)
+      return
+    const before = active.preferences.state()
+    if (before.kind !== 'on' && before.kind !== 'off') return
+    const task = active.preferences.toggle()
+    change.current = task
+    setResult({ key, settings: active.preferences.state(), error: false })
+    const next = await task
+    change.current = null
+    if (!active.signal.aborted) {
+      setResult({ key, settings: next, error: next.kind === 'failed' })
     }
   }
 
@@ -187,34 +79,33 @@ export function PushPreferences({ userId }: { userId: string }) {
           className="secondary chat-notification-toggle"
           aria-label={label}
           title={label}
-          disabled={busy}
+          disabled={state.busy}
           onClick={() => void toggle()}
         >
           <Icon size={18} aria-hidden="true" />
           <span>{label}</span>
         </button>
-        {error && (
-          <p className="chat-notification-feedback" role="alert">
-            {ar
-              ? 'تعذّر تغيير إعداد الإشعارات. حاول مجدداً.'
-              : 'Could not change notifications. Try again.'}
-          </p>
-        )}
       </div>
     )
   }
   if (state.kind === 'failed') {
     return (
       <div className="chat-notification-feedback">
-        <p role="status">
-          {ar ? 'تعذّر التحقق من إعداد الإشعارات.' : 'Could not check notifications.'}
+        <p role={error ? 'alert' : 'status'}>
+          {error
+            ? ar
+              ? 'تعذّر تغيير إعداد الإشعارات. حاول مجدداً.'
+              : 'Could not change notifications. Try again.'
+            : ar
+              ? 'تعذّر التحقق من إعداد الإشعارات.'
+              : 'Could not check notifications.'}
         </p>
         <button
           className="secondary"
           type="button"
           onClick={() => {
-            setState({ kind: 'checking' })
-            setVersion((value) => value + 1)
+            setResult({ key, settings: { kind: 'checking', busy: false }, error: false })
+            void current.current?.refresh()
           }}
         >
           {t('Try again')}

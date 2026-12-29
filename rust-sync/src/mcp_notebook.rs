@@ -846,7 +846,7 @@ fn format_count(count: usize, ar: bool) -> String {
 fn format_percent(rate: f64, ar: bool) -> String {
     let tenths = (rate * 1000.0).round() as usize;
     let mut text = format_count(tenths / 10, ar);
-    if tenths % 10 != 0 {
+    if !tenths.is_multiple_of(10) {
         text.push(if ar { '٫' } else { '.' });
         text.push_str(&format_count(tenths % 10, ar));
     }

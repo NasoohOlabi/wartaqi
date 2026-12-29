@@ -1,53 +1,47 @@
-import { useEffect, useRef, useState } from 'react'
-import { z } from 'zod'
+import type { DeviceAccount } from '@nasooholabi/sanad-core/session'
+import { useEffect, useMemo, useState } from 'react'
 import { resetWorkspace } from './neon'
-import { clearOfflineAccess, offlineAccess } from './offlineAccess'
-
-const accountsSchema = z.object({
-  accounts: z.array(z.object({ userId: z.string(), name: z.string(), identifier: z.string() })),
-})
+import { createWartaqDeviceAccounts } from './sanadSessionDeviceAccounts'
 
 export function useDeviceAccounts(currentUserId?: string, enabled = true) {
-  const [accounts, setAccounts] = useState<z.infer<typeof accountsSchema>['accounts']>([])
+  const client = useMemo(
+    () => createWartaqDeviceAccounts(currentUserId, enabled, resetWorkspace),
+    [currentUserId, enabled],
+  )
+  const [accounts, setAccounts] = useState<{ client: typeof client; values: DeviceAccount[] }>()
   const [error, setError] = useState(false)
   const [busy, setBusy] = useState(false)
-  const switching = useRef(false)
 
   useEffect(() => {
     if (!enabled) return
     const controller = new AbortController()
-    void fetch('/api/device-accounts', { signal: controller.signal })
-      .then(async (response) => {
-        if (!response.ok) throw new Error('Unable to load accounts')
-        const result = accountsSchema.parse(await response.json())
-        if (!controller.signal.aborted) setAccounts(result.accounts)
+    void client
+      .list(controller.signal)
+      .then((values) => {
+        if (!controller.signal.aborted && !client.busy) setAccounts({ client, values })
       })
       .catch(() => {
-        if (!controller.signal.aborted && currentUserId) setError(true)
+        if (!controller.signal.aborted && currentUserId && !client.busy) setError(true)
       })
     return () => controller.abort()
-  }, [currentUserId, enabled])
+  }, [client, currentUserId, enabled])
 
   async function switchAccount(userId: string) {
-    if (!enabled || switching.current || !navigator.onLine || userId === currentUserId) return
-    switching.current = true
+    if (!enabled || client.busy || !navigator.onLine || userId === currentUserId) return
     setBusy(true)
     setError(false)
     try {
-      const response = await fetch('/api/device-accounts/switch', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ userId }),
-      })
-      if (!response.ok) throw new Error('Unable to switch accounts')
-      if (offlineAccess()?.userId !== userId) clearOfflineAccess()
-      resetWorkspace()
+      if (!(await client.switchAccount(userId))) setBusy(false)
     } catch {
       setError(true)
       setBusy(false)
-      switching.current = false
     }
   }
 
-  return { accounts, busy, error, switchAccount }
+  return {
+    accounts: accounts?.client === client ? accounts.values : [],
+    busy: busy || client.busy,
+    error,
+    switchAccount,
+  }
 }

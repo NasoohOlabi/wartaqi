@@ -6,6 +6,19 @@ The server enforces the [role permissions](roles.md), grant expiry and current a
 
 See [stale edits](stale-writes.md) for client edit timestamps, compatibility and offline write ordering.
 
+## Sanad Core boundary
+
+The browser uses the [compiled Sanad Core 0.1.0 package](https://github.com/NasoohOlabi/sanad-core/releases/download/v0.1.0/sanad-core-0.1.0.tgz). Bun 1.4.5 checks the archive against the release URL and SHA-512 digest pinned in `bun.lock`. For a separate checksum check, its SHA-256 is `50b352c549100891f37f6636ef09c52388ae60f3813529364a316f25a3ceb21d`. The Rust dependency uses the matching Git tag, pinned in `Cargo.lock`. Neither build needs a sibling checkout.
+
+- **Sessions and reads.** Sanad handles credential helpers, device accounts, session notifications, role replicas and same-origin requests. Wartaq checks the expected user and local grant generation before publishing results. Notebook, administration and student views use separate typed readers. A validator is useful only with the same path, reader context and authorized parsed value. Focused notebooks, full notebooks and student projections retain their existing schemas.
+- **Writes.** A stale result after an account change raises a local 409. Only a server conflict can put the current edit into conflict review. A failed readback after confirmed enrollment retries the read. A lost acknowledgement retries the same edit. Wartaq uses edit time and ID for ordered catalog submissions and expected field values for profile and grade changes. These endpoints do not exchange numeric revision lists.
+- **Offline work.** Sanad prepares edits, runs IndexedDB transactions and schedules delivery. Wartaq keeps its existing database names, keys, per-grant queues, lock names, operation formats and receipt checks. A receipt can settle only the operation it acknowledges. Attendance successors wait for their own predecessor. Profile readback uses the values accepted by the server.
+- **Updates and messages.** Shared connection, navigation, installation and service worker code runs behind Wartaq's view allowlist and reload guards. Its [messaging](messaging.md) adapters keep room permissions separate from session validity. Course alerts use room destinations. Direct messages and unsent drafts stay out of offline storage.
+- **Rust API.** The web server uses Sanad's PostgreSQL pool, overlapping-read registry, session cookies, OAuth verification, MCP protocol parsing and HTTP response helpers. Wartaq authorizes each request and owns its SQL, role rules and projection schemas. Overlapping notebook reads can share work only for the same subject, validator, encoding and request target. Existing ledger rows, receipt fingerprints, advisory lock keys and grant checks remain compatible with the earlier server.
+- **Delivery.** Sanad handles the browser socket transport, PostgreSQL listener, retry timing and worker scheduling. A valid socket can wake the listener on a cold serverless instance. Wartaq joins the authenticated user's message channel, checks room membership and chooses which clients receive each hint. Only opted-in course alerts use the push queue.
+
+The [sync verification matrix](sync-verification.md) includes a rehearsal with two independently built versions.
+
 ## Events and projection
 
 Attendance supports **Present**, **Absent** and **Excused**. The Session list toggles Present. The staff calendar in Student information sets any of the three statuses or clears an explicit mark for the selected date and enrollment. A clear appends an attendance event with a null status. The clear retains its event ID for sync and can be reversed in history to reveal the previous surviving mark. Existing `early` and `late` values remain valid in raw events and pending retries for compatibility. Projection counts both as `present` and preserves the original payloads for exact duplicate-ID comparisons.
@@ -23,6 +36,8 @@ Attendance sync takes a shared ledger lock, then transaction locks on event IDs 
 ## Delivery
 
 Protected browser requests send the expected account and use the same-origin session cookie. The server checks both with each request. The browser renews an active session through the session endpoint, which can return a refreshed cookie.
+
+The browser resolves account, sign-in, invitation and device URLs against the page origin and rejects foreign origins or embedded credentials before fetching. On a page with `no-referrer`, WebKit can send `Origin: null` for a POST in `same-origin` mode. Wartaq uses `cors` mode for these validated local POSTs, keeps credentials same-origin and never follows a redirect. Reads keep `same-origin` mode. The server still requires the exact origin for writes.
 
 A database error during browser session lookup returns HTTP 503. Prepared devices can retain their previously authorized notebook and queue changes while the lookup recovers. Missing or mismatched sessions still fail authorization, and replay checks current access before saving.
 

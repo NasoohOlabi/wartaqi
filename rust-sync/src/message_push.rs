@@ -1,7 +1,7 @@
 use std::{
     env::{self, VarError},
     sync::Arc,
-    time::{Duration, Instant, SystemTime},
+    time::{Duration, SystemTime},
 };
 
 use axum::http::{HeaderMap, StatusCode, Uri, header};
@@ -9,6 +9,14 @@ use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use deadpool_postgres::Pool;
 use futures_util::{StreamExt, stream};
 use ring::digest::{SHA256, digest};
+use sanad_core::{
+    delivery::{Batch, MAX_ACTIVE_WAIT, WorkerMode, run_worker},
+    messaging::push::{
+        self, Channel, Delivery, MAX_BODY_UNITS, MAX_TITLE_UNITS, PROVIDER_TIMEOUT, PROVIDER_TTL,
+        ROOM_MAX_ATTEMPTS, preview_text,
+    },
+    web_push,
+};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::Notify;
@@ -22,19 +30,9 @@ use web_push_native::{
 
 use crate::{messages::CURRENT_SENDER_NAME, writes::Error};
 
-const MAX_ATTEMPTS: i16 = 5;
+const MAX_ATTEMPTS: i16 = ROOM_MAX_ATTEMPTS as i16;
 const BATCH_SIZE: i64 = 16;
 const DELIVERY_CONCURRENCY: usize = 4;
-const POLL_DELAY: Duration = Duration::from_secs(2);
-const PROVIDER_TTL: Duration = Duration::from_secs(5 * 60);
-const CLEANUP_INTERVAL: Duration = Duration::from_secs(60);
-const MAX_ACTIVE_WAIT: Duration = Duration::from_secs(120);
-const DATABASE_RETRY: Duration = Duration::from_secs(10);
-const DATABASE_RETRY_WINDOW: Duration = Duration::from_secs(60);
-// Match the service worker's JavaScript string length limits.
-const MAX_TITLE_UNITS: usize = 80;
-const MAX_BODY_UNITS: usize = 160;
-
 #[derive(Clone)]
 pub(crate) struct Push {
     http: reqwest::Client,
@@ -77,7 +75,7 @@ impl Push {
             .no_proxy()
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(4))
-            .timeout(Duration::from_secs(8))
+            .timeout(PROVIDER_TIMEOUT)
             .build()
             .map_err(|_| "Could not initialize the Web Push client")?;
         Ok(Self {
@@ -337,27 +335,6 @@ struct MessagePreview {
     has_poll: bool,
 }
 
-fn preview_text(text: &str, limit: usize) -> String {
-    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    if text.encode_utf16().count() <= limit {
-        return text;
-    }
-    let mut remaining = limit - 1;
-    let mut preview: String = text
-        .chars()
-        .take_while(|character| {
-            let Some(left) = remaining.checked_sub(character.len_utf16()) else {
-                return false;
-            };
-            remaining = left;
-            true
-        })
-        .collect();
-    preview.truncate(preview.trim_end().len());
-    preview.push('…');
-    preview
-}
-
 fn notification_payload(
     course_id: &str,
     group_id: &str,
@@ -393,36 +370,30 @@ fn notification_payload(
     json!({ "title": title, "body": body, "courseId": course_id, "groupId": group_id })
 }
 
-#[derive(Debug, PartialEq, Eq)]
-enum Delivery {
-    Complete,
-    Unsubscribe,
-    Retry(Option<Duration>),
+fn classify_response(status: StatusCode, headers: &HeaderMap) -> Delivery {
+    let outcome = push::classify_response(Channel::Room, Some(status.as_u16()), None);
+    if outcome == Delivery::Retry(None) {
+        Delivery::Retry(retry_delay(headers, SystemTime::now()))
+    } else {
+        outcome
+    }
 }
 
-fn classify_response(status: StatusCode, headers: &HeaderMap) -> Delivery {
-    match status {
-        StatusCode::NOT_FOUND | StatusCode::GONE => Delivery::Unsubscribe,
-        status if status == StatusCode::TOO_MANY_REQUESTS || status.is_server_error() => {
-            let delay = headers
-                .get(header::RETRY_AFTER)
-                .and_then(|value| value.to_str().ok())
-                .and_then(|value| {
-                    value
-                        .parse::<u64>()
-                        .ok()
-                        .map(Duration::from_secs)
-                        .or_else(|| {
-                            httpdate::parse_http_date(value)
-                                .ok()?
-                                .duration_since(SystemTime::now())
-                                .ok()
-                        })
-                });
-            Delivery::Retry(delay)
-        }
-        _ => Delivery::Complete,
+fn retry_delay(headers: &HeaderMap, now: SystemTime) -> Option<Duration> {
+    // The existing queue uses the first provider value. Its numeric parser also
+    // accepts a leading plus, while surrounding whitespace is invalid.
+    let first = headers.get(header::RETRY_AFTER)?;
+    let value = first.to_str().ok()?;
+    if let Ok(seconds) = value.parse::<u64>() {
+        return Some(Duration::from_secs(seconds));
     }
+    if value.trim_ascii().bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    web_push::retry_after(
+        &HeaderMap::from_iter([(header::RETRY_AFTER, first.clone())]),
+        now,
+    )
 }
 
 struct Job {
@@ -627,13 +598,13 @@ async fn cleanup(pool: &Pool) -> QueueResult<()> {
     Ok(())
 }
 
-async fn deliver_batch(pool: &Pool, push: &Push) -> QueueResult<Option<Duration>> {
+async fn deliver_batch(pool: &Pool, push: &Push) -> QueueResult<Batch> {
     let client = pool.get().await?;
     let jobs = claim(&**client).await?;
     if jobs.is_empty() {
         return match push.wake {
-            Some(_) => Ok(next_delivery(&**client).await?),
-            None => Ok(Some(POLL_DELAY)),
+            Some(_) => Ok(Batch::Idle(next_delivery(&**client).await?)),
+            None => Ok(Batch::Idle(None)),
         };
     }
     drop(client);
@@ -644,55 +615,26 @@ async fn deliver_batch(pool: &Pool, push: &Push) -> QueueResult<Option<Duration>
             }
         })
         .await;
-    Ok(Some(Duration::ZERO))
-}
-
-async fn wait_for_work(wake: &Notify, delay: Option<Duration>) {
-    if let Some(delay) = delay {
-        tokio::select! {
-            _ = wake.notified() => {},
-            _ = tokio::time::sleep(delay) => {},
-        }
-    } else {
-        wake.notified().await;
-    }
+    Ok(Batch::More)
 }
 
 pub(crate) async fn run(pool: Pool, push: Push) {
-    let mut cleanup_at = Instant::now();
-    let mut error_since = None;
-    if let Some(wake) = &push.wake {
-        wait_for_work(wake, None).await;
-    }
-    loop {
-        if Instant::now() >= cleanup_at {
-            if cleanup(&pool).await.is_err() {
-                eprintln!("Web Push queue cleanup failed");
-            }
-            cleanup_at = Instant::now() + CLEANUP_INTERVAL;
+    let (_stop, shutdown) = tokio::sync::watch::channel(false);
+    let pool = &pool;
+    let push = &push;
+    let mode = push
+        .wake
+        .as_deref()
+        .map_or(WorkerMode::Room, WorkerMode::Serverless);
+    run_worker(mode, shutdown, |sweep| async move {
+        if sweep && cleanup(pool).await.is_err() {
+            eprintln!("Web Push queue cleanup failed");
         }
-        let delay = match deliver_batch(&pool, &push).await {
-            Ok(delay) => {
-                error_since = None;
-                delay
-            }
-            Err(_) if push.wake.is_some() => {
-                let failed = error_since.get_or_insert_with(Instant::now);
-                if failed.elapsed() < DATABASE_RETRY_WINDOW {
-                    Some(DATABASE_RETRY)
-                } else {
-                    error_since = None;
-                    None
-                }
-            }
-            Err(_) => Some(POLL_DELAY),
-        };
-        match (&push.wake, delay) {
-            (_, Some(delay)) if delay.is_zero() => {}
-            (Some(wake), delay) => wait_for_work(wake, delay).await,
-            (None, delay) => tokio::time::sleep(delay.unwrap_or(POLL_DELAY)).await,
-        }
-    }
+        deliver_batch(pool, push)
+            .await
+            .unwrap_or(Batch::Unavailable)
+    })
+    .await;
 }
 
 #[cfg(test)]

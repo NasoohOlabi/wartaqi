@@ -5,8 +5,8 @@ use std::{
 };
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
-use p521::ecdsa::{Signature, VerifyingKey, signature::Verifier};
-use ring::{digest, signature};
+use ring::digest;
+use sanad_core::{auth::jws::verify_jws, discovery::SIGNING_ALGORITHMS};
 use serde::Deserialize;
 use serde_json::{Map, Value};
 use tokio_postgres::Client;
@@ -101,57 +101,6 @@ fn key_matches(alg: &str, jwk: &Value) -> bool {
         })
 }
 
-pub(crate) fn verify_jws(alg: &str, jwk: &Value, input: &[u8], signature: &[u8]) -> bool {
-    key_matches(alg, jwk) && verify_matching_key(alg, jwk, input, signature).is_some()
-}
-
-fn verify_matching_key(alg: &str, jwk: &Value, input: &[u8], proof: &[u8]) -> Option<()> {
-    let bytes = |field: &str| URL_SAFE_NO_PAD.decode(jwk.get(field)?.as_str()?).ok();
-    let rsa = match alg {
-        "RS256" => Some(&signature::RSA_PKCS1_2048_8192_SHA256),
-        "RS384" => Some(&signature::RSA_PKCS1_2048_8192_SHA384),
-        "RS512" => Some(&signature::RSA_PKCS1_2048_8192_SHA512),
-        "PS256" => Some(&signature::RSA_PSS_2048_8192_SHA256),
-        "PS384" => Some(&signature::RSA_PSS_2048_8192_SHA384),
-        "PS512" => Some(&signature::RSA_PSS_2048_8192_SHA512),
-        _ => None,
-    };
-    if let Some(parameters) = rsa {
-        return signature::RsaPublicKeyComponents {
-            n: bytes("n")?,
-            e: bytes("e")?,
-        }
-        .verify(parameters, input, proof)
-        .ok();
-    }
-    if alg == "EdDSA" {
-        return signature::UnparsedPublicKey::new(&signature::ED25519, bytes("x")?)
-            .verify(input, proof)
-            .ok();
-    }
-    let (algorithm, width) = match alg {
-        "ES256" => (Some(&signature::ECDSA_P256_SHA256_FIXED), 32),
-        "ES384" => (Some(&signature::ECDSA_P384_SHA384_FIXED), 48),
-        "ES512" => (None, 66),
-        _ => return None,
-    };
-    let (x, y) = (bytes("x")?, bytes("y")?);
-    if x.len() != width || y.len() != width {
-        return None;
-    }
-    let point = [vec![0x04], x, y].concat();
-    if let Some(algorithm) = algorithm {
-        signature::UnparsedPublicKey::new(algorithm, point)
-            .verify(input, proof)
-            .ok()
-    } else {
-        VerifyingKey::from_sec1_bytes(&point)
-            .ok()?
-            .verify(input, &Signature::try_from(proof).ok()?)
-            .ok()
-    }
-}
-
 fn assertion(token: &str) -> Option<(Header, Claims, &[u8], Vec<u8>)> {
     let (input, signature) = token.rsplit_once('.')?;
     let (header, claims) = input.split_once('.')?;
@@ -202,12 +151,9 @@ fn keys_from(value: Value) -> Option<Arc<[Value]>> {
     if set.is_empty()
         || !set.iter().all(|key| {
             key.as_object().is_some_and(|key| {
-                [
-                    "RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "ES384",
-                    "ES512", "EdDSA",
-                ]
-                .iter()
-                .any(|alg| public_key_matches(alg, key))
+                SIGNING_ALGORITHMS
+                    .iter()
+                    .any(|alg| public_key_matches(alg, key))
             })
         })
     {
@@ -285,7 +231,7 @@ async fn signed_by_registered_key(
         keys = remote_keys(remote?, true).await?;
     }
     let key = find_key(header, &keys).ok()??;
-    verify_matching_key(&header.alg, key, input, signature)
+    verify_jws(&header.alg, key, input, signature).then_some(())
 }
 
 pub(crate) async fn verify(
@@ -337,6 +283,35 @@ mod tests {
     use super::*;
     use ring::signature::{Ed25519KeyPair, KeyPair};
     use serde_json::json;
+
+    #[tokio::test]
+    async fn private_assertion_requires_a_unique_registered_signing_key() {
+        let key = Ed25519KeyPair::from_seed_unchecked(&[7; 32]).unwrap();
+        let public = URL_SAFE_NO_PAD.encode(key.public_key().as_ref());
+        let jwk = json!({"kid":"legacy", "kty":"OKP", "crv":"Ed25519", "x":public});
+        let header = Header {
+            alg: "EdDSA".into(),
+            kid: Some("legacy".into()),
+        };
+        let input = b"assertion.payload";
+        let signature = key.sign(input);
+        let keys = json!({"keys":[jwk]}).to_string();
+        let ambiguous = json!({"keys":[jwk,jwk]}).to_string();
+        assert!(
+            signed_by_registered_key(&header, input, signature.as_ref(), Some(&keys), None)
+                .await
+                .is_some()
+        );
+        assert!(
+            signed_by_registered_key(&header, input, signature.as_ref(), Some(&ambiguous), None)
+                .await
+                .is_none()
+        );
+        assert_eq!(
+            replay_id("private_key_jwt:legacy-client", "nonce"),
+            "c2a5ab4e-8ee2-527a-a5cf-1a892fcf21e3"
+        );
+    }
 
     #[test]
     fn verifies_asymmetric_key_policy_and_claims() {

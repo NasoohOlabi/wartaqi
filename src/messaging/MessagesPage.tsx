@@ -132,13 +132,15 @@ export default function MessagesPage({
   const selection = useMemo<ConversationKey | null>(
     () =>
       messagePeer
-        ? { peerId: messagePeer }
+        ? { peerId: messagePeer.toLowerCase() }
         : messageCourse && messageGroup
-          ? { courseId: messageCourse, groupId: messageGroup }
+          ? { courseId: messageCourse.toLowerCase(), groupId: messageGroup.toLowerCase() }
           : null,
     [messageCourse, messageGroup, messagePeer],
   )
-  const roomKey = messagePeer ? `direct:${messagePeer}` : `${messageCourse}:${messageGroup}`
+  const roomKey = (
+    messagePeer ? `direct:${messagePeer}` : `${messageCourse}:${messageGroup}`
+  ).toLowerCase()
   const chatOpen = Boolean(selection && !cached)
   const canStartChat = canWrite && (role === 'teacher' || role === 'administrator')
   const newChat = canStartChat && messageView === 'new'
@@ -155,13 +157,17 @@ export default function MessagesPage({
   const [activeDirectRoom, setActiveDirectRoom] = useState<DirectRoom>()
   const workspace = useRef<HTMLDivElement>(null)
   const [archiveOpen, setArchiveOpen] = useState(false)
-  const [localDraft, setLocalDraft] = useState<{ roomKey: string; draft: Draft } | null>(null)
+  const [drafts, setDrafts] = useState<ReadonlyMap<string, Draft>>(() => new Map())
   const setDraft = useCallback(
     (next: SetStateAction<Draft | null>) =>
-      setLocalDraft((current) => {
-        const previous = current?.roomKey === roomKey ? current.draft : null
+      setDrafts((current) => {
+        const previous = current.get(roomKey) ?? null
         const draft = typeof next === 'function' ? next(previous) : next
-        return draft === previous ? current : draft && { roomKey, draft }
+        if (draft === previous) return current
+        const updated = new Map(current)
+        if (draft) updated.set(roomKey, draft)
+        else updated.delete(roomKey)
+        return updated
       }),
     [roomKey],
   )
@@ -207,7 +213,7 @@ export default function MessagesPage({
         student={role === 'student'}
         offline={cached?.offline || ledger?.offline || (whatsapp && !online)}
         defaultCourse={preference.defaultCourse || undefined}
-        deferUpdate={Boolean(cached || localDraft)}
+        deferUpdate={Boolean(cached || drafts.size)}
         profile={profile}
         leave={signOut}
         back={!chatOpen && (selection || newChat || (whatsapp && waPage)) ? back : undefined}
@@ -294,7 +300,9 @@ export default function MessagesPage({
                       setArchiveOpen={setArchiveOpen}
                       current={selection}
                       activeDirectRoom={
-                        activeDirectRoom?.peerId === messagePeer ? activeDirectRoom : undefined
+                        activeDirectRoom?.peerId === messagePeer.toLowerCase()
+                          ? activeDirectRoom
+                          : undefined
                       }
                     />
                   </div>
@@ -306,7 +314,7 @@ export default function MessagesPage({
                   userId={userId}
                   selection={selection}
                   courses={courses}
-                  draft={localDraft?.roomKey === roomKey ? localDraft.draft : null}
+                  draft={drafts.get(roomKey) ?? null}
                   setDraft={setDraft}
                   back={back}
                   onDirectRoom={setActiveDirectRoom}
@@ -599,6 +607,10 @@ function LiveConversation({
     [direct, refresh, setDraft],
   )
   const room = !denied && data.kind === 'ready' ? data.value : undefined
+  const unavailable = data.kind === 'denied' || (data.kind === 'ready' && !data.value)
+  useEffect(() => {
+    if (unavailable) setDraft(null)
+  }, [setDraft, unavailable])
   useEffect(() => {
     if (!direct) return
     onDirectRoom(room && 'peerId' in room ? room : undefined)

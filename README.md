@@ -62,7 +62,7 @@ Open the notebook online once to save the authorized roster on your device. Atte
 
 ## Run it locally
 
-Start Docker Desktop, then run this in PowerShell. Use Bun 1.3.0 to install dependencies and Node.js 24 with npm 11 for scripts.
+Start Docker Desktop, then run this in PowerShell. Use Bun 1.4.5 to install dependencies and Node.js 24 with npm 11 for scripts.
 
 ```powershell
 .\scripts\start-dev.ps1

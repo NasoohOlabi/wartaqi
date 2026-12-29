@@ -1,6 +1,6 @@
 FROM node:24-bookworm AS build
 WORKDIR /app
-COPY --from=oven/bun:1.3.0 /usr/local/bin/bun /usr/local/bin/bun
+COPY --from=oven/bun:1.4.5 /usr/local/bin/bun /usr/local/bin/bun
 COPY package.json bun.lock ./
 COPY patches ./patches
 RUN bun install --frozen-lockfile --ignore-scripts
@@ -11,7 +11,7 @@ COPY public ./public
 COPY scripts/precompress-assets.mjs ./scripts/precompress-assets.mjs
 RUN npm exec -- vite build && node scripts/precompress-assets.mjs
 
-FROM rust:1.93-bookworm AS rust-build
+FROM rust:1.95-bookworm AS rust-build
 WORKDIR /app/rust-sync
 COPY rust-common/Cargo.toml ../rust-common/Cargo.toml
 COPY rust-agent/Cargo.toml ../rust-agent/Cargo.toml

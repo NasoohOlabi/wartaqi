@@ -19,3 +19,13 @@ condition = "AND"
 paths = ['''^rust-whatsapp/Cargo\.lock$''']
 regexTarget = "match"
 regexes = ['''libcrux-secrets",\s*"libcrux-sha3''']
+
+[[rules]]
+id = "generic-api-key"
+
+[[rules.allowlists]]
+description = "Exact public DPoP replay digest in the legacy compatibility assertion"
+condition = "AND"
+paths = ['''^rust-sync/src/oauth_dpop\.rs$''']
+regexTarget = "line"
+regexes = ['''^\s*assert_eq!\(proof\.key, "KGaRq5jWeoQdfv6Ep0_atnPHYB2dXt2TbanvZDrvoV0"\);\s*$''']

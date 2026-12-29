@@ -1,5 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
+use sanad_core::wire::{bounded, encoded_scalar, iso_datetime, js_trim};
 use serde_json::{Value, json};
 use tokio_postgres::Transaction;
 
@@ -18,7 +19,8 @@ fn grade(body: &Value, key: &str) -> Result<Option<String>, Error> {
         Some(value) => value
             .as_f64()
             .filter(|n| (0.0..=100.0).contains(n))
-            .map(|n| Some(ryu_js::Buffer::new().format_finite(n).to_owned()))
+            .and_then(|_| encoded_scalar(value))
+            .map(Some)
             .ok_or(Error::Invalid),
         None => Err(Error::Invalid),
     }
@@ -34,12 +36,11 @@ fn history(value: &Value) -> Result<&Vec<Value>, Error> {
                 item["result"].as_str(),
                 Some("pass" | "fail" | "calculated")
             )
-            || !item["note"].as_str().is_some_and(|s| {
-                let n = ledger::js_trim(s).encode_utf16().count();
-                (1..=2000).contains(&n)
-            })
+            || !item["note"]
+                .as_str()
+                .is_some_and(|s| bounded(js_trim(s), 1, 2000))
             || item["actor"].as_str().is_none_or(|s| s.is_empty())
-            || !item["at"].as_str().is_some_and(ledger::iso_datetime)
+            || !item["at"].as_str().is_some_and(iso_datetime)
         {
             return Err(Error::Invalid);
         }
@@ -50,7 +51,7 @@ fn history(value: &Value) -> Result<&Vec<Value>, Error> {
 // Return the canonical integer and whether the decimal part is nonzero.
 fn numeric_level(value: &str) -> Option<(String, bool)> {
     let mut normalized = String::new();
-    for c in ledger::js_trim(value).chars() {
+    for c in js_trim(value).chars() {
         match c {
             '0'..='9' | '.' => normalized.push(c),
             '\u{066b}' => normalized.push('.'),
@@ -115,15 +116,15 @@ pub(crate) async fn apply(
                 .ok_or(Error::Invalid)?;
             let note = body["note"]
                 .as_str()
-                .map(ledger::js_trim)
-                .filter(|s| (1..=2000).contains(&s.encode_utf16().count()))
+                .map(js_trim)
+                .filter(|s| bounded(s, 1, 2000))
                 .ok_or(Error::Invalid)?;
             let row = tx.query_opt("SELECT grade_decisions FROM course_enrollments WHERE id = $1::text::uuid FOR UPDATE", &[&id]).await?.ok_or(Error::Invalid)?;
             let decisions: Value = row.get(0);
             let decisions = history(&decisions)?;
             if let Some(existing) = decisions.iter().find(|d| d["requestId"] == request) {
                 if existing["result"] != result
-                    || existing["note"].as_str().map(ledger::js_trim) != Some(note)
+                    || existing["note"].as_str().map(js_trim) != Some(note)
                     || existing["actor"] != subject
                 {
                     return Err(Error::Conflict);
@@ -137,8 +138,8 @@ pub(crate) async fn apply(
             let student = uuid(&body, "studentId")?;
             let level = body["level"]
                 .as_str()
-                .map(ledger::js_trim)
-                .filter(|s| s.encode_utf16().count() <= 200)
+                .map(js_trim)
+                .filter(|s| bounded(s, 0, 200))
                 .ok_or(Error::Invalid)?;
             let _ = level;
             let practical = grade(&body, "practical")?;
@@ -170,11 +171,7 @@ pub(crate) async fn apply(
             if let Some(v) = body.get("gradeDecisions") {
                 history(v)?;
             }
-            tx.query_one(
-                "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
-                &[&course],
-            )
-            .await?;
+            crate::catalog::lock_catalog_key(tx, course).await?;
             let row = tx
                 .query_opt(
                     "SELECT group_name FROM students WHERE id = $1::text::uuid FOR UPDATE",
@@ -183,8 +180,8 @@ pub(crate) async fn apply(
                 .await?
                 .ok_or(Error::Invalid)?;
             let stored_level: String = row.get(0);
-            let stored_level = ledger::js_trim(&stored_level);
-            if stored_level.encode_utf16().count() > 200 {
+            let stored_level = js_trim(&stored_level);
+            if !bounded(stored_level, 0, 200) {
                 return Err(Error::Invalid);
             }
             if tx
@@ -244,11 +241,7 @@ pub(crate) async fn apply(
 }
 
 async fn close(tx: &Transaction<'_>, id: &str) -> Result<(), Error> {
-    tx.query_one(
-        "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
-        &[&id],
-    )
-    .await?;
+    crate::catalog::lock_catalog_key(tx, id).await?;
     let students = tx.query("SELECT s.id::text, s.group_name FROM students s JOIN course_enrollments ce ON ce.student_id = s.id WHERE ce.course_id = $1::text::uuid ORDER BY s.name, s.id FOR UPDATE OF s", &[&id]).await?;
     let entries = tx.query("SELECT id::text, student_id::text, level, practical::float8, theory::float8, active, grade_decisions FROM course_enrollments WHERE course_id = $1::text::uuid ORDER BY id FOR SHARE", &[&id]).await?;
     for entry in &entries {
@@ -256,7 +249,7 @@ async fn close(tx: &Transaction<'_>, id: &str) -> Result<(), Error> {
         let practical: Option<f64> = entry.get(3);
         let theory: Option<f64> = entry.get(4);
         let decisions: Value = entry.get(6);
-        if ledger::js_trim(level).encode_utf16().count() > 200
+        if !bounded(js_trim(level), 0, 200)
             || practical.is_some_and(|n| !(0.0..=100.0).contains(&n))
             || theory.is_some_and(|n| !(0.0..=100.0).contains(&n))
         {
@@ -269,8 +262,7 @@ async fn close(tx: &Transaction<'_>, id: &str) -> Result<(), Error> {
     let attendance_min: f64 = course.get(2);
     let practical_min: f64 = course.get(3);
     let theory_min: f64 = course.get(4);
-    if ledger::js_trim(course_name).is_empty()
-        || ledger::js_trim(course_name).encode_utf16().count() > 200
+    if !bounded(js_trim(course_name), 1, 200)
         || [attendance_min, practical_min, theory_min]
             .iter()
             .any(|n| !(0.0..=100.0).contains(n))
@@ -349,7 +341,7 @@ async fn close(tx: &Transaction<'_>, id: &str) -> Result<(), Error> {
             continue;
         };
         let current = numeric_level(roster);
-        if current.is_none() && !ledger::js_trim(roster).is_empty() {
+        if current.is_none() && !js_trim(roster).is_empty() {
             continue;
         }
         let next = increment(&whole);

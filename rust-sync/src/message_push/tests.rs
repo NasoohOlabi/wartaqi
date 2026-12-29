@@ -1,5 +1,6 @@
 use super::*;
 use futures_util::FutureExt;
+use sanad_core::delivery::wait_for_work;
 use web_push_native::p256::{SecretKey, elliptic_curve::sec1::ToSec1Point};
 
 #[tokio::test]
@@ -45,6 +46,60 @@ fn limits_delivery_to_browser_push_providers() {
     ] {
         assert!(provider_endpoint(endpoint).is_err(), "{endpoint}");
     }
+}
+
+#[test]
+fn room_provider_retries_keep_the_first_header_and_response_policy() {
+    let now = std::time::UNIX_EPOCH;
+    let mut headers = HeaderMap::new();
+    headers.append(
+        header::RETRY_AFTER,
+        "Thu, 01 Jan 1970 00:01:00 GMT".parse().unwrap(),
+    );
+    headers.append(header::RETRY_AFTER, "90".parse().unwrap());
+    assert_eq!(retry_delay(&headers, now), Some(Duration::from_secs(60)));
+
+    headers.insert(header::RETRY_AFTER, "+45".parse().unwrap());
+    assert_eq!(
+        classify_response(StatusCode::TOO_MANY_REQUESTS, &headers),
+        Delivery::Retry(Some(Duration::from_secs(45)))
+    );
+    assert_eq!(
+        classify_response(StatusCode::GONE, &headers),
+        Delivery::Unsubscribe
+    );
+    assert_eq!(
+        classify_response(StatusCode::BAD_REQUEST, &headers),
+        Delivery::Complete
+    );
+}
+
+#[test]
+fn room_notifications_keep_localized_course_fallbacks() {
+    let preview = MessagePreview {
+        sender_name: "  ".to_owned(),
+        body: " \n ".to_owned(),
+        attachment_kind: None,
+        has_poll: false,
+    };
+    assert_eq!(
+        notification_payload("course", "announcements", "en", &preview),
+        json!({
+            "title": "Wartaq",
+            "body": "You have a new course announcement.",
+            "courseId": "course",
+            "groupId": "announcements",
+        })
+    );
+    assert_eq!(
+        notification_payload("course", "unassigned", "ar", &preview),
+        json!({
+            "title": "وارتق",
+            "body": "لديك رسالة جديدة في الدورة.",
+            "courseId": "course",
+            "groupId": "unassigned",
+        })
+    );
 }
 
 #[test]

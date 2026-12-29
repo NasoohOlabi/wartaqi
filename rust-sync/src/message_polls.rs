@@ -1,89 +1,42 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use super::{
     App, Auth, HeaderMap, IsolationLevel, Problem, Query, QueryRejection, Request, Response, Room,
-    State, Transaction, Value, input, json, ledger, lock_course, reply, room_access,
+    State, Transaction, Value, input, json, lock_course, reply, room_access,
 };
-use serde::{Deserialize, Serialize};
+use sanad_core::messaging::polls as shared;
+use serde::Deserialize;
 
-const MAX_OPTIONS: usize = 12;
-const MAX_TRACKED_POLLS: usize = 50;
-const MAX_VOTERS_PER_OPTION: i64 = 100;
+use shared::{MAX_VOTERS_PER_OPTION, VoteRequest};
+pub(super) use shared::{PollRequest, tracked_ids};
 
-#[derive(Deserialize, Serialize)]
+// Existing clients could include additional fields in a poll. Persist the
+// canonical shared representation after reading that input.
+#[derive(Deserialize)]
 pub(super) struct Poll {
     options: Vec<String>,
     multiple: bool,
 }
 
 impl Poll {
-    pub(super) fn clean(mut self) -> Result<Self, Problem> {
-        if !(2..=MAX_OPTIONS).contains(&self.options.len()) {
-            return Err(Problem::Invalid);
-        }
-        let mut distinct = BTreeSet::new();
-        for option in &mut self.options {
-            *option = ledger::js_trim(option).to_owned();
-            if !(1..=100).contains(&option.chars().count())
-                || option.contains('\0')
-                || !distinct.insert(option.as_str())
-            {
-                return Err(Problem::Invalid);
-            }
-        }
-        Ok(self)
-    }
-
-    fn validate_choices(&self, choices: &[i16]) -> Result<(), Problem> {
-        let limit = if self.multiple { self.options.len() } else { 1 };
-        if choices.len() > limit
-            || choices.iter().copied().collect::<BTreeSet<_>>().len() != choices.len()
-            || choices
-                .iter()
-                .any(|&choice| choice < 0 || choice as usize >= self.options.len())
-        {
-            return Err(Problem::Invalid);
-        }
-        Ok(())
-    }
-
-    fn view(&self, question: &str, can_vote: bool, tallies: Vec<(usize, i64, bool)>) -> Value {
-        let mut counts = vec![0; self.options.len()];
-        let mut selected = Vec::new();
-        for (index, votes, mine) in tallies {
-            if let Some(count) = counts.get_mut(index) {
-                *count = votes;
-                if mine {
-                    selected.push(index);
-                }
-            }
-        }
-        let options: Vec<_> = self
-            .options
-            .iter()
-            .zip(counts)
-            .map(|(label, votes)| json!({ "label": label, "votes": votes }))
-            .collect();
-        json!({
-            "question": question, "options": options, "multiple": self.multiple,
-            "selected": selected, "canVote": can_vote,
-        })
+    pub(super) fn clean(self) -> Result<shared::Poll, Problem> {
+        shared::Poll::from(self).clean().map_err(Problem::from)
     }
 }
 
-fn decode(value: Value) -> Result<Poll, Problem> {
-    serde_json::from_value(value).map_err(|_| Problem::Unavailable)
+impl From<Poll> for shared::Poll {
+    fn from(poll: Poll) -> Self {
+        Self {
+            options: poll.options,
+            multiple: poll.multiple,
+        }
+    }
 }
 
-pub(super) fn tracked_ids(input: &str) -> Result<Vec<String>, Problem> {
-    let ids: Vec<_> = input.split(',').take(MAX_TRACKED_POLLS + 1).collect();
-    if ids.len() > MAX_TRACKED_POLLS || ids.iter().any(|id| !ledger::valid_uuid(id)) {
-        return Err(Problem::Invalid);
-    }
-    let mut ids: Vec<_> = ids.into_iter().map(str::to_ascii_lowercase).collect();
-    ids.sort_unstable();
-    ids.dedup();
-    Ok(ids)
+fn decode(value: Value) -> Result<shared::Poll, Problem> {
+    serde_json::from_value::<Poll>(value)
+        .map(Into::into)
+        .map_err(|_| Problem::Unavailable)
 }
 
 pub(super) async fn views(
@@ -113,29 +66,6 @@ pub(super) async fn views(
         Ok((row.get(0), poll.view(row.get::<_, &str>(1), row.get(3), tallies)))
     })
     .collect()
-}
-
-#[derive(Deserialize)]
-pub(super) struct PollRequest {
-    #[serde(flatten)]
-    room: Room,
-    id: String,
-}
-
-#[derive(Deserialize)]
-struct VoteRequest {
-    #[serde(flatten)]
-    poll: PollRequest,
-    choices: Vec<i16>,
-}
-
-impl PollRequest {
-    fn normalized(self) -> Result<(Room, String), Problem> {
-        if !ledger::valid_uuid(&self.id) {
-            return Err(Problem::Invalid);
-        }
-        Ok((self.room.normalized()?, self.id.to_ascii_lowercase()))
-    }
 }
 
 pub(super) async fn vote(State(app): State<App>, request: Request) -> Result<Response, Problem> {
@@ -249,6 +179,7 @@ pub(super) async fn voters(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use shared::MAX_TRACKED_POLLS;
 
     #[test]
     fn trims_options_and_validates_replacement_ballots() {
@@ -284,5 +215,28 @@ mod tests {
         assert_eq!(id, ID.to_ascii_lowercase());
         assert_eq!(tracked_ids(&format!("{ID},{ID}")).unwrap(), [id]);
         assert!(tracked_ids(&vec![ID; MAX_TRACKED_POLLS + 1].join(",")).is_err());
+    }
+
+    #[test]
+    fn stored_poll_ignores_extra_fields_and_keeps_option_order() {
+        let poll = decode(json!({
+            "options": ["Second", "First"],
+            "multiple": true,
+            "legacyField": "ignored",
+        }))
+        .unwrap();
+
+        assert!(poll.validate_choices(&[1, 0]).is_ok());
+        assert!(poll.validate_choices(&[1, 1]).is_err());
+        assert_eq!(
+            poll.view("Question", true, vec![(0, 0, false), (1, 2, true)]),
+            json!({
+                "question": "Question",
+                "options": [{"label": "Second", "votes": 0}, {"label": "First", "votes": 2}],
+                "multiple": true,
+                "selected": [1],
+                "canVote": true,
+            })
+        );
     }
 }

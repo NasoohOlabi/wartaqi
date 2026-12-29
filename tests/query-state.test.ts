@@ -1,10 +1,12 @@
 import { expect, test, vi } from 'vitest-runner'
 import {
   backToSettings,
+  currentViewLink,
   openChildView,
   queryHref,
   sanitizedSearch,
   setQuery,
+  setTableQuery,
   settingsDestination,
   viewLinkFrom,
 } from '../src/queryState'
@@ -45,6 +47,99 @@ test('shared view links keep the open screen and drop secrets', () => {
   expect(viewLinkFrom(new URL('https://wartaq.example/?page=home#access=secret'))).toBe(
     'https://wartaq.example/?page=home',
   )
+  expect(
+    viewLinkFrom(
+      new URL('https://wartaq.example/?page=app&invite=private#invite=private&course=test'),
+    ),
+  ).toBe('https://wartaq.example/?page=app')
+})
+
+test('repeated navigation keys are dropped and a projection change clears the history cursor', () => {
+  const location = new URL('https://wartaq.example/?page=app&view=history&before=19&q=archive')
+  vi.stubGlobal('window', { location })
+  try {
+    expect(sanitizedSearch('?page=app&view=history&view=student&before=19').toString()).toBe(
+      'page=app&before=19',
+    )
+    expect(queryHref({ q: 'archive' })).toContain('before=19')
+    expect(queryHref({ q: 'recent' })).toBe('/?page=app&view=history&q=recent')
+    expect(queryHref({ student: 'student', before: '9' })).toBe(
+      '/?page=app&view=history&q=archive&student=student&before=9',
+    )
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
+
+function decodedTableState(href: string) {
+  const encoded = new URL(href).searchParams.get('tables')
+  expect(encoded).toMatch(/^[\w-]+$/)
+  return JSON.parse(Buffer.from(encoded!, 'base64url').toString('utf8'))
+}
+
+test('legacy table search keeps Arabic text and grouping and copies the real attendance sort', () => {
+  const attendance = {
+    sorting: [{ id: 'old-sort', desc: true }],
+    filters: [{ id: 'student', value: 'طلاب' }],
+  }
+  const accounts = { sorting: [], filters: [], groupBy: 'role' }
+  const raw = JSON.stringify({ attendance, 'admin-accounts': accounts })
+  const location = new URL('https://wartaq.example/notebook/?page=app&tab=attendance#main-content')
+  location.searchParams.set('tables', raw)
+  const savedSort = [{ id: 'level', desc: true }]
+  const getItem = vi.fn(() => JSON.stringify(savedSort))
+  vi.stubGlobal('window', { location })
+  vi.stubGlobal('localStorage', { getItem })
+  try {
+    const migrated = sanitizedSearch(location.search).get('tables')
+    expect(migrated).toMatch(/^[\w-]+$/)
+    const link = currentViewLink('account')
+    expect(getItem).toHaveBeenCalledExactlyOnceWith('halaqa-attendance-sort:account')
+    expect(new URL(link).hash).toBe('#main-content')
+    expect(decodedTableState(link)).toEqual({
+      attendance: { ...attendance, sorting: savedSort },
+      'admin-accounts': accounts,
+    })
+
+    location.searchParams.set(
+      'tables',
+      JSON.stringify({ attendance: { ...attendance, unsorted: true } }),
+    )
+    expect(decodedTableState(currentViewLink('account'))).toEqual({
+      attendance: { ...attendance, sorting: [], unsorted: true },
+    })
+    expect(getItem).toHaveBeenCalledTimes(1)
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
+
+test('table writes replace the active entry without losing the other tables or projection filters', () => {
+  const location = new URL('https://wartaq.example/?page=app&tab=attendance&q=class&before=7')
+  const group = { sorting: [], filters: [], groupBy: 'role' }
+  location.searchParams.set('tables', JSON.stringify({ 'admin-accounts': group }))
+  const state = { workspaceChild: true, workspaceDepth: 1 }
+  const replaceState = vi.fn((_state: unknown, _unused: string, href: string) => {
+    location.href = new URL(href, location).href
+  })
+  const dispatchEvent = vi.fn()
+  vi.stubGlobal('PopStateEvent', Event)
+  vi.stubGlobal('window', { location, history: { state, replaceState }, dispatchEvent })
+  try {
+    const attendance = { sorting: [], filters: [{ id: 'student', value: 'طالب' }] }
+    setTableQuery('attendance', attendance)
+    expect(replaceState).toHaveBeenCalledTimes(1)
+    expect(replaceState.mock.calls[0]?.[0]).toBe(state)
+    expect(dispatchEvent).toHaveBeenCalledTimes(1)
+    expect(location.searchParams.get('q')).toBe('class')
+    expect(location.searchParams.get('before')).toBe('7')
+    expect(decodedTableState(location.href)).toEqual({ 'admin-accounts': group, attendance })
+
+    setTableQuery('attendance', { sorting: [], filters: [] })
+    expect(decodedTableState(location.href)).toEqual({ 'admin-accounts': group })
+  } finally {
+    vi.unstubAllGlobals()
+  }
 })
 
 test('account destinations survive URL sanitization', () => {

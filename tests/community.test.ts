@@ -21,3 +21,20 @@ it('matches normalized family aliases conservatively across the whole register',
   expect(result.missing.map((s) => s.name)).toEqual(['D'])
   expect(result.extra.map((s) => s.names)).toEqual([['E'], []])
 })
+
+it('does not count the same person twice or expose invalid member placeholders', () => {
+  const student = {
+    studentId: 'a',
+    name: 'Synthetic student',
+    whatsapp: '٠٩٩٩١٢٣٤٥٦',
+    fatherPhone: '00963999123456',
+    personalPhone: '+963999123456',
+  }
+  const member = '+963999123456'
+  expect(communityDiff([student], new Set(['a']), [member, member, '', 'hidden'])).toEqual({
+    matched: [student],
+    review: [],
+    missing: [],
+    extra: [],
+  })
+})

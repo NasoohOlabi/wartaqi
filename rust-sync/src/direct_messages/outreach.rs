@@ -2,6 +2,7 @@ use super::*;
 #[cfg(test)]
 mod tests;
 use ring::digest::{SHA256, digest};
+use sanad_core::messaging::outreach::canonical_phone;
 
 #[derive(Deserialize, Default)]
 #[serde(default, deny_unknown_fields, rename_all = "camelCase")]
@@ -57,7 +58,7 @@ pub(super) async fn handle(
         cmd.student = uuid(cmd.student)?;
         let mut keys = vec![format!("wa:op:{}", cmd.id)];
         if matches!(cmd.action.as_str(), "verify" | "stop" | "handoff" | "wrong") {
-            if crate::auth_browser::phone(&cmd.phone).as_deref() != Some(cmd.phone.as_str()) {
+            if !canonical_phone(&cmd.phone) {
                 return Err(Problem::Invalid);
             }
             keys.push(format!("wa:destination:{}", cmd.phone));

@@ -1,6 +1,6 @@
 # Contributing
 
-Start with [AGENTS.md](AGENTS.md) and the [task list](docs/implementation-plan.md). Use PowerShell, Bun 1.3.0 for dependencies, and Node.js 24 with npm 11 for scripts. CI installs from `bun.lock`.
+Start with [AGENTS.md](AGENTS.md) and the [task list](docs/implementation-plan.md). Use PowerShell, Bun 1.4.5 for dependencies, and Node.js 24 with npm 11 for scripts. CI installs from `bun.lock`.
 
 ```powershell
 bun install --frozen-lockfile
@@ -8,6 +8,8 @@ npm run setup:security
 npm exec -- playwright install chromium
 npm run verify:release
 ```
+
+Keep the `better-call` override aligned with the exact dependency of `better-auth`. A separate patch version for the OAuth plugins gives Bun two peer dependency sets for `@better-auth/core` and breaks the shared plugin types. Check a fresh frozen install and `npm run typecheck` when upgrading the Auth packages.
 
 `bun install` enables Husky hooks. The secret scanner bootstrap downloads pinned Gitleaks 8.30.1 and checks its release SHA-256. Pre-commit formats staged files, scans staged changes, typechecks, tests and lints. Pre-push verifies the build and scans all local Git history. Missing scanners fail closed. CI also runs Ruff formatting, Python lint, the workbook preparation tests and all database integration suites on disposable PostgreSQL databases. The lint gate covers repository JavaScript and TypeScript and fails on warnings and obsolete suppressions. CI independently repeats checks; local hooks are convenience gates, not a security boundary. Keep the `source-map-js` override until its parents resolve a patched version without it.
 

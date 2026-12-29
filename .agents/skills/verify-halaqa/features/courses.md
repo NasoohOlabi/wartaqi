@@ -1,5 +1,11 @@
 # Courses and enrollment
 
+On the phone roster, edit the course level and undo the change from the saved notification. Save another level, then change the local grant before using Undo. Check that the old notification sends no inverse request and that reloading shows the last saved level.
+
+In `e2e/courses.spec.ts`, save a grade without a receipt and switch both the sign-in and the assigned administrator independently. Delay the account check while the notebook receives the restored assignment. Earlier grades must remain hidden until the original administrator is confirmed. An explicit resend must use the original request ID.
+
+In `e2e/enroll-from-attendance.spec.ts`, check both interruptions. A lost enrollment response needs an identical retry. A confirmed enrollment followed by a failed notebook read needs only a fresh read. Verify a single mark on the reviewed date.
+
 Verify each row shows a pencil with no visible Edit text, a localized tooltip and accessible name, and a 44px minimum target. Check that the Create course plus button shares the heading row with Sort and Filter, has a localized tooltip and accessible name and opens the creation page on desktop and phones in both languages.
 
 In English and Arabic, check that each course row has one **Edit** button on wide and narrow lists. Both Edit and the course name open Students. Check all five tabs and reload Course name from its saved URL. Rename the course and confirm the heading and saved list show the new name after reload.

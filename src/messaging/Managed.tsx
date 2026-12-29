@@ -1,4 +1,5 @@
-import { useState, useEffect } from 'react'
+import { managedInbox } from '@nasooholabi/sanad-core/messaging'
+import { useState, useEffect, useLayoutEffect, useRef } from 'react'
 import { ArrowLeft, RefreshCw } from 'lucide-react'
 import { z } from 'zod'
 import { messagingRequest } from './api'
@@ -65,6 +66,17 @@ export function Managed({
   const [ids, select] = useState<string[]>([])
   const [filter, show] = useState('')
   const [now, setNow] = useState(Date.now)
+  const lifetime = useRef<AbortController | null>(null)
+  const actionRequest = useRef<AbortSignal | null>(null)
+  const listRequest = useRef<AbortController | null>(null)
+  useLayoutEffect(() => {
+    const controller = new AbortController()
+    lifetime.current = controller
+    return () => {
+      controller.abort()
+      lifetime.current = null
+    }
+  }, [course, userId])
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 15000)
     return () => clearInterval(timer)
@@ -72,6 +84,7 @@ export function Managed({
   const [tick, refresh] = useState(0)
   useEffect(() => {
     const controller = new AbortController()
+    listRequest.current = controller
     void messagingRequest({ userId, signal: controller.signal }, 'organization', response, {
       action: 'list',
       course,
@@ -88,13 +101,19 @@ export function Managed({
           save(undefined)
         }
       })
-    return () => controller.abort()
+    return () => {
+      controller.abort()
+      listRequest.current = null
+    }
   }, [course, userId, tick])
   async function act(action: string, params: Record<string, unknown> = {}) {
-    if (busy) return
+    const signal = lifetime.current?.signal
+    if (!signal || signal.aborted || actionRequest.current === signal || !navigator.onLine) return
+    actionRequest.current = signal
+    listRequest.current?.abort()
     setBusy(true)
     try {
-      const next = await messagingRequest({ userId }, 'organization', response, {
+      const next = await messagingRequest({ userId, signal }, 'organization', response, {
         action,
         course,
         phone,
@@ -109,10 +128,13 @@ export function Managed({
         schedule('')
       }
     } catch {
-      save(undefined)
-      fail(true)
+      if (!signal.aborted) {
+        save(undefined)
+        fail(true)
+      }
     } finally {
-      setBusy(false)
+      if (actionRequest.current === signal) actionRequest.current = null
+      if (!signal.aborted) setBusy(false)
     }
   }
   if (error)
@@ -147,16 +169,15 @@ export function Managed({
     (c) => c.announce && chosen?.language.startsWith(c.language),
   )
   const thread = data.messages.filter((m) => m.phone === phone)
-  const latest = thread[0],
-    inbound = thread.find((m) => m.state === 'received')
-  const expires = inbound ? new Date(inbound.at).getTime() + 86400000 : 0
-  const active = expires > now
+  const inbound = thread.find((m) => m.state === 'received')
   const recipient = data.contacts.find((c) => c.phone === phone)
   const cost = (chosen?.cost_micros ?? 0) * ids.length
-  const threads = [...new Set(data.messages.map((m) => m.phone))]
-  const queued = [
-    ...new Set(data.messages.filter((m) => m.state === 'queued' && m.batch).map((m) => m.batch)),
-  ]
+  const { threads, batches: queued } = managedInbox(
+    data.messages,
+    new Set(data.contacts.map((contact) => contact.phone)),
+    now,
+  )
+  const selectedThread = threads.find(({ latest }) => latest.phone === phone)
   return (
     <>
       <div className="wa-bar">
@@ -220,15 +241,15 @@ export function Managed({
               </button>
             </div>
           )}
-          {latest?.mine &&
-            !latest.closed &&
+          {selectedThread?.latest.mine &&
+            !selectedThread.latest.closed &&
             recipient &&
             data.enabled &&
-            (active ? (
+            (selectedThread.canReply ? (
               <>
                 <p>
                   {t('Reply until', 'يمكن الرد حتى')}{' '}
-                  {new Date(expires).toLocaleString(ar ? 'ar' : 'en')}
+                  {new Date(selectedThread.replyUntil).toLocaleString(ar ? 'ar' : 'en')}
                 </p>
                 <textarea
                   placeholder={t('Write a reply', 'اكتب ردًا')}
@@ -268,17 +289,13 @@ export function Managed({
           </select>
           <div className="panel">
             {threads.length === 0 && <p>{t('No conversations yet.', 'لا توجد محادثات بعد.')}</p>}
-            {threads.map((number) => {
-              const item = data.messages.find((m) => m.phone === number)
+            {threads.map(({ latest: item, unread, review }) => {
+              const number = item.phone
               const contact = data.contacts.find((c) => c.phone === number)
               if (
-                !item ||
                 (filter === 'mine' && !item.mine) ||
-                (filter === 'review' && contact) ||
-                (filter === 'unread' &&
-                  !data.messages.some(
-                    (m) => m.phone === number && m.unread && m.state === 'received',
-                  ))
+                (filter === 'review' && !review) ||
+                (filter === 'unread' && !unread)
               )
                 return null
               return (

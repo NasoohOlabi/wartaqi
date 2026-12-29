@@ -20,7 +20,7 @@ async fn catalog_replay_acknowledges_commits_and_rejects_stale_or_divergent_edit
     let db = state.pool().get().await.unwrap();
     let ids: Vec<String> = db
         .query(
-            "SELECT gen_random_uuid()::text FROM generate_series(1, 14)",
+            "SELECT gen_random_uuid()::text FROM generate_series(1, 15)",
             &[],
         )
         .await
@@ -67,6 +67,38 @@ async fn catalog_replay_acknowledges_commits_and_rejects_stale_or_divergent_edit
         tokio::join!(post(courses, &create, 1, 0), post(courses, &create, 1, 0));
     assert_eq!(first.unwrap().status(), ok);
     assert_eq!(duplicate.unwrap().status(), ok);
+
+    // Seed a completed edit using the previous wire shape and SQL digest.
+    let seeded = json!({"id":course,"name":"Prior save"});
+    let seeded_input = json!([
+        "catalog-edit-v1",
+        admin,
+        courses,
+        "2026-01-01T00:00:00Z",
+        &seeded
+    ])
+    .to_string();
+    db.execute(
+        "INSERT INTO grade_sync_receipts (request_id,fingerprint)
+         VALUES ($1::text::uuid,encode(sha256(convert_to($2,'UTF8')),'hex'))",
+        &[&edits[8], &seeded_input],
+    )
+    .await
+    .unwrap();
+    assert_eq!(post(courses, &seeded, 1, 8).await.unwrap().status(), ok);
+    assert_eq!(
+        post(courses, &seeded, 2, 8).await.unwrap().status(),
+        conflict
+    );
+    let unchanged: String = db
+        .query_one(
+            "SELECT name FROM courses WHERE id = $1::text::uuid",
+            &[course],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(unchanged, "Original course");
     assert_eq!(post(memberships, &add, 2, 1).await.unwrap().status(), ok);
     assert_eq!(post(memberships, &add, 2, 1).await.unwrap().status(), ok);
     assert_eq!(
