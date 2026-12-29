@@ -51,11 +51,13 @@ const MAX_ARGUMENT_BYTES: usize = 16_000;
 
 /// OpenAI settings accepted for a single assistant turn.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct OpenAiSelection {
     pub model: String,
     pub effort: String,
     pub mode: String,
+    #[serde(default)]
+    pub fast_mode: bool,
 }
 
 impl OpenAiSelection {
@@ -206,6 +208,7 @@ impl OpenAi {
                     }
                     .into(),
                     mode: "standard".into(),
+                    fast_mode: false,
                 })
             }
             Configuration::Override(selection) => Some(selection.clone()),
@@ -447,6 +450,9 @@ fn response_request(
         }
         Configuration::Override(selection) => {
             request["reasoning"] = json!({"effort": selection.effort});
+            if selection.fast_mode {
+                request["service_tier"] = json!("priority");
+            }
             if selection.mode == "pro" {
                 request["reasoning"]["mode"] = json!("pro");
             }
@@ -611,6 +617,7 @@ mod tests {
             model: model.into(),
             effort: effort.into(),
             mode: mode.into(),
+            fast_mode: false,
         }
     }
 
@@ -689,6 +696,7 @@ mod tests {
             .route("/call", post(|Json(request): Json<Value>| async move {
                 assert_eq!(request["model"], "gpt-6.2-sol");
                 assert_eq!(request["reasoning"], json!({"effort":"low"}));
+                assert_eq!(request["service_tier"], "priority");
                 Json(json!({
                     "status":"completed",
                     "usage":{"input_tokens":10,"input_tokens_details":{"cached_tokens":6},"output_tokens":5,"total_tokens":15,"output_tokens_details":{"reasoning_tokens":3}},
@@ -701,6 +709,7 @@ mod tests {
             .route("/incomplete", post(|Json(request): Json<Value>| async move {
                 assert_eq!(request["store"], false);
                 assert_eq!(request["model"], "gpt-6.2-sol");
+                assert_eq!(request["service_tier"], "priority");
                 assert_eq!(request["input"][1]["encrypted_content"], "opaque-fixture");
                 assert_eq!(request["input"][3]["type"], "function_call_output");
                 Json(json!({
@@ -717,8 +726,10 @@ mod tests {
         let origin = format!("http://{}", listener.local_addr()?);
         let server = tokio::spawn(async move { axum::serve(listener, fixture).await.unwrap() });
 
-        let openai =
-            provider(DEFAULT_MODEL).with_selection(&selection("gpt-6.2-sol", "low", "standard"))?;
+        let openai = provider(DEFAULT_MODEL).with_selection(&OpenAiSelection {
+            fast_mode: true,
+            ..selection("gpt-6.2-sol", "low", "standard")
+        })?;
         let definitions = [definition()];
         let mut history = vec![json!({"role":"user","content":"List courses."})];
         let mut recorder = Recorder::new();
@@ -804,6 +815,15 @@ mod tests {
             assert!(!selection(name, "minimal", "standard").valid());
         }
         let mut wire = serde_json::to_value(selection(DEFAULT_MODEL, "none", "standard")).unwrap();
+        assert_eq!(
+            wire.as_object_mut().unwrap().remove("fastMode"),
+            Some(json!(false))
+        );
+        assert!(
+            !serde_json::from_value::<OpenAiSelection>(wire.clone())
+                .unwrap()
+                .fast_mode
+        );
         wire["endpoint"] = json!("https://example.invalid/");
         assert!(serde_json::from_value::<OpenAiSelection>(wire).is_err());
     }
@@ -829,6 +849,12 @@ mod tests {
         assert_eq!(request["model"], selected.model);
         assert_eq!(request["reasoning"], json!({"effort":"low","mode":"pro"}));
         assert_eq!(request["max_output_tokens"], 8192);
+        assert!(request.get("service_tier").is_none());
+        assert!(
+            environment_request(DEFAULT_MODEL, &[], &[])?
+                .get("service_tier")
+                .is_none()
+        );
         assert!(
             agent
                 .with_openai_selection(&selection(DEFAULT_MODEL, "none", "pro"))

@@ -15,7 +15,7 @@ function fixture(): AssistantSettings {
   const modes = ['standard', 'pro']
   return {
     revision: 0,
-    defaultSelection: { model: luna, effort: 'none', mode: 'standard' },
+    defaultSelection: { model: luna, effort: 'none', mode: 'standard', fastMode: false },
     selection: null,
     options: [
       { model: luna, efforts: ['none', ...levels], modes },
@@ -70,7 +70,7 @@ async function mockSettings(page: Page, initial: AssistantSettings, statuses: nu
       settings = {
         ...settings,
         revision: settings.revision + 1,
-        selection: { model: sol, mode: 'standard', effort: 'medium' },
+        selection: { model: sol, mode: 'standard', effort: 'medium', fastMode: false },
       }
     }
     if (status) return route.fulfill({ status })
@@ -115,7 +115,7 @@ async function noOverflow(page: Page) {
       [
         document.documentElement,
         ...document.querySelectorAll(
-          '.assistant-settings, .site-assistant-quality-scroll, .assistant-model-panel',
+          '.assistant-settings, .site-assistant-quality-scroll, .assistant-model-panel, .assistant-fast-mode',
         ),
       ].every((element) => element.scrollWidth <= element.clientWidth + 1),
     ),
@@ -155,12 +155,25 @@ for (const language of ['en', 'ar'] as const) {
     const form = page.getByRole('form', { name: 'Assistant settings' })
     await expect(form).toHaveAttribute('lang', 'en')
     await expect(form).toHaveCSS('direction', 'ltr')
-    await expect(form).not.toContainText(/\p{Script=Arabic}/u)
     await expect(form.getByRole('combobox')).toHaveCount(0)
     const trigger = form.getByRole('button', { name: /^GPT-.* · / })
     const save = form.getByRole('button', { name: 'Save settings' })
+    const fastModeName = t('Fast mode', 'الوضع السريع')
+    const fastMode = form.getByRole('switch', { name: fastModeName })
     await expect(trigger).toHaveAccessibleName('GPT-6 Luna · None · Standard')
+    await expect(fastMode).not.toBeChecked()
+    await expect(fastMode).toHaveAccessibleDescription(
+      t('Replies may be faster and cost more.', 'قد تصل الردود أسرع وتكون تكلفتها أعلى.'),
+    )
+    await expect(fastMode).toHaveCSS('direction', t('ltr', 'rtl'))
     await expect(save).toBeDisabled()
+    await fastMode.press('Space')
+    await expect(fastMode).toBeChecked()
+    await expect(save).toBeEnabled()
+    await fastMode.press('Space')
+    await expect(save).toBeDisabled()
+    await form.getByText(fastModeName, { exact: true }).click()
+    await expect(fastMode).toBeChecked()
     await trigger.click()
     const panel = form.getByRole('region', { name: 'Model picker' })
     const find = panel.getByRole('searchbox', { name: 'Search models' })
@@ -199,7 +212,14 @@ for (const language of ['en', 'ar'] as const) {
     await expect(trigger).toHaveAccessibleName('GPT-6.2 Sol · Low · Pro')
     await noOverflow(page)
     await panel.screenshot({ path: info.outputPath(`picker-${language}.png`), scale: 'css' })
-    for (const control of [opener, trigger, choice('GPT-6.2 Sol'), choice('Low'), choice('Pro')]) {
+    for (const control of [
+      opener,
+      trigger,
+      fastMode,
+      choice('GPT-6.2 Sol'),
+      choice('Low'),
+      choice('Pro'),
+    ]) {
       const box = await control.boundingBox()
       expect(Math.min(box?.height ?? 0, box?.width ?? 0)).toBeGreaterThanOrEqual(44)
     }
@@ -212,7 +232,7 @@ for (const language of ['en', 'ar'] as const) {
     expect(calls[1]).toEqual({
       action: 'save',
       revision: 0,
-      selection: { model: sol, mode: 'pro', effort: 'low' },
+      selection: { model: sol, mode: 'pro', effort: 'low', fastMode: true },
     })
 
     const usage = page.getByRole('region', { name: t('OpenAI token usage', 'استخدام رموز OpenAI') })
@@ -269,6 +289,8 @@ for (const language of ['en', 'ar'] as const) {
     expect(calls).toHaveLength(2)
     await inQuality.click()
     const qualityForm = dashboard.getByRole('form', { name: 'Assistant settings' })
+    const qualityFastMode = qualityForm.getByRole('switch', { name: fastModeName })
+    await expect(qualityFastMode).toBeChecked()
     const summary = qualityForm.getByRole('button', { name: 'GPT-6.2 Sol · Low · Pro' })
     await summary.press('Enter')
     const lookup = dashboard.getByRole('searchbox', { name: 'Search models' })
@@ -289,6 +311,7 @@ for (const language of ['en', 'ar'] as const) {
     await expect(
       qualityForm.getByRole('button', { name: 'GPT-6 Luna · None · Standard' }),
     ).toHaveAttribute('aria-expanded', 'false')
+    await expect(qualityFastMode).not.toBeChecked()
     expect(calls.slice(2)).toEqual([
       { action: 'read' },
       { action: 'save', revision: 1, selection: null },
@@ -319,24 +342,34 @@ test('settings handle offline, rejected reads, failed saves, stale revisions and
   const form = page.getByRole('form', { name: 'Assistant settings' })
   const trigger = form.getByRole('button', { name: /^GPT-.* · / })
   const save = form.getByRole('button', { name: 'Save settings' })
+  const fastMode = form.getByRole('switch', { name: 'Fast mode' })
+  await context.setOffline(true)
+  await expect(fastMode).toBeDisabled()
+  await context.setOffline(false)
+  await fastMode.check()
   await trigger.click()
   await form.getByRole('button', { name: 'GPT-6.2 Sol', exact: true }).click()
   await save.click()
   await expect(form.getByRole('alert')).toHaveText('Could not confirm the save. Try again.')
   await expect(trigger).toHaveAccessibleName('GPT-6.2 Sol · Low · Standard')
+  await expect(fastMode).toBeChecked()
   await save.click()
   await expect(form.getByRole('alert')).toContainText('changed since you opened them')
   await expect(save).toBeDisabled()
   await expect(trigger).toBeDisabled()
+  await expect(fastMode).toBeDisabled()
   await form.getByRole('button', { name: 'Reload settings' }).click()
   await expect(trigger).toHaveAccessibleName('GPT-6.2 Sol · Medium · Standard')
+  await expect(fastMode).not.toBeChecked()
   expect(calls.map(({ action }) => action)).toEqual(['read', 'read', 'save', 'save', 'read'])
-  await trigger.click()
-  await form.getByRole('button', { name: 'Low', exact: true }).click()
-  await trigger.click()
+  await fastMode.check()
   await save.click()
   await expect(form.getByRole('status')).toHaveText('Assistant settings saved.')
-  expect(calls.at(-1)).toMatchObject({ action: 'save', revision: 1, selection: { effort: 'low' } })
+  expect(calls.at(-1)).toEqual({
+    action: 'save',
+    revision: 1,
+    selection: { model: sol, mode: 'standard', effort: 'medium', fastMode: true },
+  })
 })
 
 test('the editor is unavailable when the server has no environment selection', async ({ page }) => {
@@ -354,6 +387,7 @@ test('the editor is unavailable when the server has no environment selection', a
   ).toBeVisible()
   await expect(page.getByRole('region', { name: 'OpenAI token usage' })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Save settings' })).toHaveCount(0)
+  await expect(page.getByRole('switch', { name: 'Fast mode' })).toHaveCount(0)
   expect(calls).toEqual([{ action: 'read' }])
 })
 
@@ -392,11 +426,13 @@ for (const role of ['teacher', 'student'] as const) {
     await expect(page.getByRole('button', { name: 'Assistant settings', exact: true })).toHaveCount(
       0,
     )
+    await expect(page.getByRole('switch', { name: 'Fast mode' })).toHaveCount(0)
     await messages.click()
     await page.getByRole('button', { name: 'Open site assistant' }).click()
     const dialog = page.getByRole('dialog', { name: 'Site assistant' })
     await expect(dialog.getByRole('button', { name: 'Assistant quality' })).toHaveCount(0)
     await expect(dialog.getByRole('button', { name: 'Assistant settings' })).toHaveCount(0)
+    await expect(dialog.getByRole('switch', { name: 'Fast mode' })).toHaveCount(0)
     expect(calls).toHaveLength(0)
   })
 }

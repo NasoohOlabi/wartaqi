@@ -47,6 +47,9 @@ async fn settings_routes_reject_invalid_transport_and_payloads() {
         json!({"action":"save","revision":0,"selection":{
             "model":MODEL,"effort":"low","mode":"standard","key":"synthetic"
         }}),
+        json!({"action":"save","revision":0,"selection":{
+            "model":MODEL,"effort":"low","mode":"standard","fastMode":"true"
+        }}),
     ] {
         let request = request_at(SETTINGS_PATH, &body, CONVERSATION, CONVERSATION);
         send(&site, request, StatusCode::BAD_REQUEST).await;
@@ -160,7 +163,7 @@ async fn migrated_settings_enforce_admin_revision_usage_and_damascus_retention()
         unreachable!()
     };
     let read = json!({"action":"read"});
-    let selected = json!({"model":"gpt-6.2-sol","effort":"low","mode":"standard"});
+    let selected = json!({"model":"gpt-6.2-sol","effort":"low","mode":"standard","fastMode":true});
     let save = |revision, selection: &Value| json!({"action":"save","revision":revision,"selection":selection});
     let disabled = send(
         &site,
@@ -187,6 +190,11 @@ async fn migrated_settings_enforce_admin_revision_usage_and_damascus_retention()
     let telegram = api::create(&url, ORIGIN, Arc::from(SECRET), Some(WORKER_SECRET.into()))
         .unwrap()
         .router();
+    let mut worker_selection = disabled["selection"].clone();
+    let worker_fast_mode = worker_selection
+        .as_object_mut()
+        .and_then(|selection| selection.remove("fastMode"))
+        .unwrap_or(json!(false));
     assert_eq!(
         send(
             &telegram,
@@ -194,7 +202,7 @@ async fn migrated_settings_enforce_admin_revision_usage_and_damascus_retention()
             StatusCode::OK
         )
         .await,
-        json!({"selection": disabled["selection"]})
+        json!({"selection": worker_selection, "fastMode": worker_fast_mode})
     );
     let mut metered = usage(2, 1, 37, 19, 8);
     metered["cachedTokens"] = json!(9);
@@ -251,6 +259,7 @@ async fn migrated_settings_enforce_admin_revision_usage_and_damascus_retention()
         model: "gpt-6-luna".into(),
         effort: "none".into(),
         mode: "standard".into(),
+        fast_mode: false,
     });
     let update = serde_json::from_value(save(revision, &selected)).unwrap();
     let output = serde_json::to_value(
@@ -262,6 +271,14 @@ async fn migrated_settings_enforce_admin_revision_usage_and_damascus_retention()
     assert_eq!(output["selection"], selected);
     assert_eq!(output["revision"], revision + 1);
     assert_eq!(output["defaultSelection"]["model"], "gpt-6-luna");
+    assert_eq!(output["defaultSelection"]["fastMode"], false);
+    let reread = serde_json::to_value(
+        service::manage(&tx, &session, default.clone(), service::Input::Read {})
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(reread["selection"], selected);
     assert!(
         output["options"]
             .as_array()
@@ -357,6 +374,15 @@ async fn migrated_settings_enforce_admin_revision_usage_and_damascus_retention()
     .unwrap();
     assert!(output["selection"].is_null());
     assert_eq!(output["revision"], revision + 2);
+    let reset_fast_mode: bool = tx
+        .query_one(
+            "SELECT fast_mode FROM public.assistant_model_settings WHERE singleton",
+            &[],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    assert!(!reset_fast_mode);
 
     assert!(service::expire(&*tx).await.unwrap() >= 1);
     let offsets: Vec<i32> = tx
