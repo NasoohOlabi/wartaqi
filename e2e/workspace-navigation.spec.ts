@@ -104,6 +104,26 @@ for (const language of ['en', 'ar'] as const) {
         url.searchParams.get('course') === otherCourse,
     )
     expect(notebookReads).toBe(initialReads)
+    await nav.getByRole('link', { name: name('Messages', 'الرسائل') }).click()
+    await expect(page.getByRole('searchbox')).toBeVisible()
+    const checkLoading = await page.evaluateHandle(() => {
+      let flashed = false
+      const observer = new MutationObserver(() => {
+        if (document.querySelector('.workspace-loading')) flashed = true
+      })
+      observer.observe(document.body, { childList: true, subtree: true })
+      return () => {
+        observer.disconnect()
+        return flashed
+      }
+    })
+    await nav.getByRole('button', { name: name('Students', 'الطلاب'), exact: true }).click()
+    await expect(
+      page.getByRole('searchbox', { name: name('Find a student', 'ابحث عن طالب') }),
+    ).toBeVisible()
+    expect(await checkLoading.evaluate((check) => check())).toBe(false)
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+    expect(notebookReads).toBe(initialReads)
   })
 }
 

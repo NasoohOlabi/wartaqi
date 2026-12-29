@@ -638,48 +638,62 @@ export function saveCoursePreference(accountId: string, course: string) {
   }
 }
 
+function resolveCoursePreference(
+  accountId: string | undefined,
+  loaded: boolean,
+  courses: { id: string }[],
+) {
+  if (!accountId) return { selection: '' }
+  if (!loaded) return
+  let selection = ''
+  try {
+    const stored = localStorage.getItem(coursePreferenceKey(accountId))
+    if (stored !== null) selection = coursePreferenceSchema.safeParse(JSON.parse(stored)).data ?? ''
+  } catch {
+    // Ignore an unavailable or malformed preference.
+  }
+  if (selection && !courses.some((course) => course.id === selection)) selection = ''
+  const query = new URLSearchParams(window.location.search)
+  const notebook = !query.has('view') || query.get('view') === 'notebook'
+  const explicit = query.get('course')
+  if (notebook && explicit === null && selection) return { selection, redirect: selection }
+  if (
+    explicit &&
+    explicit !== 'all' &&
+    explicit !== 'none' &&
+    (!z.uuid().safeParse(explicit).success || !courses.some((course) => course.id === explicit))
+  ) {
+    return { selection, redirect: 'none' }
+  }
+  return { selection }
+}
+
 export function useCoursePreference(
   accountId: string | undefined,
   loaded: boolean,
   courses: { id: string }[],
 ) {
-  const [ready, setReady] = useState(!accountId)
-  const [defaultCourse, setDefaultCourse] = useState('')
+  // A warm notebook can render immediately unless its URL needs correction.
+  const [selection, setSelection] = useState(() => {
+    const initial = resolveCoursePreference(accountId, loaded, courses)
+    return initial?.redirect ? undefined : initial?.selection
+  })
   useEffect(() => {
-    if (!accountId || !loaded || ready) return
-    let selection = ''
-    try {
-      const stored = localStorage.getItem(coursePreferenceKey(accountId))
-      if (stored !== null)
-        selection = coursePreferenceSchema.safeParse(JSON.parse(stored)).data ?? ''
-    } catch {
-      // Ignore an unavailable or malformed preference.
-    }
-    if (selection && !courses.some((course) => course.id === selection)) selection = ''
-    const query = new URLSearchParams(window.location.search)
-    const notebook = !query.has('view') || query.get('view') === 'notebook'
-    const explicit = query.get('course')
-    if (notebook && explicit === null && selection) setQuery({ course: selection })
-    else if (
-      explicit &&
-      explicit !== 'all' &&
-      explicit !== 'none' &&
-      (!z.uuid().safeParse(explicit).success || !courses.some((course) => course.id === explicit))
-    ) {
-      setQuery({ course: 'none' })
-    }
+    if (selection !== undefined) return
+    const preference = resolveCoursePreference(accountId, loaded, courses)
+    if (!preference) return
+    if (preference.redirect) setQuery({ course: preference.redirect })
     // oxlint-disable-next-line react/set-state-in-effect
-    setDefaultCourse(selection)
-    setReady(true)
-  }, [accountId, loaded, courses, ready])
+    setSelection(preference.selection)
+  }, [accountId, loaded, courses, selection])
   function chooseDefault(course: string) {
     if (accountId) saveCoursePreference(accountId, course)
-    setDefaultCourse(course)
+    setSelection(course)
     const scope = course || 'none'
     if (new URLSearchParams(window.location.search).get('course') !== scope)
       setQuery({ course: scope, student: '' }, true)
   }
-  return { ready, defaultCourse, chooseDefault }
+  return { ready: selection !== undefined, defaultCourse: selection ?? '', chooseDefault }
 }
 
 export function notebookDestination(
