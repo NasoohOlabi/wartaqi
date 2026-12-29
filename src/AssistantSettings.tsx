@@ -74,7 +74,9 @@ function valueLabel(value: string) {
 }
 
 function sameSelection(a: AssistantSelection, b: AssistantSelection | null) {
-  return a.model === b?.model && a.mode === b.mode && a.effort === b.effort
+  return (
+    a.model === b?.model && a.mode === b.mode && a.effort === b.effort && a.fastMode === b.fastMode
+  )
 }
 
 function includeSelected(values: string[], selected: string) {
@@ -317,6 +319,9 @@ function SettingsContent({
   const [saveState, setSaveState] = useState<'saving' | 'stale' | 'failed' | 'saved' | 'reset'>()
   const write = useRef<AbortController | null>(null)
   const proNote = useId()
+  const fastModeLabel = useId()
+  const fastModeHint = useId()
+  const localized = assistantSettingsLabels[language]
 
   useEffect(() => {
     if (!connected || settings !== null) return
@@ -404,7 +409,7 @@ function SettingsContent({
     if (!mode) return
     const efforts = compatibleEfforts(next, mode)
     const effort = efforts.find((effort) => effort === draft.effort) ?? efforts[0]
-    setDraft({ model, mode, effort })
+    setDraft({ ...draft, model, mode, effort })
     setSaveState(undefined)
   }
 
@@ -453,6 +458,28 @@ function SettingsContent({
                 {labels.pro}
               </p>
             )}
+            <label
+              className="assistant-fast-mode"
+              lang={language}
+              dir={language === 'ar' ? 'rtl' : 'ltr'}
+            >
+              <span className="assistant-fast-mode-copy">
+                <strong id={fastModeLabel}>{localized.fastMode}</strong>
+                <span id={fastModeHint}>{localized.fastModeHint}</span>
+              </span>
+              <input
+                type="checkbox"
+                role="switch"
+                checked={draft.fastMode}
+                disabled={locked}
+                aria-labelledby={fastModeLabel}
+                aria-describedby={fastModeHint}
+                onChange={(event) => {
+                  setDraft({ ...draft, fastMode: event.currentTarget.checked })
+                  setSaveState(undefined)
+                }}
+              />
+            </label>
             <div className="assistant-settings-actions">
               <button className="primary" type="submit" disabled={locked || !valid || !dirty}>
                 {saving ? labels.saving : labels.save}

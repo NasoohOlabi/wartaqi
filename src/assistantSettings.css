@@ -62,6 +62,7 @@
 }
 
 .assistant-settings-copy > span,
+.assistant-fast-mode-copy > span,
 .assistant-settings-content p,
 .assistant-token-totals dt,
 .assistant-token-breakdown dt,
@@ -104,6 +105,62 @@
 .assistant-settings-intro {
   display: grid;
   gap: 0.25rem;
+}
+
+.assistant-fast-mode {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.625rem;
+  max-inline-size: 36rem;
+  padding: 0.25rem 0.625rem;
+  border: 1px solid var(--assistant-settings-border);
+  border-radius: 0.5rem;
+  color: var(--assistant-settings-text);
+}
+
+.assistant-fast-mode-copy {
+  display: grid;
+  gap: 0.125rem;
+}
+
+.assistant-fast-mode input {
+  appearance: none;
+  position: relative;
+  inline-size: 48px;
+  block-size: 44px;
+}
+
+.assistant-fast-mode input::before,
+.assistant-fast-mode input::after {
+  content: '';
+  position: absolute;
+  border-radius: 999px;
+}
+
+.assistant-fast-mode input::before {
+  inset: 9px 0;
+  background: var(--assistant-settings-control);
+}
+
+.assistant-fast-mode input::after {
+  inset-block-start: 12px;
+  inset-inline-start: 3px;
+  inline-size: 20px;
+  block-size: 20px;
+  background: white;
+}
+
+.assistant-fast-mode input:checked::before {
+  background: var(--assistant-settings-accent);
+}
+
+.assistant-fast-mode input:checked::after {
+  inset-inline-start: 25px;
+}
+
+.assistant-fast-mode input:disabled {
+  opacity: 0.6;
 }
 
 .assistant-model-picker {

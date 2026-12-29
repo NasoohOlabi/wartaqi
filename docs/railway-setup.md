@@ -1,5 +1,7 @@
 # Railway setup and migration
 
+Before deploying Fast mode, apply [migration 046](../neon/046-assistant-fast-mode.sql) to the selected project's PostgreSQL database with `psql -X -1 -v ON_ERROR_STOP=1`. Existing settings default to off. Deploy the web and Telegram services with Wait for CI. Keep the column on rollback.
+
 Before deploying [WhatsApp](whatsapp-operations.md), apply migrations 042 through 045 in order after 041 on Wartaqi's private PostgreSQL connection in a single transaction with `psql -X -1 -v ON_ERROR_STOP=1`. Verify that the singleton bridge starts off and there are no grants or queued messages on a new install. Existing roster numbers do not establish consent. Keep the additive schema on image rollback. Version 19 selective transfers include additional phones. Use a protected full PostgreSQL backup to recover permission, suppression, activity and organization records.
 
 ## Serverless operation

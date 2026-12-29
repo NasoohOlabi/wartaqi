@@ -3975,3 +3975,7 @@ The Railway preflight matched the active production project, repository and publ
 Investigated the full workspace placeholders shown for one frame when returning from Messages to Students. The bilingual browser regression reproduced on both d859d8e1 and 2c84a627. On the latter, the notebook was loaded and its scope was unchanged while the remounted course preference went from pending to ready. The flash predates the Sanad Core migration.
 
 Resolve a validated local preference during mount when courses are available. Keep URL corrections in the effect and wait for the catalog on cold starts. Added a browser observer and updated the workspace navigation checks. All four focused Chromium cases passed in English and Arabic on desktop and emulated phone with no loader, extra teacher notebook read or horizontal overflow. Synthetic data only. Physical devices and production sessions were not exercised. Repository gates and deployment follow through the push and PR.
+
+## 2026-12-29 19:37 Asia/Damascus - Admin Fast mode
+
+Administrators requested Fast mode for assistant replies. Added an English and Arabic switch with a cost notice, a default-off setting in migration 046 and priority processing for site and Telegram turns. All 12 focused browser cases passed with synthetic accounts. Rehearsed the migration on disposable PostgreSQL. No paid inference or real Telegram messages were used.

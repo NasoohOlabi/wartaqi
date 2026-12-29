@@ -49,6 +49,7 @@ fn stored_selection(row: &Row) -> Option<OpenAiSelection> {
         model: row.get::<_, Option<String>>("model")?,
         effort: row.get::<_, Option<String>>("effort")?,
         mode: row.get::<_, Option<String>>("mode")?,
+        fast_mode: row.get("fast_mode"),
     };
     selection.valid().then_some(selection)
 }
@@ -56,7 +57,7 @@ fn stored_selection(row: &Row) -> Option<OpenAiSelection> {
 async fn load_selection(db: &Client) -> HttpResult<Option<OpenAiSelection>> {
     let row = db
         .query_one(
-            "SELECT model, effort, mode FROM public.assistant_model_settings WHERE singleton",
+            "SELECT model, effort, mode, fast_mode FROM public.assistant_model_settings WHERE singleton",
             &[],
         )
         .await
@@ -92,12 +93,13 @@ pub(super) async fn manage(
         let model = selection.as_ref().map(|value| &value.model);
         let effort = selection.as_ref().map(|value| &value.effort);
         let mode = selection.as_ref().map(|value| &value.mode);
+        let fast_mode = selection.as_ref().is_some_and(|value| value.fast_mode);
         let changed = tx
             .execute(
                 "UPDATE public.assistant_model_settings
-                 SET revision = revision + 1, model = $2, effort = $3, mode = $4
+                 SET revision = revision + 1, model = $2, effort = $3, mode = $4, fast_mode = $5
                  WHERE singleton AND revision = $1",
-                &[&revision, &model, &effort, &mode],
+                &[&revision, &model, &effort, &mode, &fast_mode],
             )
             .await
             .map_err(unavailable)?;
@@ -109,7 +111,7 @@ pub(super) async fn manage(
         .query_one(
             &format!(
                 r#"WITH day AS (SELECT {DAMASCUS_DATE} AS today)
-                   SELECT revision, model, effort, mode, to_char(today, 'YYYY-MM-DD') AS today,
+                   SELECT revision, model, effort, mode, fast_mode, to_char(today, 'YYYY-MM-DD') AS today,
                      (SELECT coalesce(jsonb_agg(jsonb_build_object(
                        'date', to_char(u.date, 'YYYY-MM-DD'), 'channel', u.channel, 'model', u.model,
                        'requests', u.requests, 'meteredRequests', u.metered_requests,
@@ -269,7 +271,13 @@ async fn handle_telegram(pool: &Pool, secret: Option<&str>, request: Request) ->
         TelegramInput::Read {} => {
             let db = pool.get().await.map_err(unavailable)?;
             let selection = load_selection(&db).await?;
-            Ok(json!({ "selection": selection }))
+            // Older workers reject extra fields inside selection but accept top-level fields.
+            Ok(json!({
+                "selection": selection.as_ref().map(|value| json!({
+                    "model": value.model, "effort": value.effort, "mode": value.mode,
+                })),
+                "fastMode": selection.is_some_and(|value| value.fast_mode),
+            }))
         }
         TelegramInput::Usage(usage) if usage.valid() => {
             record(pool, "telegram", &usage).await?;

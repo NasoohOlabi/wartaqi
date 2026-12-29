@@ -14,6 +14,8 @@ const MAX_RESPONSE_BYTES: usize = 4096;
 #[derive(Deserialize)]
 struct ReadReply {
     selection: Option<OpenAiSelection>,
+    #[serde(default, rename = "fastMode")]
+    fast_mode: bool,
 }
 
 fn request(auth: &Auth) -> Option<RequestBuilder> {
@@ -43,7 +45,9 @@ pub(super) async fn read(auth: &Auth) -> Option<OpenAiSelection> {
         }
         body.extend_from_slice(&chunk);
     }
-    let selection = serde_json::from_slice::<ReadReply>(&body).ok()?.selection?;
+    let reply: ReadReply = serde_json::from_slice(&body).ok()?;
+    let mut selection = reply.selection?;
+    selection.fast_mode = reply.fast_mode;
     selection.valid().then_some(selection)
 }
 
@@ -127,7 +131,11 @@ mod tests {
                 assert_eq!(body, json!({"action": "read"}));
                 match call {
                     0 => Json(selection("gpt-6-luna", "none")).into_response(),
-                    1 => Json(selection("gpt-6-luna", "low")).into_response(),
+                    1 => {
+                        let mut body = selection("gpt-6-luna", "low");
+                        body["fastMode"] = json!(true);
+                        Json(body).into_response()
+                    }
                     2 => Json(json!({"selection": null})).into_response(),
                     3 => Json(selection("gpt-6-luna", "invalid")).into_response(),
                     4 => {
@@ -143,11 +151,12 @@ mod tests {
         }))
         .await?;
 
-        for effort in ["none", "low"] {
+        for (effort, fast_mode) in [("none", false), ("low", true)] {
             let config = read(&auth).await.expect("valid settings");
             assert_eq!(config.model, "gpt-6-luna");
             assert_eq!(config.effort, effort);
             assert_eq!(config.mode, "standard");
+            assert_eq!(config.fast_mode, fast_mode);
         }
         for _ in 2..7 {
             assert!(read(&auth).await.is_none());
@@ -177,6 +186,7 @@ mod tests {
             model: "gpt-6-luna".into(),
             effort: "low".into(),
             mode: "standard".into(),
+            fast_mode: true,
         };
         let mut observed = Observation {
             provider: "openai".into(),

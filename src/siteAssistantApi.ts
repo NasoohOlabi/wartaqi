@@ -123,6 +123,7 @@ const qualitySummarySchema = qualityCounts.extend({
 
 const assistantSelectionSchema = z.object({
   model: z.string().min(1),
+  fastMode: z.boolean().default(false),
   effort: z.string().min(1),
   mode: z.string().min(1),
 })
