@@ -3997,3 +3997,7 @@ Core checks flagged both new localized account access scenarios. Classified them
 ## 2026-12-30 10:32 Asia/Damascus - PR 377 integration
 
 Merged the student follow-up changes from main. Preserved both work logs and reviewed the automatic navigation merge. The ongoing local browser run uses the pre-merge build. CI will exercise the combined changes.
+
+## 2026-12-30 10:47 Asia/Damascus - PR 377 admin response parity
+
+Production web image checks found an empty teacher directory in the Node compatibility response. Matched the Rust admin directory query including eligibility, administrator exclusion, phone fallback and ordering. Kept strict response comparison. All eight tests in the four affected CI suites passed against a local Rust debug binary and disposable PostgreSQL 17. The Linux image remains a CI check.
