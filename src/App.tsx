@@ -72,6 +72,13 @@ function workspaceTitle(query: ReturnType<typeof useQueryState>, ar: boolean) {
     settings: {
       accounts: ar ? 'الحسابات' : 'Accounts',
       students: ar ? 'الطلاب' : 'Students',
+      teachers: query.rosterTeacher
+        ? ar
+          ? 'تعديل المعلم'
+          : 'Edit teacher'
+        : ar
+          ? 'المعلمون'
+          : 'Teachers',
       hub: ar ? 'الإعدادات' : 'Settings',
       courses: ar ? 'الدورات' : 'Courses',
       'create-accounts': ar ? 'إنشاء حسابات' : 'Create accounts',

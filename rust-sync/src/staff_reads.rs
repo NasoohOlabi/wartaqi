@@ -379,6 +379,20 @@ pub(crate) async fn admin_board(tx: &Transaction<'_>) -> Result<Value, Error> {
     let mut accounts = tx.query("SELECT jsonb_build_object('authUserId',u.id::text,'profileName',u.name,'name',COALESCE(t.name,s.name,u.name,''),'verifiedPhone',a.verified_phone,'role',a.role,'active',COALESCE(a.active,false),'expiresAt',CASE WHEN a.expires_at IS NULL THEN NULL ELSE to_char(a.expires_at AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') END,'teacherId',a.teacher_id::text,'studentId',a.student_id::text) FROM neon_auth.\"user\" u LEFT JOIN app_accounts a ON a.auth_user_id=u.id::text LEFT JOIN teachers t ON t.id=a.teacher_id LEFT JOIN students s ON s.id=a.student_id ORDER BY u.id", &[]).await?.iter().map(object).collect::<Vec<_>>();
     let mut teachers = tx.query("SELECT jsonb_build_object('teacherId',t.id::text,'name',t.name,'active',COALESCE((t.active AND a.role='teacher' AND a.active AND (t.expires_at IS NULL OR t.expires_at>now()) AND (a.expires_at IS NULL OR a.expires_at>now())),false)) FROM teachers t LEFT JOIN app_accounts a ON a.teacher_id=t.id WHERE a.role='teacher' OR EXISTS (SELECT 1 FROM students s WHERE s.teacher_id=t.id) ORDER BY t.name,t.id", &[]).await?.iter().map(object).collect::<Vec<_>>();
     let mut students = tx.query(&format!("SELECT jsonb_build_object('studentId',id::text,'name',name,'firstName',COALESCE(first_name,name),'lastName',COALESCE(last_name,''),'group',group_name,'active',true,'teacherId',teacher_id::text,'whatsapp',whatsapp,'location',location,'birthYear',birth_year,'fatherName',father_name){CONTACT_PHONE_JSON} FROM students s ORDER BY name,id"), &[]).await?.iter().map(object).collect::<Vec<_>>();
+    let teacher_directory = tx
+        .query(
+            r#"SELECT jsonb_build_object('teacherId', t.id::text, 'name', t.name,
+                    'phone', COALESCE(t.roster_phone, a.verified_phone), 'authUserId', u.id::text,
+                    'active', t.active AND (t.expires_at IS NULL OR t.expires_at > now()))
+               FROM teachers t LEFT JOIN app_accounts a ON a.teacher_id = t.id
+               LEFT JOIN neon_auth."user" u ON u.id::text = a.auth_user_id
+               WHERE a.role IS DISTINCT FROM 'administrator' ORDER BY t.name, t.id"#,
+            &[],
+        )
+        .await?
+        .iter()
+        .map(object)
+        .collect::<Vec<_>>();
     let pending_teachers = tx
         .query(
             "SELECT jsonb_build_object('id',t.id::text,'name',t.name,'phone',t.roster_phone)
@@ -395,7 +409,7 @@ pub(crate) async fn admin_board(tx: &Transaction<'_>) -> Result<Value, Error> {
         .collect::<Vec<_>>();
     admin_shapes(&mut accounts, &mut teachers, &mut students)?;
     Ok(
-        json!({"accounts":accounts,"teachers":teachers,"students":students,"pendingTeachers":pending_teachers}),
+        json!({"accounts":accounts,"teachers":teachers,"teacherDirectory":teacher_directory,"students":students,"pendingTeachers":pending_teachers}),
     )
 }
 

@@ -140,6 +140,7 @@ function viewQueryValue(key: (typeof appViewQueryKeys)[number]) {
     case 'tables':
       return 'synthetic'
     case 'course':
+    case 'rosterTeacher':
     case 'messageCourse':
     case 'waStudent':
     case 'waCourse':
@@ -393,6 +394,7 @@ test('recognized view keys open the cached shell offline and private navigation 
     'q',
     'group',
     'student',
+    'rosterTeacher',
     'account',
     'course',
     'courseView',
@@ -429,6 +431,7 @@ test('recognized view keys open the cached shell offline and private navigation 
     '?page=home',
     '?page=app&registration=recorded',
     '?page=app&view=settings&settingsSection=hub&settingsSearch=groups',
+    `?page=app&view=settings&settingsSection=teachers&rosterTeacher=${courseId}`,
     `?page=app&view=courses&course=${courseId}&courseView=students&studentMode=groups`,
     `?page=app&view=messages&messageCourse=${viewQueryValue('messageCourse')}&messageGroup=${viewQueryValue('messageGroup')}`,
     `?page=app&view=messages&messagePeer=${viewQueryValue('messagePeer')}`,
@@ -451,10 +454,11 @@ test('recognized view keys open the cached shell offline and private navigation 
       const expected = new URL(link)
       expected.hash = ''
       if (search === joint) {
-        // Old links still open offline, then drop the retired student filter.
+        // The cached shell opens old links and clears parameters for other views.
         expected.searchParams.delete('all')
         expected.searchParams.delete('settingsSection')
         expected.searchParams.delete('settingsSearch')
+        expected.searchParams.delete('rosterTeacher')
       }
       await expect(page).toHaveURL(expected.href)
     }

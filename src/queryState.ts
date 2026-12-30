@@ -34,7 +34,7 @@ const registrationSchema = z.enum(['all', 'recorded', 'unmarked'])
 export type Registration = z.infer<typeof registrationSchema>
 const tabSchema = z.enum(['dashboard', 'attendance', 'roster', 'summary', 'charts'])
 const settingsSectionSchema = z
-  .enum(['accounts', 'students', 'hub', 'courses', 'create-accounts'])
+  .enum(['accounts', 'students', 'teachers', 'hub', 'courses', 'create-accounts'])
   .catch('accounts')
 export type Tab = z.infer<typeof tabSchema>
 export function isAttendanceTab(tab: Tab) {
@@ -96,6 +96,7 @@ export function useQueryState() {
     q: query.get('q') ?? '',
     group: query.get('group') ?? '',
     student: query.get('student') ?? '',
+    rosterTeacher: z.uuid().safeParse(query.get('rosterTeacher')).data ?? '',
     inviteMessage: z.uuid().safeParse(query.get('inviteMessage')).data ?? '',
     account: z.string().min(1).max(256).safeParse(query.get('account')).data ?? '',
     course: z.uuid().safeParse(query.get('course')).data ?? '',
@@ -253,7 +254,8 @@ function isSettingsHub(query: URLSearchParams) {
     query.get('view') === 'settings' &&
     query.get('settingsSection') === 'hub' &&
     !query.get('account') &&
-    !query.get('student')
+    !query.get('student') &&
+    !query.get('rosterTeacher')
   )
 }
 
@@ -272,6 +274,11 @@ function isSettingsChild(query: URLSearchParams) {
 function sanitizeSettingsNavigation(query: URLSearchParams) {
   if (!isSettingsHub(query)) query.delete('settingsSearch')
   const view = query.get('view')
+  if (
+    (view !== 'settings' && view !== 'administration') ||
+    query.get('settingsSection') !== 'teachers'
+  )
+    query.delete('rosterTeacher')
   if (
     view !== 'settings' &&
     view !== 'administration' &&
@@ -298,7 +305,14 @@ function workspaceParent(query: URLSearchParams) {
   const notebook = (tab: string) =>
     parent({ view: 'notebook', tab, student: '', courseView: '', before: '' })
   const directory = (settingsSection: string) =>
-    parent({ view: 'settings', settingsSection, account: '', student: '', inviteMessage: '' })
+    parent({
+      view: 'settings',
+      settingsSection,
+      account: '',
+      student: '',
+      rosterTeacher: '',
+      inviteMessage: '',
+    })
 
   switch (view) {
     case 'notebook':
@@ -310,6 +324,7 @@ function workspaceParent(query: URLSearchParams) {
       if (query.has('account') && courseView === 'grades' && query.has('course'))
         return parent({ view: 'courses', account: '' })
       if (query.has('account')) return directory('accounts')
+      if (query.has('rosterTeacher')) return directory('teachers')
       if (query.has('student')) return directory('students')
       return isSettingsHub(query) ? dashboard() : settings()
     case 'courses':
@@ -361,6 +376,7 @@ const settingsDestinations = {
   'create-accounts': { view: 'settings', settingsSection: 'create-accounts' },
   'create-course': { view: 'courses', settingsSection: 'hub', courseView: 'create' },
   students: { view: 'settings', settingsSection: 'students' },
+  teachers: { view: 'settings', settingsSection: 'teachers' },
   accounts: { view: 'settings' },
   courses: { view: 'courses', settingsSection: 'courses' },
   history: { view: 'history' },

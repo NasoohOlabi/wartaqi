@@ -3,6 +3,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test'
 import { randomBytes } from 'node:crypto'
 import { mkdir } from 'node:fs/promises'
 import { compactHeader } from './headerLayout'
+import { expectIconOnlyAction } from './recordActions'
 
 test.use({ trace: 'off' })
 let auth = ''
@@ -23,14 +24,14 @@ test.beforeEach(({ baseURL }) => {
 async function expectSettingsLayout(navigation: Locator) {
   // The four WhatsApp links appear after online write access is confirmed.
   const links = navigation.getByRole('link')
-  await expect(links).toHaveCount(9)
+  await expect(links).toHaveCount(10)
   const boxes = await links.evaluateAll((links) =>
     links.map((link) => {
       const { left, right, top, bottom, width, height } = link.getBoundingClientRect()
       return { left, right, top, bottom, width, height, viewport: innerWidth }
     }),
   )
-  expect(boxes).toHaveLength(9)
+  expect(boxes).toHaveLength(10)
   for (const [index, box] of boxes.entries()) {
     expect(box.width).toBeGreaterThanOrEqual(44)
     expect(box.height).toBeGreaterThanOrEqual(44)
@@ -506,6 +507,7 @@ for (const ar of [false, true]) {
 
 test('administrator assigns roles and creates an assigned student', async ({ page }, testInfo) => {
   await mockAuth(page, adminId)
+  const unlinkedTeacherAccountId = '10000000-0000-4000-8000-000000000004'
   const posts: { path: string; body: unknown }[] = []
   let notebookReads = 0
   const board = {
@@ -521,13 +523,13 @@ test('administrator assigns roles and creates an assigned student', async ({ pag
         studentId: null,
       },
       {
-        authUserId: teacherId,
+        authUserId: unlinkedTeacherAccountId,
         email: 'teacher@example.test',
         name: 'Synthetic Teacher',
         role: 'teacher',
         active: true,
         expiresAt: null,
-        teacherId,
+        teacherId: null,
         studentId: null,
       },
       {
@@ -728,7 +730,7 @@ test('administrator assigns roles and creates an assigned student', async ({ pag
   await page.goBack()
   await navigation.getByRole('button', { name: 'Students' }).click()
   await expect(page.getByRole('heading', { name: 'Your students', exact: true })).toBeVisible()
-  await page.goto(`${origin}/?page=app&view=settings&account=${teacherId}`)
+  await page.goto(`${origin}/?page=app&view=settings&account=${unlinkedTeacherAccountId}`)
   await expect(page.getByLabel('Sign-in phone number')).toHaveValue('')
   await expect(page.getByLabel('Role')).toBeVisible()
   await page.reload()
@@ -747,7 +749,14 @@ test('administrator assigns roles and creates an assigned student', async ({ pag
   await expect(accountsHeading).toBeVisible()
   await backToSettings(page).click()
   const directory = settingsDirectory(page)
-  for (const name of ['Accounts', 'Students', 'Courses', 'History & corrections', 'Telegram']) {
+  for (const name of [
+    'Accounts',
+    'Students',
+    'Teachers',
+    'Courses',
+    'History & corrections',
+    'Telegram',
+  ]) {
     await expect(directory.getByRole('link', { name, exact: true })).toBeVisible()
   }
   await expectSettingsLayout(directory)
@@ -861,8 +870,11 @@ test('administrator assigns roles and creates an assigned student', async ({ pag
     await page.locator('summary').filter({ hasText: 'Synthetic Teacher' }).click()
   } else {
     await page.setViewportSize({ width: 1440, height: 900 })
-    await page.getByRole('link', { name: 'Edit account: Synthetic Teacher' }).click()
-    await expect(page).toHaveURL(new RegExp(`account=${teacherId}`))
+    const label = 'Edit account: Synthetic Teacher'
+    const edit = page.getByRole('link', { name: label })
+    await expectIconOnlyAction(edit, label, 'pencil')
+    await edit.click()
+    await expect(page).toHaveURL(new RegExp(`account=${unlinkedTeacherAccountId}`))
   }
   const teacherEditor =
     testInfo.project.name === 'mobile'
@@ -875,7 +887,9 @@ test('administrator assigns roles and creates an assigned student', async ({ pag
   let verification: unknown
   await page.route('**/api/admin/accounts/verify-phone', async (route) => {
     verification = route.request().postDataJSON()
-    const savedTeacher = board.accounts.find((account) => account.authUserId === teacherId)
+    const savedTeacher = board.accounts.find(
+      (account) => account.authUserId === unlinkedTeacherAccountId,
+    )
     Object.assign(savedTeacher ?? {}, { verifiedPhone })
     return route.fulfill({ json: board })
   })
@@ -889,7 +903,7 @@ test('administrator assigns roles and creates an assigned student', async ({ pag
   await verifyPhone.click()
   await expect(phoneInput).toHaveValue(verifiedPhone)
   expect(verification).toEqual({
-    authUserId: teacherId,
+    authUserId: unlinkedTeacherAccountId,
     phone: verifiedPhone,
     phoneConfirmed: true,
   })
@@ -984,7 +998,10 @@ test('administrator assigns roles and creates an assigned student', async ({ pag
     await expect(dialog).toHaveCount(0)
     await expect(reset).toBeFocused()
   }
-  expect(resetRequests).toEqual([{ authUserId: teacherId }, { authUserId: teacherId }])
+  expect(resetRequests).toEqual([
+    { authUserId: unlinkedTeacherAccountId },
+    { authUserId: unlinkedTeacherAccountId },
+  ])
   await clickAccountAction(page, 'English')
   await clickAccountAction(page, 'Light')
   await expect(teacherEditor.getByLabel('Access')).toHaveCount(0)
@@ -997,7 +1014,7 @@ test('administrator assigns roles and creates an assigned student', async ({ pag
     path: '/api/admin/accounts/grant',
     body: {
       role: 'teacher',
-      authUserId: teacherId,
+      authUserId: unlinkedTeacherAccountId,
       name: 'Updated Synthetic Teacher',
       expiresAt: await page.evaluate((value) => new Date(value).toISOString(), expires),
     },

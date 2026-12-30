@@ -10,9 +10,11 @@ In **Profile settings**, choose a photo, take one with the camera or edit the cu
 
 Saving a Student or active Teacher with a usable, unshared phone number provisions an account linked to that roster record. A missing, unusable or shared number leaves the record in the roster without a working sign-in. Existing eligible students are provisioned during migration. The existing sign-in number stays in place if it differs from the roster contact until an administrator edits the phone.
 
-Start under **Settings → Create accounts** or use the standard student registration and edit pages. A teacher without a usable number appears under **Teachers without accounts** so an administrator can save the number later.
+For an existing person, open **Settings → Students** or **Settings → Teachers**, edit the person and expand **Account access**. If there is no linked account, confirm the phone number with the account holder before creating one here. Creating the account also saves this number as the student's primary WhatsApp number or the teacher's roster phone. Use **Settings → Create accounts** for new people.
 
-Under **Accounts → Manage**, choose **Create sign-in link** and copy it to send privately. It signs in once and expires after seven days if unused. Generating a new link replaces the previous link. A password is optional on the signed-in device.
+Administrators can still find pending approvals, administrators, unlinked accounts and disabled or expired access under **Accounts**. Opening a linked account takes you to the person's editor with **Account access** expanded.
+
+Under **Account access**, choose **Create sign-in link** and copy it to send privately. It signs in once and expires after seven days if unused. Generating a new link replaces the previous link. A password is optional on the signed-in device.
 
 For a teacher, you can [choose a default course](teacher-course-invitations.md) before copying the link. It opens an available course in the recipient's browser without changing their permissions or assignments.
 

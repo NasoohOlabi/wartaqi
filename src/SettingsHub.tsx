@@ -10,6 +10,7 @@ import {
   Search,
   Send,
   ShieldCheck,
+  UserRound,
   UserPlus,
   Users,
   UsersRound,
@@ -162,6 +163,13 @@ export function SettingsHub({
           label: t('Students'),
           description: ar ? 'سجل الطلاب وملفاتهم' : 'Student register and profiles',
           aliases: ar ? ['قائمة الطلاب'] : ['roster'],
+        },
+        {
+          destination: 'teachers',
+          Icon: UserRound,
+          label: ar ? 'المعلمون' : 'Teachers',
+          description: ar ? 'سجل المعلمين وملفاتهم' : 'Teacher register and profiles',
+          aliases: ar ? ['قائمة المعلمين'] : ['staff roster'],
         },
         {
           destination: 'accounts',

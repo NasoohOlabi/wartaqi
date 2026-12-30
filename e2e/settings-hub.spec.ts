@@ -58,7 +58,7 @@ for (const language of ['en', 'ar'] as const) {
     await expect(search).toHaveValue('')
     await expect(course).toHaveValue(eveningId)
     await expect(course.locator('option').last()).toContainText(t('closed', 'مغلقة'))
-    await expect(main.getByRole('link')).toHaveCount(16)
+    await expect(main.getByRole('link')).toHaveCount(17)
     await expect(link(t('Compare membership', 'مقارنة العضوية'))).toHaveAttribute(
       'href',
       new RegExp(`course=${eveningId}`),
@@ -159,6 +159,13 @@ for (const language of ['en', 'ar'] as const) {
       await activate(back)
       await expect(course).toHaveValue(eveningId)
     }
+    const teachers = t('Teachers', 'المعلمون')
+    await activate(link(teachers))
+    await expect(page).toHaveURL(/settingsSection=teachers/)
+    await expect(main.getByRole('heading', { name: teachers, exact: true })).toBeVisible()
+    await expect(settings).toHaveAttribute('aria-current', 'page')
+    await activate(back)
+    await expect(course).toHaveValue(eveningId)
     expect(await page.evaluate((id) => localStorage.getItem('halaqa-course:' + id), adminId)).toBe(
       JSON.stringify(courseId),
     )
@@ -190,6 +197,7 @@ test('Settings keeps the directory and creation links usable with no courses', a
   await expect(main.getByText('No saved courses')).toBeVisible()
   await expect(main.getByRole('link', { name: 'Manage groups' })).toHaveCount(0)
   await expect(main.getByRole('link', { name: 'Accounts', exact: true })).toBeVisible()
+  await expect(main.getByRole('link', { name: 'Teachers', exact: true })).toBeVisible()
   await main.getByRole('link', { name: 'Create course' }).click()
   await expect(main.getByLabel('Course name')).toHaveValue('')
   await page.goBack()

@@ -1,9 +1,10 @@
 import { ChevronDown, Pencil } from 'lucide-react'
-import { useEffect, useId, useState, type ReactNode } from 'react'
+import { useId, useState, type ReactNode } from 'react'
 import type { z } from 'zod'
 import type { neonAdminBoardSchema } from '../shared/neon'
+import { accountStatus, accountStatusLabels } from './accountStatus'
 import { TableHeader, TableToolbar } from './DataTable'
-import { accountsTableId, queryHref, setQuery, useAccountGrouping } from './queryState'
+import { accountsTableId, openChildView, queryHref, useAccountGrouping } from './queryState'
 import { matchesRosterStudent } from './studentSearch'
 import { useDataTable, type TableColumn } from './useDataTable'
 import { useLanguage } from './useLanguage'
@@ -26,6 +27,52 @@ function Expiry({ row, formatter }: { row: AccountRow; formatter: Intl.DateTimeF
   )
 }
 
+function AccountEditLink({ row, ar }: { row: AccountRow; ar: boolean }) {
+  const label = ar ? `تعديل حساب: ${row.name}` : `Edit account: ${row.name}`
+  const destination = { account: row.account.authUserId }
+  return (
+    <a
+      className="icon-button"
+      href={queryHref(destination)}
+      aria-label={label}
+      title={label}
+      onClick={(event) => {
+        if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
+          return
+        event.preventDefault()
+        openChildView(destination)
+      }}
+    >
+      <Pencil size={18} aria-hidden="true" />
+    </a>
+  )
+}
+
+function AccountSummary({
+  row,
+  expiryFormatter,
+}: {
+  row: AccountRow
+  expiryFormatter: Intl.DateTimeFormat
+}) {
+  return (
+    <span className="account-disclosure-summary">
+      <strong className="account-summary-name">
+        <bdi>{row.name}</bdi>
+      </strong>
+      <span className="account-summary-metadata">
+        <span className="account-summary-role-status">
+          {row.role} <span aria-hidden="true">·</span> {row.status}
+        </span>
+        {row.phone && <bdi dir="ltr">{row.phone}</bdi>}
+        {row.expiry !== null && row.account.expiresAt && (
+          <time dateTime={row.account.expiresAt}>{expiryFormatter.format(row.expiry)}</time>
+        )}
+      </span>
+    </span>
+  )
+}
+
 function AccountDisclosure({
   row,
   expiryFormatter,
@@ -44,20 +91,7 @@ function AccountDisclosure({
       }}
     >
       <summary>
-        <span className="account-disclosure-summary">
-          <strong className="account-summary-name">
-            <bdi>{row.name}</bdi>
-          </strong>
-          <span className="account-summary-metadata">
-            <span className="account-summary-role-status">
-              {row.role} <span aria-hidden="true">·</span> {row.status}
-            </span>
-            {row.phone && <bdi dir="ltr">{row.phone}</bdi>}
-            {row.expiry !== null && row.account.expiresAt && (
-              <time dateTime={row.account.expiresAt}>{expiryFormatter.format(row.expiry)}</time>
-            )}
-          </span>
-        </span>
+        <AccountSummary row={row} expiryFormatter={expiryFormatter} />
         <ChevronDown className="account-chevron" size={18} aria-hidden="true" />
       </summary>
       {editorOpened && renderEditor(row.account)}
@@ -68,18 +102,22 @@ function AccountDisclosure({
 export function AccountsDirectory({
   accounts,
   userId,
+  now,
   search,
   setSearch,
   parent,
   actions,
+  hasPerson,
   renderEditor,
 }: {
   accounts: Account[]
   userId: string
+  now: number
   search: string
   setSearch: (value: string) => void
   parent: ReactNode
   actions: ReactNode
+  hasPerson: (account: Account) => boolean
   renderEditor: (account: Account) => ReactNode
 }) {
   const { language } = useLanguage()
@@ -96,40 +134,30 @@ export function AccountsDirectory({
     student: ar ? 'طالب' : 'Student',
     pending: ar ? 'بانتظار الموافقة' : 'Pending approval',
   }
-  const statuses = {
-    active: ar ? 'نشط' : 'Active',
-    inactive: ar ? 'غير نشط' : 'Inactive',
-    expired: ar ? 'منتهي الصلاحية' : 'Expired',
-  }
+  const statuses = accountStatusLabels(ar)
   const headingId = useId()
   const { groupBy, setGroupBy } = useAccountGrouping()
-  const [now, setNow] = useState(Date.now)
-  useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), 60_000)
-    return () => window.clearInterval(timer)
-  }, [])
   const expiryFormatter = new Intl.DateTimeFormat(language, {
     dateStyle: 'medium',
     timeStyle: 'short',
   })
-  const rows = accounts.flatMap((account): AccountRow[] => {
-    if (account.authUserId === userId) return []
+  const exceptions = accounts.filter(
+    (account) =>
+      account.authUserId !== userId &&
+      (!hasPerson(account) || accountStatus(account, now) !== 'active'),
+  )
+  const rows = exceptions.flatMap((account): AccountRow[] => {
     const name =
       account.name.trim() || account.profileName?.trim() || (ar ? 'بدون اسم' : 'Unnamed account')
     const phone = account.verifiedPhone ?? ''
     if (!matchesRosterStudent({ name, whatsapp: phone }, search)) return []
     const expiry = account.expiresAt ? Date.parse(account.expiresAt) : null
-    const status = !account.active
-      ? 'inactive'
-      : expiry !== null && expiry <= now
-        ? 'expired'
-        : 'active'
     return [
       {
         account,
         name,
         role: roles[account.role ?? 'pending'],
-        status: statuses[status],
+        status: statuses[accountStatus(account, now)],
         phone,
         expiry,
       },
@@ -210,47 +238,24 @@ export function AccountsDirectory({
                     </th>
                   </tr>
                 )}
-                {groupRows.map((row) => {
-                  const editLabel = ar ? `تعديل حساب: ${row.name}` : `Edit account: ${row.name}`
-                  const query = { account: row.account.authUserId }
-                  return (
-                    <tr key={row.account.authUserId}>
-                      <th scope="row">
-                        <bdi>{row.name}</bdi>
-                      </th>
-                      <td>{row.role}</td>
-                      <td>{row.status}</td>
-                      <td>
-                        <bdi dir="ltr">{row.phone || '—'}</bdi>
-                      </td>
-                      <td>
-                        <Expiry row={row} formatter={expiryFormatter} />
-                      </td>
-                      <td className="account-row-action">
-                        <a
-                          className="icon-button"
-                          href={queryHref(query)}
-                          aria-label={editLabel}
-                          title={editLabel}
-                          onClick={(event) => {
-                            if (
-                              event.button !== 0 ||
-                              event.metaKey ||
-                              event.ctrlKey ||
-                              event.shiftKey ||
-                              event.altKey
-                            )
-                              return
-                            event.preventDefault()
-                            setQuery(query, true)
-                          }}
-                        >
-                          <Pencil size={18} aria-hidden="true" />
-                        </a>
-                      </td>
-                    </tr>
-                  )
-                })}
+                {groupRows.map((row) => (
+                  <tr key={row.account.authUserId}>
+                    <th scope="row">
+                      <bdi>{row.name}</bdi>
+                    </th>
+                    <td>{row.role}</td>
+                    <td>{row.status}</td>
+                    <td>
+                      <bdi dir="ltr">{row.phone || '—'}</bdi>
+                    </td>
+                    <td>
+                      <Expiry row={row} formatter={expiryFormatter} />
+                    </td>
+                    <td className="account-row-action">
+                      <AccountEditLink row={row} ar={ar} />
+                    </td>
+                  </tr>
+                ))}
               </tbody>
             ))}
           </table>
@@ -258,19 +263,26 @@ export function AccountsDirectory({
             {groups.map(({ key, label, rows: groupRows }) => (
               <div key={key}>
                 {label && <h3 className="accounts-group-heading">{label}</h3>}
-                {groupRows.map((row) => (
-                  <AccountDisclosure
-                    key={row.account.authUserId}
-                    row={row}
-                    expiryFormatter={expiryFormatter}
-                    renderEditor={renderEditor}
-                  />
-                ))}
+                {groupRows.map((row) =>
+                  hasPerson(row.account) ? (
+                    <div className="role-account account-linked-row" key={row.account.authUserId}>
+                      <AccountSummary row={row} expiryFormatter={expiryFormatter} />
+                      <AccountEditLink row={row} ar={ar} />
+                    </div>
+                  ) : (
+                    <AccountDisclosure
+                      key={row.account.authUserId}
+                      row={row}
+                      expiryFormatter={expiryFormatter}
+                      renderEditor={renderEditor}
+                    />
+                  ),
+                )}
               </div>
             ))}
           </div>
         </>
-      ) : accounts.some((account) => account.authUserId !== userId) ? (
+      ) : exceptions.length > 0 ? (
         <div className="flex flex-wrap items-center gap-x-3">
           <p>{ar ? 'لا توجد حسابات مطابقة.' : 'No matching accounts.'}</p>
           <button

@@ -1,5 +1,6 @@
 import { clickAccountAction } from './profileActions'
 import { expectMobileBack } from './headerLayout'
+import { expectIconOnlyAction } from './recordActions'
 import { expect, test, type Page } from '@playwright/test'
 test.use({ trace: 'off' })
 const adminId = '10000000-0000-4000-8000-000000000001'
@@ -95,9 +96,7 @@ test('administrator creates one invitation and can safely retry it', async ({
     const label = ar ? 'إنشاء حسابات' : 'Create accounts'
     const trigger = page.getByRole('button', { name: label, exact: true })
     const heading = page.getByRole('heading', { name: ar ? 'الحسابات' : 'Accounts', exact: true })
-    await expect(trigger).toHaveAttribute('title', label)
-    await expect(trigger).toHaveText('')
-    await expect(trigger.locator('svg')).toBeVisible()
+    await expectIconOnlyAction(trigger, label, 'plus')
     const button = await trigger.boundingBox()
     const title = await heading.boundingBox()
     if (!button || !title) throw new Error('Accounts heading or create button is hidden')
@@ -216,7 +215,6 @@ test('administrator creates one invitation and can safely retry it', async ({
 
 test('administrator registers a teacher without a phone and adds the phone later', async ({
   page,
-  isMobile,
 }) => {
   await mockAuth(page, adminId)
   const teacherName = 'Synthetic Teacher'
@@ -251,6 +249,17 @@ test('administrator registers a teacher without a phone and adds the phone later
     teachers: teacherId ? [{ teacherId, name: teacherName, active: true }] : [],
     pendingTeachers:
       teacherId && !hasPhone ? [{ id: teacherId, name: teacherName, phone: null }] : [],
+    teacherDirectory: teacherId
+      ? [
+          {
+            teacherId,
+            name: teacherName,
+            phone: hasPhone ? phone : null,
+            authUserId: hasPhone ? userId : null,
+            active: true,
+          },
+        ]
+      : [],
   })
   await page.route('**/api/me', (route) => route.fulfill({ json: { account } }))
   await page.route('**/api/notebook**', (route) =>
@@ -265,8 +274,13 @@ test('administrator registers a teacher without a phone and adds the phone later
     teacherId = body.teacherId
     return route.fulfill({ json: board() })
   })
-  await page.route('**/api/admin/teachers/phone', (route) => {
-    expect(route.request().postDataJSON()).toEqual({ teacherId, phone, phoneConfirmed: true })
+  await page.route('**/api/admin/accounts/create-linked', (route) => {
+    expect(route.request().postDataJSON()).toEqual({
+      role: 'teacher',
+      teacherId,
+      phone,
+      phoneConfirmed: true,
+    })
     hasPhone = true
     return route.fulfill({ json: board() })
   })
@@ -276,17 +290,23 @@ test('administrator registers a teacher without a phone and adds the phone later
   await page.getByLabel('Last name').fill('Teacher')
   await page.getByRole('button', { name: 'Add teacher', exact: true }).click()
   await expect(page.getByText('Teacher added.', { exact: true })).toBeVisible()
-  const back = page.getByRole('button', { name: 'Back to accounts', exact: true })
-  await back.filter({ visible: true }).click()
-  const pending = page.getByRole('heading', { name: 'Teachers without accounts' })
-  await expect(pending).toBeVisible()
-  await page.getByText(teacherName, { exact: true }).click()
-  await page.getByLabel('Sign-in phone number').fill('0911223344')
-  await page.getByRole('button', { name: 'Confirm phone', exact: true }).click()
-  await expect(pending).toHaveCount(0)
-  if (isMobile) await page.locator('summary').filter({ hasText: teacherName }).click()
-  else await page.getByRole('link', { name: `Edit account: ${teacherName}` }).click()
-  await expect(page.getByRole('button', { name: 'Create sign-in link' })).toBeEnabled()
+  await page.goto('/?page=app&view=settings&settingsSection=teachers')
+  const editLabel = `Edit teacher: ${teacherName}`
+  const edit = page.getByRole('button', { name: editLabel, exact: true })
+  await expectIconOnlyAction(edit, editLabel, 'pencil')
+  await edit.click()
+  const access = page
+    .locator('details')
+    .filter({ has: page.locator('summary', { hasText: 'Account access' }) })
+  await access.locator('summary').click()
+  await access.getByLabel('Sign-in phone number').fill('0911223344')
+  const create = access.getByRole('button', { name: 'Create linked account', exact: true })
+  await expect(create).toBeDisabled()
+  await access
+    .getByRole('checkbox', { name: 'I confirmed this phone number with the account holder.' })
+    .check()
+  await create.click()
+  await expect(access.getByRole('button', { name: 'Create sign-in link' })).toBeEnabled()
 })
 
 test('administrator copies a one-time sign-in link and the recipient can set a password later', async ({

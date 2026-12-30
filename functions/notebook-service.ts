@@ -365,6 +365,13 @@ async function adminBoard(db: PoolClient) {
     for (const field of studentContactPhoneFields) delete row[field]
     return { ...row, ...populatedContactPhones(fields) }
   })
+  const teacherDirectory = (
+    await db.query(`SELECT t.id AS "teacherId", t.name, COALESCE(t.roster_phone, a.verified_phone) AS phone,
+      u.id::text AS "authUserId", t.active AND (t.expires_at IS NULL OR t.expires_at > now()) AS active
+      FROM teachers t LEFT JOIN app_accounts a ON a.teacher_id = t.id
+      LEFT JOIN neon_auth."user" u ON u.id::text = a.auth_user_id
+      WHERE a.role IS DISTINCT FROM 'administrator' ORDER BY t.name, t.id`)
+  ).rows
   const pendingTeachers = (
     await db.query(`SELECT t.id, t.name, t.roster_phone AS phone FROM teachers t
       LEFT JOIN app_accounts a ON a.teacher_id = t.id
@@ -373,7 +380,13 @@ async function adminBoard(db: PoolClient) {
           AND (a.expires_at IS NULL OR a.expires_at > now()) AND a.verified_phone IS NULL))
       ORDER BY t.name, t.id`)
   ).rows
-  return neonAdminBoardSchema.parse({ accounts, teachers, students, pendingTeachers })
+  return neonAdminBoardSchema.parse({
+    accounts,
+    teachers,
+    teacherDirectory,
+    students,
+    pendingTeachers,
+  })
 }
 
 function generateTemporaryPassword() {
