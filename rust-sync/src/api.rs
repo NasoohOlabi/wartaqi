@@ -39,8 +39,6 @@ const WRITE_PATHS: &[&str] = &[
     "/api/admin/whatsapp",
     "/api/admin/whatsapp/contact",
     "/api/admin/google-contact",
-    "/api/admin/teachers/create",
-    "/api/admin/teachers/phone",
     "/api/admin/enrollments",
     "/api/admin/enrollments/decision",
     "/api/admin/enrollments/handbook",
@@ -117,7 +115,11 @@ impl Api {
                 any(telegram_assistant_settings),
             )
             .route("/api/auth/get-session", get(current_session));
-        for path in WRITE_PATHS.iter().chain(admin_accounts::PATHS) {
+        for path in WRITE_PATHS
+            .iter()
+            .chain(admin_accounts::PATHS)
+            .chain(roster_accounts::TEACHER_PATHS)
+        {
             router = router.route(path, any(handle));
         }
         router
@@ -257,7 +259,10 @@ async fn handle(State(state): State<Api>, request: Request) -> Response {
             "/api/notebook" => Route::Notebook,
             "/api/student/attendance" => Route::StudentAttendance,
             "/api/admin" => Route::Admin,
-            path if WRITE_PATHS.contains(&path) || admin_accounts::PATHS.contains(&path) => {
+            path if WRITE_PATHS.contains(&path)
+                || admin_accounts::PATHS.contains(&path)
+                || roster_accounts::TEACHER_PATHS.contains(&path) =>
+            {
                 Route::Write
             }
             _ => return error(StatusCode::NOT_FOUND, "Not found"),
@@ -566,12 +571,8 @@ async fn authorized(
     };
     let roster_write = matches!(
         path,
-        "/api/admin/students"
-            | "/api/admin/students/enroll"
-            | "/api/admin/whatsapp/contact"
-            | "/api/admin/teachers/create"
-            | "/api/admin/teachers/phone"
-    );
+        "/api/admin/students" | "/api/admin/students/enroll" | "/api/admin/whatsapp/contact"
+    ) || roster_accounts::TEACHER_PATHS.contains(&path);
     if admin_accounts::PATHS.contains(&path) {
         admin_accounts::lock_auth(&tx, path).await?;
     } else if roster_write {
@@ -629,7 +630,14 @@ async fn authorized(
     let validator = if conditional_read && allowed {
         // The database-wide snapshot covers classmates' marks and enrollment changes.
         // Admin's teacher-active projection also changes when a grant expires without a write.
-        let row = tx.query_one("SELECT md5('wartaq-private-read-v4:' || $1 || ':' || $2 || ':' || pg_postmaster_start_time()::text || ':' || pg_current_snapshot()::text || ':' || CASE WHEN $3 = '/api/admin' THEN COALESCE((SELECT string_agg(t.id::text || ':' || COALESCE((t.active AND a.role='teacher' AND a.active AND (t.expires_at IS NULL OR t.expires_at>now()) AND (a.expires_at IS NULL OR a.expires_at>now())),false)::text, ',' ORDER BY t.id) FROM teachers t LEFT JOIN app_accounts a ON a.teacher_id=t.id), '') ELSE '' END)", &[&subject, &target, &path]).await?;
+        let row = tx.query_one(
+            "SELECT md5('wartaq-private-read-v5:' || $1 || ':' || $2 || ':' || pg_postmaster_start_time()::text || ':' || pg_current_snapshot()::text || ':' ||
+             CASE WHEN $3 = '/api/admin' THEN COALESCE((SELECT string_agg(
+               t.id::text || ':' || (t.active AND (t.expires_at IS NULL OR t.expires_at > now()))::text
+               || ':' || COALESCE(a.role = 'teacher' AND a.active AND (a.expires_at IS NULL OR a.expires_at > now()), false)::text,
+               ',' ORDER BY t.id) FROM teachers t LEFT JOIN app_accounts a ON a.teacher_id = t.id), '') ELSE '' END)",
+            &[&subject, &target, &path],
+        ).await?;
         let tag = format!("W/\"{}\"", row.get::<_, String>(0));
         if headers
             .get(header::IF_NONE_MATCH)
@@ -754,10 +762,7 @@ async fn authorized(
                 .await?
             } else if matches!(path, "/api/admin/students" | "/api/admin/students/enroll") {
                 roster_admin::apply(&tx, path, input).await?
-            } else if matches!(
-                path,
-                "/api/admin/teachers/create" | "/api/admin/teachers/phone"
-            ) {
+            } else if roster_accounts::TEACHER_PATHS.contains(&path) {
                 roster_accounts::apply_teacher(&tx, path, input).await?
             } else if path == "/api/admin/enrollments/grades" {
                 if let Some(response) = grade_sync::apply(&tx, &subject, &grant, &input).await? {

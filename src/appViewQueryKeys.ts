@@ -11,6 +11,7 @@ export const appViewQueryKeys = [
   'q',
   'group',
   'student',
+  'rosterTeacher',
   'account',
   'course',
   'courseView',

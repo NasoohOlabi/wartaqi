@@ -40,6 +40,18 @@ export const teacherPhoneInputSchema = z.strictObject({
   phone: phoneSchema,
   phoneConfirmed: z.literal(true),
 })
+const teacherProfile = z.strictObject({ id: z.uuid(), name: teacherName })
+export const teacherSaveInputSchema = z.union([
+  teacherProfile,
+  teacherProfile.extend({ phone: z.null() }),
+  teacherProfile.extend({ phone: phoneSchema, phoneConfirmed: z.literal(true) }),
+])
+
+const linkedAccountPhone = { phone: phoneSchema, phoneConfirmed: z.literal(true) }
+export const createLinkedAccountInputSchema = z.discriminatedUnion('role', [
+  z.strictObject({ role: z.literal('student'), studentId: z.uuid(), ...linkedAccountPhone }),
+  z.strictObject({ role: z.literal('teacher'), teacherId: z.uuid(), ...linkedAccountPhone }),
+])
 
 const name = z.string().trim().min(1).max(49)
 const role = z.enum(['administrator', 'teacher', 'student'])

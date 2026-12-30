@@ -24,6 +24,7 @@ const DISABLE: &str = "/api/admin/accounts/disable";
 const RESET: &str = "/api/admin/accounts/reset-password";
 const GENERATED_RESET: &str = "/api/admin/accounts/reset-password-generated";
 const CREATE_SIGN_IN_LINK: &str = "/api/admin/accounts/create-sign-in-link";
+const CREATE_LINKED: &str = "/api/admin/accounts/create-linked";
 
 pub(crate) const PATHS: &[&str] = &[
     INVITE,
@@ -34,6 +35,7 @@ pub(crate) const PATHS: &[&str] = &[
     RESET,
     GENERATED_RESET,
     CREATE_SIGN_IN_LINK,
+    CREATE_LINKED,
 ];
 
 #[derive(Clone, Copy)]
@@ -223,7 +225,14 @@ async fn hash(password: &str) -> Result<String, Error> {
 pub(crate) async fn lock_auth(tx: &Transaction<'_>, path: &str) -> Result<(), Error> {
     if matches!(
         path,
-        INVITE | VERIFY_PHONE | RESET | GENERATED_RESET | CREATE_SIGN_IN_LINK | GRANT | DISABLE
+        INVITE
+            | VERIFY_PHONE
+            | RESET
+            | GENERATED_RESET
+            | CREATE_SIGN_IN_LINK
+            | CREATE_LINKED
+            | GRANT
+            | DISABLE
     ) {
         tx.query_one(
             "SELECT pg_advisory_xact_lock(hashtextextended('auth-mutations', 0))",
@@ -243,7 +252,11 @@ async fn lock_id(tx: &Transaction<'_>, id: &str) -> Result<(), Error> {
     Ok(())
 }
 
-async fn revoke_access(tx: &Transaction<'_>, subject: &str, sessions: bool) -> Result<(), Error> {
+pub(crate) async fn revoke_access(
+    tx: &Transaction<'_>,
+    subject: &str,
+    sessions: bool,
+) -> Result<(), Error> {
     if sessions {
         tx.execute(
             r#"DELETE FROM neon_auth.session WHERE "userId"::text = $1"#,
@@ -483,7 +496,7 @@ async fn verify_phone(
             true
         }
         (_, Some(teacher_id)) => {
-            crate::roster_accounts::set_teacher_phone(tx, teacher_id, &phone).await?;
+            crate::roster_accounts::set_teacher_phone(tx, teacher_id, Some(&phone)).await?;
             true
         }
         (None, None) => false,
@@ -678,6 +691,12 @@ pub(crate) async fn apply(
             return reveal(tx, subject, input(body)?, secret).await;
         }
         VERIFY_PHONE => verify_phone(tx, subject, input(body)?).await?,
+        CREATE_LINKED => {
+            if !matches!(delivery, InvitationDelivery::Browser(_)) {
+                return Err(Error::Forbidden);
+            }
+            crate::roster_accounts::create_linked(tx, body).await?;
+        }
         CREATE_SIGN_IN_LINK => {
             if !matches!(delivery, InvitationDelivery::Browser(_)) {
                 return Err(Error::Forbidden);

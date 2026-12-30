@@ -2597,11 +2597,12 @@ test('grades, attendance, and withdrawal preserve course history', async ({ page
   })
   board.accounts[0].profileName = '   '
   await actorLink.click()
-  await expect(page.locator('.role-account strong')).toHaveText('Updated Admin')
+  const viewedAdministrator = page.getByRole('main').getByText('Updated Admin', { exact: true })
+  await expect(viewedAdministrator).toBeVisible()
   await expect(page.getByText('+12025550174')).toBeVisible()
   await expect(page.getByLabel('Role', { exact: true })).toHaveCount(0)
   await page.reload()
-  await expect(page.locator('.role-account strong')).toHaveText('Updated Admin')
+  await expect(viewedAdministrator).toBeVisible()
   await expect(page.getByText('+12025550174')).toBeVisible()
   await page.goBack()
   await clickRecordAction(compactGradeRow, 'Override result')
@@ -2614,8 +2615,15 @@ test('grades, attendance, and withdrawal preserve course history', async ({ page
     `?page=app&view=settings&account=${otherAdminId}`,
   )
   await phoneFallback.click()
-  await expect(page.getByText('+12025550173')).toBeVisible()
+  await expect(page.getByRole('textbox', { name: 'Sign-in phone number' })).toHaveValue(
+    '+12025550173',
+  )
   await expect(page.getByLabel('Role')).toBeVisible()
+  await expectIconOnlyAction(
+    page.getByRole('button', { name: 'Back to grades', exact: true }),
+    'Back to grades',
+    'arrow-left',
+  )
   board.accounts[0].profileName = 'Other Admin'
   await page.goBack()
   await clickRecordAction(compactGradeRow, 'Override result')

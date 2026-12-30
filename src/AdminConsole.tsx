@@ -1,5 +1,6 @@
 import { InviteAccounts } from './InviteAccounts'
 import { AccountsDirectory } from './AccountsDirectory'
+import { accountStatus, accountStatusLabels } from './accountStatus'
 import { LevelInput } from './level'
 import { formatLevel } from './levelFormat'
 import { PhoneNumber } from './PhoneNumber'
@@ -39,6 +40,9 @@ import { StudentIdentityFields } from './StudentIdentityFields'
 import { useStudentIdentity } from './useStudentIdentity'
 import type { StudentNameError } from '../shared/studentIdentity'
 import { InvitationCoursePicker } from './InvitationCoursePicker'
+import { CreateLinkedAccount, PersonAccountAccess, type RosterPerson } from './PersonAccountAccess'
+import { TeacherDirectory, TeacherProfileForm } from './TeacherProfiles'
+import { usePhoneDraft } from './usePhoneDraft'
 
 type Board = z.infer<typeof neonAdminBoardSchema>
 type Account = Board['accounts'][number]
@@ -73,28 +77,63 @@ export function AdminConsole({
   const ledger = useStaffReplica()
   const hasChanges = ledger.offlinePendingCount > 0
   const offline = Boolean(cached)
+  const readOnly = offline || !canWrite
   const connectionRequired = ar
     ? 'اتصل بوارتق لحفظ تغييرات الإدارة.'
     : 'Connect to Wartaq to save administration changes.'
   const [error, setError] = useState('')
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState(false)
+  const writing = useRef(false)
+  const [now, setNow] = useState(Date.now)
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 60_000)
+    return () => window.clearInterval(timer)
+  }, [])
   const [invitingFromAccounts, setInvitingFromAccounts] = useState(false)
   const [accountSearch, setAccountSearch] = useState('')
   const [inviteSending, setInviteSending] = useState(false)
   const courseName = ledger.courses.find((course) => course.id === courseId)?.name ?? ''
   const courseError = courseId && !courseName ? ledger.error : ''
-  const editingStudentId = initialCreateStudent || query.account ? '' : query.student
+  const directAccount = initialCreateStudent
+    ? undefined
+    : board?.accounts.find((account) => account.authUserId === query.account)
+  const teacherDirectory = board?.teacherDirectory ?? []
+  const studentIds = new Set(board?.students.map((student) => student.studentId))
+  const teacherIds = new Set(teacherDirectory.map((teacher) => teacher.teacherId))
+  const legacyPendingTeachers =
+    board?.pendingTeachers.filter((teacher) => !teacherIds.has(teacher.id)) ?? []
+  const accountStudentId = (account?: Account) =>
+    account?.role === 'student' && account.studentId && studentIds.has(account.studentId)
+      ? account.studentId
+      : ''
+  const accountTeacherId = (account?: Account) =>
+    account?.role === 'teacher' && account.teacherId && teacherIds.has(account.teacherId)
+      ? account.teacherId
+      : ''
+  const editingStudentId = initialCreateStudent
+    ? ''
+    : query.account
+      ? accountStudentId(directAccount)
+      : query.student
+  const editingTeacherId = initialCreateStudent
+    ? ''
+    : query.account
+      ? accountTeacherId(directAccount)
+      : query.rosterTeacher
   const linkedStudent = editingStudentId
     ? board?.students.find((student) => student.studentId === editingStudentId)
     : undefined
+  const editingTeacher = teacherDirectory.find((teacher) => teacher.teacherId === editingTeacherId)
   const selectedSection =
     initialCreateStudent ||
     editingStudentId ||
     (!query.account && query.settingsSection === 'students')
       ? 'students'
-      : 'accounts'
-  if ((selectedSection === 'students' || query.account) && invitingFromAccounts)
+      : editingTeacherId || (!query.account && query.settingsSection === 'teachers')
+        ? 'teachers'
+        : 'accounts'
+  if ((selectedSection !== 'accounts' || query.account) && invitingFromAccounts)
     setInvitingFromAccounts(false)
   const invitingFromSettings =
     query.view === 'settings' &&
@@ -121,6 +160,10 @@ export function AdminConsole({
         )
   const returnFromEdit = () => {
     setError('')
+    if (query.account) {
+      returnFromAccount()
+      return
+    }
     returnToParent(
       editFromDirectory
         ? { view: 'settings', settingsSection: 'students', student: '' }
@@ -130,14 +173,30 @@ export function AdminConsole({
   const accountsBackLabel = ar
     ? '\u0627\u0644\u0639\u0648\u062f\u0629 \u0625\u0644\u0649 \u0627\u0644\u062d\u0633\u0627\u0628\u0627\u062a'
     : 'Back to accounts'
+  const teachersBackLabel = ar ? 'العودة إلى المعلمين' : 'Back to teachers'
+  const accountFromGrades = query.courseView === 'grades' && query.course
+  const returnFromAccount = () =>
+    returnToParent(
+      accountFromGrades
+        ? { view: 'courses', account: '' }
+        : { account: '', student: '', settingsSection: 'accounts' },
+    )
   const returnToAccounts = () => {
     setInvitingFromAccounts(false)
     void refresh()
   }
-  const canInvite = canWrite && !offline
-  const directory = !studentFormOpen && !inviting && !query.account
+  const canInvite = !readOnly
+  const directory = !studentFormOpen && !editingTeacherId && !inviting && !query.account
   const directoryTitle =
-    selectedSection === 'students' ? t('Students') : ar ? 'الحسابات' : 'Accounts'
+    selectedSection === 'students'
+      ? t('Students')
+      : selectedSection === 'teachers'
+        ? ar
+          ? 'المعلمون'
+          : 'Teachers'
+        : ar
+          ? 'الحسابات'
+          : 'Accounts'
   const backsToSettings = directory || addStudentFromSettings || invitingFromSettings
   const back = initialCreateStudent
     ? addStudentFromSettings
@@ -156,35 +215,38 @@ export function AdminConsole({
                 : 'Back to dashboard',
           onClick: returnFromNewStudent,
         }
-    : editingStudentId
+    : query.account
       ? {
-          label: editFromDirectory
+          label: accountFromGrades
             ? ar
-              ? 'العودة إلى الطلاب'
-              : 'Back to students'
-            : ar
-              ? 'العودة إلى الطالب'
-              : 'Back to student',
-          onClick: returnFromEdit,
+              ? 'العودة إلى الدرجات'
+              : 'Back to grades'
+            : accountsBackLabel,
+          onClick: returnFromAccount,
         }
-      : inviting
-        ? inviteSending
-          ? undefined
-          : invitingFromSettings
-            ? settingsBack
-            : { label: accountsBackLabel, onClick: returnToAccounts }
-        : query.account
-          ? query.courseView === 'grades' && query.course
-            ? {
-                label: ar ? 'العودة إلى الدرجات' : 'Back to grades',
-                onClick: () => returnToParent({ view: 'courses', account: '' }),
-              }
-            : {
-                label: accountsBackLabel,
-                onClick: () =>
-                  returnToParent({ account: '', student: '', settingsSection: 'accounts' }),
-              }
-          : settingsBack
+      : editingStudentId
+        ? {
+            label: editFromDirectory
+              ? ar
+                ? 'العودة إلى الطلاب'
+                : 'Back to students'
+              : ar
+                ? 'العودة إلى الطالب'
+                : 'Back to student',
+            onClick: returnFromEdit,
+          }
+        : editingTeacherId
+          ? {
+              label: teachersBackLabel,
+              onClick: () => returnToParent({ rosterTeacher: '', settingsSection: 'teachers' }),
+            }
+          : inviting
+            ? inviteSending
+              ? undefined
+              : invitingFromSettings
+                ? settingsBack
+                : { label: accountsBackLabel, onClick: returnToAccounts }
+            : settingsBack
   const refreshButton = (
     <button
       className="icon-button"
@@ -239,7 +301,8 @@ export function AdminConsole({
     editingLevel = false,
     onIdentityConflict?: (error: StudentNameError) => void,
   ) {
-    if (offline) return false
+    if (readOnly || writing.current) return false
+    writing.current = true
     setBusy(true)
     setError('')
     setMessage('')
@@ -264,8 +327,73 @@ export function AdminConsole({
       }
       return false
     } finally {
+      writing.current = false
       setBusy(false)
     }
+  }
+  function renderAccountEditor(account: Account, personEditor = false) {
+    if (account.authUserId === userId) {
+      return (
+        <div className="account-editor">
+          <strong dir="auto">{accountProfileLabel(account)}</strong>
+          <p>
+            {account.verifiedPhone ? (
+              <bdi dir="ltr">{account.verifiedPhone}</bdi>
+            ) : ar ? (
+              'رقم الهاتف غير متاح'
+            ) : (
+              'Phone unavailable'
+            )}
+          </p>
+        </div>
+      )
+    }
+    return (
+      <AccountForm
+        key={account.authUserId}
+        account={account}
+        now={now}
+        personEditor={personEditor}
+        userId={userId}
+        students={board?.students ?? []}
+        busy={busy || readOnly}
+        offline={readOnly}
+        save={save}
+        ar={ar}
+      />
+    )
+  }
+  function renderPersonAccountAccess(
+    person: RosterPerson,
+    rosterPhone: string | null,
+    eligible = true,
+  ) {
+    const personId = person.role === 'student' ? person.studentId : person.teacherId
+    const account = board?.accounts.find(
+      (item) =>
+        item.role === person.role &&
+        (person.role === 'student' ? item.studentId : item.teacherId) === personId,
+    )
+    return (
+      <PersonAccountAccess
+        key={`${person.role}:${personId}:${query.account}`}
+        ar={ar}
+        initiallyOpen={!!query.account}
+      >
+        {account ? (
+          renderAccountEditor(account, true)
+        ) : (
+          <CreateLinkedAccount
+            person={person}
+            rosterPhone={rosterPhone}
+            eligible={eligible}
+            disabled={busy || readOnly}
+            save={save}
+            ar={ar}
+          />
+        )}
+      </PersonAccountAccess>
+    )
   }
   return (
     <div className="workspace">
@@ -288,13 +416,17 @@ export function AdminConsole({
                   ? ar
                     ? '\u062a\u0639\u062f\u064a\u0644 \u0627\u0644\u0637\u0627\u0644\u0628'
                     : 'Edit student'
-                  : inviting
-                    ? createAccountsLabel
-                    : query.account
-                      ? ar
-                        ? '\u0627\u0644\u062d\u0633\u0627\u0628'
-                        : 'Account'
-                      : directoryTitle
+                  : editingTeacherId
+                    ? ar
+                      ? 'تعديل المعلم'
+                      : 'Edit teacher'
+                    : inviting
+                      ? createAccountsLabel
+                      : query.account
+                        ? ar
+                          ? '\u0627\u0644\u062d\u0633\u0627\u0628'
+                          : 'Account'
+                        : directoryTitle
             }
             parent={
               back && (backsToSettings || !inviting) ? <WorkspaceBackButton {...back} /> : undefined
@@ -340,54 +472,36 @@ export function AdminConsole({
                   </fieldset>
                 ) : query.account ? (
                   <>
-                    {(() => {
-                      const account = board.accounts.find(
-                        (item) => item.authUserId === query.account,
-                      )
-                      if (!account) return <p>{ar ? 'الحساب غير متاح' : 'Account unavailable'}</p>
-                      if (account.authUserId === userId)
-                        return (
-                          <div className="role-account">
-                            <strong dir="auto">{accountProfileLabel(account)}</strong>
-                            <p dir="ltr">
-                              {account.verifiedPhone ||
-                                (ar ? 'رقم الهاتف غير متاح' : 'Phone unavailable')}
+                    {directAccount ? (
+                      <>
+                        {directAccount.authUserId !== userId && (
+                          <>
+                            <h2 className="title" dir="auto">
+                              {directAccount.name}
+                            </h2>
+                            <p className="muted mt-2">
+                              {directAccount.verifiedPhone ? (
+                                <bdi dir="ltr">{directAccount.verifiedPhone}</bdi>
+                              ) : ar ? (
+                                'رقم الهاتف غير متاح'
+                              ) : (
+                                'Phone unavailable'
+                              )}
                             </p>
-                          </div>
-                        )
-                      return (
-                        <>
-                          <h2 className="title" dir="auto">
-                            {account.name}
-                          </h2>
-                          <p className="muted mt-2">
-                            {account.verifiedPhone ? (
-                              <bdi dir="ltr">{account.verifiedPhone}</bdi>
-                            ) : ar ? (
-                              'رقم الهاتف غير متاح'
-                            ) : (
-                              'Phone unavailable'
-                            )}
-                          </p>
-                          <AccountForm
-                            key={account.authUserId}
-                            account={account}
-                            userId={userId}
-                            students={board.students}
-                            busy={busy || offline}
-                            offline={offline}
-                            save={save}
-                            ar={ar}
-                          />
-                        </>
-                      )
-                    })()}
+                          </>
+                        )}
+                        {renderAccountEditor(directAccount)}
+                      </>
+                    ) : (
+                      <p>{ar ? 'الحساب غير متاح' : 'Account unavailable'}</p>
+                    )}
                   </>
                 ) : (
                   <>
                     <AccountsDirectory
                       accounts={board.accounts}
                       userId={userId}
+                      now={now}
                       search={accountSearch}
                       setSearch={setAccountSearch}
                       parent={<WorkspaceBackButton {...settingsBack} />}
@@ -409,29 +523,22 @@ export function AdminConsole({
                           {refreshButton}
                         </>
                       }
-                      renderEditor={(account) => (
-                        <AccountForm
-                          account={account}
-                          userId={userId}
-                          students={board.students}
-                          busy={busy || offline}
-                          offline={offline}
-                          save={save}
-                          ar={ar}
-                        />
-                      )}
+                      hasPerson={(account) =>
+                        !!(accountStudentId(account) || accountTeacherId(account))
+                      }
+                      renderEditor={renderAccountEditor}
                     />
-                    {board.pendingTeachers.length > 0 && (
+                    {legacyPendingTeachers.length > 0 && (
                       <section className="mt-5 space-y-2">
                         <h3 className="font-semibold">
                           {ar ? 'معلمون بدون حسابات' : 'Teachers without accounts'}
                         </h3>
-                        {board.pendingTeachers.map((teacher) => (
+                        {legacyPendingTeachers.map((teacher) => (
                           <PendingTeacherForm
                             key={teacher.id}
                             teacher={teacher}
                             ar={ar}
-                            disabled={busy || offline}
+                            disabled={busy || readOnly}
                             save={save}
                           />
                         ))}
@@ -441,6 +548,35 @@ export function AdminConsole({
                 )}
               </section>
             )}
+            {selectedSection === 'teachers' &&
+              (editingTeacherId ? (
+                editingTeacher ? (
+                  <>
+                    <TeacherProfileForm
+                      key={editingTeacher.teacherId}
+                      teacher={editingTeacher}
+                      disabled={busy || readOnly}
+                      save={save}
+                      ar={ar}
+                    />
+                    {renderPersonAccountAccess(
+                      { role: 'teacher', teacherId: editingTeacher.teacherId },
+                      editingTeacher.phone,
+                      editingTeacher.active,
+                    )}
+                  </>
+                ) : (
+                  <p>{ar ? 'المعلم غير متاح' : 'Teacher unavailable'}</p>
+                )
+              ) : (
+                <TeacherDirectory
+                  teachers={teacherDirectory}
+                  open={(rosterTeacher) => openChildView({ rosterTeacher })}
+                  ar={ar}
+                  parent={<WorkspaceBackButton {...settingsBack} />}
+                  actions={refreshButton}
+                />
+              ))}
             {selectedSection === 'students' && (
               <section className="panel role-section">
                 {showStudentTable && (
@@ -486,7 +622,7 @@ export function AdminConsole({
                     key={linkedStudent?.studentId ?? (courseId || 'new')}
                     student={linkedStudent ?? null}
                     teachers={board.teachers}
-                    busy={busy || offline || (!!courseId && !courseName)}
+                    busy={busy || readOnly || (!!courseId && !courseName)}
                     ar={ar}
                     courseId={courseId}
                     courses={ledger.courses}
@@ -643,6 +779,11 @@ export function AdminConsole({
                 )}
               </section>
             )}
+            {linkedStudent &&
+              renderPersonAccountAccess(
+                { role: 'student', studentId: linkedStudent.studentId },
+                linkedStudent.whatsapp,
+              )}
           </>
         )}
       </main>
@@ -715,6 +856,8 @@ function PendingTeacherForm({
 }
 function AccountForm({
   account,
+  now,
+  personEditor,
   userId,
   students,
   busy,
@@ -723,6 +866,8 @@ function AccountForm({
   ar,
 }: {
   account: Account
+  now: number
+  personEditor: boolean
   userId: string
   students: Student[]
   busy: boolean
@@ -741,6 +886,8 @@ function AccountForm({
   const role = grantDraft.role ?? account.role ?? 'teacher'
   const name = grantDraft.name ?? account.name
   const studentId = grantDraft.studentId ?? account.studentId ?? ''
+  const status = accountStatus(account, now)
+  const reactivating = personEditor && status !== 'active' && role === account.role
   const [reset, setReset] = useState<
     | { kind: 'idle' | 'pending' | 'failed' }
     | { kind: 'done'; credentials: z.infer<typeof neonAdminGeneratedPasswordResetResponseSchema> }
@@ -751,7 +898,7 @@ function AccountForm({
   >({ kind: 'idle' })
   const signInLinkButton = useRef<HTMLButtonElement>(null)
   const canCreateSignInLink =
-    account.active &&
+    status === 'active' &&
     account.verifiedPhone &&
     (account.role === 'student' || account.role === 'teacher')
   const phoneId = useId()
@@ -763,6 +910,18 @@ function AccountForm({
       return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16)
     })()
   const saving = busy || reset.kind === 'pending' || signInLink.kind === 'pending'
+  const expiredReactivation = reactivating && !!expires && new Date(expires).getTime() <= now
+  const saveLabel = reactivating
+    ? ar
+      ? 'إعادة تفعيل الوصول'
+      : 'Reactivate access'
+    : role === 'teacher'
+      ? ar
+        ? 'حفظ بيانات المعلم'
+        : 'Save teacher'
+      : ar
+        ? 'حفظ الحساب'
+        : 'Save account'
   async function createSignInLink() {
     if (offline || !canCreateSignInLink) return
     setSignInLink({ kind: 'pending' })
@@ -794,12 +953,20 @@ function AccountForm({
   return (
     <>
       <div className="account-editor">
+        {personEditor && (
+          <dl className="person-account-status">
+            <dt>{ar ? 'حالة الحساب' : 'Account status'}</dt>
+            <dd>{accountStatusLabels(ar)[status]}</dd>
+          </dl>
+        )}
         <form
           className="account-details role-fields"
           onSubmit={(event) => {
             event.preventDefault()
-            if (saving) return
-            const expiresAt = expires ? new Date(expires).toISOString() : null
+            if (saving || expiredReactivation) return
+            const date = expires ? new Date(expires) : null
+            if (date && Number.isNaN(date.getTime())) return
+            const expiresAt = date?.toISOString() ?? null
             const input =
               role === 'administrator'
                 ? { role, authUserId: account.authUserId, name }
@@ -846,16 +1013,18 @@ function AccountForm({
               </select>
             </label>
           ) : (
-            <label>
-              {ar ? 'الاسم' : 'Name'}
-              <input
-                required
-                maxLength={100}
-                dir="auto"
-                value={name}
-                onChange={(e) => setGrantDraft((draft) => ({ ...draft, name: e.target.value }))}
-              />
-            </label>
+            (!personEditor || role !== account.role) && (
+              <label>
+                {ar ? 'الاسم' : 'Name'}
+                <input
+                  required
+                  maxLength={100}
+                  dir="auto"
+                  value={name}
+                  onChange={(e) => setGrantDraft((draft) => ({ ...draft, name: e.target.value }))}
+                />
+              </label>
+            )
           )}
           {role !== 'administrator' && (
             <label>
@@ -867,15 +1036,16 @@ function AccountForm({
               />
             </label>
           )}
-          <button type="submit" className="primary" disabled={saving}>
-            {role === 'teacher'
-              ? ar
-                ? 'حفظ بيانات المعلم'
-                : 'Save teacher'
-              : ar
-                ? 'حفظ الحساب'
-                : 'Save account'}
+          <button type="submit" className="primary" disabled={saving || expiredReactivation}>
+            {saveLabel}
           </button>
+          {expiredReactivation && (
+            <p className="muted basis-full">
+              {ar
+                ? 'غيّر تاريخ انتهاء الصلاحية إلى تاريخ مستقبلي أو اتركه فارغاً لإعادة تفعيل الوصول.'
+                : 'To reactivate access, choose a future expiration date or leave it blank.'}
+            </p>
+          )}
         </form>
         <div className="account-access">
           <div className="account-phone">
@@ -1146,8 +1316,8 @@ function StudentForm({
   const [nameError, setNameError] = useState<'required' | 'length' | ''>('')
   const [initialGroup] = useState(student?.group)
   const [group, setGroup] = useState(initialGroup ?? '')
-  const [initialWhatsapp] = useState(student?.whatsapp ?? '')
-  const [whatsapp, setWhatsapp] = useState(initialWhatsapp)
+  const savedWhatsapp = student?.whatsapp ?? ''
+  const [whatsapp, setWhatsapp] = usePhoneDraft(savedWhatsapp)
   const [initialContactPhones] = useState(() => studentContactPhoneValues(student))
   const [contactPhones, setContactPhones] = useState(initialContactPhones)
   const [location, setLocation] = useState(student?.location ?? '')
@@ -1194,7 +1364,7 @@ function StudentForm({
               ? initialGroup
               : undefined,
           whatsapp:
-            !student || whatsapp.trim() !== initialWhatsapp.trim()
+            !student || whatsapp.trim() !== savedWhatsapp.trim()
               ? whatsapp.trim() || null
               : undefined,
           ...studentContactPhoneChanges(contactPhones, initialContactPhones),
