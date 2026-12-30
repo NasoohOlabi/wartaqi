@@ -3983,3 +3983,7 @@ Administrators requested Fast mode for assistant replies. Added an English and A
 ## 2026-12-30 10:21 Asia/Damascus - Account access in person editors
 
 The owner requested Ashbal's unified student and teacher editing flow. Added administrator-only account access, confirmed account creation, teacher profile editing and direct links from account exceptions. Documented how the confirmed number updates roster contacts. Type checking and database-backed roster account tests passed, including concurrent creation, permissions and phone collisions. Browser coverage uses synthetic records. No live sign-in or physical device was tested.
+
+## 2026-12-30 10:28 Asia/Damascus - PR 377 coverage inventory
+
+Core checks flagged both new localized account access scenarios. Classified them with connected administrator profile tests because neither asserts offline behavior. The inventory gate passed for 306 cases. All 22 focused browser cases and npm run verify passed. The local Rust WhatsApp outreach failure also reproduced on the unchanged starting commit.

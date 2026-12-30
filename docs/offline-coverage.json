@@ -576,6 +576,8 @@
       "kind": "unasserted",
       "reason": "Administrator registration, profile edits, link creation and link redemption require the server.",
       "tests": [
+        "roster-accounts.spec.ts :: administrators manage account access from the roster editor (en)",
+        "roster-accounts.spec.ts :: administrators manage account access from the roster editor (ar)",
         "identity-invitations.spec.ts :: course registration handles hidden identity conflicts and preserves the enrollment draft",
         "identity-invitations.spec.ts :: quick student registration keeps the confirmed phone through the identity retry",
         "identity-invitations.spec.ts :: administrator edits the father’s name on the correct student record",
