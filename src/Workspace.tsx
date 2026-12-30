@@ -21,6 +21,7 @@ import {
   ClipboardCheck,
   Download,
   MapPin,
+  MessageCircle,
   Pencil,
   RefreshCw,
   StickyNote,
@@ -1444,7 +1445,6 @@ function StudentDetails({
   const followUpCourse =
     (selectedCourse?.open && courseMembership?.active && selectedCourse.id) ||
     activeCourses.find((course) => course.open)?.id
-  const followUpLabel = ar ? 'متابعة عبر واتساب' : 'Follow up in WhatsApp'
   const eligible = !courseId
     ? !memberships.length
     : courseMembership?.active && selectedCourse?.open
@@ -1685,24 +1685,6 @@ function StudentDetails({
               ) : (
                 'Not provided'
               )}
-              {canMessage && !offline && followUpCourse && (
-                <button
-                  type="button"
-                  className="secondary student-detail-follow-up"
-                  aria-label={followUpLabel}
-                  title={followUpLabel}
-                  onClick={() =>
-                    openChildView({
-                      ...whatsAppInbox,
-                      waPage: 'contact',
-                      waStudent: student.studentId,
-                      waCourse: followUpCourse,
-                    })
-                  }
-                >
-                  {ar ? 'متابعة' : 'Follow up'}
-                </button>
-              )}
             </div>
             {student.location && (
               <span className="student-detail-meta-item">
@@ -1738,6 +1720,39 @@ function StudentDetails({
         </div>
         {noteEditor?.inOverview && noteForm}
       </section>
+      {canMessage && !offline && followUpCourse && (
+        <button
+          type="button"
+          className="student-detail-follow-up"
+          aria-labelledby="student-follow-up-title"
+          aria-describedby="student-follow-up-description"
+          onClick={() =>
+            openChildView({
+              ...whatsAppInbox,
+              waPage: 'follow-up',
+              waStudent: student.studentId,
+              waCourse: followUpCourse,
+            })
+          }
+        >
+          <span className="student-follow-up-icon" aria-hidden="true">
+            <MessageCircle size={22} />
+          </span>
+          <span className="student-follow-up-copy">
+            <strong id="student-follow-up-title">
+              {ar ? 'رسالة متابعة' : 'Follow-up message'}
+            </strong>
+            <small id="student-follow-up-description">
+              {ar
+                ? 'اكتب رسالة وراجعها قبل إرسالها عبر واتساب.'
+                : 'Draft and review a message before sending it on WhatsApp.'}
+            </small>
+          </span>
+          <span className="student-follow-up-arrow" aria-hidden="true">
+            <ChevronRight className="icon-directional" size={18} />
+          </span>
+        </button>
+      )}
       <div className="student-details-activity">
         <section
           className="panel student-details-attendance"

@@ -6,6 +6,8 @@ Apply [042](../neon/042-student-contact-phones.sql), [043](../neon/043-whatsapp.
 
 Open **Messages → WhatsApp** with an active staff session. Search by name or number, select an open course and review the contact before preparing a message. The dashboard shortcut opens saved absences for the selected date. Only effective saved Absent marks qualify. Corrections can remove a student from this list. The student profile shortcut opens a general follow-up.
 
+On the student profile, select **Follow-up message** or its arrow to open the editor. Choose the recipient if prompted and edit the check-in above the permission controls. Drafting does not send anything. An administrator can record how consent was verified, switch on the approved purposes and confirm the recipient. Copying for WhatsApp requires permission for the current purpose. Back returns to the student profile.
+
 Teachers can see their assigned students with active enrollment. Course teachers identify the groups for comparisons and announcements. Assigning a teacher to a course group alone grants no roster access. Students have no WhatsApp workspace.
 
 An administrator confirms each relationship, source, language and permitted purpose. A family number shared by two students requires separate verification for each. Editing a student's phone fields clears that student's permissions. **Stop WhatsApp contact** and **Wrong number** suppress the destination across students. An administrator must verify fresh consent before resuming.

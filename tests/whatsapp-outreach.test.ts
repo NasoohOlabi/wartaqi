@@ -83,6 +83,16 @@ it('keeps only the selected contact, course and approved topic in a WhatsApp dee
     'page=app&view=messages&messageView=new',
   )
 })
+it('keeps the profile follow-up on a general check-in even with a stale task', () => {
+  const student = '10000000-0000-4000-8000-000000000001'
+  const state = sanitizedSearch(
+    `?page=app&view=messages&messageView=whatsapp&waPage=follow-up&waStudent=${student}&waTask=invite&text=private`,
+  )
+  expect(state.get('waStudent')).toBe(student)
+  expect(state.get('waPage')).toBe('follow-up')
+  expect(state.has('waTask')).toBe(false)
+  expect(state.has('text')).toBe(false)
+})
 it('opens each Community destination from the course Settings hub', () => {
   for (const destination of [
     'whatsapp',

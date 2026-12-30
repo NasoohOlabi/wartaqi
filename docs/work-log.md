@@ -3979,3 +3979,9 @@ Resolve a validated local preference during mount when courses are available. Ke
 ## 2026-12-29 19:37 Asia/Damascus - Admin Fast mode
 
 Administrators requested Fast mode for assistant replies. Added an English and Arabic switch with a cost notice, a default-off setting in migration 046 and priority processing for site and Telegram turns. All 12 focused browser cases passed with synthetic accounts. Rehearsed the migration on disposable PostgreSQL. No paid inference or real Telegram messages were used.
+
+## 2026-12-30 10:14 Asia/Damascus - Draft-first student follow-up
+
+The owner selected Design A for the student follow-up. Moved the shortcut into a full-width card with an explanatory subtitle and a directional arrow. It opens a dedicated bilingual editor. Staff can edit a private draft before consent, switch languages without losing edits and return to the profile. Administrators record permission through labelled switches. Copying for WhatsApp still requires permission for the chosen contact and purpose.
+
+Local verification passed with 312 unit tests, 28 script checks, lint, formatting, build and the deployment boundary check. The 38 focused desktop and phone browser cases passed in English and Arabic, including draft preservation, consent, navigation, handoff and outcome. Checked light and dark screenshots, the offline inventory and the dependency audit. The local unit run skipped 28 environment-dependent cases. Browser tests used synthetic contacts. No live WhatsApp delivery or physical phone was tested. CI and Railway deployment verification are pending.
