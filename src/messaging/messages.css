@@ -20,6 +20,11 @@
   flex-wrap: nowrap;
 }
 
+.messages-page[data-whatsapp='follow-up'] .workspace-page-back {
+  display: inline-flex;
+  flex: none;
+}
+
 .messages-page[data-inbox] {
   --inbox-surface: var(--dark-card, #fff);
   --inbox-control: var(--dark-raised, #fff);

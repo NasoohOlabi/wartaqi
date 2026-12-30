@@ -499,11 +499,6 @@
   gap: 8px;
   max-width: 100%;
 }
-.student-detail-follow-up {
-  min-height: 44px;
-  min-width: 44px;
-  padding-inline: 0.5rem;
-}
 .student-detail-meta .copy-view-link {
   position: static;
   margin-inline-start: auto;
@@ -851,6 +846,54 @@
 }
 .student-details .student-details-overview {
   padding-block: 0.625rem;
+}
+.student-detail-follow-up {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.6875rem;
+  width: 100%;
+  margin-block-start: 0.625rem;
+  padding: 0.875rem;
+  border: 1px solid var(--dark-control-border, #84c9c7);
+  border-radius: 1.0625rem;
+  background: var(--dark-card, #fff);
+  box-shadow: 0 3px 9px #00585d0a;
+  text-align: start;
+}
+.student-detail-follow-up:hover {
+  background: var(--dark-raised, #eafffa);
+}
+.student-follow-up-copy {
+  display: grid;
+  gap: 0.125rem;
+  color: var(--dark-text, #00666b);
+  overflow-wrap: anywhere;
+}
+.student-follow-up-copy strong {
+  font-size: 1.0625rem;
+}
+.student-follow-up-copy small {
+  color: var(--dark-muted, #496d72);
+}
+.student-follow-up-icon,
+.student-follow-up-arrow {
+  display: grid;
+  place-items: center;
+}
+.student-follow-up-icon {
+  width: 44px;
+  height: 44px;
+  border-radius: 0.8125rem;
+  background: var(--dark-raised, #dcf4f1);
+  color: var(--dark-accent, #00656b);
+}
+.student-follow-up-arrow {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: var(--dark-primary, #006970);
+  color: #fff;
 }
 :root[data-theme='dark'] .student-details {
   --student-divider: var(--dark-border);

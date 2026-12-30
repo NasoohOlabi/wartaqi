@@ -29,6 +29,7 @@ import { createTextFilter, matchesText } from '../../shared/studentSearch'
 import type { CachedAccess } from '../offlineAccess'
 import type { Profile } from '../ProfileMenu'
 import {
+  followUpParent,
   messagesInbox,
   openChildView,
   returnToParent,
@@ -121,7 +122,7 @@ export default function MessagesPage({
 }) {
   const { language, t } = useLanguage()
   const ar = language === 'ar'
-  const { messageCourse, messageGroup, messagePeer, messageView, q, waPage, course } =
+  const { messageCourse, messageGroup, messagePeer, messageView, q, waPage, waStudent, course } =
     useQueryState()
   const ledger = useContext(StaffLedgerContext)
   const preference = useCoursePreference(
@@ -145,6 +146,7 @@ export default function MessagesPage({
   const canStartChat = canWrite && (role === 'teacher' || role === 'administrator')
   const newChat = canStartChat && messageView === 'new'
   const whatsapp = messageView === 'whatsapp'
+  const followUp = whatsapp && waPage === 'follow-up'
   const online = useSyncExternalStore(subscribeOnline, () => navigator.onLine)
   const whatsappConnected = online && !cached && !ledger?.offline
   const openCourse = (id: string) =>
@@ -156,6 +158,7 @@ export default function MessagesPage({
   const direct = useChatData(userId, readDirectRooms, loadLists)
   const [activeDirectRoom, setActiveDirectRoom] = useState<DirectRoom>()
   const workspace = useRef<HTMLDivElement>(null)
+  const followUpTitle = useRef<HTMLSpanElement>(null)
   const [archiveOpen, setArchiveOpen] = useState(false)
   const [drafts, setDrafts] = useState<ReadonlyMap<string, Draft>>(() => new Map())
   const setDraft = useCallback(
@@ -173,7 +176,10 @@ export default function MessagesPage({
   )
   const back = {
     label: messageCourse ? (ar ? 'كل المحادثات' : 'All conversations') : ar ? 'رجوع' : 'Back',
-    onClick: () => returnToParent(whatsapp ? whatsAppInbox : messagesInbox),
+    onClick: () =>
+      returnToParent(
+        followUp ? followUpParent(waStudent) : whatsapp ? whatsAppInbox : messagesInbox,
+      ),
   }
   const channels = canStartChat && whatsappConnected && (!whatsapp || !waPage) && (
     <nav className="wa-channels" aria-label={ar ? 'قناة الرسائل' : 'Message channel'}>
@@ -199,6 +205,10 @@ export default function MessagesPage({
   useEffect(() => deferPwaReload(), [])
 
   useEffect(() => {
+    if (followUp) followUpTitle.current?.focus({ preventScroll: true })
+  }, [followUp, waStudent])
+
+  useEffect(() => {
     const element = workspace.current
     const site = element?.closest<HTMLElement>('.wartaq-site')
     if (!chatOpen || !element || !site) return
@@ -216,7 +226,11 @@ export default function MessagesPage({
         deferUpdate={Boolean(cached || drafts.size)}
         profile={profile}
         leave={signOut}
-        back={!chatOpen && (selection || newChat || (whatsapp && waPage)) ? back : undefined}
+        back={
+          !chatOpen && !followUp && (selection || newChat || (whatsapp && waPage))
+            ? back
+            : undefined
+        }
       />
       <main id="main-content" tabIndex={-1} className="workspace-main messages-main">
         <div
@@ -228,7 +242,17 @@ export default function MessagesPage({
           {whatsapp ? (
             <>
               <WorkspacePageHeader
-                title={ar ? 'الرسائل' : 'Messages'}
+                title={
+                  followUp ? (
+                    <span ref={followUpTitle} tabIndex={-1}>
+                      {ar ? 'رسالة متابعة' : 'Follow-up message'}
+                    </span>
+                  ) : ar ? (
+                    'الرسائل'
+                  ) : (
+                    'Messages'
+                  )
+                }
                 parent={waPage && <WorkspaceBackButton {...back} />}
               />
               {channels}
