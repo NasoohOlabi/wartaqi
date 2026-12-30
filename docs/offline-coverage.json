@@ -169,13 +169,15 @@
   "excluded": [
     {
       "kind": "unasserted",
-      "reason": "Connected checks cover Community setup and comparison, shortcuts, editing family numbers and dial links. The Messages tests separately exercise loss of connectivity.",
+      "reason": "Connected checks cover Community setup and comparison, shortcuts, follow-up drafting and consent, editing family numbers and dial links. The Messages tests separately exercise loss of connectivity.",
       "tests": [
         "community.spec.ts :: WhatsApp comparison en",
         "community.spec.ts :: WhatsApp comparison ar",
         "community.spec.ts :: WhatsApp maps a subgroup and enrolls an outside contact with Google opt-in",
         "whatsapp.spec.ts :: Dashboard and student shortcuts return to their source en",
         "whatsapp.spec.ts :: Dashboard and student shortcuts return to their source ar",
+        "whatsapp.spec.ts :: Edit a private follow-up before confirming permission en",
+        "whatsapp.spec.ts :: Edit a private follow-up before confirming permission ar",
         "student-contact-phones.spec.ts :: administrator can save and clear additional student phone numbers in en",
         "student-contact-phones.spec.ts :: administrator can save and clear additional student phone numbers in ar",
         "student-contact-phones.spec.ts :: staff can dial family contacts from Student information in en",

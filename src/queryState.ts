@@ -144,6 +144,7 @@ const waKeys = ['waPage', 'waTask', 'waStudent', 'waCourse', 'waDate']
 const waPages = z.enum([
   'new',
   'contact',
+  'follow-up',
   'absences',
   'history',
   'tasks',
@@ -179,6 +180,10 @@ export const whatsAppInbox = {
   waTask: '',
 }
 
+export function followUpParent(student: string) {
+  return student ? { view: 'student', student } : whatsAppInbox
+}
+
 function sanitizeMessageNavigation(query: URLSearchParams) {
   if (
     query.get('view') === 'messages' &&
@@ -198,8 +203,13 @@ function sanitizeMessageNavigation(query: URLSearchParams) {
       else query.delete(key)
     }
     if (!z.iso.date().safeParse(query.get('waDate')).success) query.delete('waDate')
-    if (query.get('waPage') !== 'contact') query.delete('waStudent')
-    if (!query.has('waStudent') || !waTasks.safeParse(query.get('waTask')).success)
+    const page = query.get('waPage')
+    if (page !== 'contact' && page !== 'follow-up') query.delete('waStudent')
+    if (
+      page !== 'contact' ||
+      !query.has('waStudent') ||
+      !waTasks.safeParse(query.get('waTask')).success
+    )
       query.delete('waTask')
     return
   }
@@ -338,6 +348,8 @@ function workspaceParent(query: URLSearchParams) {
     case 'invitation-message':
       return directory('accounts')
     case 'messages':
+      if (query.get('waPage') === 'follow-up')
+        return parent(followUpParent(query.get('waStudent') ?? ''))
       if (query.has('waPage')) return parent(whatsAppInbox)
       return ['messagePeer', 'messageGroup', 'messageView'].some((key) => query.has(key))
         ? parent(messagesInbox)

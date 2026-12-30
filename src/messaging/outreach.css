@@ -142,6 +142,169 @@
 .wa-consent {
   gap: 6px;
 }
+.wa-editor-card {
+  --wa-editor-surface: var(--dark-card, #fff);
+  --wa-editor-border: var(--dark-border, #d6e5e9);
+  --wa-editor-accent: var(--dark-accent, #006972);
+  --wa-editor-accent-text: var(--dark-page, #fff);
+  --wa-editor-raised: var(--dark-raised, #edf5f5);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  padding: 14px;
+  border: 1px solid var(--wa-editor-border);
+  border-radius: 17px;
+  background: var(--wa-editor-surface);
+}
+.wa-editor-card h3 {
+  margin: 0;
+}
+.wa-editor-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+}
+.wa-editor-tag {
+  max-inline-size: 100%;
+  border-radius: 1rem;
+  padding: 3px 9px;
+  background: var(--wa-editor-raised);
+  color: var(--wa-editor-accent);
+  font-size: 0.8125rem;
+  font-weight: 700;
+  line-height: 1.4;
+}
+.wa-editor-tag[data-unverified='true'] {
+  background: var(--dark-raised, #fff2d7);
+  color: var(--dark-excused, #784b0c);
+}
+.wa-language {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 3px;
+  padding: 3px;
+  border-radius: 30px;
+  background: var(--wa-editor-raised);
+}
+.outreach .wa-language button {
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 24px;
+  background: transparent;
+  color: inherit;
+  font-weight: 700;
+}
+.outreach .wa-language [aria-pressed='true'] {
+  background: var(--wa-editor-accent);
+  color: var(--wa-editor-accent-text);
+}
+.outreach .wa-editor-card > textarea {
+  min-block-size: 8rem;
+  margin: 0;
+  line-height: 1.7;
+}
+.outreach .wa-editor-card button.primary:disabled {
+  cursor: not-allowed;
+  opacity: 1;
+  background: var(--wa-editor-raised);
+  border-color: var(--wa-editor-border);
+  color: var(--dark-muted, #526d76);
+}
+.outreach .wa-consent-card summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0;
+  font-weight: 700;
+}
+.wa-consent-card summary svg {
+  flex: none;
+  color: var(--wa-editor-accent);
+}
+.wa-consent-arrow {
+  margin-inline-start: auto;
+}
+.wa-consent-card[open] .wa-consent-arrow {
+  transform: rotate(180deg);
+}
+.wa-consent-card .wa-consent {
+  margin-block-start: 4px;
+  padding-block-end: 0;
+  gap: 8px;
+}
+.wa-consent-card .wa-consent fieldset {
+  min-inline-size: 0;
+  margin: 4px 0 0;
+  padding: 0;
+  border: 0;
+}
+.wa-consent-card .wa-consent legend {
+  padding: 0;
+  font-weight: 700;
+}
+.wa-consent-card .wa-consent .wa-switch {
+  flex-direction: row-reverse;
+  justify-content: space-between;
+  gap: 12px;
+  padding-block: 6px;
+  cursor: pointer;
+  font-weight: 600;
+}
+[dir='rtl'] .wa-consent-card .wa-consent .wa-switch {
+  flex-direction: row;
+}
+.wa-consent-card .wa-switch + .wa-switch,
+.wa-consent-card .wa-confirm-permission {
+  border-block-start: 1px solid var(--wa-editor-border);
+}
+.wa-consent-card .wa-switch:has(input:disabled) {
+  cursor: default;
+}
+.wa-consent-card .wa-switch input {
+  appearance: none;
+  display: grid;
+  align-items: center;
+  width: 43px;
+  height: 25px;
+  margin: 0;
+  padding: 2px;
+  border: 1px solid var(--dark-muted, #8da3aa);
+  border-radius: 30px;
+  direction: ltr;
+  background: var(--dark-border, #c4d2d6);
+  cursor: inherit;
+}
+.wa-consent-card .wa-switch input::before {
+  content: '';
+  width: 19px;
+  height: 19px;
+  border-radius: 50%;
+  background: #fff;
+}
+.wa-consent-card .wa-switch input:checked {
+  border-color: var(--wa-editor-accent);
+  background: var(--wa-editor-accent);
+}
+.wa-consent-card .wa-switch input:checked::before {
+  transform: translateX(18px);
+}
+.wa-consent-card .wa-switch input:disabled {
+  opacity: 0.6;
+}
+.wa-consent-card .wa-switch input:focus-visible {
+  outline: 2px solid var(--wa-editor-accent);
+  outline-offset: 3px;
+}
+@media (forced-colors: active) {
+  .wa-consent-card .wa-switch input {
+    appearance: auto;
+  }
+  .wa-consent-card .wa-switch input::before {
+    content: none;
+  }
+}
 [dir='rtl'] .wa-arrow {
   transform: scaleX(-1);
 }

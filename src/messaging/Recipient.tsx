@@ -1,17 +1,27 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { Copy } from 'lucide-react'
 import {
   prepareRecipientHandoff,
-  purposes,
   type Action,
   type OutreachReceipt,
   type Person,
   type Purpose,
 } from './outreach'
+import { RecipientConsent } from './RecipientConsent'
+
+type Language = 'ar' | 'en'
+
+type Draft = {
+  contactKey: string
+  language: Language
+  edits: Partial<Record<Language, string>>
+}
 
 type Props = {
   admin: boolean
   ar: boolean
   student: Person
+  courseName: string
   topic: string
   busy: boolean
   latest: Action | undefined
@@ -30,6 +40,7 @@ export function Recipient({
   admin,
   ar,
   student,
+  courseName,
   topic,
   busy,
   latest,
@@ -41,6 +52,10 @@ export function Recipient({
   back,
 }: Props) {
   const t = (en: string, arabic: string) => (ar ? arabic : en)
+  const editorId = useId()
+  const messageHeading = `${editorId}-message`
+  const messageHelp = `${editorId}-draft-help`
+  const copyHelp = `${editorId}-copy-help`
   const purpose: Purpose =
     topic === 'general' || topic === 'invite' || topic === 'announcement' ? topic : 'absence'
   const reasons = {
@@ -65,17 +80,20 @@ export function Recipient({
       : student.contacts.length === 1
         ? student.contacts[0]
         : undefined)
-  const [language, setLanguage] = useState('')
-  const arabic = language ? language === 'ar' : target?.language ? target.language === 'ar' : ar
-  const [edited, edit] = useState<string>()
+  const [savedDraft, saveDraft] = useState<Draft>()
+  const contactKey = JSON.stringify([target?.field, target?.phone])
+  const currentDraft = savedDraft?.contactKey === contactKey ? savedDraft : undefined
+  const language = currentDraft?.language || target?.language || (ar ? 'ar' : 'en')
+  const arabic = language === 'ar'
+  const hasDraftEdits = Object.keys(savedDraft?.edits ?? {}).length > 0
   const [prepared, prepare] = useState<{
     result: NonNullable<Awaited<ReturnType<typeof prepareRecipientHandoff>>>
     field: string
   }>()
-  const [confirm, approve] = useState(false)
   const lifetime = useRef<AbortController | null>(null)
   const currentHandoff = useRef<AbortSignal | null>(null)
   const targetAllowed = !!target && allowed.includes(target)
+  const invitationReady = purpose !== 'invite' || !!invitation
   useLayoutEffect(() => {
     const controller = new AbortController()
     lifetime.current = controller
@@ -93,14 +111,14 @@ export function Recipient({
     topic,
   ])
   useEffect(() => {
-    if (edited === undefined) return
+    if (!hasDraftEdits) return
     function warn(event: BeforeUnloadEvent) {
       event.preventDefault()
       event.returnValue = true
     }
     window.addEventListener('beforeunload', warn)
     return () => window.removeEventListener('beforeunload', warn)
-  }, [edited])
+  }, [hasDraftEdits])
   const pending = latest?.action === 'handoff'
   const owned =
     latest && !latest.mine && ['claim', 'later', 'waiting', 'handoff'].includes(latest.action)
@@ -113,7 +131,7 @@ export function Recipient({
         })
       : topic
   const draft =
-    edited ??
+    currentDraft?.edits[language] ??
     (purpose === 'announcement'
       ? announcement
       : purpose === 'invite'
@@ -136,9 +154,28 @@ export function Recipient({
             ? 'السلام عليكم، معكم فريق وارتق. ما الوقت المناسب للتواصل معكم؟'
             : 'Assalamu alaykum. This is the Wartaq team. When would be a good time to speak?')
   const contact = { phone: target?.phone, revision: target?.revision, field: target?.field }
+  function setDraft(nextLanguage: Language, value?: string) {
+    if (!target) return
+    choose(target.field)
+    const edits = currentDraft?.edits ?? {}
+    saveDraft({
+      contactKey,
+      language: nextLanguage,
+      edits: value === undefined ? edits : { ...edits, [nextLanguage]: value },
+    })
+  }
   async function handoff() {
     const signal = lifetime.current?.signal
-    if (!target || !targetAllowed || !signal || currentHandoff.current === signal) return
+    if (
+      busy ||
+      !target ||
+      !targetAllowed ||
+      !invitationReady ||
+      !draft.trim() ||
+      !signal ||
+      currentHandoff.current === signal
+    )
+      return
     currentHandoff.current = signal
     try {
       const result = await prepareRecipientHandoff(
@@ -155,7 +192,7 @@ export function Recipient({
       )
       if (result && !signal.aborted) {
         prepare({ result, field: target.field })
-        edit(undefined)
+        saveDraft(undefined)
       }
     } finally {
       if (currentHandoff.current === signal) currentHandoff.current = null
@@ -183,18 +220,93 @@ export function Recipient({
     target.field === prepared.field &&
     target.phone === prepared.result.phone &&
     target.revision === prepared.result.revision
+  const consentStatus = target?.blocked
+    ? labels.stop
+    : targetAllowed
+      ? t('Verified', 'تم التحقق')
+      : t('Awaiting verification', 'بانتظار التحقق')
+  const recipientContext = [
+    ...new Set([courseName, student.roster, student.groupName].filter(Boolean)),
+    pending || owned ? reasons[purpose] : '',
+    purpose === 'absence' ? formattedDay : '',
+  ].filter(Boolean)
+  const handoffHint = !targetAllowed
+    ? target?.blocked
+      ? t(
+          'Outreach to this number is stopped. An administrator must record fresh consent.',
+          'تم إيقاف التواصل عبر هذا الرقم. يجب على المسؤول تسجيل موافقة جديدة.',
+        )
+      : admin
+        ? t(
+            'Save the recipient’s permission for this purpose to enable copying.',
+            'احفظ موافقة المستلم لهذا الغرض لتتمكن من النسخ.',
+          )
+        : t(
+            'Ask an administrator to verify permission for this purpose before copying.',
+            'اطلب من المسؤول التحقق من الموافقة على هذا الغرض قبل النسخ.',
+          )
+    : !draft.trim()
+      ? t('Enter a message to enable copying.', 'اكتب رسالة لتتمكن من النسخ.')
+      : t('The recipient will see your WhatsApp number.', 'سيظهر رقم واتساب الخاص بك للمستلم.')
   return (
     <>
-      <p>
-        {[
-          student.roster,
-          student.groupName,
-          reasons[purpose],
-          purpose === 'absence' ? formattedDay : '',
-        ]
-          .filter(Boolean)
-          .join(' · ')}
-      </p>
+      <section className="wa-editor-card">
+        <div className="wa-editor-row">
+          <div>
+            <h3>
+              <bdi>{student.name}</bdi>
+            </h3>
+            {recipientContext.length > 0 && <small>{recipientContext.join(' · ')}</small>}
+            {target && (
+              <small>
+                {fields[target.field]} · <bdi dir="ltr">••• {target.phone.slice(-4)}</bdi>
+                {target.shared && ` · ${t('Shared family number', 'رقم مشترك للعائلة')}`}
+              </small>
+            )}
+          </div>
+          {target && (
+            <span className="wa-editor-tag" data-unverified={!targetAllowed}>
+              {consentStatus}
+            </span>
+          )}
+        </div>
+        {!pending && !owned && student.contacts.length > 1 && (
+          <div role="group" aria-label={t('Choose a contact number', 'اختر رقم التواصل')}>
+            {student.contacts.map((c) => (
+              <button
+                key={c.field}
+                className="wa-item"
+                aria-pressed={target === c}
+                disabled={busy}
+                onClick={() => {
+                  if (target === c) return
+                  if (
+                    hasDraftEdits &&
+                    !window.confirm(
+                      t('Discard your edited message?', 'تجاهل التعديلات على الرسالة؟'),
+                    )
+                  )
+                    return
+                  choose(c.field)
+                  saveDraft(undefined)
+                }}
+              >
+                <span>
+                  {fields[c.field]} · <bdi dir="ltr">••• {c.phone.slice(-4)}</bdi>
+                  {c.shared && <small>{t('Shared family number', 'رقم مشترك للعائلة')}</small>}
+                </span>
+                <strong>
+                  {c.blocked
+                    ? labels.stop
+                    : allowed.includes(c)
+                      ? t('Permitted', 'مسموح')
+                      : labels.review}
+                </strong>
+              </button>
+            ))}
+          </div>
+        )}
+      </section>
       {latest && (
         <p className="wa-note">
           {labels[latest.action]} · {latest.owner} {latest.due}
@@ -252,157 +364,69 @@ export function Recipient({
             <p>{t('Already assigned to another staff member.', 'يتابعها موظف آخر.')}</p>
           ) : (
             <>
-              {!student.contacts.length ? (
+              {!target && (
                 <p>
-                  {t(
-                    'No valid phone. Verify the number with the family.',
-                    'لا يوجد رقم صالح. تحقق من الرقم مع العائلة.',
-                  )}
+                  {student.contacts.length
+                    ? t(
+                        'Choose a contact number to prepare the message.',
+                        'اختر رقم التواصل لإعداد الرسالة.',
+                      )
+                    : t(
+                        'No valid phone. Verify the number with the family.',
+                        'لا يوجد رقم صالح. تحقق من الرقم مع العائلة.',
+                      )}
                 </p>
-              ) : (
-                <div className="panel">
-                  {student.contacts.map((c) => (
-                    <button
-                      key={c.field}
-                      className="wa-item"
-                      aria-pressed={target === c}
-                      disabled={busy}
-                      onClick={() => {
-                        if (target === c) return
-                        if (
-                          edited !== undefined &&
-                          !window.confirm(
-                            t('Discard your edited message?', 'تجاهل التعديلات على الرسالة؟'),
-                          )
-                        )
-                          return
-                        choose(c.field)
-                        edit(undefined)
-                        setLanguage('')
-                        approve(false)
-                      }}
-                    >
-                      <span>
-                        {fields[c.field]} · <bdi dir="ltr">••• {c.phone.slice(-4)}</bdi>
-                        <small>
-                          {c.shared ? t('Shared family number', 'رقم مشترك للعائلة') : ''}
-                        </small>
-                      </span>
-                      <strong>
-                        {c.blocked
-                          ? labels.stop
-                          : allowed.includes(c)
-                            ? t('Permitted', 'مسموح')
-                            : labels.review}
-                      </strong>
-                    </button>
-                  ))}
-                </div>
               )}
               {target && (
                 <>
-                  {admin && (
-                    <details key={target.field + target.revision} open={!allowed.includes(target)}>
-                      <summary>
-                        {t('Verify contact permission', 'التحقق من موافقة جهة الاتصال')}
-                      </summary>
-                      <form
-                        className="wa-consent"
-                        onSubmit={(e) => {
-                          e.preventDefault()
-                          const f = new FormData(e.currentTarget)
-                          if (!f.has('purpose')) {
-                            window.alert(
-                              t('Choose at least one purpose.', 'اختر غرضاً واحداً على الأقل.'),
-                            )
-                            return
-                          }
-                          void act('verify', {
-                            ...contact,
-                            topic: 'permission',
-                            source: f.get('source'),
-                            language: f.get('language'),
-                            purposes: f.getAll('purpose'),
-                            previous: target.blocked ? 'renew' : '',
-                          }).then((result) => {
-                            if (result) approve(false)
-                          })
-                        }}
+                  {invitationReady ? (
+                    <section className="wa-editor-card">
+                      <div className="wa-editor-row">
+                        <h3 id={messageHeading}>{t('Message text', 'نص الرسالة')}</h3>
+                        <span className="wa-editor-tag">{reasons[purpose]}</span>
+                      </div>
+                      <div
+                        className="wa-language"
+                        role="group"
+                        aria-label={t('Message language', 'لغة الرسالة')}
                       >
-                        <bdi dir="ltr">{target.phone}</bdi>
-                        <label>
-                          {t('Verified through', 'طريقة التحقق')}
-                          <select name="source" required defaultValue="">
-                            <option value="">{t('Select', 'اختر')}</option>
-                            <option value="inPerson">{t('In person', 'شخصياً')}</option>
-                            <option value="phone">{t('Call', 'اتصال')}</option>
-                            <option value="written">
-                              {t('Written permission', 'موافقة خطية')}
-                            </option>
-                          </select>
-                        </label>
-                        <label>
-                          {t('Preferred language', 'اللغة المفضلة')}
-                          <select
-                            name="language"
-                            defaultValue={target.language || (ar ? 'ar' : 'en')}
-                          >
-                            <option value="ar">العربية</option>
-                            <option value="en">English</option>
-                          </select>
-                        </label>
-                        {purposes.map((p) => (
-                          <label key={p}>
-                            <input
-                              type="checkbox"
-                              name="purpose"
-                              value={p}
-                              defaultChecked={target.purposes.includes(p)}
-                            />
-                            {reasons[p]}
-                          </label>
-                        ))}
-                        <label>
-                          <input
-                            required
-                            type="checkbox"
-                            checked={confirm}
-                            onChange={(e) => approve(e.target.checked)}
-                          />
-                          {t(
-                            'I verified the recipient and their permission for the selected purposes, including guardian approval where needed.',
-                            'تحققت من المستلم وموافقته على الأغراض المحددة وموافقة ولي الأمر عند الحاجة.',
-                          )}
-                        </label>
-                        <button disabled={busy || !confirm} className="primary">
-                          {target.blocked
-                            ? t('Record fresh opt-in', 'تسجيل موافقة جديدة')
-                            : t('Save permission', 'حفظ الموافقة')}
-                        </button>
-                      </form>
-                    </details>
-                  )}
-                  {allowed.includes(target) && (purpose !== 'invite' || invitation) && (
-                    <>
-                      <div className="wa-bar">
-                        <b>{t('Message', 'الرسالة')}</b>
                         <button
-                          className="secondary"
-                          disabled={busy || edited !== undefined || purpose === 'announcement'}
-                          onClick={() => setLanguage(arabic ? 'en' : 'ar')}
+                          type="button"
+                          lang="ar"
+                          aria-pressed={arabic}
+                          disabled={busy || purpose === 'announcement'}
+                          onClick={() => setDraft('ar')}
                         >
-                          {arabic ? 'English' : 'العربية'}
+                          العربية
+                        </button>
+                        <button
+                          type="button"
+                          lang="en"
+                          aria-pressed={!arabic}
+                          disabled={busy || purpose === 'announcement'}
+                          onClick={() => setDraft('en')}
+                        >
+                          English
                         </button>
                       </div>
                       <textarea
+                        aria-labelledby={messageHeading}
+                        aria-describedby={messageHelp}
                         placeholder={t('Write a message', 'اكتب رسالة')}
-                        aria-label={t('Message', 'الرسالة')}
+                        lang={language}
                         dir={arabic ? 'rtl' : 'ltr'}
                         maxLength={1800}
+                        rows={4}
                         disabled={busy}
                         value={draft}
-                        onChange={(e) => edit(e.target.value)}
+                        onChange={(e) => setDraft(language, e.target.value)}
                       />
+                      <small id={messageHelp}>
+                        {t(
+                          'Edit the draft here, then send it yourself in WhatsApp.',
+                          'عدّل النص كما تشاء، ثم أرسل الرسالة بنفسك عبر واتساب.',
+                        )}
+                      </small>
                       {purpose === 'invite' && (
                         <small>
                           {t(
@@ -411,20 +435,41 @@ export function Recipient({
                           )}
                         </small>
                       )}
-                      <p>
-                        {t(
-                          'They will see your WhatsApp number.',
-                          'سيظهر رقم واتساب الخاص بك للمستلم.',
-                        )}
-                      </p>
                       <button
+                        type="button"
                         className="primary"
-                        disabled={busy || !draft.trim()}
+                        aria-describedby={copyHelp}
+                        disabled={busy || !targetAllowed || !draft.trim()}
                         onClick={() => void handoff()}
                       >
+                        <Copy size={18} aria-hidden="true" />
                         {t('Copy message to send', 'نسخ الرسالة للإرسال')}
                       </button>
-                    </>
+                      <small id={copyHelp}>{handoffHint}</small>
+                    </section>
+                  ) : (
+                    <p>
+                      {t(
+                        'Open the group again to prepare a current invitation.',
+                        'أعد فتح المجموعة لإعداد دعوة حديثة.',
+                      )}
+                    </p>
+                  )}
+                  {admin && (
+                    <RecipientConsent
+                      key={JSON.stringify([contactKey, target.revision, target.blocked])}
+                      ar={ar}
+                      busy={busy}
+                      studentName={student.name}
+                      target={target}
+                      purpose={purpose}
+                      reasons={reasons}
+                      targetAllowed={targetAllowed}
+                      save={(fields) => {
+                        choose(target.field)
+                        return act('verify', { ...fields, ...contact, topic: 'permission' })
+                      }}
+                    />
                   )}
                   {!target.blocked && (
                     <div className="wa-actions">

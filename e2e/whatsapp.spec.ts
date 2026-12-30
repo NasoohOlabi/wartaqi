@@ -88,17 +88,120 @@ for (const lang of ['en', 'ar'] as const) {
     await page.goto('/?page=app&view=student&student=' + learner.peerId)
     const meta = page.locator('.student-detail-meta')
     await expect(meta.locator('.copy-view-link')).toHaveCSS('position', 'static')
-    const followUp = meta.getByRole('button', {
-      name: ar ? 'متابعة عبر واتساب' : 'Follow up in WhatsApp',
-    })
-    await expect(followUp).toHaveText(ar ? 'متابعة' : 'Follow up')
-    await expect(followUp.locator('.whatsapp-icon')).toHaveCount(0)
-    await followUp.click()
-    await expect(page.getByRole('heading', { name: learner.peerName, exact: true })).toBeVisible()
+    const title = ar ? 'رسالة متابعة' : 'Follow-up message'
+    const followUp = page.getByRole('button', { name: new RegExp(title) })
+    await expect(meta.getByText(title)).toHaveCount(0)
+    await expect(followUp).toContainText(ar ? 'واتساب' : 'WhatsApp')
+    await followUp.locator('svg').last().click()
+    await expect(page.getByRole('heading', { name: title, exact: true })).toBeVisible()
+    await expect(page.locator('.outreach')).toContainText(learner.peerName)
     await back()
     await expect(
       page.getByRole('heading', { name: ar ? 'معلومات الطالب' : 'Student information' }),
     ).toBeVisible()
+  })
+
+  test('Edit a private follow-up before confirming permission ' + lang, async ({ page }, info) => {
+    const ar = lang === 'ar'
+    const { learner } = await mockWhatsAppNotebook(page, lang, 'administrator')
+    const contact = {
+      field: 'primary',
+      phone: '+12025550123',
+      language: lang,
+      shared: false,
+      blocked: false,
+      revision: fixtureCourse,
+      purposes: [] as string[],
+    }
+    const draft = ar ? 'رسالة اختبار خاصة' : 'Private test draft'
+    const writes: unknown[] = []
+    await page.route('**/api/messages/whatsapp', (route) => {
+      const input = route.request().postDataJSON()
+      if (input.action === 'list')
+        return route.fulfill({
+          json: {
+            course: fixtureCourse,
+            courses: [{ id: fixtureCourse, name: 'Synthetic course' }],
+            activity: [],
+            absent: [],
+            people: [
+              {
+                studentId: learner.peerId,
+                name: learner.peerName,
+                roster: '',
+                groupId: null,
+                groupName: '',
+                contacts: [contact],
+              },
+            ],
+          },
+        })
+      writes.push(input)
+      if (input.action === 'verify') {
+        contact.purposes = input.purposes
+        contact.revision = '00000000-0000-4000-8000-000000000033'
+      }
+      return route.fulfill({ json: { link: null } })
+    })
+    await page.goto('/?page=app&view=student&student=' + learner.peerId)
+    const card = page.getByRole('button', { name: ar ? /رسالة متابعة/ : /Follow-up message/ })
+    await expect(card).toBeVisible()
+    const overview = page.locator('.student-details-overview')
+    const bounds = await card.boundingBox()
+    expect(bounds?.width).toBe((await overview.boundingBox())?.width)
+    await info.attach('profile', {
+      body: await page.screenshot({ scale: 'css' }),
+      contentType: 'image/png',
+    })
+    await card.click()
+    const ui = page.locator('.outreach')
+    const editor = ui.locator('textarea')
+    await expect(editor).toBeEditable()
+    const switches = ui.getByRole('switch')
+    await expect(switches).toHaveCount(5)
+    await expect(switches.first()).toHaveCSS('appearance', 'none')
+    const pill = await switches.first().boundingBox()
+    expect(pill!.width).toBeGreaterThan(pill!.height * 1.5)
+    expect(await editor.evaluate((el) => el.getBoundingClientRect().bottom)).toBeLessThan(
+      await switches.first().evaluate((el) => el.getBoundingClientRect().top),
+    )
+    await expect(ui.getByRole('checkbox')).toHaveCount(0)
+    await info.attach('draft-first', {
+      body: await page.screenshot({ fullPage: true, scale: 'css' }),
+      contentType: 'image/png',
+    })
+    await editor.fill(draft)
+    const languages = ui.getByRole('group', { name: ar ? 'لغة الرسالة' : 'Message language' })
+    await languages.getByRole('button', { name: ar ? 'English' : 'العربية' }).click()
+    await expect(editor).toHaveAttribute('dir', ar ? 'ltr' : 'rtl')
+    await languages.getByRole('button', { name: ar ? 'العربية' : 'English' }).click()
+    await expect(editor).toHaveValue(draft)
+    const copy = ui.getByRole('button', {
+      name: ar ? 'نسخ الرسالة للإرسال' : 'Copy message to send',
+    })
+    await expect(copy).toBeDisabled()
+    const save = ui.getByRole('button', { name: ar ? 'حفظ الموافقة' : 'Save permission' })
+    await ui.locator('select[name="source"]').selectOption('phone')
+    await ui.getByRole('switch', { name: ar ? /اطمئنان/ : /Check-in/ }).click()
+    await expect(save).toBeDisabled()
+    await switches.last().click()
+    expect(writes).toEqual([])
+    await save.click()
+    await expect(copy).toBeEnabled()
+    await expect(editor).toHaveValue(draft)
+    expect(writes).toEqual([
+      expect.objectContaining({ action: 'verify', source: 'phone', purposes: ['general'] }),
+    ])
+    expect(JSON.stringify(writes)).not.toContain(draft)
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+    await page.evaluate(() => localStorage.setItem('halaqa-theme', 'dark'))
+    await page.reload()
+    await expect(copy).toBeEnabled()
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
+    await info.attach('verified-dark', {
+      body: await page.screenshot({ fullPage: true, scale: 'css' }),
+      contentType: 'image/png',
+    })
   })
 
   test(

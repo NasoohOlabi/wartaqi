@@ -3980,6 +3980,12 @@ Resolve a validated local preference during mount when courses are available. Ke
 
 Administrators requested Fast mode for assistant replies. Added an English and Arabic switch with a cost notice, a default-off setting in migration 046 and priority processing for site and Telegram turns. All 12 focused browser cases passed with synthetic accounts. Rehearsed the migration on disposable PostgreSQL. No paid inference or real Telegram messages were used.
 
+## 2026-12-30 10:14 Asia/Damascus - Draft-first student follow-up
+
+The owner selected Design A for the student follow-up. Moved the shortcut into a full-width card with an explanatory subtitle and a directional arrow. It opens a dedicated bilingual editor. Staff can edit a private draft before consent, switch languages without losing edits and return to the profile. Administrators record permission through labelled switches. Copying for WhatsApp still requires permission for the chosen contact and purpose.
+
+Local verification passed with 312 unit tests, 28 script checks, lint, formatting, build and the deployment boundary check. The 38 focused desktop and phone browser cases passed in English and Arabic, including draft preservation, consent, navigation, handoff and outcome. Checked light and dark screenshots, the offline inventory and the dependency audit. The local unit run skipped 28 environment-dependent cases. Browser tests used synthetic contacts. No live WhatsApp delivery or physical phone was tested. CI and Railway deployment verification are pending.
+
 ## 2026-12-30 10:21 Asia/Damascus - Account access in person editors
 
 The owner requested Ashbal's unified student and teacher editing flow. Added administrator-only account access, confirmed account creation, teacher profile editing and direct links from account exceptions. Documented how the confirmed number updates roster contacts. Type checking and database-backed roster account tests passed, including concurrent creation, permissions and phone collisions. Browser coverage uses synthetic records. No live sign-in or physical device was tested.
@@ -3987,3 +3993,7 @@ The owner requested Ashbal's unified student and teacher editing flow. Added adm
 ## 2026-12-30 10:28 Asia/Damascus - PR 377 coverage inventory
 
 Core checks flagged both new localized account access scenarios. Classified them with connected administrator profile tests because neither asserts offline behavior. The inventory gate passed for 306 cases. All 22 focused browser cases and npm run verify passed. The local Rust WhatsApp outreach failure also reproduced on the unchanged starting commit.
+
+## 2026-12-30 10:32 Asia/Damascus - PR 377 integration
+
+Merged the student follow-up changes from main. Preserved both work logs and reviewed the automatic navigation merge. The ongoing local browser run uses the pre-merge build. CI will exercise the combined changes.

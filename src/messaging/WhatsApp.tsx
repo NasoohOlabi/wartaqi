@@ -30,6 +30,7 @@ import { Recipient } from './Recipient'
 type Props = { userId: string; admin: boolean; preferred: string; ar: boolean }
 export default function WhatsApp({ userId, admin, preferred, ar }: Props) {
   const { waPage: page, waStudent, waCourse, waDate, waTask } = useQueryState()
+  const followUp = page === 'follow-up'
   const t = (en: string, arabic: string) => (ar ? arabic : en)
   const [loaded, save] = useState<{ board: Board; course: string; day: string }>()
   const [reload, refresh] = useState(0)
@@ -112,6 +113,7 @@ export default function WhatsApp({ userId, admin, preferred, ar }: Props) {
   if (!data) return <p role="status">{t('Loading contacts…', 'تحميل جهات الاتصال…')}</p>
   const { people, activity, courses, absent } = data
   const selected = data.course
+  const courseName = courses.find((c) => c.id === selected)?.name ?? ''
   const student = people.find((p) => p.studentId === waStudent)
   const topic = waTask || 'general'
   const latest = activity.find((a) => a.student === waStudent && a.topic === topic)
@@ -270,47 +272,49 @@ export default function WhatsApp({ userId, admin, preferred, ar }: Props) {
   const showCoursePicker = !page || (page === 'community' && admin && courses.length > 1)
   return (
     <section className="outreach">
-      <div className="wa-bar">
-        {page && (
-          <h2 ref={heading} tabIndex={-1}>
-            {titles[page]}
-          </h2>
-        )}
-        {showCoursePicker && (
-          <label>
-            {t('Course', 'الدورة')}
-            <select
-              value={selected}
-              onChange={(e) => {
-                selectGroup('')
-                write('')
-                mark([])
-                searchFor('')
-                invite(undefined)
-                changeSession((x) => x + 1)
-                setQuery({ waCourse: e.target.value })
-              }}
+      {!followUp && (
+        <div className="wa-bar">
+          {page && (
+            <h2 ref={heading} tabIndex={-1}>
+              {titles[page]}
+            </h2>
+          )}
+          {showCoursePicker && (
+            <label>
+              {t('Course', 'الدورة')}
+              <select
+                value={selected}
+                onChange={(e) => {
+                  selectGroup('')
+                  write('')
+                  mark([])
+                  searchFor('')
+                  invite(undefined)
+                  changeSession((x) => x + 1)
+                  setQuery({ waCourse: e.target.value })
+                }}
+              >
+                {courses.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          {!page && selected && (
+            <button
+              className="primary"
+              aria-label={titles.new}
+              title={titles.new}
+              onClick={() => go('new')}
             >
-              {courses.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
-        {!page && selected && (
-          <button
-            className="primary"
-            aria-label={titles.new}
-            title={titles.new}
-            onClick={() => go('new')}
-          >
-            <MessageSquarePlus size={22} aria-hidden="true" />
-          </button>
-        )}
-        {!showCoursePicker && <small>{courses.find((c) => c.id === selected)?.name}</small>}
-      </div>
+              <MessageSquarePlus size={22} aria-hidden="true" />
+            </button>
+          )}
+          {!showCoursePicker && <small>{courseName}</small>}
+        </div>
+      )}
       {notice && <p role="status">{notice}</p>}
       {!selected ? (
         <p>{t('No open course.', 'لا توجد دورة مفتوحة.')}</p>
@@ -381,13 +385,16 @@ export default function WhatsApp({ userId, admin, preferred, ar }: Props) {
             catalog={groups}
           />
         </div>
-      ) : page === 'contact' && student ? (
+      ) : (page === 'contact' || followUp) && student ? (
         <Recipient
           key={[session, selected, waStudent, topic].join(':')}
           {...{ admin, student, topic, ar, busy, act, latest, labels, invitation, announcement }}
+          courseName={courseName}
           history={activity.filter((a) => a.student === waStudent).slice(0, 5)}
           back={() => go('history')}
         />
+      ) : followUp ? (
+        <p role="status">{t('Student unavailable', 'الطالب غير متاح')}</p>
       ) : page === 'tasks' || page === 'history' ? (
         <>
           {page === 'tasks' && (
