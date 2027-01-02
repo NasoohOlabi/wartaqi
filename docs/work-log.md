@@ -4005,3 +4005,7 @@ Production web image checks found an empty teacher directory in the Node compati
 ## 2027-01-02 Asia/Damascus - Round the Wartaqi shortcut
 
 The desktop shortcut showed a square teal tile. Kept the approved Arabic lettering and shaded the background through brand teal. Rendered rounded 192px and 512px shortcuts and full-bleed maskable and Apple icons. Checked both shortcut sources at 32px and inspected 48px output. The manifest and offline installation case passed on desktop and emulated mobile, including corner alpha. npm run verify passed. All 26 PWA cases passed with one isolated retry for a stalled navigation timeout. Native shortcut refresh and production deployment remain unverified.
+
+## 2027-01-02 Asia/Damascus - PR 379 dependency checks
+
+Core and RustSec blocked the shortcut change on dependency advisories. Updated the ws override to 8.23.4 and locked ammonia 4.2.9 in the agent, sync and Telegram graphs. npm run security:audit and npm run verify passed. cargo tree --locked confirmed all three resolutions. The local machine lacks cargo-audit, so the RustSec scan remains a CI check.
