@@ -4009,3 +4009,7 @@ The desktop shortcut showed a square teal tile. Kept the approved Arabic letteri
 ## 2027-01-02 Asia/Damascus - PR 379 dependency checks
 
 Core and RustSec blocked the shortcut change on dependency advisories. Updated the ws override to 8.23.4 and locked ammonia 4.2.9 in the agent, sync and Telegram graphs. npm run security:audit and npm run verify passed. cargo tree --locked confirmed all three resolutions. The local machine lacks cargo-audit, so the RustSec scan remains a CI check.
+
+## 2027-01-02 Asia/Damascus - PR 379 mobile photo test
+
+Browser shard 6 sent Escape before confirming the camera preview had focus. Wait for preview focus before testing dismissal, focus restoration and unchanged avatar. The targeted Playwright case passed three times each on desktop and emulated mobile. npm run verify passed. Physical cameras were not exercised.
