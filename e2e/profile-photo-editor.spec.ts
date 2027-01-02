@@ -129,6 +129,7 @@ test('stages an uploaded or captured crop and persists it only on profile save',
 
   await expect(camera).toHaveAttribute('capture', 'user')
   await camera.setInputFiles(photo)
+  await expect(preview).toBeFocused()
   await page.keyboard.press('Escape')
   await expect(editor).toHaveCount(0)
   await expect(camera).toBeFocused()

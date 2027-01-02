@@ -1,4 +1,11 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 180 180">
-  <rect width="180" height="180" rx="36" fill="#004d57"/>
+  <defs>
+    <linearGradient id="teal" x1="30%" y1="0%" x2="65%" y2="100%">
+      <stop stop-color="#16707a"/>
+      <stop offset=".52" stop-color="#004d57"/>
+      <stop offset="1" stop-color="#00343c"/>
+    </linearGradient>
+  </defs>
+  <rect width="180" height="180" rx="36" fill="url(#teal)"/>
   <text x="90" y="111" text-anchor="middle" direction="rtl" font-family="Tahoma,Arial,sans-serif" font-size="55" font-weight="700" fill="#f5fafc">وارتق</text>
 </svg>

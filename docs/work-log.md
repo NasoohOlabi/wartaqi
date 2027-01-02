@@ -4001,3 +4001,15 @@ Merged the student follow-up changes from main. Preserved both work logs and rev
 ## 2026-12-30 10:47 Asia/Damascus - PR 377 admin response parity
 
 Production web image checks found an empty teacher directory in the Node compatibility response. Matched the Rust admin directory query including eligibility, administrator exclusion, phone fallback and ordering. Kept strict response comparison. All eight tests in the four affected CI suites passed against a local Rust debug binary and disposable PostgreSQL 17. The Linux image remains a CI check.
+
+## 2027-01-02 Asia/Damascus - Round the Wartaqi shortcut
+
+The desktop shortcut showed a square teal tile. Kept the approved Arabic lettering and shaded the background through brand teal. Rendered rounded 192px and 512px shortcuts and full-bleed maskable and Apple icons. Checked both shortcut sources at 32px and inspected 48px output. The manifest and offline installation case passed on desktop and emulated mobile, including corner alpha. npm run verify passed. All 26 PWA cases passed with one isolated retry for a stalled navigation timeout. Native shortcut refresh and production deployment remain unverified.
+
+## 2027-01-02 Asia/Damascus - PR 379 dependency checks
+
+Core and RustSec blocked the shortcut change on dependency advisories. Updated the ws override to 8.23.4 and locked ammonia 4.2.9 in the agent, sync and Telegram graphs. npm run security:audit and npm run verify passed. cargo tree --locked confirmed all three resolutions. The local machine lacks cargo-audit, so the RustSec scan remains a CI check.
+
+## 2027-01-02 Asia/Damascus - PR 379 mobile photo test
+
+Browser shard 6 sent Escape before confirming the camera preview had focus. Wait for preview focus before testing dismissal, focus restoration and unchanged avatar. The targeted Playwright case passed three times each on desktop and emulated mobile. npm run verify passed. Physical cameras were not exercised.
