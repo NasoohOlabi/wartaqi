@@ -250,15 +250,23 @@ test('repository-scoped PWA installs its real manifest and opens the public shel
         const image = new Image()
         image.src = src
         await image.decode()
-        return { width: image.naturalWidth, height: image.naturalHeight }
+        const canvas = document.createElement('canvas')
+        const ctx = canvas.getContext('2d')!
+        ctx.drawImage(image, 0, 0, 32, 32)
+        const corner = ctx.getImageData(0, 0, 1, 1).data[3]
+        return { width: image.naturalWidth, height: image.naturalHeight, corner }
       },
       new URL(icon.src, origin + prefix).href,
     )
-    expect(dimensions).toEqual({ width: size, height: size })
+    expect(dimensions).toEqual({
+      width: size,
+      height: size,
+      corner: icon.purpose === 'maskable' ? 255 : 0,
+    })
   }
   expect(manifest.icons).toEqual(
     expect.arrayContaining([
-      { src: './pwa-512.png', sizes: '512x512', purpose: 'any' },
+      { src: './shortcut-512.png', sizes: '512x512', purpose: 'any' },
       { src: './pwa-512.png', sizes: '512x512', purpose: 'maskable' },
     ]),
   )
